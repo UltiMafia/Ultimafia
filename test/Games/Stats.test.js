@@ -113,14 +113,25 @@ function waitForGameEnd(game) {
 // Village condemns the Mafioso → Village wins deterministically.
 // Returns a preJoinHook that attaches a "meeting" listener to every user's
 // socket BEFORE the game starts, so socket.onClientEvent has no past
-// messages to replay and vote-induced meeting broadcasts go through the
-// normal async state-transition path instead of chaining synchronously.
+// messages to replay.
+//
+// Vote once per meeting. A vote that does not change the state makes the
+// player broadcast the meeting again synchronously, so voting from inside
+// that broadcast would recurse until the stack overflows. Real sockets are
+// asynchronous; TestSocket's listener is not. Safehouse and BotcConversion
+// guard their auto-voters the same way.
 function autoVillageWin() {
+  const voted = new Set();
   return ({ game, users }) => {
     // We can't resolve the Mafioso player.id until roles are assigned, so
     // we close over `game` and look it up lazily inside the handler.
     for (const user of users) {
       user.socket.onClientEvent("meeting", function (meeting) {
+        if (!meeting.voting || game.finished) return;
+        const voteKey = `${user.id}:${meeting.id}`;
+        if (voted.has(voteKey)) return;
+        voted.add(voteKey);
+
         if (meeting.name === "Village") {
           let mafioso = null;
           for (const p of game.players) {
