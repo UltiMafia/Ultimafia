@@ -11,6 +11,7 @@ export default function HostMafia() {
     {
       label: "Lobby",
       ref: "lobby",
+      controlled: true,
       type: "select",
       value: defaults.lobby,
       options: Lobbies.map((lobby) => ({ label: lobby, value: lobby })),
