@@ -520,6 +520,11 @@ export default function Form({
               ? field.options(deps, fields)
               : field.options || [];
 
+          const selectedValue =
+            field.value ||
+            (selectOptions[0] &&
+              (selectOptions[0].value ?? selectOptions[0].ref));
+
           const renderOptionLabel = (opt, fallback) => {
             if (!opt) return fallback;
             const label = opt.label ?? fallback;
@@ -551,11 +556,9 @@ export default function Form({
             >
               <TextField
                 select
-                defaultValue={
-                  field.value ||
-                  (selectOptions[0] &&
-                    (selectOptions[0].value ?? selectOptions[0].ref))
-                }
+                {...(field.controlled
+                  ? { value: selectedValue ?? "" }
+                  : { defaultValue: selectedValue })}
                 disabled={disabled}
                 onChange={(e) => onFieldChange(e, field)}
                 helperText={field.extraInfo}
