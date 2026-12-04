@@ -18,26 +18,21 @@ function isChunkLoadError(err) {
 export function lazyWithRetry(factory) {
   return lazy(() =>
     factory().catch((err) => {
-      if (!isChunkLoadError(err)) throw err;
+      if (!isChunkLoadError(err) || typeof window === "undefined") throw err;
 
-      const alreadyReloaded =
-        typeof window !== "undefined" &&
-        window.sessionStorage?.getItem(RELOAD_KEY) === "1";
-
-      if (alreadyReloaded) throw err;
-
+      // The shell mounts before the route chunk loads. Keep the failed
+      // asset across reloads so a missing game bundle gets only one retry.
+      const asset = err.request || err.message || window.location.pathname;
       try {
-        window.sessionStorage.setItem(RELOAD_KEY, "1");
-      } catch (_) {}
-
-      window.location.reload();
-      return new Promise(() => {});
+        if (window.sessionStorage.getItem(RELOAD_KEY) !== asset) {
+          window.sessionStorage.setItem(RELOAD_KEY, asset);
+          window.location.reload();
+          return new Promise(() => {});
+        }
+      } catch (_) {
+        // Without storage a reload can't be bounded. Surface the load error.
+      }
+      throw err;
     })
   );
-}
-
-export function clearChunkReloadFlag() {
-  try {
-    window.sessionStorage.removeItem(RELOAD_KEY);
-  } catch (_) {}
 }
