@@ -1179,6 +1179,25 @@ export function useModCommands(argValues, commandRan, setResults) {
           .catch(errorAlert);
       },
     },
+    "Lock Play Comments": {
+      perm: "lockLobbyComments",
+      category: "Site Management",
+      args: [],
+      run: function () {
+        axios
+          .post("/api/mod/lobbyComments/lock")
+          .then((res) => {
+            siteInfo.showAlert(
+              res.data && res.data.locked
+                ? "Play comments locked."
+                : "Play comments unlocked.",
+              "success"
+            );
+            commandRan();
+          })
+          .catch(errorAlert);
+      },
+    },
     "Make Announcement": {
       perm: "announce",
       category: "Site Management",

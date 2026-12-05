@@ -331,7 +331,7 @@ function SDGameInfo({ setup }) {
     if (name in counts) counts[name] += count;
   }
 
-  // Per Secret Hitler rules (see WinWithFascists.js): the Dictator is revealed
+  // Per Secret Dictator rules (see WinWithFascists.js): the Dictator is revealed
   // their teammates only in 5–6 player games.
   const dictatorKnows = setup.total <= 6;
 

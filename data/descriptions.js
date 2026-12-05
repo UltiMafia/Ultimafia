@@ -49,15 +49,8 @@ const learnGameDescriptions = [
     description: [
       {
         type: "paragraph",
-        parts: [
-          { type: "text", content: "Based on the card game " },
-          {
-            type: "link",
-            href: "https://secrethitler.com",
-            label: "Secret Hitler",
-          },
-          { type: "text", content: " by Goat, Wolf, & Cabbage." },
-        ],
+        content:
+          "Based on a hidden-role policy card game by Goat, Wolf, & Cabbage.",
       },
       {
         type: "paragraph",

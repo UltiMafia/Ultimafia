@@ -209,7 +209,6 @@ const tagData = {
   Jotto: {},
   Acrotopia: {},
   "Secret Dictator": {},
-  "Secret Hitler": {},
   "Wacky Words": {},
   "Draw It": {},
   "Liars Dice": {},

@@ -3107,6 +3107,27 @@ router.get("/announcements", async function (req, res) {
   }
 });
 
+router.post("/lobbyComments/lock", async function (req, res) {
+  res.setHeader("Content-Type", "application/json");
+  try {
+    var userId = await routeUtils.verifyLoggedIn(req);
+    if (!(await routeUtils.verifyPermission(res, userId, "lockLobbyComments")))
+      return;
+
+    const locked = !(await redis.getLobbyCommentsLocked());
+    await redis.setLobbyCommentsLocked(locked);
+    await routeUtils.createModAction(
+      userId,
+      locked ? "Lock Play Comments" : "Unlock Play Comments",
+      []
+    );
+    res.send({ locked });
+  } catch (e) {
+    logger.error(e);
+    errors.serverError(res, "Could not update the Play comments lock. Please try again.");
+  }
+});
+
 router.post("/announcement", async function (req, res) {
   res.setHeader("Content-Type", "application/json");
   try {

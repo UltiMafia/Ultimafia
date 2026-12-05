@@ -23,7 +23,7 @@ const POWER_DESCRIPTIONS = {
   CallSpecialElection:
     "The President hand-picks the next Presidential Candidate, skipping the normal rotation.",
   Execute:
-    "The President must execute one player. If Hitler is executed, Liberals win immediately.",
+    "The President must execute one player. If the Dictator is executed, Liberals win immediately.",
 };
 
 

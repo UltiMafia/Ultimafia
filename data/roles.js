@@ -6225,7 +6225,6 @@ const roleData = {
       description: ["Appears as Fascist if investigated."],
     },
   },
-  "Secret Hitler": {},
   "Wacky Words": {
     Player: {
       alignment: "Town",

@@ -1686,6 +1686,18 @@ async function hasPermission(userId, perm, rank) {
   return await hasPermissions(userId, [perm], rank);
 }
 
+const LOBBY_COMMENTS_LOCK_KEY = "site:lobbyCommentsLocked";
+
+async function getLobbyCommentsLocked() {
+  const value = await client.getAsync(LOBBY_COMMENTS_LOCK_KEY);
+  return value === "1";
+}
+
+async function setLobbyCommentsLocked(locked) {
+  if (locked) await client.setAsync(LOBBY_COMMENTS_LOCK_KEY, "1");
+  else await client.delAsync(LOBBY_COMMENTS_LOCK_KEY);
+}
+
 async function clearPermissionCache() {
   var keys = await client.keysAsync("user:*:perms");
 
@@ -1800,6 +1812,8 @@ module.exports = {
   hasPermissions,
   hasPermission,
   clearPermissionCache,
+  getLobbyCommentsLocked,
+  setLobbyCommentsLocked,
   rateLimit,
   cacheDeletedVanityUrl,
   getDeletedVanityUrlUserId,

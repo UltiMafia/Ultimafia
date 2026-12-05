@@ -24,6 +24,7 @@ export default function Comments(props) {
   const [comments, setComments] = useState([]);
   const [showInput, setShowInput] = useState(false);
   const [postContent, setPostContent] = useState("");
+  const [locked, setLocked] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const isMountedRef = useRef(true);
 
@@ -33,6 +34,7 @@ export default function Comments(props) {
   useEffect(() => {
     setComments([]);
     setLoaded(false);
+    setLocked(false);
     setShowInput(false);
     onCommentsPageNav(1);
   }, [locationKey]);
@@ -73,6 +75,12 @@ export default function Comments(props) {
             user.settings,
             "\\*"
           );
+
+        const commentsLocked = Boolean(data.locked);
+        setLocked(commentsLocked);
+        if (commentsLocked && !(user.perms && user.perms.postInLocked)) {
+          setShowInput(false);
+        }
 
         setComments(fetched);
         setMaxPage(fetchedMaxPage);
@@ -123,7 +131,11 @@ export default function Comments(props) {
 
   if (!loaded) return <Loading small />;
 
-  const canPost = Boolean(postLocation) && user.loggedIn && user.perms.postReply;
+  const canPost =
+    Boolean(postLocation) &&
+    user.loggedIn &&
+    user.perms.postReply &&
+    (!locked || (user.perms && user.perms.postInLocked));
 
   const topBar = (
     <Paper sx={{ p: 1 }}>
@@ -177,6 +189,11 @@ export default function Comments(props) {
 
   return (
     <Stack direction="column" spacing={1}>
+      {locked && (
+        <Paper sx={{ p: 1 }}>
+          <Typography>Comments are locked.</Typography>
+        </Paper>
+      )}
       <div className="comments-input-wrapper">
         {!showInput && topBar}
         {showInput && (

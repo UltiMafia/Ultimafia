@@ -544,6 +544,7 @@ module.exports = {
     "changeUsersName",
     "restoreDeletedUser",
     "deleteViolation",
+    "lockLobbyComments",
   ],
   // The list of all enabled perms
   allPerms: {
@@ -630,6 +631,7 @@ module.exports = {
     devApi: true,
     devTestPublic: true,
     approveGithubLinks: true,
+    lockLobbyComments: true,
   },
   defaultGroups: {
     Owner: {
