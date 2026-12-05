@@ -1698,6 +1698,18 @@ async function hasPermission(userId, perm, rank) {
   return await hasPermissions(userId, [perm], rank);
 }
 
+const LOBBY_WALL_LOCK_KEY = "site:lobbyWallLocked";
+
+async function getLobbyWallLocked() {
+  const value = await client.getAsync(LOBBY_WALL_LOCK_KEY);
+  return value === "1";
+}
+
+async function setLobbyWallLocked(locked) {
+  if (locked) await client.setAsync(LOBBY_WALL_LOCK_KEY, "1");
+  else await client.delAsync(LOBBY_WALL_LOCK_KEY);
+}
+
 async function clearPermissionCache() {
   var keys = await client.keysAsync("user:*:perms");
 
@@ -1812,6 +1824,8 @@ module.exports = {
   hasPermissions,
   hasPermission,
   clearPermissionCache,
+  getLobbyWallLocked,
+  setLobbyWallLocked,
   rateLimit,
   cacheDeletedVanityUrl,
   getDeletedVanityUrlUserId,
