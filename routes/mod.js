@@ -3111,6 +3111,30 @@ router.get("/announcements", async function (req, res) {
   }
 });
 
+router.post("/lobbyWall/lock", async function (req, res) {
+  res.setHeader("Content-Type", "application/json");
+  try {
+    var userId = await routeUtils.verifyLoggedIn(req);
+    if (!(await routeUtils.verifyPermission(res, userId, "lockLobbyWall")))
+      return;
+
+    const locked = !(await redis.getLobbyWallLocked());
+    await redis.setLobbyWallLocked(locked);
+    await routeUtils.createModAction(
+      userId,
+      locked ? "Lock Lobby Wall" : "Unlock Lobby Wall",
+      []
+    );
+    res.send({ locked });
+  } catch (e) {
+    logger.error(e);
+    errors.serverError(
+      res,
+      "Could not update the lobby wall lock. Please try again."
+    );
+  }
+});
+
 router.post("/announcement", async function (req, res) {
   res.setHeader("Content-Type", "application/json");
   try {

@@ -1183,6 +1183,25 @@ export function useModCommands(argValues, commandRan, setResults) {
           .catch(errorAlert);
       },
     },
+    "Lock Lobby Wall": {
+      perm: "lockLobbyWall",
+      category: "Site Management",
+      args: [],
+      run: function () {
+        axios
+          .post("/api/mod/lobbyWall/lock")
+          .then((res) => {
+            siteInfo.showAlert(
+              res.data && res.data.locked
+                ? "Lobby wall locked."
+                : "Lobby wall unlocked.",
+              "success"
+            );
+            commandRan();
+          })
+          .catch(errorAlert);
+      },
+    },
     "Make Announcement": {
       perm: "announce",
       category: "Site Management",
