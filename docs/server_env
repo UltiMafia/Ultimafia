@@ -60,6 +60,13 @@ GITHUB_FEEDBACK_REPO=ultimafia
 #optional - dev use only
 DEV_USERNAME=x
 
+# optional - local development only. When enabled (1/true/yes/on), every new
+# signup is added to the Owner group and flagged user.dev. Without it, new
+# signups get no staff group even if NODE_ENV contains "development". It never
+# takes effect when NODE_ENV=production. Leave it off on any shared or public
+# host.
+DEV_AUTO_OWNER=1
+
 # optional - web push notifications ("your game is starting" and "your game is in
 # kicks" while the tab is closed or backgrounded). Push is disabled and the client
 # skips the whole flow when these are unset, so a dev environment works fine

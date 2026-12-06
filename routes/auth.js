@@ -29,6 +29,7 @@ const {
   isAllowedSignupEmail,
 } = require("../modules/authProviders");
 const { planEmailSync } = require("../modules/accountEmail");
+const { shouldAutoGrantOwner } = require("../modules/devAutoOwner");
 
 let callbackUrl;
 
@@ -509,13 +510,13 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
         goldHearts: constants.initialGoldHeartCapacity,
       });
 
-      if (process.env.NODE_ENV.includes("development")) {
+      if (shouldAutoGrantOwner()) {
         user.dev = true;
       }
 
       await user.save();
 
-      if (process.env.NODE_ENV.includes("development")) {
+      if (shouldAutoGrantOwner()) {
         var group = await models.Group.findOne({
           name: "Owner",
         }).select("rank");
