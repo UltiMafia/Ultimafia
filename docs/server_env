@@ -24,6 +24,10 @@ MONGO_PW=password
 # Host-run CI sets redis://127.0.0.1:6379 for its mapped service port.
 REDIS_URL=
 
+# optional - Redis password for hosts that keep it out of REDIS_URL. Ignored
+# when REDIS_URL already contains a password.
+REDIS_PASSWORD=
+
 # any number from 0 to 15
 REDIS_DB=0
 
