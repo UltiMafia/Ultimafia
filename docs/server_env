@@ -3,6 +3,10 @@ PORT=3000
 UPLOAD_PATH=uploads
 BASE_URL=http://localhost:3001
 
+# optional - full Discord OAuth redirect URL, if it is not BASE_URL + /auth/discord/redirect
+# (or the fixed local address used when NODE_ENV contains "development").
+# DISCORD_CALLBACK_URL=
+
 GAME_PORTS=[3010]
 CHAT_PORT=2999
 SOCKET_PING_INTERVAL=10000
