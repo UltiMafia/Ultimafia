@@ -16,6 +16,10 @@ const {
   attachReactionSummaries,
 } = require("../modules/reactions");
 const blocks = require("../modules/blocks");
+const {
+  isLobbyCommentLocation,
+  queryLocksLobbyComments,
+} = require("../modules/lobbyCommentsLock");
 const logger = require("../modules/logging")(".");
 const errors = require("../lib/errors");
 const router = express.Router();
@@ -27,14 +31,16 @@ router.get("/", async function (req, res) {
     var page = Math.max(1, Number(req.query.page) || 1);
     var commentFilter = {};
 
+    var locations;
     if (req.query.locations) {
-      var locations = String(req.query.locations)
+      locations = String(req.query.locations)
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean);
       commentFilter.location = { $in: locations };
     } else {
-      commentFilter.location = String(req.query.location);
+      locations = [String(req.query.location)];
+      commentFilter.location = locations[0];
     }
 
     if (!(await routeUtils.verifyPermission(userId, "viewDeleted")))
@@ -105,7 +111,12 @@ router.get("/", async function (req, res) {
       vote: comment.vote ?? 0,
     }));
 
-    res.send({ comments, maxPage, page });
+    const locked = queryLocksLobbyComments(
+      locations,
+      await redis.getLobbyWallLocked()
+    );
+
+    res.send({ comments, maxPage, page, locked });
   } catch (e) {
     logger.error(e);
     errors.serverError(res, "Could not load comments. Please refresh and try again.");
@@ -200,6 +211,14 @@ router.post("/", async function (req, res) {
       0,
       constants.maxCommentLocationLength
     );
+
+    if (
+      isLobbyCommentLocation(location) &&
+      (await redis.getLobbyWallLocked())
+    ) {
+      errors.forbidden(res, "The lobby wall is locked.");
+      return;
+    }
 
     let useLargeCommentLength = location.startsWith("setup");
     let maxLength = useLargeCommentLength
