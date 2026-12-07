@@ -51,6 +51,15 @@ RESERVED_NAMES={}
 #optional
 REPORT_DISCORD_WEBHOOK=[{"boards": ["boardShortId"], "hook": "discordWebhookUrl"}]
 
+# optional - activity-report service. Posts player activity charts to a Discord
+# webhook every 15 minutes. Leave the webhook unset to run the sampler without
+# posting. ACTIVITY_MONGO_USER/PW should be a read-only Mongo user; they fall
+# back to MONGO_USER/MONGO_PW when unset.
+ACTIVITY_DISCORD_WEBHOOK=
+ACTIVITY_MONGO_USER=
+ACTIVITY_MONGO_PW=
+ACTIVITY_REPORT_MINUTES=15
+
 # optional - GitHub PAT used to file user-submitted feedback as issues
 # Token needs "issues: write" permission on the repo below
 GITHUB_ACCESS_TOKEN=
