@@ -29,14 +29,9 @@ const {
   isAllowedSignupEmail,
 } = require("../modules/authProviders");
 const { planEmailSync } = require("../modules/accountEmail");
+const { resolveDiscordCallbackUrl } = require("../modules/discordCallback");
 
-let callbackUrl;
-
-if (process.env.NODE_ENV.includes("development")) {
-  callbackUrl = "http://127.0.0.1:3000/auth/discord/redirect";
-} else {
-  callbackUrl = process.env.BASE_URL + "/auth/discord/redirect";
-}
+const callbackUrl = resolveDiscordCallbackUrl();
 
 passport.use(
   new DiscordStrategy(
