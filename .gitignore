@@ -22,6 +22,10 @@ tmp/
 testing/
 dumps/
 
+# Python bytecode.
+__pycache__/
+*.pyc
+
 # Data.
 uploads/
 

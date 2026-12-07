@@ -55,3 +55,37 @@ services:
       options:
         max-size: "1m"
         max-file: "1"
+
+  # Samples site presence and posts a usage report to Discord. Read-only
+  # against MongoDB and Redis; its samples live in its own volume.
+  activity-report:
+    build:
+      context: ./activity-report
+      dockerfile: Dockerfile
+    container_name: "activity-report"
+    restart: unless-stopped
+    depends_on:
+      - mongodb
+      - redis
+    environment:
+      MONGO_URL: ${MONGO_URL}
+      MONGO_DB: ${MONGO_DB}
+      MONGO_USER: ${MONGO_USER}
+      MONGO_PW: ${MONGO_PW}
+      ACTIVITY_MONGO_USER: ${ACTIVITY_MONGO_USER:-}
+      ACTIVITY_MONGO_PW: ${ACTIVITY_MONGO_PW:-}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      ACTIVITY_DISCORD_WEBHOOK: ${ACTIVITY_DISCORD_WEBHOOK:-}
+      ACTIVITY_REPORT_MINUTES: ${ACTIVITY_REPORT_MINUTES:-15}
+    volumes:
+      - activity-report-data:/data
+    networks:
+      - my_net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  activity-report-data:
