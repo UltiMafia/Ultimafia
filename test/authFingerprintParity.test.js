@@ -142,13 +142,28 @@ describe("Firebase auth fingerprint evidence parity", function () {
     });
   }
 
+  for (const [description, fingerprints, fingerprint] of [
+    ["stable-only match", [{ ...fp, unstable: "other" }], fp],
+    ["match across different records", [{ ...fp, platform: "ios" }, { ...fp, unstable: "other" }], fp],
+    ["match with no unstable component", [{ ...fp, unstable: "" }], { ...fp, unstable: "" }],
+  ]) {
+    it(`creates a restricted account for a ${description} to an active game ban`, async function () {
+      await gameBannedDevice({ fingerprints });
+      const { req, res } = await login({ fingerprint });
+      assert.equal(res.statusCode, 200);
+      const user = await models.User.findOne({ email: identity.email }).lean();
+      assert.equal(req.session.user.id, user.id);
+      assert.equal(user.flagged, true);
+      assert.equal(await models.Ban.countDocuments({ userId: user.id, type: "ipFlag", permissions: "playGame" }), 1);
+    });
+  }
+
   for (const [description, device, ban, fingerprint] of [
     ["expired game ban", [fp], () => ({ expires: Date.now() - 60000 })],
+    ["partial match to an expired game ban", [{ ...fp, unstable: "other" }], () => ({ expires: Date.now() - 60000 })],
+    ["different platform", [{ ...fp, platform: "ios" }], () => ({})],
     ["chat ban", [fp], () => ({ type: "chat", permissions: ["publicChat"] })],
     ["automatic signup flag", [fp], () => ({ type: "ipFlag" })],
-    ["stable-only match", [{ ...fp, unstable: "other" }], () => ({})],
-    ["cross-record match", [{ ...fp, platform: "ios" }, { ...fp, unstable: "other" }], () => ({})],
-    ["empty unstable component", [{ ...fp, unstable: "" }], () => ({}), { ...fp, unstable: "" }],
   ]) {
     it(`does not block or flag signup for a ${description}`, async function () {
       await gameBannedDevice({ fingerprints: device, ban: ban() });
