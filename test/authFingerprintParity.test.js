@@ -126,6 +126,48 @@ describe("Firebase auth fingerprint evidence parity", function () {
     });
   });
 
+  async function gameBannedDevice({ fingerprints = [fp], ban = {} } = {}) {
+    await models.User.create({ id: "game-banned", name: "game-banned", email: ["other@example.test"], fingerprints });
+    await models.Ban.create({ id: "game-ban", userId: "game-banned", type: "game", permissions: ["playGame"], expires: 0, ...ban });
+  }
+
+  for (const [description, expiry] of [["a permanent", () => 0], ["an unexpired", () => Date.now() + 60000]]) {
+    it(`blocks signup on a full device match to ${description} game ban`, async function () {
+      await gameBannedDevice({ ban: { expires: expiry() } });
+      const { req, res } = await login();
+      assert.equal(res.statusCode, 403);
+      assert.deepEqual(JSON.parse(res.body), { signupBlocked: true });
+      assert.equal(req.session.user, undefined);
+      assert.equal(await models.User.countDocuments({ email: identity.email }), 0);
+    });
+  }
+
+  for (const [description, device, ban, fingerprint] of [
+    ["expired game ban", [fp], () => ({ expires: Date.now() - 60000 })],
+    ["chat ban", [fp], () => ({ type: "chat", permissions: ["publicChat"] })],
+    ["automatic signup flag", [fp], () => ({ type: "ipFlag" })],
+    ["stable-only match", [{ ...fp, unstable: "other" }], () => ({})],
+    ["cross-record match", [{ ...fp, platform: "ios" }, { ...fp, unstable: "other" }], () => ({})],
+    ["empty unstable component", [{ ...fp, unstable: "" }], () => ({}), { ...fp, unstable: "" }],
+  ]) {
+    it(`does not block or flag signup for a ${description}`, async function () {
+      await gameBannedDevice({ fingerprints: device, ban: ban() });
+      const { req, res } = await login({ fingerprint });
+      assert.equal(res.statusCode, 200);
+      const user = await models.User.findOne({ email: identity.email }).lean();
+      assert.equal(req.session.user.id, user.id);
+      assert.equal(user.flagged, false);
+    });
+  }
+
+  it("does not block returning sign-in on an exact game-banned device match", async function () {
+    await gameBannedDevice();
+    await account();
+    const { req, res } = await login();
+    assert.equal(res.statusCode, 200);
+    assert.equal(req.session.user.id, "login-user");
+  });
+
   it("still blocks exact banned-device signup without creating an account", async function () {
     await models.User.create({ id: "banned", name: "banned", email: ["other@example.test"], banned: true, fingerprints: [fp] });
     const { req, res } = await login();

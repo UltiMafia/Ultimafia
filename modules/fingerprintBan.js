@@ -23,7 +23,23 @@ function classifyFingerprintMatch(records, fp) {
 async function checkFingerprintBan(fp) {
   const users = await models.User.find({ banned: true, "fingerprints.stable": fp.stable }).select("fingerprints").lean();
   const records = users.flatMap((user) => user.fingerprints || []);
-  return classifyFingerprintMatch(records, fp);
+  const siteMatch = classifyFingerprintMatch(records, fp);
+  if (siteMatch === "block" || !fp.unstable) return siteMatch;
+
+  // Only a full fingerprint match can extend a game ban to signup denial.
+  // Leave the existing stable-only restriction for site bans unchanged.
+  const linkedIds = await models.User.distinct("id", {
+    fingerprints: { $elemMatch: fp },
+  });
+  if (linkedIds.length === 0) return siteMatch;
+
+  const gameBan = await models.Ban.exists({
+    userId: { $in: linkedIds },
+    type: "game",
+    permissions: "playGame",
+    $or: [{ expires: 0 }, { expires: { $gt: Date.now() } }],
+  });
+  return gameBan ? "block" : siteMatch;
 }
 
 module.exports = { normalizeFingerprint, classifyFingerprintMatch, checkFingerprintBan };
