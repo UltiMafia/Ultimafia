@@ -6918,6 +6918,7 @@ export function SettingsMenu() {
 function FirstGameModal(props) {
   const showModal = props.showModal;
   const setShowModal = props.setShowModal;
+  const gameLinkProps = { target: "_blank", rel: "noopener noreferrer" };
 
   const modalHeader = "Welcome to UltiMafia!";
 
@@ -6931,14 +6932,14 @@ function FirstGameModal(props) {
       <div className="paragraph">
         <div>
           - You can learn roles, items, mechanics, and slang{" "}
-          <Link to="/learn" onClick={cancel}>
+          <Link to="/learn" {...gameLinkProps} onClick={cancel}>
             here
           </Link>
           !
         </div>
         <div>
           - You can familiarize yourself with the site rules{" "}
-          <Link to="/policy/rules" onClick={cancel}>
+          <Link to="/policy/rules" {...gameLinkProps} onClick={cancel}>
             here
           </Link>
           .
@@ -6958,6 +6959,7 @@ function FirstGameModal(props) {
           - Want to learn how to be a better player? Sign up to be a mentee{" "}
           <Link
             to="/community/forums/thread/iU8EPBj9Z?reply=cpSlmcz-q"
+            {...gameLinkProps}
             onClick={cancel}
           >
             here
@@ -6967,14 +6969,14 @@ function FirstGameModal(props) {
         <div>
           - If you have suggestions, feedback, or notice any bugs, you can make
           a thread{" "}
-          <Link to="/community/forums/board/SiJGWYr6O" onClick={cancel}>
+          <Link to="/community/forums/board/SiJGWYr6O" {...gameLinkProps} onClick={cancel}>
             here
           </Link>
           .
         </div>
         <div>
           - Our website is open-source! You can contribute code on our{" "}
-          <Link to="/community/forums/board/SiJGWYr6O" onClick={cancel}>
+          <Link to="/community/forums/board/SiJGWYr6O" {...gameLinkProps} onClick={cancel}>
             GitHub repository
           </Link>
           .

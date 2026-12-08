@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useLayoutEffect, useRef } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
+import { gameIdAt } from "./useHostedGameSession";
 
 export const ViewActivityContext = createContext(true);
 export const AppLocationContext = createContext(null);
@@ -13,6 +14,13 @@ export function useViewActive() {
 export function useAppLocation() {
   const routeLocation = useLocation();
   return useContext(AppLocationContext) || routeLocation;
+}
+
+export function useGamePageLinkProps(forceNewTab = false) {
+  const { pathname } = useAppLocation();
+  return forceNewTab || gameIdAt(pathname)
+    ? { target: "_blank", rel: "noopener noreferrer" }
+    : {};
 }
 
 // Inactive route views may finish requests, but must not navigate the active

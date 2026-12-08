@@ -4,6 +4,7 @@ import axios from "axios";
 import { Box, Button, ButtonBase, IconButton, Stack, Tooltip, Typography } from "@mui/material";
 import KeyboardArrowDownRounded from "@mui/icons-material/KeyboardArrowDownRounded";
 import { Link } from "react-router-dom";
+import { useGamePageLinkProps } from "hooks/useViewActivity";
 
 import { KUDOS_ICON, KARMA_ICON, ACHIEVEMENTS_ICON } from "pages/User/profileIcons";
 import { PieChart } from "pages/User/PieChart";
@@ -29,6 +30,7 @@ function Miniprofile(props) {
   const currentUser = useContext(UserContext);
   const siteInfo = useContext(SiteInfoContext);
   const errorAlert = useErrorAlert();
+  const gameLinkProps = useGamePageLinkProps();
 
   const id = user.id;
   const name = user.name || "[deleted]";
@@ -137,6 +139,7 @@ function Miniprofile(props) {
           <Link
             className={`name-with-avatar`}
             to={profileLink}
+            {...gameLinkProps}
             style={{ flex: 1, minWidth: 0 }}
           >
             <Stack direction="row" spacing={1}>

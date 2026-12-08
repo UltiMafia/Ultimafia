@@ -1,6 +1,6 @@
 import React, { useRef, useEffect, useContext, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { useViewActive } from "../../hooks/useViewActivity";
+import { Link } from "react-router-dom";
+import { useGamePageLinkProps, useViewActive } from "../../hooks/useViewActivity";
 
 import {
   useSocketListeners,
@@ -662,12 +662,13 @@ function LiarsDicePlayerRow({
   previousRolls = previousRolls || [];
   const dice = diceColorProps(diceColor);
   const isSamePlayer = whoseTurnIsIt === userId;
-  const navigate = useNavigate();
+  const gameLinkProps = useGamePageLinkProps();
   return (
     <div className="liars-dice-player-section">
-      <div
+      <Link
         className="ld-player-avatar"
-        onClick={() => navigate(`/user/${userId}`)}
+        to={`/user/${userId}`}
+        {...gameLinkProps}
       >
         <Avatar id={userId} name={playerName} hasImage={avatar} />
         <div
@@ -680,7 +681,7 @@ function LiarsDicePlayerRow({
           )}
           {playerName}
         </div>
-      </div>
+      </Link>
       <div
         className={`liars-dice-dice-container ${dice.className}`}
         style={

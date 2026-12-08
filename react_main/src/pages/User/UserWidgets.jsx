@@ -19,7 +19,7 @@ import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
 import { useProfileSheet } from "components/ProfileSheet";
 import ImageViewer from "components/ImageViewer";
 import { usePopoverOpen } from "hooks/usePopoverOpen";
-import { useViewActive } from "hooks/useViewActivity";
+import { useGamePageLinkProps, useViewActive } from "hooks/useViewActivity";
 import { useAvatarImageUrl, AvatarPhoto } from "utils/avatarUrl";
 import { observeNameAnimation } from "utils/nameAnimationViewport";
 import { nameGlowStyle, applyNameGlowStyle } from "utils/nameGlowStyle";
@@ -616,7 +616,7 @@ export function NameWithAvatar(props) {
   const avatarUrl = props.avatarUrl;
   const noLink = props.name ? props.noLink : true;
   const color = props.color;
-  const newTab = props.newTab;
+  const gameLinkProps = useGamePageLinkProps(props.newTab);
   const small = props.small;
   const active = props.active;
   const groups = props.groups;
@@ -796,7 +796,6 @@ export function NameWithAvatar(props) {
     return (
       <div
         className={`name-with-avatar no-link`}
-        target={newTab ? "_blank" : ""}
       >
         {contents}
       </div>
@@ -873,7 +872,7 @@ export function NameWithAvatar(props) {
       <Link
         className={`name-with-avatar`}
         to={profileLink}
-        target={newTab ? "_blank" : ""}
+        {...gameLinkProps}
       >
         {contents}
       </Link>
