@@ -6322,7 +6322,7 @@ const roleData = {
       alignment: "Liars",
       tags: ["None"],
       description: [
-        "When a Soldier successfully calls a Lie, The Bidder will not lose a dice and the Soldier gains a Gun.",
+        "When a Soldier successfully calls a Lie, the Bidder will not lose a dice and the Soldier gains a Gun.",
       ],
     },
     Host: {
