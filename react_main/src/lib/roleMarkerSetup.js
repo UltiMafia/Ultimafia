@@ -25,3 +25,12 @@ export function roleMarkerRoles(raw) {
   for (const r of Array.isArray(list) ? list : [list]) Object.assign(roles, r);
   return roles;
 }
+
+export function roleMatchesSearch(role, query) {
+  const key = role.toLowerCase();
+  if (!query.startsWith('"')) return key.includes(query);
+  const inner = query.slice(1);
+  if (inner.length < 1 || !inner.endsWith('"')) return key.includes(inner);
+  const exact = inner.slice(0, -1).trim();
+  return key.split(":")[0] === exact || key === exact;
+}

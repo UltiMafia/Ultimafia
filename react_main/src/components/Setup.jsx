@@ -27,6 +27,7 @@ import { usePopover, InfoPopover } from "components/Popover";
 import { usePopoverOpen } from "hooks/usePopoverOpen";
 import { PopoverContent } from "./Popover";
 import { useNavigate } from "react-router-dom";
+import { roleMatchesSearch } from "lib/roleMarkerSetup";
 
 export default function Setup(props) {
   const user = useContext(UserContext);
@@ -423,8 +424,7 @@ export function SmallRoleList(props) {
   }
 
   const roleList = roles.map((role) => {
-    if (searchVal && role && !role.toLowerCase().includes(searchVal))
-      return null;
+    if (searchVal && role && !roleMatchesSearch(role, searchVal)) return null;
     return (
       <RoleCount
         role={role}
@@ -448,7 +448,7 @@ export function SmallRoleList(props) {
       {includeSearchBar && (
         <SearchBar
           value={searchVal}
-          placeholder="🔎 Role Name"
+          placeholder={'🔎 Role Name or "Exact Name"'}
           onInput={onSearchInput}
           key="searchbar"
         />
