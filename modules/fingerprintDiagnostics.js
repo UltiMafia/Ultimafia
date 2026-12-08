@@ -8,11 +8,17 @@ const integer = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
 const list = (v, max, check) => Array.isArray(v) && v.length <= max && v.every(check);
 const object = (v, keys) => v && !Array.isArray(v) && typeof v === "object" && Object.keys(v).every((k) => keys.includes(k));
 
+const MAX_STABLE_BYTES = 200 * 1024;
+const MAX_UNSTABLE_BYTES = 4096;
+
 function inspectComponents(raw, fp) {
   if (raw == null) return { componentStatus: "absent" };
   if (!fp || fp.platform !== "web" || raw.version !== "web-v2") return { componentStatus: "unsupported" };
+  // The client says it could not send the snapshot at all; that is not the same as
+  // sending nothing, so keep the two distinguishable for whoever reads the record.
+  if (raw.tooLarge === true) return { componentStatus: "oversized" };
   if (typeof raw.stable !== "string" || typeof raw.unstable !== "string" ||
-      Buffer.byteLength(raw.stable) > 48 * 1024 || Buffer.byteLength(raw.unstable) > 4096) {
+      Buffer.byteLength(raw.stable) > MAX_STABLE_BYTES || Buffer.byteLength(raw.unstable) > MAX_UNSTABLE_BYTES) {
     return { componentStatus: "invalid" };
   }
   let stable, unstable;
