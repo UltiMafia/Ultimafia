@@ -4343,14 +4343,6 @@ function SpeechInput(props) {
     }
   }, [socket]);
 
-  if (isDisconnected) {
-    return (
-      <Alert severity="error" sx={{ m: 1 }}>
-        Disconnected from server. Attempting to reconnect...
-      </Alert>
-    );
-  }
-
   function onSpeechDropdownChange(value) {
     setSpeechDropdownValue(value);
   }
@@ -4383,8 +4375,18 @@ function SpeechInput(props) {
   const replyTarget = game.replyTarget;
   const setReplyTarget = game.setReplyTarget;
   useEffect(() => {
-    if (replyTarget) document.getElementById("speechInput")?.focus();
-  }, [replyTarget]);
+    if (!isDisconnected && replyTarget) {
+      document.getElementById("speechInput")?.focus();
+    }
+  }, [isDisconnected, replyTarget]);
+
+  if (isDisconnected) {
+    return (
+      <Alert severity="error" sx={{ m: 1 }}>
+        Disconnected from server. Attempting to reconnect...
+      </Alert>
+    );
+  }
 
   function onSpeechSubmit(e) {
     if (e.key !== "Tab" || e.shiftKey) completionRef.current = null;
