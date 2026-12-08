@@ -24,7 +24,8 @@ describe("Firebase auth fingerprint evidence parity", function () {
     database = await createFingerprintMongo();
     models = database.models;
     models.SiteActivity = models.User.db.model("SiteActivity", schemas.SiteActivity);
-    for (const [name, value] of Object.entries({ NODE_ENV: "test", EMAIL_DOMAINS: '["example.test"]', FIREBASE_JSON_FILE: "parity-firebase-fixture.json", IP_API_IGNORE: "true" })) {
+    models.FingerprintDiagnostic = models.User.db.model("FingerprintDiagnostic", schemas.FingerprintDiagnostic);
+    for (const [name, value] of Object.entries({ NODE_ENV: "test", EMAIL_DOMAINS: '["example.test"]', FIREBASE_JSON_FILE: "parity-firebase-fixture.json", IP_API_IGNORE: "true", FINGERPRINT_DIAGNOSTICS: "true" })) {
       environment.set(name, process.env[name]);
       process.env[name] = value;
     }
@@ -44,6 +45,7 @@ describe("Firebase auth fingerprint evidence parity", function () {
     replace("passport", { use() {}, serializeUser() {}, deserializeUser() {}, authenticate() { return () => {}; } });
     replace("passport-discord", { Strategy: class {} });
     reload("../modules/fingerprintBan");
+    reload("../modules/fingerprintDiagnostics");
     reload("../modules/fingerprintLogin");
     reload("../modules/accountLinkage");
     reload("../routes/utils");
@@ -124,6 +126,17 @@ describe("Firebase auth fingerprint evidence parity", function () {
       assert.equal(req.session.user, undefined);
       assert.deepEqual((await models.User.findOne({ id: "login-user" }).lean()).fingerprints, []);
     });
+  });
+
+  it("distinguishes absent signup evidence from a fingerprint seen at later sign-in", async function () {
+    const signup = await login({ fingerprint: null });
+    assert.equal(signup.res.statusCode, 200);
+    assert.equal((await login()).res.statusCode, 200);
+    const rows = await models.FingerprintDiagnostic.find({ userId: signup.req.session.user.id })
+      .select("+checks").sort({ at: 1 }).lean();
+    assert.deepEqual(rows.map((row) => [row.source, row.signal]), [["signup", "absent"], ["login", "present"]]);
+    assert.equal(rows[0].checks.fingerprint, "not-run");
+    assert.equal(rows[0].outcome, "allowed");
   });
 
   it("still blocks exact banned-device signup without creating an account", async function () {

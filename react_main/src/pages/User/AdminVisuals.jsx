@@ -4,6 +4,7 @@ import axios from "axios";
 
 import { UserContext } from "Contexts";
 import { useErrorAlert } from "components/Alerts";
+import FingerprintDiagnostics from "./FingerprintDiagnostics";
 
 import {
   Box,
@@ -34,11 +35,12 @@ export default function AdminVisuals({ profileUserId }) {
   const canViewAlts = user.perms.viewAlts;
   const canViewIPs = user.perms.viewIPs;
   const canViewBans = user.perms.seeModPanel;
+  const canViewDiagnostics = user.perms.clearAllIPs;
 
   const shouldRender =
     !isSelf &&
     user.loggedIn &&
-    (canViewFlagged || canViewAlts || canViewIPs || canViewBans);
+    (canViewFlagged || canViewAlts || canViewIPs || canViewBans || canViewDiagnostics);
 
   useEffect(() => {
     if (!user.loggedIn || isSelf || !canViewFlagged || !profileUserId) return;
@@ -254,6 +256,9 @@ export default function AdminVisuals({ profileUserId }) {
               <i className="fas fa-link" />
             </IconButton>
           </Tooltip>
+        )}
+        {canViewDiagnostics && (
+          <FingerprintDiagnostics key={profileUserId} userId={profileUserId} />
         )}
         {canViewIPs && (
           <Tooltip title="View IP addresses">

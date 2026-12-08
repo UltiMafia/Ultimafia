@@ -1,0 +1,69 @@
+const assert = require("node:assert/strict");
+const { createHash } = require("node:crypto");
+const schemas = require("../db/schemas");
+const { createFingerprintMongo, loadWithModels } = require("./helpers/fingerprintMongo");
+
+function fixture() {
+  const stable = JSON.stringify({ platform: "test Ω", hardwareConcurrency: 4, fonts: ["Arial"], canvas: "data:image/png;base64,AA==", webgl: null, screenSize: [1024, 768], navigatorKeyCount: 50 });
+  const unstable = JSON.stringify({ userAgent: "test", timeZone: "UTC", timezoneOffset: 0, language: "en", languages: ["en"] });
+  const hash = (s) => "v2:" + createHash("sha256").update(s).digest("hex");
+  return { platform: "web", stable: hash(stable), unstable: hash(unstable), components: { version: "web-v2", stable, unstable } };
+}
+
+describe("fingerprint diagnostics", function () {
+  this.timeout(20000);
+  let db, diagnostics, matcher, previous;
+  before(async function () {
+    db = await createFingerprintMongo();
+    db.models.FingerprintDiagnostic = db.models.User.db.model("FingerprintDiagnostic", schemas.FingerprintDiagnostic);
+    diagnostics = loadWithModels("../../modules/fingerprintDiagnostics", db.models);
+    matcher = loadWithModels("../../modules/fingerprintBan", db.models);
+    previous = process.env.FINGERPRINT_DIAGNOSTICS;
+    process.env.FINGERPRINT_DIAGNOSTICS = "true";
+  });
+  after(async function () {
+    if (previous === undefined) delete process.env.FINGERPRINT_DIAGNOSTICS;
+    else process.env.FINGERPRINT_DIAGNOSTICS = previous;
+    matcher?.restore();
+    diagnostics?.restore();
+    if (db) await db.close();
+  });
+  it("matches a new client's unchanged v2 keys against a hash-only account", async function () {
+    const raw = fixture();
+    const fp = matcher.loaded.normalizeFingerprint(raw);
+    const { components, ...keys } = raw;
+    assert.deepEqual(fp, keys);
+    await db.models.User.create({ id: "legacy", banned: true, fingerprints: [keys] });
+    assert.equal(await matcher.loaded.checkFingerprintBan(fp), "block");
+    assert.equal(await matcher.loaded.checkFingerprintBan({ ...fp, unstable: "different" }), "restrict");
+  });
+  it("rejects malformed, oversized, unsupported, and key-mismatched components", function () {
+    const raw = fixture();
+    const check = (patch) => diagnostics.loaded.inspectComponents({ ...raw.components, ...patch }, raw).componentStatus;
+    assert.equal(check({ stable: "x".repeat(50000) }), "invalid");
+    assert.equal(check({ stable: "{" }), "invalid");
+    assert.equal(check({ version: "unknown" }), "unsupported");
+    assert.equal(check({ unstable: raw.components.unstable + " " }), "mismatch");
+    assert.equal(diagnostics.loaded.inspectComponents(undefined, raw).componentStatus, "absent");
+  });
+  it("stores timestamped login/signup decisions without retaining the raw canvas or denied payload", async function () {
+    const raw = fixture(), fp = matcher.loaded.normalizeFingerprint(raw);
+    const { recordFingerprintDiagnostic } = diagnostics.loaded;
+    await recordFingerprintDiagnostic({ userId: "new", source: "signup", outcome: "allowed", raw, fp, checks: { fingerprint: "no-match" } });
+    await recordFingerprintDiagnostic({ userId: "new", source: "login", raw, fp });
+    await recordFingerprintDiagnostic({ source: "signup", outcome: "blocked-fingerprint", raw, fp });
+    const rows = await db.models.FingerprintDiagnostic.find({}).select("+checks +components +fingerprint").lean();
+    assert.equal(rows.length, 3);
+    const allowed = rows.find((row) => row.outcome === "allowed");
+    assert.equal(allowed.checks.fingerprint, "no-match");
+    assert.equal(allowed.components.stable.platform, "test Ω");
+    assert.equal(allowed.components.stable.canvas, undefined);
+    assert.match(allowed.components.stable.canvasDigest, /^[0-9a-f]{64}$/);
+    assert.ok(allowed.expiresAt > allowed.at);
+    const denied = rows.find((row) => row.outcome === "blocked-fingerprint");
+    assert.equal(denied.userId, undefined);
+    assert.equal(denied.components, undefined);
+    assert.equal(denied.fingerprint, undefined);
+    assert.equal(rows.filter((row) => row.source === "login").length, 1);
+  });
+});
