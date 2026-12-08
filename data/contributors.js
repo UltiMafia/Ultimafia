@@ -15,7 +15,6 @@ const artContributors = {
       "Heartbreaker:vivid",
       "Seer:vivid",
       "Schoolmarm:vivid",
-      "Succubus:vivid",
       "Typist:vivid",
       "Homeopath:vivid",
       "Painter:vivid",

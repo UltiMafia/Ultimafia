@@ -18,7 +18,16 @@ async function startGame(options = {}) {
       spotOn: options.spotOn ?? true,
     },
   });
-  await waitFor(() => made.game.started && made.game.getStateName() == "Guess Dice");
+  // getStateName() flips to "Guess Dice" before makeMeetings() has created
+  // the chat room, so seedChat() can otherwise run against no meeting on a
+  // loaded machine. The room is occasionally named "The Flying Dutchman"
+  // (3% of games), so match the game's own chatName instead of "Casino".
+  await waitFor(
+    () =>
+      made.game.started &&
+      made.game.getStateName() == "Guess Dice" &&
+      made.game.getMeetings().some((m) => m.name == made.game.chatName)
+  );
   return made;
 }
 
@@ -41,7 +50,7 @@ function alertsSince(game, from) {
 }
 
 function casino(game) {
-  return game.history.getMeetings().find((m) => m.name == "Casino");
+  return game.history.getMeetings().find((m) => m.name == game.chatName);
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 20));
@@ -179,17 +188,36 @@ describe("Games/LiarsDice engine", function () {
   });
 
   it("sends the same small update per bid no matter how long the chat is", async function () {
+    // Compare what each bid sends, not the total bytes: two separately
+    // generated games differ in shortid lengths, seat order and the occasional
+    // "Flying Dutchman" room name, so a byte-difference threshold measured the
+    // harness's randomness. The transcript must simply never be in the payload.
     const perBid = {};
+    const payloads = {};
     for (const n of [50, 500]) {
-      const { game, meter } = await startGame();
-      seedChat(game, "Casino", n);
+      const { game, users, meter } = await startGame();
+      const sent = [];
+      for (const user of users) {
+        const send = user.socket.send.bind(user.socket);
+        user.socket.send = (eventName, data) => {
+          sent.push(JSON.stringify([eventName, data]));
+          return send(eventName, data);
+        };
+      }
+      seedChat(game, game.chatName, n);
+      sent.length = 0;
       meter.reset();
       for (let i = 1; i <= 4; i++) await bid(game, i, 6);
       perBid[n] = meter.snapshot();
+      payloads[n] = sent.slice();
       should.not.exist(perBid[n].byEvent.history);
+      // One bid announcement per player per bid — never one per chat line.
+      perBid[n].byEvent.message.frames.should.equal(4 * users.length);
     }
     perBid[500].frames.should.equal(perBid[50].frames);
-    Math.abs(perBid[500].bytes - perBid[50].bytes).should.be.below(400);
+    for (const n of [50, 500])
+      for (const payload of payloads[n])
+        payload.should.not.include("seed message");
   });
 
   it("never sends a player anyone else's unrevealed dice", async function () {
