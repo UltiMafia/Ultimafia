@@ -3008,7 +3008,7 @@ const roleData = {
       alignment: "Mafia",
       tags: ["Clean", "Information", "Roles", "Basic", "Kill Interaction"],
       description: [
-        "Once per game at night, you can choose to hide and learn the role of the player killed by the Mafia.",
+        "Once per game at night, you can choose to hide and learn the role of the player killed by the Mafia. (Not a visit)",
         //"Chooses to clean a mafia kill once per game.",
         //"Player's role will be hidden from the town if kill is successful.",
         //"Learns the cleaned player's role.",

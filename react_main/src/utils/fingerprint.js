@@ -271,10 +271,16 @@ async function collectFingerprint() {
           languages: navigator.languages,
         };
 
+        const stableJson = JSON.stringify(stable);
+        const unstableJson = JSON.stringify(unstable);
         return {
           platform: "web",
-          stable: "v2:" + (await sha256(JSON.stringify(stable))),
-          unstable: "v2:" + (await sha256(JSON.stringify(unstable))),
+          stable: "v2:" + (await sha256(stableJson)),
+          unstable: "v2:" + (await sha256(unstableJson)),
+          ...(import.meta.env.REACT_APP_FINGERPRINT_DIAGNOSTICS === "true" &&
+          te.encode(stableJson).length <= 48 * 1024 && te.encode(unstableJson).length <= 4096
+            ? { components: { version: "web-v2", stable: stableJson, unstable: unstableJson } }
+            : {}),
         };
       })(),
       new Promise((resolve) => {

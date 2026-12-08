@@ -1,4 +1,5 @@
 const models = require("../db/models");
+const { recordFingerprintDiagnostic } = require("./fingerprintDiagnostics");
 const { normalizeFingerprint } = require("./fingerprintBan");
 
 async function recordLoginFingerprint(userId, rawFingerprint) {
@@ -8,6 +9,7 @@ async function recordLoginFingerprint(userId, rawFingerprint) {
     { id: userId },
     { $addToSet: { fingerprints: fingerprint } }
   );
+  await recordFingerprintDiagnostic({ userId, source: "login", raw: rawFingerprint, fp: fingerprint });
   return fingerprint;
 }
 
