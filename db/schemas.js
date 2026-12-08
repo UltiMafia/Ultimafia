@@ -926,6 +926,18 @@ var schemas = {
       toJSON: { virtuals: true },
     }
   ),
+  FingerprintDiagnostic: new mongoose.Schema({
+    userId: String,
+    source: { type: String, enum: ["signup", "login"] },
+    at: Date,
+    expiresAt: { type: Date, expires: 0 },
+    signal: String,
+    componentStatus: String,
+    outcome: String,
+    checks: { type: mongoose.Schema.Types.Mixed, select: false },
+    fingerprint: { type: mongoose.Schema.Types.Mixed, select: false },
+    components: { type: mongoose.Schema.Types.Mixed, select: false },
+  }).index({ userId: 1, at: -1 }),
   Announcement: new mongoose.Schema(
     {
       id: { type: String, index: true },

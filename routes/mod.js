@@ -2512,6 +2512,30 @@ router.post("/kick", async (req, res) => {
   }
 });
 
+// Limited to staff who can administer site-wide device evidence.
+router.get("/fingerprintDiagnostics", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  try {
+    const modId = await routeUtils.verifyLoggedIn(req, true);
+    if (!modId) return res.sendStatus(401);
+    if (!(await routeUtils.verifyPermission(res, modId, "clearAllIPs"))) return;
+    const { userId, components } = req.query;
+    if (typeof userId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(userId)) {
+      return res.sendStatus(400);
+    }
+    // Token-authenticated external API callers cannot retrieve device records.
+    if (req.devApi) return res.sendStatus(403);
+    const includeComponents = components === "true";
+    if (includeComponents) await routeUtils.createModAction(modId, "Fingerprint Diagnostics View", [userId]);
+    const rows = await models.FingerprintDiagnostic.find({ userId, expiresAt: { $gt: new Date() } })
+      .select(`-_id +checks${includeComponents ? " +components" : ""}`)
+      .sort({ at: -1 }).limit(20).lean();
+    res.json(rows);
+  } catch (_) {
+    errors.serverError(res, "Could not read fingerprint diagnostics.");
+  }
+});
+
 router.post("/clearAllIPs", async (req, res) => {
   try {
     var userId = await routeUtils.verifyLoggedIn(req);
