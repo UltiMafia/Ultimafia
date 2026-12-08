@@ -100,13 +100,24 @@ async function removeSharedLinkEvidence(userId1, userId2) {
       models.User.updateOne({ id: userId1 }, { $pull: update }),
       models.User.updateOne({ id: userId2 }, { $pull: update }),
     ]);
+    if (fingerprints.length && models.FingerprintDiagnostic) {
+      await models.FingerprintDiagnostic.deleteMany({
+        userId: { $in: [userId1, userId2] },
+        $or: fingerprints.map((fp) => ({
+          "fingerprint.platform": fp.platform, "fingerprint.stable": fp.stable,
+          "fingerprint.unstable": fp.unstable,
+        })),
+      }).exec();
+    }
     if (results.some((result) => result.matchedCount !== 1)) return null;
   }
   return { ips, fingerprintCount: fingerprints.length };
 }
 
 async function clearAllLinkEvidence() {
-  return models.User.updateMany({}, { $unset: { ip: "", fingerprints: "" } }).exec();
+  const result = await models.User.updateMany({}, { $unset: { ip: "", fingerprints: "" } }).exec();
+  if (models.FingerprintDiagnostic) await models.FingerprintDiagnostic.deleteMany({}).exec();
+  return result;
 }
 
 module.exports = {
