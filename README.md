@@ -20,6 +20,7 @@ alias d="docker compose -f docker-compose-core.yml -f docker-compose-dev.yml"
 
 - **Local setup (your computer, no Codespaces):** [Local Setup Guide](/docs/setup-local-guide.md)
 - **GitHub Codespaces:** [EZ setup guide](/docs/setup-EZ-guide.md)
+- **Frontend against a live backend:** [Remote backend guide](/docs/setup-remote-backend.md)
 
 If you have any questions or concerns please feel free to ask in our [Discord server](https://discord.gg/C5WMFpYRHQ).
 
@@ -75,11 +76,14 @@ If you want to perform your setup manually, follow these setups:
    ```
    Use `docker compose -f docker-compose-core.yml -f docker-compose-dev.yml build` if you wish to build without running.
 
-There is a clean-up script you can run from the root project directory to remove all build files:
+There is a clean-up script you can run from the root project directory to remove this checkout's build output (`node_modules`, `react_main/node_modules`, `react_main/build_public`):
 
 ```bash
-$ bash cleanup.sh
+$ bash cleanup.sh --dry-run   # show what would be deleted
+$ bash cleanup.sh             # confirm, then delete
 ```
+
+It is scoped to this directory: it does not stop containers, remove images, or touch Docker volumes or the tracked `package-lock.json` files. If you also want to clear Docker's own leftovers, `bash cleanup.sh --docker-garbage` removes dangling images and unused anonymous volumes only — named volumes such as `ultimafia_mongodb` are never candidates.
 
 **NOTE**: do NOT use `sudo` when running any scripts or commands unless you are sure you know what you're doing. Running `sudo` is linked to many issues including permission problems.
 
@@ -120,37 +124,6 @@ More local troubleshooting is in the [Local Setup Guide](/docs/setup-local-guide
 2. Make your changes to your forked repository
 3. Open a pull request on the master branch of this repository
 4. Perform a final test on the main site after merge into master
-
-## Forum replies
-
-Click a post's Reply arrow to open the composer beneath that post. Selecting
-another post moves the same draft and appends its quote, preserving the existing
-profile and original-post links. Page navigation keeps the draft at the footer;
-Cancel or switching threads clears it.
-
-Paste one still PNG, JPEG or WebP into the reply editor to preview it, and use
-Remove image to discard only the attachment. Nothing uploads until Post.
-The server accepts at most 5 MiB of image input, rejects animations (including
-APNG), SVG, mismatched content types and images over 16 million pixels or an
-8192-pixel side, and normalizes to WebP fitting 1024 × 1024 with a 1 MiB output
-cap. The final Markdown, including its generated image URL, must fit the existing
-20,000-character reply limit. Thread starters are unchanged.
-
-The image is stored on its owning reply, not in public uploads. Image reads
-require the category's viewing rank and hide deleted or pending replies and
-parent threads, even from deleted-text viewers. Removing the exact generated
-Markdown through Edit hides the image; restoring it restores access subject to
-those same checks. Quotes reference the original image and its visibility.
-Each reply stores at most 1 MiB of image data, which replication and backups
-also include. No new storage service or credentials are required.
-
-Focused checks: `npx mocha test/forumReplyImage.test.js test/forumReplyImageProjection.test.js`
-and `node --test react_main/test/forumReplyComposer.test.mjs`. The route checks
-mock persistence and permissions; the projection check uses the real schema with
-a driver stub, not MongoDB. The browser fixture builds with
-`cd react_main && npx rsbuild build --config rsbuild.forum-reply-test.config.ts`;
-it mocks requests and uses sessionStorage, so it does not prove durable backend
-storage. Run local MongoDB/Redis integration and deployment checks separately.
 
 ## Running the site on codespaces
 

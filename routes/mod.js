@@ -2502,12 +2502,37 @@ router.post("/kick", async (req, res) => {
     } catch (e) {
       await redis.leaveGame(userIdToKick);
     }
+    gameLoadBalancer.kickSpectator(userIdToKick);
 
     routeUtils.createModAction(userId, "Kick Player", [userIdToKick]);
     res.sendStatus(200);
   } catch (e) {
     logger.error(e);
     errors.serverError(res, "Could not kick user. Please try again.");
+  }
+});
+
+// Limited to staff who can administer site-wide device evidence.
+router.get("/fingerprintDiagnostics", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  try {
+    const modId = await routeUtils.verifyLoggedIn(req, true);
+    if (!modId) return res.sendStatus(401);
+    if (!(await routeUtils.verifyPermission(res, modId, "clearAllIPs"))) return;
+    const { userId, components } = req.query;
+    if (typeof userId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(userId)) {
+      return res.sendStatus(400);
+    }
+    // Token-authenticated external API callers cannot retrieve device records.
+    if (req.devApi) return res.sendStatus(403);
+    const includeComponents = components === "true";
+    if (includeComponents) await routeUtils.createModAction(modId, "Fingerprint Diagnostics View", [userId]);
+    const rows = await models.FingerprintDiagnostic.find({ userId, expiresAt: { $gt: new Date() } })
+      .select(`-_id +checks${includeComponents ? " +components" : ""}`)
+      .sort({ at: -1 }).limit(20).lean();
+    res.json(rows);
+  } catch (_) {
+    errors.serverError(res, "Could not read fingerprint diagnostics.");
   }
 });
 
@@ -2574,7 +2599,8 @@ router.post("/unlinkAccounts", async (req, res) => {
 
     if (removed.ips.length === 0 && removed.fingerprintCount === 0) {
       res.send({
-        removed: [],
+        removedIpCount: 0,
+        removedFingerprintCount: 0,
         message:
           "No shared login evidence to remove; accounts were not directly linked.",
       });
@@ -2583,8 +2609,10 @@ router.post("/unlinkAccounts", async (req, res) => {
 
     routeUtils.createModAction(modId, "Unlink Accounts", [userId1, userId2]);
     res.send({
-      removed: removed.ips,
+      removedIpCount: removed.ips.length,
       removedFingerprintCount: removed.fingerprintCount,
+      // Cached clients can show the result without receiving login identifiers.
+      message: `Removed ${removed.ips.length} shared IP address(es) and ${removed.fingerprintCount} shared device-link record(s) from both users.`,
     });
   } catch (e) {
     logger.error(e);
@@ -3104,6 +3132,30 @@ router.get("/announcements", async function (req, res) {
   } catch (e) {
     logger.error(e);
     errors.serverError(res, "Could not load announcements. Please refresh and try again.");
+  }
+});
+
+router.post("/lobbyWall/lock", async function (req, res) {
+  res.setHeader("Content-Type", "application/json");
+  try {
+    var userId = await routeUtils.verifyLoggedIn(req);
+    if (!(await routeUtils.verifyPermission(res, userId, "lockLobbyWall")))
+      return;
+
+    const locked = !(await redis.getLobbyWallLocked());
+    await redis.setLobbyWallLocked(locked);
+    await routeUtils.createModAction(
+      userId,
+      locked ? "Lock Lobby Wall" : "Unlock Lobby Wall",
+      []
+    );
+    res.send({ locked });
+  } catch (e) {
+    logger.error(e);
+    errors.serverError(
+      res,
+      "Could not update the lobby wall lock. Please try again."
+    );
   }
 });
 

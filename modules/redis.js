@@ -1382,12 +1382,22 @@ async function joinGame(userId, gameId, ranked, competitive) {
   await cacheUserPermissions(userId);
 }
 
-async function leaveGame(userId) {
-  const gameId = await client.getAsync(`user:${userId}:game`);
+async function leaveGame(userId, expectedGameId) {
+  const membershipKey = `user:${userId}:game`;
+  if (expectedGameId != null) {
+    const removed = await client.evalAsync(
+      "if redis.call('get', KEYS[1]) ~= ARGV[1] then return 0 end " +
+      "redis.call('del', KEYS[1]); redis.call('srem', KEYS[2], ARGV[2]); return 1",
+      2, membershipKey, `game:${expectedGameId}:players`, expectedGameId, userId
+    );
+    if (!removed) return;
+  } else {
+    const gameId = await client.getAsync(membershipKey);
 
-  if (gameId) {
-    await client.delAsync(`user:${userId}:game`);
-    await client.sremAsync(`game:${gameId}:players`, userId);
+    if (gameId) {
+      await client.delAsync(membershipKey);
+      await client.sremAsync(`game:${gameId}:players`, userId);
+    }
   }
 
   await models.Ban.deleteMany({ userId, type: "gameAuto" }).exec();
@@ -1418,7 +1428,7 @@ async function deleteGame(gameId, game) {
   game = game || (await getGameInfo(gameId, true));
 
   for (let playerId of game.players) {
-    if ((await inGame(playerId)) === gameId) await leaveGame(playerId);
+    await leaveGame(playerId, gameId);
   }
 
   if (game.settings.scheduled) {
@@ -1688,6 +1698,18 @@ async function hasPermission(userId, perm, rank) {
   return await hasPermissions(userId, [perm], rank);
 }
 
+const LOBBY_WALL_LOCK_KEY = "site:lobbyWallLocked";
+
+async function getLobbyWallLocked() {
+  const value = await client.getAsync(LOBBY_WALL_LOCK_KEY);
+  return value === "1";
+}
+
+async function setLobbyWallLocked(locked) {
+  if (locked) await client.setAsync(LOBBY_WALL_LOCK_KEY, "1");
+  else await client.delAsync(LOBBY_WALL_LOCK_KEY);
+}
+
 async function clearPermissionCache() {
   var keys = await client.keysAsync("user:*:perms");
 
@@ -1802,6 +1824,8 @@ module.exports = {
   hasPermissions,
   hasPermission,
   clearPermissionCache,
+  getLobbyWallLocked,
+  setLobbyWallLocked,
   rateLimit,
   cacheDeletedVanityUrl,
   getDeletedVanityUrlUserId,

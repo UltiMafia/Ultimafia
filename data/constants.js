@@ -31,6 +31,7 @@ if (process.env.NODE_ENV.includes("development")) {
     postComment: 30 * 100,
     postStrategy: 30 * 100,
     postFanart: 60 * 100,
+    postPastedImage: 10 * 100,
     favSetup: 500,
     favRole: 500,
     fileReport: 5 * 60 * 100,
@@ -54,6 +55,7 @@ if (process.env.NODE_ENV.includes("development")) {
     postComment: 30 * 1000,
     postStrategy: 30 * 1000,
     postFanart: 60 * 1000,
+    postPastedImage: 10 * 1000,
     favSetup: 500,
     favRole: 500,
     fileReport: 5 * 60 * 1000,
@@ -485,6 +487,8 @@ module.exports = {
   reviewDaysPerCompetitiveRound: 4,
   /** Round open phase ends when any player reaches this many fortune points in the round. */
   competitiveRoundFortuneHammer: 1500,
+  /** Total fortune a player must have on their account before playing competitive games. */
+  competitiveFortuneRequirement: 500,
   /** After open phase ends, players have this long to spend remaining gold hearts before they reset. */
   competitiveHeartGracePeriodMillis: 24 * 60 * 60 * 1000,
   goldHeartsPerCompetitiveDay: 4,
@@ -544,6 +548,7 @@ module.exports = {
     "changeUsersName",
     "restoreDeletedUser",
     "deleteViolation",
+    "lockLobbyWall",
   ],
   // The list of all enabled perms
   allPerms: {
@@ -630,6 +635,7 @@ module.exports = {
     devApi: true,
     devTestPublic: true,
     approveGithubLinks: true,
+    lockLobbyWall: true,
   },
   defaultGroups: {
     Owner: {

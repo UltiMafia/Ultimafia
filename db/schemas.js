@@ -98,6 +98,7 @@ var schemas = {
         },
       },
       backgroundColor: String,
+      profilePanelOpacity: { type: String, default: "100" },
       bannerFormat: String,
       avatarShape: { type: String, default: "circle" },
       // In-game avatar shape, independent of the profile avatarShape.
@@ -764,6 +765,7 @@ var schemas = {
     author: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
     location: { type: String, index: true },
     content: String,
+    imagePath: String,
     date: { type: Number, index: true },
     voteCount: { type: Number, default: 0 },
     deleted: { type: Boolean, default: false },
@@ -924,6 +926,18 @@ var schemas = {
       toJSON: { virtuals: true },
     }
   ),
+  FingerprintDiagnostic: new mongoose.Schema({
+    userId: String,
+    source: { type: String, enum: ["signup", "login"] },
+    at: Date,
+    expiresAt: { type: Date, expires: 0 },
+    signal: String,
+    componentStatus: String,
+    outcome: String,
+    checks: { type: mongoose.Schema.Types.Mixed, select: false },
+    fingerprint: { type: mongoose.Schema.Types.Mixed, select: false },
+    components: { type: mongoose.Schema.Types.Mixed, select: false },
+  }).index({ userId: 1, at: -1 }),
   Announcement: new mongoose.Schema(
     {
       id: { type: String, index: true },

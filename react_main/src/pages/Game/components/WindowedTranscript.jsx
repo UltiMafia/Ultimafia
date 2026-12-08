@@ -27,7 +27,7 @@ const UNSEEN_ROW_ESTIMATE = iOSDefersCorrections ? 150 : 60;
 // current phase of a running game. A review, or an older phase someone opened to
 // read, starts at its first message — the same place the full-DOM transcript put
 // them before this component existed.
-export function WindowedTranscript({ rows, speechDisplayRef, onScroll, autoScroll, startAtEnd = true }) {
+export function WindowedTranscript({ rows, speechDisplayRef, onScroll, autoScroll, startAtEnd = true, paddingStart = 0 }) {
   const initializing = useRef(true);
   const jumpFrame = useRef(null);
   const highlightTimer = useRef(null);
@@ -55,7 +55,11 @@ export function WindowedTranscript({ rows, speechDisplayRef, onScroll, autoScrol
   // from the rendered transcript. Measured heights are only valid for the
   // layout they were taken in: a font-size or width change invalidates them.
   const layoutRef = useRef(null);
-  useLayoutEffect(() => {
+  const reflowFrame = useRef(null);
+  const layoutFrame = useRef(null);
+  const fontLayoutPending = useRef(false);
+  const invalidateLayout = useCallback(function remeasureLayout(force = false) {
+    if (force) fontLayoutPending.current = true;
     // Null for a hidden or zero-size transcript: no reader is looking at it,
     // and treating invisibility as a width change destroys their position.
     const layout = transcriptLayoutMetrics(speechDisplayRef.current);
@@ -66,14 +70,23 @@ export function WindowedTranscript({ rows, speechDisplayRef, onScroll, autoScrol
       layoutRef.current = layout;
       return;
     }
-    if (previous.signature === layout.signature) return;
+    if (!fontLayoutPending.current && previous.signature === layout.signature) return;
+    // measureElement deliberately skips rows during native scrolling. Do not
+    // empty their cache until that guard opens; existing row observers continue
+    // handling reflow in the meantime. Coalesce rapid resizes/font completion.
+    const instance = virtualizerRef.current;
+    cancelAnimationFrame(layoutFrame.current);
+    if (instance.isScrolling) {
+      layoutFrame.current = requestAnimationFrame(() => remeasureLayout(force));
+      return;
+    }
+    cancelAnimationFrame(reflowFrame.current);
 
     // A real reflow (font size or column width): every row's height changes,
     // so the library's measured sizes are stale and unseen rows need the new
     // estimate. Re-lay the list, but put the reader back on the row and offset
     // they were reading — a bare measure() leaves them wherever the new
     // estimates put index 0.
-    const instance = virtualizerRef.current;
     // The DOM scroll position is the truth here; the library's scrollOffset can
     // lag a frame behind, which shifts the anchor by a row.
     const offset = speechDisplayRef.current
@@ -86,11 +99,18 @@ export function WindowedTranscript({ rows, speechDisplayRef, onScroll, autoScrol
     const anchorDelta = anchorItem ? offset - anchorItem.start : 0;
 
     layoutRef.current = layout;
+    fontLayoutPending.current = false;
     measuredHeights.clear();
     instance.measure();
+    // measure() only clears sizes; stable row refs do not run again. Materialize
+    // fresh estimates before comparing sizes, then repopulate the mounted window.
+    instance.getVirtualItems();
+    for (const row of speechDisplayRef.current.querySelectorAll("[data-index]")) {
+      instance.measureElement(row);
+    }
 
     if (anchorKey != null) {
-      const index = keys.indexOf(anchorKey);
+      const index = anchorItem.index;
       const scroller = speechDisplayRef.current;
       if (index >= 0 && scroller) {
         // Bring the row into view from the new layout, then correct against its
@@ -110,7 +130,7 @@ export function WindowedTranscript({ rows, speechDisplayRef, onScroll, autoScrol
           const row = scroller.querySelector(`[data-index="${index}"]`);
           if (!row) {
             instance.scrollToIndex(index, { align: "start" });
-            requestAnimationFrame(() => align(attempt + 1));
+            reflowFrame.current = requestAnimationFrame(() => align(attempt + 1));
             return;
           }
           const rowTop =
@@ -126,12 +146,17 @@ export function WindowedTranscript({ rows, speechDisplayRef, onScroll, autoScrol
             stable = 0;
             scroller.scrollTop += delta;
           }
-          requestAnimationFrame(() => align(attempt + 1));
+          reflowFrame.current = requestAnimationFrame(() => align(attempt + 1));
         };
-        requestAnimationFrame(() => align(0));
+        reflowFrame.current = requestAnimationFrame(() => align(0));
       }
     }
-  });
+  }, [speechDisplayRef]);
+  useLayoutEffect(() => { invalidateLayout(); });
+  useEffect(() => () => {
+    cancelAnimationFrame(layoutFrame.current);
+    cancelAnimationFrame(reflowFrame.current);
+  }, []);
 
   const estimateSize = useCallback((index) => {
     const row = rowsRef.current[index];
@@ -155,6 +180,10 @@ export function WindowedTranscript({ rows, speechDisplayRef, onScroll, autoScrol
     getItemKey,
     estimateSize,
     overscan: 8,
+    paddingStart,
+    // A jump to row zero must reveal the gutter too, not scroll it underneath
+    // the floating controls (including iOS top-edge reconciliation).
+    scrollPaddingStart: paddingStart,
     anchorTo: "end",
     followOnAppend: autoScroll,
     scrollEndThreshold: 10,
@@ -230,11 +259,48 @@ export function WindowedTranscript({ rows, speechDisplayRef, onScroll, autoScrol
     recordMeasured();
   }, [recordMeasured]);
 
+  // A webfont that finishes loading after a row painted changes that row's line
+  // box, so the sizes the virtualizer holds go stale and the rows below it move.
+  // Re-measure once when the faces settle: one deliberate correction instead of
+  // a slow drift as rows are scrolled into view.
+  useEffect(() => {
+    if (typeof document === "undefined" || !document.fonts) return undefined;
+    if (!document.fonts.addEventListener) return undefined;
+    let active = true;
+    let frame;
+    const remeasure = () => {
+      if (!active) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => invalidateLayout(true));
+    };
+    document.fonts.addEventListener("loadingdone", remeasure);
+    if (document.fonts.status === "loading") {
+      document.fonts.ready.then(remeasure).catch(() => undefined);
+    }
+    return () => {
+      active = false;
+      cancelAnimationFrame(frame);
+      document.fonts.removeEventListener("loadingdone", remeasure);
+    };
+  }, [invalidateLayout]);
+
   useEffect(() => {
     const scroller = speechDisplayRef.current;
     if (!scroller) return;
     const jump = (event) => {
-      const target = rowIndex.get(String(event.detail.messageId));
+      const { messageId, state, meeting } = event.detail;
+      // Reply references use an id in the current transcript. Quotes also
+      // carry their source phase/meeting: never resolve those by id alone.
+      const scoped = state != null && meeting != null;
+      const index = scoped ? rows.findIndex(({ props }) =>
+        String(props.sourceState ?? props.stateViewing) === String(state) &&
+        String(props.message.meetingId) === String(meeting) &&
+        (String(props.message.id) === String(messageId) ||
+          (props.replyMerged && String(props.replyQuote?.id) === String(messageId)))
+      ) : -1;
+      const target = scoped
+        ? (index < 0 ? null : { index, id: rows[index].props.message.id })
+        : rowIndex.get(String(messageId));
       if (!target) return;
       initializing.current = false;
       cancelAnimationFrame(jumpFrame.current);
@@ -242,7 +308,9 @@ export function WindowedTranscript({ rows, speechDisplayRef, onScroll, autoScrol
       const deadline = performance.now() + 1500;
       const finish = () => {
         const row = [...scroller.querySelectorAll(".message[data-message-id]")]
-          .find((element) => element.dataset.messageId === String(target.id));
+          .find((element) => element.dataset.messageId === String(target.id) &&
+            (!scoped || (element.dataset.messageState === String(state) &&
+              element.dataset.messageMeeting === String(meeting))));
         if (row) {
           row.classList.remove("reply-jump-highlight");
           void row.offsetWidth;
@@ -260,7 +328,7 @@ export function WindowedTranscript({ rows, speechDisplayRef, onScroll, autoScrol
       scroller.removeEventListener("transcript-jump", jump);
       cancelAnimationFrame(jumpFrame.current);
     };
-  }, [rowIndex, speechDisplayRef, virtualizer]);
+  }, [rows, rowIndex, speechDisplayRef, virtualizer]);
 
   const setScroller = useCallback((element) => {
     speechDisplayRef.current = element;
@@ -277,7 +345,7 @@ export function WindowedTranscript({ rows, speechDisplayRef, onScroll, autoScrol
         return;
       }
       const first = scroller.querySelector('[data-index="0"]');
-      const atFirst = first && Math.abs(first.getBoundingClientRect().top - scroller.getBoundingClientRect().top) < 2;
+      const atFirst = first && Math.abs(first.getBoundingClientRect().top - scroller.getBoundingClientRect().top - paddingStart) < 2;
       if (atFirst) {
         pendingTop.current = false;
         edgeDeadline.current = 0;
@@ -297,7 +365,7 @@ export function WindowedTranscript({ rows, speechDisplayRef, onScroll, autoScrol
       bridgingTop.current = true;
       virtualizer.scrollToIndex(0, { align: "start", behavior: "smooth" });
     });
-  }, [speechDisplayRef, virtualizer]);
+  }, [speechDisplayRef, virtualizer, paddingStart]);
   const handleTouchStart = useCallback((event) => {
     touchDown.current = true;
     touchPeakY.current = event.touches?.[0]?.clientY ?? null;
@@ -366,7 +434,7 @@ export function WindowedTranscript({ rows, speechDisplayRef, onScroll, autoScrol
   // cannot descend below the viewport top, while its normal upward motion is
   // untouched. Only item zero qualifies; real offscreen history stays scrollable.
   // No scrollTop writes, private gesture hooks, or per-scroll React updates.
-  const boundHistoryStart = firstItem?.index === 0 && windowStart > 0;
+  const boundHistoryStart = firstItem?.index === 0 && windowStart > paddingStart;
 
   return (
     <div
@@ -387,7 +455,7 @@ export function WindowedTranscript({ rows, speechDisplayRef, onScroll, autoScrol
           position: boundHistoryStart ? "sticky" : "absolute",
           top: boundHistoryStart ? undefined : windowStart,
 
-          bottom: boundHistoryStart ? (virtualizer.scrollRect?.height ?? 0) - windowHeight : undefined,
+          bottom: boundHistoryStart ? (virtualizer.scrollRect?.height ?? 0) - windowHeight - paddingStart : undefined,
           height: windowHeight,
           width: "100%",
         }}>
