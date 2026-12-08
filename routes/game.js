@@ -72,6 +72,11 @@ async function userCanPlayCompetitive(userId) {
     return "You cannot play competitive games because your Gold Hearts are depleted.";
   }
 
+  const fortune = Number(user.points) || 0;
+  if (fortune < constants.competitiveFortuneRequirement) {
+    return `You need at least ${constants.competitiveFortuneRequirement} fortune to play competitive games.`;
+  }
+
   return null;
 }
 
@@ -320,7 +325,7 @@ router.get("/list", async function (req, res) {
         lobby != "All" ? { lobby } : { lobby: { $ne: constants.testingLobby } };
       var finishedNeeded = constants.lobbyPageSize - games.length;
       var finishedSelect =
-        "id type setup lobby lobbyName anonymousGame anonymousDeck ranked competitive private spectating guests readyCheck noVeg stateLengths gameTypeOptions broken winnersInfo playerIdMap playerAlignmentMap endTime -_id";
+        "id type setup lobby lobbyName anonymousGame anonymousDeck ranked competitive private spectating guests readyCheck noVeg stateLengths gameTypeOptions broken winnersInfo playerIdMap playerAlignmentMap pastPregamePlayers endTime -_id";
       var finishedSetupSelect =
         "id gameType name roles closed useRoleGroups roleGroupSizes count total -_id";
       // A few extra rows so that dropping a repeated id still fills the page.
@@ -772,7 +777,7 @@ router.get("/:id/info", async function (req, res) {
     if (!game) {
       game = await models.Game.findOne({ id: gameId })
         .select(
-          "type users spectatorsUsers players spectators left stateLengths lobbyName ranked competitive anonymousGame anonymousDeck spectating guests readyCheck noVeg startTime endTime gameTypeOptions winners winnersInfo kudosReceiver kudosReceivers playerIdMap playerAlignmentMap skillRatingChanges -_id"
+          "type users spectatorsUsers players spectators left stateLengths lobbyName ranked competitive anonymousGame anonymousDeck spectating guests readyCheck noVeg startTime endTime gameTypeOptions winners winnersInfo kudosReceiver kudosReceivers playerIdMap playerAlignmentMap pastPregamePlayers skillRatingChanges -_id"
         )
         .populate("users", "id name avatar -_id");
 
@@ -946,13 +951,17 @@ router.post("/host", async function (req, res) {
     var configuredStateLengths = Object(req.body.stateLengths);
     var stateLengths = {};
     var isCompetitive = Boolean(req.body.competitive);
+    // Re-evaluate the submitted mode, including rehosts and values retained
+    // before toggling ranked/competitive in the hosting dialog. Gameplay
+    // durations are never host-configurable in either mode.
+    var restrictedDurations = Boolean(req.body.ranked) || isCompetitive;
 
     for (let stateName in constants.configurableStates[gameType]) {
       let min = constants.configurableStates[gameType][stateName].min;
       let max = constants.configurableStates[gameType][stateName].max;
       let stateLength = Number(configuredStateLengths[stateName]) * 60 * 1000;
 
-      if (isCompetitive || isNaN(stateLength) || stateLength < min || stateLength > max)
+      if (restrictedDurations || isNaN(stateLength) || stateLength < min || stateLength > max)
         stateLength = constants.configurableStates[gameType][stateName].default;
 
       stateLengths[stateName] = stateLength;
@@ -1116,6 +1125,12 @@ router.post("/host", async function (req, res) {
       }
     }
 
+    // Ranked and competitive games must not allow no-vegging. The hosting
+    // dialog hides the option, but the request can still carry it — including a
+    // value left set before the host ticked ranked, since the field is only
+    // hidden, not cleared.
+    const noVeg = Boolean(req.body.noVeg) && !req.body.ranked && !isCompetitive;
+
     var settings = settingsChecks[gameType](req.body, setup);
     settings.anonymousGame = Boolean(req.body.anonymousGame);
     settings.anonymousDeckId = String(req.body.anonymousDeckId);
@@ -1125,9 +1140,8 @@ router.post("/host", async function (req, res) {
       return;
     }
 
-    if (isCompetitive && gameType === "Mafia") {
+    if (restrictedDurations && gameType === "Mafia") {
       settings.extendLength = constants.competitiveDefaults.Mafia.extendLength;
-      settings.pregameWaitLength = constants.competitiveDefaults.Mafia.pregameWaitLength;
     }
 
     if (settings.anonymousGame) {
@@ -1238,7 +1252,7 @@ router.post("/host", async function (req, res) {
         rehostId: rehostId,
         scheduled: scheduled,
         readyCheck: isCompetitive ? true : Boolean(req.body.readyCheck),
-        noVeg: Boolean(req.body.noVeg),
+        noVeg: noVeg,
         stateLengths: stateLengths,
         gameTypeOptions: JSON.stringify({ deckSize: req.body.deckSize || "standard" }),
         ...settings,
@@ -1297,7 +1311,7 @@ router.post("/host", async function (req, res) {
     }
   } catch (e) {
     logger.error(e);
-    errors.serverError(res, "Could not host game. Please try again or contact support if this persists.");
+    errors.serverError(res, "Unable to host the game right now. Try again in a moment.");
   } finally {
     // Hosting failed (a check refused it, or an error): let the next click try.
     if (rehostToken)

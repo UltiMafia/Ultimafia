@@ -1,6 +1,7 @@
 import React, {
   useState,
   useEffect,
+  useLayoutEffect,
   useReducer,
   useContext,
   useRef,
@@ -8,10 +9,10 @@ import React, {
   useCallback,
   createContext,
 } from "react";
-import { useParams, Navigate, Link, useNavigate } from "react-router-dom";
+import { useParams, Navigate, Link, useLocation, useNavigate } from "react-router-dom";
 import update from "immutability-helper";
 import axios from "axios";
-import ReactLoading from "react-loading";
+import { RosterRow, RosterTypingProvider } from "./RosterTyping";
 
 import { UserText } from "../../components/Basic";
 import {
@@ -25,15 +26,18 @@ import {
   findSpectatorChatMeeting,
   mergeSpectatorChat,
   pickSpeechTarget,
-  pregameSpectatorList,
+  visibleSpectatorList,
 } from "shared/spectatorChat";
-import { completePlayerName, tabCompleteNames } from "shared/tabComplete";
+import { cyclePlayerName, tabCompleteNames } from "shared/tabComplete";
 import { isSpectatorPing } from "shared/spectatorPing";
 import Newspaper, {
   ObituariesMessage,
 } from "../../components/gameComponents/Newspaper";
 import { newspaperPlayer } from "../../utils/newspaperPlayers";
 import { legacyObituaryMessages } from "../../utils/legacyObituaries";
+import { gameUrlTarget } from "../../utils/gameUrlSync";
+import { gameIdAt } from "../../hooks/useHostedGameSession";
+import { pingSenderName } from "../../utils/pingSender";
 import MafiaGame from "./MafiaGame";
 import JottoGame from "./JottoGame";
 import AcrotopiaGame from "./AcrotopiaGame";
@@ -58,6 +62,7 @@ import { NameWithAvatar } from "../User/UserWidgets";
 import { ClientSocket as Socket, subscribeSocketListeners } from "../../Socket";
 import { LatestRequest } from "../../lib/latestRequest.js";
 import { useViewActive } from "../../hooks/useViewActivity";
+import { useSpeechFilterShortcut } from "../../hooks/useSpeechFilterShortcut";
 import { useGameMembership } from "../../hooks/useGameMembership";
 import { useGameSessionIdentity } from "../../hooks/useGameSessionIdentity";
 import { useNewMessageCount } from "../../hooks/useNewMessageCount";
@@ -87,11 +92,15 @@ import { randomizeMeetingTargetsWithSeed } from "../../utilsFolder";
 import { hyphenDelimit } from "../../utils";
 import { useIsPhoneDevice } from "../../hooks/useIsPhoneDevice";
 import { pregameSeatAction } from "shared/pregameSeatAction";
+import { useLongPress } from "../../hooks/useLongPress.jsx";
+import { WindowedTranscript } from "./components/WindowedTranscript";
 import { bindMessageTouch } from "../../utils/messageTouch";
+import { mergeDepartedPregamePlayers } from "../../utils/pregameRoster";
 import {
   Accordion,
   AccordionSummary,
   AccordionDetails,
+  Autocomplete,
   Badge,
   Box,
   Button,
@@ -144,6 +153,7 @@ import ChangeSetupDialog from "components/gameComponents/ChangeSetupDialog";
 import UrgencyOverlay from "./components/UrgencyOverlay";
 import ReadyCheckDialog from "./components/ReadyCheck";
 import PushNotificationPrompt from "./components/PushNotificationPrompt";
+import { pushDeepLinkPanel, pushDeepLinkPanelFromMessage } from "./pushDeepLink";
 import { releaseSubscription } from "utils/pushNotifications";
 import {
   buildReplyPayload,
@@ -153,6 +163,7 @@ import {
   redirectTypingToChat,
   hasSelectionIn,
   REPLY_CLICK_DELAY_MS,
+  REPLY_CLICK_MOVE_PX,
   findMessageRow,
   handleGameEscape,
   makeReplyTarget,
@@ -160,6 +171,10 @@ import {
   showPinButton,
 } from "utils/messageReply";
 import { buildQuotePayload, findMessageState } from "utils/messageQuote";
+import {
+  filterTranscriptMessages,
+  hasSpeechFilter,
+} from "utils/speechFilters";
 import RoleMarkerToggle from "./components/RoleMarkerToggle";
 import { playerNameWithAvatarProps } from "./playerDisplay";
 import {
@@ -216,6 +231,30 @@ export const GameTypeContext = createContext({
 // urgent.mp3 does not loop (~15s). Repeat it until the failed player leaves,
 // takes a seat, refreshes, or a new ready check starts.
 const READY_CHECK_BELL_REPEAT_MS = 15000;
+const PENDING_SPEECH_RESEND_MS = 5000;
+
+// Socket replay groups events by type; a buffered init can predate an accepted spectator change.
+function readyCheckInitSupersededBySpectator(socket, data) {
+  const received = socket && socket.received;
+  if (!received) return false;
+
+  let index = -1;
+  for (let i = received.length - 1; i >= 0; i--) {
+    if (received[i].eventName === "readyCheck init" && received[i].data === data) {
+      index = i;
+      break;
+    }
+  }
+  // Live delivery runs before Socket buffers the message.
+  if (index === -1) return false;
+
+  for (let i = index + 1; i < received.length; i++) {
+    if (received[i].eventName === "isSpectator" && received[i].data !== false) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export default function Game(props) {
   const user = useContext(UserContext);
@@ -271,6 +310,7 @@ export default function Game(props) {
     from: "",
     contains: "",
   });
+  const [speechFilterOpen, setSpeechFilterOpen] = useState(false);
   const [isolationEnabled, setIsolationEnabled] = useState(false);
   const [isolatedPlayers, setIsolatedPlayers] = useState(new Set());
   const [dev, setDev] = useState(false);
@@ -295,6 +335,7 @@ export default function Game(props) {
   rehostInviteSlotsRef.current = rehostInviteSlots;
 
   const playersRef = useRef();
+  const spectatorsRef = useRef();
   const rehostInviteSeenRef = useRef(false);
   const selfRef = useRef();
   const noLeaveRef = useRef();
@@ -375,6 +416,11 @@ export default function Game(props) {
     if (!active) stopDeathSounds();
   }, [active, stopDeathSounds]);
   const navigate = useNavigate();
+  const location = useLocation();
+  // The game named by the URL, which is the one being opened. `routeGameId`
+  // above is the route param and is empty when the hosted session renders
+  // outside the route table.
+  const locationGameId = gameIdAt(location.pathname);
 
   // Keep the URL equal to the role the server confirmed. Otherwise a stale
   // ?spectate=true would move a newly seated player back to spectators on
@@ -383,7 +429,10 @@ export default function Game(props) {
   // no URL state.
   useEffect(() => {
     if (!active || !loaded || leave || joinOptionsRef.current.isBot) return;
-    const target = `/game/${gameId}${isSpectator ? "?spectate=true" : ""}`;
+    // Null when the URL already names a different game, which is the moment a
+    // new session is taking over: do not rewrite it back to this one.
+    const target = gameUrlTarget({ routeGameId: locationGameId, gameId, isSpectator });
+    if (!target) return;
     const current = window.location.pathname + window.location.search;
     if (current !== target) {
       navigate(target, {
@@ -391,7 +440,7 @@ export default function Game(props) {
         state: { membershipUpdate: true },
       });
     }
-  }, [active, loaded, leave, isSpectator, gameId, navigate]);
+  }, [active, loaded, leave, isSpectator, gameId, navigate, locationGameId]);
 
   // A lobby Join/Spectate click for the game already hosted asks for the other
   // role. Send that over the existing socket instead of replacing the session
@@ -410,6 +459,38 @@ export default function Game(props) {
   const [selectedPanel, setSelectedPanel] = useState("chat");
   const isPhoneDeviceRef = useRef(false);
   isPhoneDeviceRef.current = isPhoneDevice;
+
+  // A push notification's click asks for a panel as well as a game: a kicks
+  // reminder that landed on chat would hide the action forms it is about.
+  // Applied once per game, so switching panels afterwards still sticks.
+  const deepLinkPanelGameRef = useRef(null);
+  useEffect(() => {
+    if (deepLinkPanelGameRef.current === gameId) return;
+
+    const panel = pushDeepLinkPanel(props.joinSearch ?? window.location.search);
+    if (!panel) return;
+
+    deepLinkPanelGameRef.current = gameId;
+    setSelectedPanel(panel);
+  }, [gameId, props.joinSearch]);
+
+  // Clicking a notification while this game is already open focuses the tab
+  // instead of reloading it, so the worker sends the panel as a message.
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !navigator.serviceWorker) return;
+
+    function onServiceWorkerMessage(event) {
+      const panel = pushDeepLinkPanelFromMessage(event.data, gameId);
+      if (panel) setSelectedPanel(panel);
+    }
+
+    navigator.serviceWorker.addEventListener("message", onServiceWorkerMessage);
+    return () =>
+      navigator.serviceWorker.removeEventListener(
+        "message",
+        onServiceWorkerMessage
+      );
+  }, [gameId]);
 
   const isParticipant = !isSpectator && !review;
   const currentStateObject = history.states[history.currentState];
@@ -432,6 +513,19 @@ export default function Game(props) {
     // it returns them to the game. Leaving does not navigate (see Main).
     if (!active) navigate(`/game/${gameId}`);
   }
+
+  // A seated player may watch instead of playing. The server gives up the seat
+  // and cancels the running ready check for everyone (Game.spectateFromSeat);
+  // refusals arrive as "spectateFailed", which is already shown as an alert.
+  function onReadyCheckSpectate() {
+    socket.send("spectate");
+  }
+
+  // Spectating has to be allowed for the lobby, and the tutorial's one human
+  // has to keep the seat; the server refuses both, so do not offer the button.
+  const canSpectateFromReadyCheck =
+    (options.spectating === true || options.spectating === "true") &&
+    !tutorialGameRef.current;
 
   // "Rehost?": leave this postgame lobby, then ask for a new lobby with the
   // same settings. The server lets only the first click create it; anyone
@@ -559,6 +653,16 @@ export default function Game(props) {
   const replyTargetRef = useRef(replyTarget);
   replyTargetRef.current = replyTarget;
 
+  const replyMeetingId = getCurrentSpeechTarget(history, isSpectator).meetingId;
+  useEffect(() => {
+    setReplyTarget((target) => {
+      if (!target) return target;
+      return target.deliveryMeetingId === replyMeetingId &&
+        target.currentState === history.currentState
+        ? target : null;
+    });
+  }, [replyMeetingId, history.currentState]);
+
   useEffect(() => {
     // Only the visible session reacts to Escape. A session retained while the
     // user browses another page must not capture the key.
@@ -571,7 +675,12 @@ export default function Game(props) {
       handleGameEscape(e, {
         replyPending: Boolean(replyTargetRef.current),
         cancelReply: () => setReplyTarget(null),
-        leave: onLeaveGameClick,
+        // Escape is easy to press accidentally: always ask, including in
+        // pregame. Do not capture onLeaveGameClick here: this effect only
+        // rebinds on visibility changes, so its phase/socket can be stale
+        // after joining or returning from a profile. The dialog's Confirm
+        // button uses the current leaveGame callback.
+        leave: () => setLeaveDialogOpen(true),
       });
     }
 
@@ -761,16 +870,23 @@ export default function Game(props) {
     // example. Fall back to the page's own host, so the same build works from
     // localhost, a LAN/tailnet address, or the real domain.
     const configuredSocketHost = import.meta.env.REACT_APP_SOCKET_URI;
-    const socketHost =
-      !configuredSocketHost || configuredSocketHost === "localhost"
-        ? window.location.hostname
-        : configuredSocketHost;
+    const usePageHost =
+      !configuredSocketHost || configuredSocketHost === "localhost";
+    const socketHost = usePageHost
+      ? window.location.hostname
+      : configuredSocketHost;
+    // Sockets routed by path share the page's port, which is not always the
+    // default one: the dev server runs on 3001, and a dev server proxying a live
+    // backend needs its own port here too.
+    const pathSocketHost = usePageHost
+      ? window.location.host
+      : configuredSocketHost;
 
     if (import.meta.env.REACT_APP_USE_PORT === "true")
       socketURL = `${import.meta.env.REACT_APP_SOCKET_PROTOCOL}://${socketHost}:${port}`;
     else
       socketURL = `${import.meta.env.REACT_APP_SOCKET_PROTOCOL}://${
-        import.meta.env[`REACT_APP_SOCKET_URI_${port}`] || socketHost
+        import.meta.env[`REACT_APP_SOCKET_URI_${port}`] || pathSocketHost
       }/${port}`;
 
     var newSocket = new Socket(socketURL);
@@ -923,6 +1039,10 @@ export default function Game(props) {
             };
           }
 
+          // Players who left during pregame still have messages in the stored
+          // history; without their snapshot those messages render nameless.
+          mergeDepartedPregamePlayers(players, data.pastPregamePlayers);
+
           updatePlayers({
             type: "set",
             players,
@@ -954,6 +1074,10 @@ export default function Game(props) {
   useEffect(() => {
     playersRef.current = players;
   }, [players]);
+
+  useEffect(() => {
+    spectatorsRef.current = spectators;
+  }, [spectators]);
 
   useEffect(() => {
     if (socket.readyState !== 1) {
@@ -1163,6 +1287,13 @@ export default function Game(props) {
       });
     });
 
+    socket.on("exorcised", (info) => {
+      const playerId = typeof info === "string" ? info : info?.playerId;
+      if (playerId) {
+        updateHistory({ type: "exorcised", playerId, exorcised: info.exorcised !== false });
+      }
+    });
+
     socket.on("meeting", (meeting) => {
       updateHistory({
         type: "addMeeting",
@@ -1215,9 +1346,15 @@ export default function Game(props) {
       ) {
         playAudio("ping");
         if (iWasPinged) {
-          const senderName = playersRef?.current?.[message?.senderId]?.name;
+          // Spectators are not in `players`, so a spectator ping used to name
+          // the sender "undefined".
+          const senderName = pingSenderName(
+            message,
+            playersRef?.current,
+            spectatorsRef?.current
+          );
           setPingInfo({
-            msg: `⚠ ${senderName} pinged you!`,
+            msg: `⚠ ${senderName || "Someone"} pinged you!`,
             timestamp: new Date().getTime(),
           });
         }
@@ -1274,6 +1411,10 @@ export default function Game(props) {
       isSpectatorRef.current = spectatingNow;
       setIsSpectator(spectatingNow);
       if (!spectatingNow) stopReadyBellRepeatRef.current();
+      else {
+        // Spectating does not send readyCheck cancel. Leave the missed-ready bell alone.
+        setReadyCheckInfo({ active: false, readyPlayers: {}, endTime: 0 });
+      }
     });
 
     socket.on("omniscientSpectator", () => {
@@ -1311,6 +1452,7 @@ export default function Game(props) {
     });
 
     socket.on("readyCheck init", (data) => {
+      if (readyCheckInitSupersededBySpectator(socket, data)) return;
       stopReadyBellRepeatRef.current();
       const readyMap = {};
       if (data.readyPlayers) data.readyPlayers.forEach((id) => (readyMap[id] = true));
@@ -1460,23 +1602,34 @@ export default function Game(props) {
     setLeave(true);
   }
 
-  const quoteMeetingId = history.states[history.currentState]?.selTab;
-  const onMessageReply = useCallback((message) => {
-    if (!canReplyTo(message, { review, stateViewing })) return;
-    setReplyTarget(makeReplyTarget(message, stateViewing));
+  const onMessageReply = useCallback((message, deliveryMeetingId) => {
+    if (!canReplyTo(message, { review })) return;
+    const current = historyRef.current;
+    const meetingId = deliveryMeetingId || getCurrentSpeechTarget(current, isSpectator).meetingId;
+    if (!meetingId) return;
+    if (stateViewing !== current.currentState) updateStateViewing({ type: "current" });
+    setSelectedPanel("chat");
+    setReplyTarget({
+      ...makeReplyTarget(message, findMessageState(current, message, stateViewing)),
+      deliveryMeetingId: meetingId,
+      currentState: current.currentState,
+    });
     document.getElementById("speechInput")?.focus();
-  }, [review, stateViewing]);
+  }, [review, stateViewing, isSpectator, updateStateViewing]);
   // Pinned rows show a stored copy while the current state is on screen, so
   // the quote has to find the state the original was sent in.
-  const onMessageQuote = useCallback((message) => {
+  const onMessageQuote = useCallback((message, deliveryMeetingId) => {
+    const current = historyRef.current;
+    const quoteMeetingId = deliveryMeetingId || getCurrentSpeechTarget(current, isSpectator).meetingId;
+    if (!quoteMeetingId) return;
     const quote = buildQuotePayload(message, {
       review,
       toMeetingId: quoteMeetingId,
-      history: historyRef.current,
+      history: current,
       stateViewing,
     });
     if (quote) socket.send("quote", quote);
-  }, [review, socket, quoteMeetingId, stateViewing]);
+  }, [review, socket, isSpectator, stateViewing]);
 
   function getSetupGameSetting(gameSetting) {
     if (setup && setup.gameSettings && gameSetting in setup.gameSettings) {
@@ -1502,6 +1655,7 @@ export default function Game(props) {
   else {
     const gameContext = {
       gameId: gameId,
+      active: active,
       socket: socket,
       review: review,
       gameType: gameType,
@@ -1533,6 +1687,8 @@ export default function Game(props) {
       updateSettings: updateSettings,
       speechFilters: speechFilters,
       setSpeechFilters: setSpeechFilters,
+      speechFilterOpen,
+      setSpeechFilterOpen,
       isolationEnabled,
       setIsolationEnabled,
       isolatedPlayers,
@@ -1589,24 +1745,26 @@ export default function Game(props) {
               showModal={active && showFirstGameModal}
               setShowModal={setShowFirstGameModal}
             />
-            {gameType === "Mafia" && <MafiaGame />}
-            {gameType === "Jotto" && <JottoGame />}
-            {gameType === "Acrotopia" && <AcrotopiaGame />}
-            {gameType === "Secret Dictator" && <SecretDictatorGame />}
-            {gameType === "Wacky Words" && <WackyWordsGame />}
-            {gameType === "Draw It" && <DrawItGame />}
-            {gameType === "Liars Dice" && <LiarsDiceGame />}
-            {gameType === "Texas Hold Em" && <TexasHoldEmGame />}
-            {gameType === "Cheat" && <CheatGame />}
-            {gameType === "Ratscrew" && <RatscrewGame />}
-            {gameType === "Battlesnakes" && <BattlesnakesGame />}
-            {(gameType === "Dice Wars" || gameType === "DiceWars") && (
-              <DiceWarsGame />
-            )}
-            {gameType === "Connect Four" && <ConnectFourGame />}
-            {gameType === "Spot It" && <SpotItGame />}
-            {gameType === "Battleship" && <BattleshipGame />}
-            {gameType === "Chess" && <ChessGame />}
+            <RosterTypingProvider>
+              {gameType === "Mafia" && <MafiaGame />}
+              {gameType === "Jotto" && <JottoGame />}
+              {gameType === "Acrotopia" && <AcrotopiaGame />}
+              {gameType === "Secret Dictator" && <SecretDictatorGame />}
+              {gameType === "Wacky Words" && <WackyWordsGame />}
+              {gameType === "Draw It" && <DrawItGame />}
+              {gameType === "Liars Dice" && <LiarsDiceGame />}
+              {gameType === "Texas Hold Em" && <TexasHoldEmGame />}
+              {gameType === "Cheat" && <CheatGame />}
+              {gameType === "Ratscrew" && <RatscrewGame />}
+              {gameType === "Battlesnakes" && <BattlesnakesGame />}
+              {(gameType === "Dice Wars" || gameType === "DiceWars") && (
+                <DiceWarsGame />
+              )}
+              {gameType === "Connect Four" && <ConnectFourGame />}
+              {gameType === "Spot It" && <SpotItGame />}
+              {gameType === "Battleship" && <BattleshipGame />}
+              {gameType === "Chess" && <ChessGame />}
+            </RosterTypingProvider>
           </Box>
         </Stack>
         <UrgencyOverlay hidden={!isUrgent} />
@@ -1619,6 +1777,9 @@ export default function Game(props) {
           timeLeft={readyCheckInfo.timeLeft}
           onReady={onReadyCheckVerify}
           onLeave={leaveGame}
+          onSpectate={
+            canSpectateFromReadyCheck ? onReadyCheckSpectate : undefined
+          }
         />
         <LeaveGameDialog
           open={active && leaveDialogOpen}
@@ -1803,9 +1964,21 @@ export function TopBar({ forceShow = false } = {}) {
     return <></>;
   }
 
+  // A one-phase game (pregame, a single-round game, or a finished single-state
+  // game) has nothing to switch between, so the strip is left out entirely and
+  // the rest of the bar keeps its normal width.
+  const stateCount = Object.keys(game.history.states || {}).length;
+  const showStateSwitcher = !singleState && stateCount > 1;
+
   const logo = (
     <Stack direction="row" sx={{
-      flex: "1",
+      // With a history strip beside it, the wordmark is a fixed-size image and
+      // growing would only take width the strip can use.
+      flex: isPhoneDevice
+        ? "1"
+        : showStateSwitcher
+        ? "0 0 auto"
+        : "1 1 14rem",
       alignItems: "center",
     }}>
       <SiteLogo />
@@ -1814,12 +1987,14 @@ export function TopBar({ forceShow = false } = {}) {
 
   const stateSwitcher = (
     <Stack direction="column" spacing={1} sx={{
-      alignItems: "center",
+      alignItems: "stretch",
       justifyContent: "center",
-      flex: "none",
+      flex: isPhoneDevice || !showStateSwitcher ? "none" : "1 1 0",
+      // Keep a usable strip when a large setup wants most of the bar.
+      minWidth: isPhoneDevice || !showStateSwitcher ? 0 : 320,
     }}>
-      {!singleState && (
-        <Paper>
+      {showStateSwitcher && (
+        <Paper sx={{ minWidth: 0 }}>
           <StateSwitcher />
         </Paper>
       )}
@@ -1830,6 +2005,11 @@ export function TopBar({ forceShow = false } = {}) {
     <Setup
       setup={game.setup}
       backgroundColor={getSetupBackgroundColor(game.options, false)}
+      // The setup takes the width its roles need instead of stretching across
+      // whatever the strip (or an empty bar) leaves, capped near the width the
+      // old top bar gave it so a large setup cannot crowd out the strip.
+      fitContent={!isPhoneDevice}
+      maxWidth={!isPhoneDevice ? "32rem" : undefined}
     />
   ) : (
     <></>
@@ -1877,9 +2057,13 @@ export function TopBar({ forceShow = false } = {}) {
       <Stack
         direction="row"
         spacing={1}
+        useFlexGap
         sx={{
           px: 1,
           pb: 1,
+          // Everything on the row can shrink to fit, so wrapping would only
+          // push the setup box onto its own line.
+          flexWrap: "nowrap",
           alignItems: "center",
         }}
       >
@@ -1892,7 +2076,9 @@ export function TopBar({ forceShow = false } = {}) {
           ref={game.scrollDownTriggerRef}
           sx={{
             alignItems: "center",
-            flex: "1",
+            // The setup keeps its content width; the strip (or the logo, when
+            // there is no strip) takes the remaining room.
+            flex: "0 1 auto",
             minWidth: "0px",
           }}
         >
@@ -1987,10 +2173,8 @@ export function MobileLayout({
   innerRightContent = <ActionList />,
   additionalInfoContent = <></>,
   hideInfoTab = false,
-  chatTab = false,
 }) {
   const game = useContext(GameContext);
-  const { singleState } = useContext(GameTypeContext);
   const isPhoneDevice = useIsPhoneDevice();
 
   if (!isPhoneDevice) {
@@ -2082,32 +2266,12 @@ export function MobileLayout({
               icon={<i className="fas fa-info" />}
             />
           )}
-          {chatTab ? (
-            <BottomNavigationAction
-              label="Chat"
-              value="chat"
-              icon={<i className="fas fa-comments" />}
-              data-tutorial="chat-tab"
-            />
-          ) : (
-            <Stack
-              direction="row"
-              data-tutorial="chat-tab"
-              onClick={() => setSelectedPanel("chat")}
-              sx={{
-                flex: 2,
-                minWidth: 0,
-                filter: selectedPanel !== "chat" ? "grayscale(100%)" : undefined,
-                alignItems: "center",
-                justifyContent: "center",
-                overflow: "hidden",
-              }}
-            >
-              {!singleState && <Divider orientation="vertical" flexItem />}
-              <StateSwitcher stateRange={singleState ? 0 : undefined} />
-              {!singleState && <Divider orientation="vertical" flexItem />}
-            </Stack>
-          )}
+          <BottomNavigationAction
+            label="Chat"
+            value="chat"
+            icon={<i className="fas fa-comments" />}
+            data-tutorial="chat-tab"
+          />
           <BottomNavigationAction
             {...innerRightNavigationProps}
             data-tutorial={`${innerRightNavigationProps.value}-tab`}
@@ -2168,6 +2332,17 @@ function getSpeechMeetings(meetings) {
 
 function getDefaultSpeechMeetingId(speechMeetings) {
   return speechMeetings[0]?.id;
+}
+
+function getCurrentSpeechTarget(history, isSpectator) {
+  const state = history.states[history.currentState];
+  const meetings = state?.meetings;
+  const tab = state?.selTab || getDefaultSpeechMeetingId(getSpeechMeetings(meetings));
+  return pickSpeechTarget({
+    activeMeeting: meetings?.[tab],
+    spectatorMeeting: findSpectatorChatMeeting(meetings, isSpectator),
+    isPregame: history.currentState === -1,
+  });
 }
 
 const EMPTY_CHAT_STATE = { meetings: {}, alerts: [], obituaries: {} };
@@ -2239,8 +2414,19 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
   const isPhoneDevice = useIsPhoneDevice();
   const { singleState } = useContext(GameTypeContext);
   const { isolationEnabled, isolatedPlayers, isSpectator } = game;
-  const { history, players, stateViewing, updateHistory, settings, filters, spectators } =
-    game;
+  const {
+    history,
+    players,
+    stateViewing,
+    updateHistory,
+    settings,
+    speechFilters: filters,
+    spectators,
+  } = game;
+  // Explicit fixture overrides win; partial legacy contexts retain the full DOM.
+  const windowed = typeof game.transcriptWindowing === "boolean"
+    ? game.transcriptWindowing
+    : settings.virtualizeTranscript === true;
 
   const stateInfo = history.states[stateViewing];
   const meetings = stateInfo ? stateInfo.meetings : EMPTY_CHAT_STATE.meetings;
@@ -2250,13 +2436,63 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
   const selTab = stateInfo && stateInfo.selTab;
 
   const [speechInput, setSpeechInput] = useState("");
-  const [autoScroll, setAutoScroll] = useState(true);
+  const [autoScroll, setAutoScrollState] = useState(true);
   const [mouseMoved, setMouseMoved] = useState(false);
   const speechDisplayRef = useRef();
+  const lastSpeechScrollTop = useRef(0);
+  const autoScrollRef = useRef(true);
+  const autoScrollFrame = useRef(null);
   const hasMouse = useMediaQuery("(pointer:fine)");
+  const [quoteJump, setQuoteJump] = useState(null);
+  const quoteJumpRef = useRef(null);
+  const onQuoteJump = useCallback((quote) => {
+    const sourceState = history.states[quote.fromState];
+    const sourceMeeting = sourceState?.meetings?.[quote.fromMeetingId];
+    const sourceMessage = sourceMeeting?.messages?.find(
+      (entry) => entry.id === quote.messageId
+    );
+    // Only navigate history already delivered to this viewer. Never fetch or
+    // infer a hidden meeting or an anonymous sender.
+    if (!sourceMessage) {
+      return;
+    }
+    const sourceTabs = getSpeechMeetings(sourceState.meetings);
+    const sourceSpectatorChat = findSpectatorChatMeeting(sourceState.meetings, isSpectator);
+    const sourceTab = sourceTabs.find((meeting) => meeting.id === quote.fromMeetingId);
+    const spectatorSource = sourceSpectatorChat?.id === quote.fromMeetingId;
+    if (!singleState && !sourceTab && !spectatorSource) {
+      return;
+    }
+    const target = {
+      state: String(quote.fromState),
+      meeting: String(quote.fromMeetingId),
+      message: String(quote.messageId),
+      tab: sourceTab?.id ?? getDefaultSpeechMeetingId(sourceTabs),
+    };
+    quoteJumpRef.current = target;
+    setQuoteJump(target);
+    setAutoScroll(false);
+    if (!singleState) {
+      updateHistory({ type: "selTab", state: quote.fromState, meetingId: target.tab });
+      game.updateStateViewing({ type: "set", stateNum: Number(quote.fromState) });
+    }
+  }, [history, isSpectator, singleState, updateHistory, game.updateStateViewing]);
 
   const speechMeetings = getSpeechMeetings(meetings);
   const spectatorChatMeeting = findSpectatorChatMeeting(meetings, isSpectator);
+
+  function setAutoScroll(enabled) {
+    autoScrollRef.current = enabled;
+    if (enabled) {
+      lastSpeechScrollTop.current = Math.round(
+        speechDisplayRef.current?.scrollTop || 0
+      );
+    } else {
+      cancelAnimationFrame(autoScrollFrame.current);
+      autoScrollFrame.current = null;
+    }
+    setAutoScrollState(enabled);
+  }
 
   function onTabChange(event, newValue) {
     updateHistory({
@@ -2288,7 +2524,7 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
   }, [stateViewing, speechMeetings, selTab, meetings, isSpectator]);
 
   useEffect(() => {
-    if (stateViewing === history.currentState) setAutoScroll(true);
+    if (stateViewing === history.currentState && !quoteJumpRef.current) setAutoScroll(true);
     else setAutoScroll(false);
   }, [stateViewing]);
 
@@ -2305,9 +2541,11 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
 
   function doAutoScroll() {
     const container = speechDisplayRef.current;
-    if (autoScroll && container) {
-      requestAnimationFrame(() => {
-        container.scrollTo(0, container.scrollHeight);
+    if (autoScrollRef.current && container) {
+      cancelAnimationFrame(autoScrollFrame.current);
+      autoScrollFrame.current = requestAnimationFrame(() => {
+        autoScrollFrame.current = null;
+        if (autoScrollRef.current) container.scrollTo(0, container.scrollHeight);
       });
     }
   }
@@ -2323,19 +2561,25 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
   }
 
   function onSpeechScroll() {
+    var speech = speechDisplayRef.current;
+    const scrollTop = Math.round(speech.scrollTop);
+    const scrolledUp = scrollTop < lastSpeechScrollTop.current;
+    lastSpeechScrollTop.current = scrollTop;
+
     if (hasMouse && !mouseMoved) {
       doAutoScroll();
       return;
     }
-
-    var speech = speechDisplayRef.current;
 
     if (
       Math.round(speech.scrollTop + speech.clientHeight) >=
       Math.round(speech.scrollHeight - 10)
     )
       setAutoScroll(true);
-    else setAutoScroll(false);
+    // Use decreasing scrollTop as the signal to stop following. New rows or
+    // growing content can land between a scroll to the bottom and its event.
+    else if (scrolledUp) setAutoScroll(false);
+    else doAutoScroll();
   }
 
   const tabs = speechMeetings.map((meeting) => {
@@ -2385,11 +2629,20 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
   });
   const canSpeak =
     !!speechTarget.meetingId && stateViewing === history.currentState;
+  const referenceDestination = stateViewing === history.currentState
+    ? speechTarget.meetingId
+    : getCurrentSpeechTarget(history, isSpectator).meetingId;
 
   const messages = useMemo(() => {
     var messageData;
     if (singleState) {
-      messageData = getAllMessagesToDisplay(history);
+      messageData = filterTranscriptMessages(
+        getAllMessagesToDisplay(history),
+        players,
+        spectators,
+        filters,
+        history
+      );
     } else {
       messageData = getMessagesToDisplay(
         meetings,
@@ -2438,9 +2691,14 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
               : stateViewing
           }
           meetingState={singleState ? message.fromState : stateViewing}
+          sourceState={singleState ? message.fromState : stateViewing}
+          onQuoteJump={onQuoteJump}
           key={message.id || message.messageId + message.time || i}
-          onMessageQuote={game.onMessageQuote}
-          onMessageReply={canSpeak ? game.onMessageReply : undefined}
+          onMessageQuote={referenceDestination && game.onMessageQuote
+            ? (message) => game.onMessageQuote(message, referenceDestination) : undefined}
+          onMessageReply={referenceDestination && typeof game.onMessageReply === "function"
+            ? (message) => game.onMessageReply(message, referenceDestination)
+            : undefined}
           onPinMessage={game.onPinMessage}
           isMessagePinned={game.isMessagePinned}
           settings={settings}
@@ -2469,24 +2727,70 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
     isolatedPlayers,
     game.review,
     game.onMessageQuote,
+    onQuoteJump,
     game.onMessageReply,
-    canSpeak,
+    referenceDestination,
     game.onPinMessage,
     game.isMessagePinned,
     game.self,
     game.isSpectator,
   ]);
 
+  useEffect(() => {
+    if (!quoteJump) return;
+    if (!singleState &&
+        (String(stateViewing) !== quoteJump.state || selTab !== quoteJump.tab)) return;
+    setAutoScroll(false);
+    const container = speechDisplayRef.current;
+    const findRow = () => container && Array.from(
+      container.querySelectorAll(".message[data-message-id]")
+    ).find((element) =>
+      element.dataset.messageId === quoteJump.message &&
+      element.dataset.messageState === quoteJump.state &&
+      element.dataset.messageMeeting === quoteJump.meeting
+    );
+    let frame;
+    const deadline = performance.now() + 1500;
+    // Delivered rows outside the virtual window are not missing history. Ask
+    // the transcript to materialize the exact source, as reply references do.
+    if (windowed && container && !findRow()) {
+      container.dispatchEvent(new CustomEvent("transcript-jump", {
+        detail: {
+          messageId: quoteJump.message,
+          state: quoteJump.state,
+          meeting: quoteJump.meeting,
+        },
+      }));
+    }
+    const finish = () => {
+      const row = findRow();
+      if (!row && windowed && container && performance.now() < deadline) {
+        frame = requestAnimationFrame(finish);
+        return;
+      }
+      if (row) {
+        row.scrollIntoView({ block: "center", behavior: "auto" });
+        row.classList.remove("reply-jump-highlight");
+        void row.offsetWidth;
+        row.classList.add("reply-jump-highlight");
+        setTimeout(() => row.classList.remove("reply-jump-highlight"), 1600);
+      }
+      quoteJumpRef.current = null;
+      setQuoteJump(null);
+    };
+    finish();
+    return () => cancelAnimationFrame(frame);
+  }, [quoteJump, singleState, stateViewing, selTab, messages, windowed]);
+
   // Typing and unrelated game updates must not repeatedly measure the entire
   // transcript. Cancel pending work when the user scrolls away or changes tabs.
   useEffect(() => {
-    const container = speechDisplayRef.current;
-    if (!autoScroll || !container) return;
-    const frame = requestAnimationFrame(() => {
-      container.scrollTo(0, container.scrollHeight);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [messages, autoScroll]);
+    if (!windowed) doAutoScroll();
+    return () => {
+      cancelAnimationFrame(autoScrollFrame.current);
+      autoScrollFrame.current = null;
+    };
+  }, [messages, autoScroll, windowed]);
 
   // Keep the newest message in view when the transcript is resized, e.g. when
   // the on-screen keyboard opens and the game frame shrinks (which grows the
@@ -2494,13 +2798,13 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
   // the bottom).
   useEffect(() => {
     const container = speechDisplayRef.current;
-    if (!container || typeof ResizeObserver === "undefined") return;
+    if (windowed || !container || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
-      if (autoScroll) container.scrollTo(0, container.scrollHeight);
+      if (autoScrollRef.current) container.scrollTo(0, container.scrollHeight);
     });
     observer.observe(container);
     return () => observer.disconnect();
-  }, [autoScroll]);
+  }, [autoScroll, windowed]);
 
   const newMessageCount = useNewMessageCount({
     messageCount: messages.length,
@@ -2523,6 +2827,29 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
     const container = speechDisplayRef.current;
     if (container) container.scrollTo(0, container.scrollHeight);
   }
+
+  const filterFrom = (filters?.from || "").trim();
+  const filterContains = (filters?.contains || "").trim();
+  const filterActive = hasSpeechFilter(filters);
+  // Server rows (alerts, obituaries, winners) survive a speech filter, so the
+  // transcript is not necessarily empty when no speech matches. Count only
+  // speech rows to decide whether to explain the sparse chat.
+  const hasSpeechRows = messages.some((row) => {
+    const message = row?.props?.message;
+    return (
+      message &&
+      message.senderId !== "server" &&
+      !message.winners &&
+      !message.obituaries
+    );
+  });
+  const filterEmpty = filterActive && !hasSpeechRows;
+  const filterEmptyText =
+    filterFrom && filterContains
+      ? `No messages from ${filterFrom} containing “${filterContains}”.`
+      : filterFrom
+        ? `No messages from ${filterFrom}.`
+        : `No messages containing “${filterContains}”.`;
 
   return (
     <>
@@ -2573,14 +2900,36 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
       </Box>
 
       <div className="speech-wrapper" data-tutorial="chat-panel">
-        <div
+        {isPhoneDevice && !singleState && (
+          <Box
+            className="mobile-phase-float"
+            sx={{ position: "absolute", top: 8, left: 0, right: 0, zIndex: 2, display: "flex", justifyContent: "center", pointerEvents: "none" }}
+          >
+            <StateSwitcher />
+          </Box>
+        )}
+        {filterEmpty && (
+          <div className="speech-filter-empty-note" role="status">
+            {filterEmptyText}
+          </div>
+        )}
+        {windowed ? <WindowedTranscript
+          key={JSON.stringify([singleState, stateViewing, selTab, settings.messageLayout])}
+          rows={messages}
+          speechDisplayRef={speechDisplayRef}
+          onScroll={onSpeechScroll}
+          autoScroll={autoScroll}
+          startAtEnd={!game.review && (singleState || stateViewing === history.currentState)}
+          paddingStart={isPhoneDevice && !singleState ? 60 : 0}
+        /> : <div
           className="speech-display"
           data-name-animation-viewport
+          style={{ paddingTop: isPhoneDevice && !singleState ? 60 : undefined }}
           onScroll={onSpeechScroll}
           ref={speechDisplayRef}
         >
           {messages}
-        </div>
+        </div>}
         <div className="speech-footer">
           {newMessageCount > 0 && (
             <button
@@ -2717,19 +3066,13 @@ function getMessagesToDisplay(
 
   messages = mergeSpectatorChat(messages, spectatorChatMeeting, selTab);
 
-  if (filters && (filters.from || filters.contains))
-    messages = messages.filter((m) => {
-      var content = m.content || "";
-      var matches =
-        content.toLowerCase().indexOf(filters.contains.toLowerCase()) !== -1;
-
-      var playerName = players[m.senderId]?.name || spectators[m.senderId]?.name || "";
-      matches =
-        matches &&
-        playerName.toLowerCase().indexOf(filters.from.toLowerCase()) !== -1;
-
-      return matches;
-    });
+  messages = filterTranscriptMessages(
+    messages,
+    players,
+    spectators,
+    filters,
+    history
+  );
 
   for (let alert of alerts) {
     for (let i = 0; i <= messages.length; i++) {
@@ -2915,6 +3258,17 @@ function Message(props) {
         : null,
     [replyQuote, replyQuoteState, props.players, props.spectators]
   );
+  // A reply addresses the original sender, not the player who posted its
+  // quote. Reuse the visible preview: anonymous or unavailable sources do
+  // not identify anyone, and mention highlighting keeps its existing switch.
+  if (
+    props.settings.highlightMentions &&
+    props.self != null &&
+    message.senderId !== props.self &&
+    replyPreview?.sender?.id === props.self
+  ) {
+    iWasPinged = true;
+  }
   if (message.obituaries && props.settings.legacyObituaries) {
     return legacyObituaryMessages(message).map((alert) => (
       <Message
@@ -2935,11 +3289,61 @@ function Message(props) {
       iWasPinged={iWasPinged}
       pinned={isMessagePinned(message)}
       replyPreview={replyPreview || undefined}
+      replyReferenceQuote={replyPreview ? replyQuote : undefined}
       replyMerged={!!replyPreview && !!replyMerged}
       meetingName={history.states[nameState]?.meetings?.[message.meetingId]?.name}
       quoteState={message.isQuote ? history.states[message.fromState] : undefined}
       history={message.obituaries || message.winners ? history : undefined}
     />
+  );
+}
+
+// Delay pointer navigation so selecting text and double-click quoting retain
+// their existing behavior. The header button also supplies keyboard activation.
+function QuoteJumpTarget({ message, onJump, children }) {
+  const timer = useRef(null);
+  const pointerDown = useRef(null);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  function onPointerDown(event) {
+    clearTimeout(timer.current);
+    pointerDown.current = {
+      x: event.clientX,
+      y: event.clientY,
+      button: event.button,
+    };
+  }
+  function onClick(event) {
+    const down = event.detail === 0 ? null : pointerDown.current;
+    pointerDown.current = null;
+    clearTimeout(timer.current);
+    // CSS can prevent a selection even when the user drags. A keyboard click
+    // has no pointer press, so it must still activate the header button.
+    if (
+      event.button !== 0 ||
+      (down && down.button !== 0) ||
+      (down && Math.hypot(event.clientX - down.x, event.clientY - down.y) >
+        REPLY_CLICK_MOVE_PX)
+    ) return;
+    if (!onJump || event.target.closest("a, input, textarea, select")) return;
+    if (String(window.getSelection() || "").trim()) return;
+    event.stopPropagation();
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      if (!String(window.getSelection() || "").trim()) onJump(message);
+    }, REPLY_CLICK_DELAY_MS);
+  }
+  return (
+    <span
+      onPointerDown={onPointerDown}
+      onPointerCancel={() => {
+        pointerDown.current = null;
+        clearTimeout(timer.current);
+      }}
+      onClick={onClick}
+      onDoubleClick={() => clearTimeout(timer.current)}
+    >
+      {children}
+    </span>
   );
 }
 
@@ -2982,7 +3386,13 @@ function ReplyReference(props) {
   function jumpToOriginal(e) {
     e.stopPropagation();
     const row = findMessageRow(e.currentTarget.closest(".message"), reply.messageId);
-    if (!row) return;
+    if (!row) {
+      if (props.onJump) props.onJump();
+      else e.currentTarget.closest(".speech-display")?.dispatchEvent(
+        new CustomEvent("transcript-jump", { detail: { messageId: reply.messageId } })
+      );
+      return;
+    }
     row.scrollIntoView({ block: "center", behavior: "smooth" });
     row.classList.remove("reply-jump-highlight");
     // Restart the highlight animation on repeated clicks.
@@ -3034,12 +3444,14 @@ function ReplyReference(props) {
       >
         <UserText
           text={reply.content}
+          gameFormatting
           settings={user.settings}
           players={players}
           spectators={spectators}
           customEmotes={reply.customEmotes}
           customStickers={reply.customStickers}
           collapseStickers={true}
+          compactAvatars={true}
           filterProfanity
           linkify={false}
           emotify
@@ -3182,35 +3594,10 @@ const MessageRow = React.memo(function MessageRow(props) {
     message.customStickers || (player && player.customStickers) || null;
 
   if (message.isQuote) {
-    var state = props.quoteState;
-
-    if (!state) return <></>;
-
-    var meeting = state.meetings[message.fromMeetingId];
-
-    if (!meeting) return <></>;
-
-    for (let msg of meeting.messages) {
-      if (msg.id === message.messageId) {
-        const senderPlayer = players[msg.senderId] || spectators[msg.senderId];
-
-        let senderName = "Anonymous";
-        if (senderPlayer && msg.senderId !== "anonymous") {
-          senderName = senderPlayer.name;
-        }
-
-        quotedMessage = { ...msg };
-        quotedMessage.senderName = senderName;
-        quotedMessage.meetingName = meeting.name;
-        quotedMessage.fromStateName = state.name;
-        customEmotes = msg.customEmotes; // allow players to use other players' custom emotes if they quote them
-        customStickers = msg.customStickers;
-        break;
-      }
-    }
+    quotedMessage = describeQuotedMessage(message, props.quoteState, players, spectators);
+    customEmotes = quotedMessage?.customEmotes;
+    customStickers = quotedMessage?.customStickers;
   }
-
-  if (message.isQuote && !quotedMessage) return <></>;
 
   if (!message.isQuote && message.content?.indexOf("/me ") === 0) {
     message = { ...message };
@@ -3333,11 +3720,12 @@ const MessageRow = React.memo(function MessageRow(props) {
   }
 
   // if right aligned, use flex direction row-reverse to put timestamp on right hand side
-  // otherwise if in compact mode AKA denseMessages, use inline display to keep everyone on one line if possible
   // otherwise, use flex direction column when in non-compact mode so that nameplate can appear above content
   // otherwise if there is no nameplate, use row to always keep everything on the same line
   const innerClassName = isRightAligned
     ? "message-inner-rightaligned"
+    : alignedNameplate
+    ? "message-inner-aligned"
     : hasNameplate && denseMessages
     ? "message-inner-inline"
     : hasNameplate
@@ -3350,7 +3738,7 @@ const MessageRow = React.memo(function MessageRow(props) {
 
   let className = "message";
   if (message.spectatorChat) className += " spectator-chat";
-  else if (props.iWasPinged) className += " mention";
+  if (props.iWasPinged) className += " mention";
   // A reply shows what it answers above its header (see ReplyReference). One
   // whose quote cannot be found keeps the indented look.
   if (message.replyTo && !message.isQuote && !props.replyPreview)
@@ -3406,6 +3794,8 @@ const MessageRow = React.memo(function MessageRow(props) {
       ref={rowRef}
       className={className}
       data-message-id={message.id ?? undefined}
+      data-message-state={props.sourceState ?? props.stateViewing}
+      data-message-meeting={message.meetingId ?? undefined}
       onPointerDown={clickToReply ? onRowPointerDown : undefined}
       onClick={clickToReply ? onRowClick : undefined}
       onKeyDown={clickToReply ? onRowKeyDown : undefined}
@@ -3413,7 +3803,7 @@ const MessageRow = React.memo(function MessageRow(props) {
       aria-keyshortcuts={clickToReply ? "Enter" : undefined}
       onDoubleClick={() => {
         cancelReplyClick();
-        props.onMessageQuote(message);
+        props.onMessageQuote?.(message);
       }}
       style={messageStyle}
       onMouseEnter={messageOnMouseEnter}
@@ -3429,6 +3819,7 @@ const MessageRow = React.memo(function MessageRow(props) {
             players={players}
             spectators={spectators}
             roleMentions={props.settings.roleMentions}
+            onJump={props.onQuoteJump && (() => props.onQuoteJump(props.replyReferenceQuote))}
           />
         )}
         {(!chainToPrevious || denseMessages || isRightAligned) && (
@@ -3497,7 +3888,7 @@ const MessageRow = React.memo(function MessageRow(props) {
               {message.replyTo && !props.replyPreview && (
                 <i
                   className="fas fa-reply fa-rotate-180 reply-marker"
-                  title="Reply to the quote above"
+                  title="The original message is not available in your history."
                 />
               )}
               {message.spectatorChat && (
@@ -3519,6 +3910,7 @@ const MessageRow = React.memo(function MessageRow(props) {
                     {index > 0 && <br />}
                     <UserText
                       text={line}
+                      gameFormatting={!isServerMessage && !isVoteMessage}
                       settings={user.settings}
                       players={players}
                       spectators={spectators}
@@ -3540,8 +3932,11 @@ const MessageRow = React.memo(function MessageRow(props) {
               </TextEffect>
             </>
           )}
-          {message.isQuote && (
-            <>
+          {message.isQuote && !quotedMessage && (
+            <span className="quote-info">The original message is not available in your history.</span>
+          )}
+          {message.isQuote && quotedMessage && (
+            <QuoteJumpTarget message={message} onJump={props.onQuoteJump}>
               {message.spectatorChat && (
                 <span
                   className="spectator-chat-tag"
@@ -3551,13 +3946,21 @@ const MessageRow = React.memo(function MessageRow(props) {
                 </span>
               )}
               <i className="fas fa-quote-left" />
-              <Timestamp time={quotedMessage.time} />
-              <span className="quote-info">
-                {`${quotedMessage.senderName} on ${quotedMessage.fromStateName}: `}
-              </span>
+              <button
+                type="button"
+                disabled={!props.onQuoteJump}
+                aria-label="Jump to the original quoted message"
+                className="quote-jump-header"
+              >
+                <Timestamp time={quotedMessage.time} />
+                <span className="quote-info">
+                  {`${quotedMessage.senderName} on ${quotedMessage.fromStateName}: `}
+                </span>
+              </button>
               <span className="quote-content">
                 <UserText
                   text={quotedMessage.content}
+                  gameFormatting
                   settings={user.settings}
                   players={players}
                   spectators={spectators}
@@ -3572,7 +3975,7 @@ const MessageRow = React.memo(function MessageRow(props) {
                 />
               </span>
               <i className="fas fa-quote-right" />
-            </>
+            </QuoteJumpTarget>
           )}
         </div>
       </div>
@@ -3713,6 +4116,7 @@ export function Timestamp(props) {
 
 function SpeechInput(props) {
   const game = useContext(GameContext);
+  const siteInfo = useContext(SiteInfoContext);
   const socket = props.socket;
   const meetings = props.meetings;
   const selTab = props.selTab;
@@ -3721,13 +4125,31 @@ function SpeechInput(props) {
   const spectatorChat = !!props.spectatorChat;
 
   const speechInput = props.speechInput;
-  const setSpeechInput = props.setSpeechInput;
+  const updateSpeechInput = props.setSpeechInput;
+  const draftRevision = useRef(0);
+  const setSpeechInput = useCallback((value) => {
+    draftRevision.current++;
+    updateSpeechInput(value);
+  }, [updateSpeechInput]);
   const pendingSpeechRef = useRef(null);
+  const completionRef = useRef(null);
+  const speechInputRef = useRef(null);
+
+  useLayoutEffect(() => {
+    const completion = completionRef.current;
+    if (completion?.value === speechInput) {
+      speechInputRef.current?.setSelectionRange(completion.caret, completion.caret);
+    } else {
+      completionRef.current = null;
+    }
+  }, [speechInput]);
+
+  useEffect(() => {
+    completionRef.current = null;
+  }, [selTab, game.history?.currentState, game.isSpectator]);
   const [speechDropdownOptions, setSpeechDropdownOptions] = useState([]);
   const [speechDropdownValue, setSpeechDropdownValue] = useState("Say");
   const [lastTyped, setLastTyped] = useState(0);
-  const [typingIn, setTypingIn] = useState();
-  const [clearTyping, setClearTyping] = useState();
   const [checkboxOptions, setCheckboxOptions] = useState({});
   const [isDisconnected, setIsDisconnected] = useState(false);
   const [speakCooldown, setSpeakCooldown] = useState({
@@ -3788,23 +4210,18 @@ function SpeechInput(props) {
   }, [selTab, spectatorChat]);
 
   useEffect(() => {
-    if (lastTyped > 0) {
-      clearTimeout(clearTyping);
-      setClearTyping(setTimeout(() => setLastTyped(0), 1000));
-
-      if (typingIn !== selTab) {
-        setTypingIn(selTab);
-
-        if (typingIn != null)
-          socket.send("typing", { meetingId: typingIn, isTyping: false });
-
-        socket.send("typing", { meetingId: selTab, isTyping: true });
-      }
-    } else if (typingIn != null) {
-      setTypingIn(null);
-      socket.send("typing", { meetingId: typingIn, isTyping: false });
-    }
+    if (!lastTyped) return;
+    const timeout = setTimeout(() => setLastTyped(0), 1000);
+    return () => clearTimeout(timeout);
   }, [lastTyped]);
+
+  const isTyping = Boolean(lastTyped && isCurrentState && selTab &&
+    !meetings[selTab]?.anonymous && speechDropdownValue === "Say");
+  useEffect(() => {
+    if (!isTyping) return;
+    socket.send("typing", { meetingId: selTab, isTyping: true });
+    return () => socket.send("typing", { meetingId: selTab, isTyping: false });
+  }, [isTyping, selTab, socket]);
 
   useEffect(() => {
     if (
@@ -3826,14 +4243,20 @@ function SpeechInput(props) {
       (pending.anonymous && lastMessage.senderId === "anonymous");
 
     if (
+      pending.meetingId === selTab &&
       !lastMessage.isQuote &&
+      lastMessage.id !== pending.previousMessageId &&
       lastMessage.content === pending.content &&
+      (!pending.replyTarget || lastMessage.replyTo) &&
       matchesSender
     ) {
-      setSpeechInput("");
+      if (pending.draftRevision === draftRevision.current) setSpeechInput("");
+      if (pending.replyTarget) {
+        game.setReplyTarget((target) => target === pending.replyTarget ? null : target);
+      }
       pendingSpeechRef.current = null;
     }
-  }, [game.history, game.self, selTab, isCurrentState, meetings, setSpeechInput]);
+  }, [game.history, game.self, game.setReplyTarget, selTab, isCurrentState, meetings, setSpeechInput]);
 
   useEffect(() => {
     if (!socket.on) return;
@@ -3942,6 +4365,7 @@ function SpeechInput(props) {
   }
 
   function onSpeechType(e) {
+    completionRef.current = null;
     if (isSpeakCooldownActive) return;
     setSpeechInput(e.target.value);
 
@@ -3955,16 +4379,44 @@ function SpeechInput(props) {
       speechDropdownValue === "Say"
     ) {
       setLastTyped(Date.now());
+    } else {
+      setLastTyped(0);
     }
   }
 
   const replyTarget = game.replyTarget;
   const setReplyTarget = game.setReplyTarget;
+  useEffect(() => {
+    if (replyTarget) document.getElementById("speechInput")?.focus();
+  }, [replyTarget]);
 
   function onSpeechSubmit(e) {
+    if (e.key !== "Tab" || e.shiftKey) completionRef.current = null;
     if (isSpeakCooldownActive) return;
 
     if (e.key === "Enter" && selTab && speechInput.length) {
+      setLastTyped(0);
+      if (replyTarget?.deliveryMeetingId != null &&
+          (replyTarget.deliveryMeetingId !== selTab ||
+            replyTarget.currentState !== game.history.currentState)) {
+        setReplyTarget(null);
+        return;
+      }
+      // Holding Enter, or pressing it again before the first send comes back,
+      // would send the same line twice. Allow it again after a few seconds in
+      // case the first was never delivered.
+      const pending = pendingSpeechRef.current;
+      if (
+        e.repeat ||
+        (pending &&
+          pending.content === speechInput &&
+          pending.meetingId === selTab &&
+          Date.now() - pending.sentAt < PENDING_SPEECH_RESEND_MS)
+      ) {
+        e.preventDefault();
+        return;
+      }
+
       const abilityInfo = speechDropdownValue.split(":");
       var abilityName = abilityInfo[0];
       var abilityTarget = abilityInfo[1];
@@ -3984,6 +4436,10 @@ function SpeechInput(props) {
         } else {
           pendingSpeechRef.current = {
             content: speechInput,
+            draftRevision: draftRevision.current,
+            meetingId: selTab,
+            previousMessageId: meetings[selTab]?.messages?.at(-1)?.id,
+            sentAt: Date.now(),
             anonymous:
               Boolean(abilityName) || Boolean(meetings[selTab]?.anonymous),
           };
@@ -3994,9 +4450,14 @@ function SpeechInput(props) {
           content: speechInput,
           abilityName,
         });
+        if (replyTarget && !reply) {
+          pendingSpeechRef.current = null;
+          siteInfo.showAlert("Cancel your reply before sending a command or using a speech ability.", "warning");
+          return;
+        }
         if (reply) {
+          pendingSpeechRef.current.replyTarget = replyTarget;
           socket.send("reply", reply);
-          setReplyTarget(null);
         } else {
           socket.send("speak", {
             content: speechInput,
@@ -4016,25 +4477,52 @@ function SpeechInput(props) {
       // Tab completes a name; Shift+Tab leaves the chat box as usual (back
       // to the messages, which can be replied to with Enter).
       e.preventDefault();
-      const words = speechInput.split(" ");
-      const word = words.pop();
-      const completed = completePlayerName(
+      const input = e.target;
+      const caret = input.selectionStart;
+      if (caret !== input.selectionEnd) {
+        completionRef.current = null;
+        return;
+      }
+      // Do not splice a completion into the middle of an existing word.
+      if (caret < speechInput.length && !/\s/.test(speechInput[caret])) {
+        completionRef.current = null;
+        return;
+      }
+      const previous = completionRef.current;
+      const continuing =
+        previous?.value === speechInput && previous.caret === caret;
+      const start = continuing
+        ? previous.start
+        : speechInput.slice(0, caret).search(/\S*$/);
+      const word = continuing ? previous.word : speechInput.slice(start, caret);
+      const completed = cyclePlayerName(
         word,
         tabCompleteNames({
           players,
           spectators: game.spectators,
           isPregame: game.history?.currentState == -1,
           isSpectator: game.isSpectator,
-        })
+        }),
+        continuing ? previous.completed : undefined
       );
+      completionRef.current = null;
       if (completed === undefined) return;
-      if (completed) {
-        words.push(completed);
-        setSpeechInput(words.join(" "));
-      } else if (word.toLowerCase() === "@everyone".substring(0, word.length)) {
-        words.push("@everyone");
-        setSpeechInput(words.join(" "));
-      }
+      const replacement =
+        completed ||
+        (word.toLowerCase() === "@everyone".substring(0, word.length)
+          ? "@everyone"
+          : null);
+      if (!replacement) return;
+      const value =
+        speechInput.slice(0, start) + replacement + speechInput.slice(caret);
+      completionRef.current = {
+        word,
+        start,
+        completed: replacement,
+        value,
+        caret: start + replacement.length,
+      };
+      setSpeechInput(value);
     }
   }
 
@@ -4090,6 +4578,7 @@ function SpeechInput(props) {
             name="MafiaSpeech"
             inputProps={{
               inputMode: "text",
+              title: "Formatting: **bold**, *italic*, __underline__, ~~strikethrough~~. Escape markers with a backslash.",
               autoCorrect: "on",
               autoCapitalize: "on",
               autoComplete: "off",
@@ -4099,6 +4588,20 @@ function SpeechInput(props) {
             placeholder={speechPlaceholder}
             onChange={onSpeechType}
             onKeyDown={onSpeechSubmit}
+            inputRef={speechInputRef}
+            onBlur={() => {
+              completionRef.current = null;
+            }}
+            onSelect={(e) => {
+              const completion = completionRef.current;
+              if (
+                completion &&
+                (e.target.selectionStart !== completion.caret ||
+                  e.target.selectionEnd !== completion.caret)
+              ) {
+                completionRef.current = null;
+              }
+            }}
             enterKeyHint="done"
             disabled={isSpeakCooldownActive}
             sx={{
@@ -4224,18 +4727,11 @@ export function PlayerRows({ players, className = "", renderMarker, renderRowEnd
   const user = useContext(UserContext);
   const theme = useTheme();
   const accessibleNameColors = user.settings?.accessibleNameColors;
-  const [activity, updateActivity] = useActivity();
-  const [visibleTyping, setVisibleTyping] = useState({});
-  const typingTimeoutsRef = useRef({});
-  const lastStateChangeTimeRef = useRef(0);
-  const activityUpdateTimeRef = useRef({});
 
   const {
     gameType,
-    socket,
     history,
     setup,
-    self,
     stateViewing,
     rolePredictions,
     toggleRolePrediction,
@@ -4247,127 +4743,7 @@ export function PlayerRows({ players, className = "", renderMarker, renderRowEnd
   } = game;
   const kudosIds = kudosAwardedIds(kudos);
 
-  const prevStateRef = useRef(history?.currentState);
-
-  // Track when the current state changes (not stateViewing, but the actual game state)
-  useEffect(() => {
-    if (!history || history.currentState === undefined) {
-      return;
-    }
-
-    const currentState = history.currentState;
-
-    if (prevStateRef.current !== currentState) {
-      lastStateChangeTimeRef.current = Date.now();
-      prevStateRef.current = currentState;
-      // Clear all visible typing indicators when state changes
-      setVisibleTyping({});
-      // Clear all pending timeouts
-      Object.values(typingTimeoutsRef.current).forEach((timeout) => {
-        clearTimeout(timeout);
-      });
-      typingTimeoutsRef.current = {};
-    }
-  }, [history?.currentState]);
-
-  useEffect(() => {
-    if (socket && socket.on) {
-      socket.on("typing", (info) => {
-        const now = Date.now();
-        activityUpdateTimeRef.current[info.playerId] = now;
-
-        updateActivity({
-          type: "typing",
-          playerId: info.playerId,
-          meetingId: info.meetingId,
-        });
-      });
-    }
-  }, [socket, updateActivity]);
-
-  // Handle typing indicator visibility - only delay if within 2s of state change
-  useEffect(() => {
-    const now = Date.now();
-    const stateChangeWindow = 2000; // 2 seconds
-    const lastStateChangeTime = lastStateChangeTimeRef.current;
-
-    // Only apply delay logic if we've had at least one state change
-    const isWithinStateChangeWindow =
-      lastStateChangeTime > 0 && now - lastStateChangeTime < stateChangeWindow;
-
-    // Clear existing timeouts and visible indicators for players that are no longer typing
-    Object.keys(typingTimeoutsRef.current).forEach((playerId) => {
-      if (!activity.typing[playerId]) {
-        clearTimeout(typingTimeoutsRef.current[playerId]);
-        delete typingTimeoutsRef.current[playerId];
-        setVisibleTyping((prev) => {
-          const next = { ...prev };
-          delete next[playerId];
-          return next;
-        });
-        delete activityUpdateTimeRef.current[playerId];
-      }
-    });
-
-    // Set visibility for players who are typing
-    Object.keys(activity.typing).forEach((playerId) => {
-      const meetingId = activity.typing[playerId];
-
-      // If player is already visible and still typing, keep them visible
-      if (visibleTyping[playerId] === meetingId) {
-        return;
-      }
-
-      // If there's already a timeout for this player, don't create a new one
-      if (typingTimeoutsRef.current[playerId]) {
-        return;
-      }
-
-      // Only delay if we're currently within 1.5 seconds of a state change
-      if (isWithinStateChangeWindow) {
-        // Calculate remaining delay needed
-        const timeSinceStateChange = now - lastStateChangeTime;
-        const remainingDelay = stateChangeWindow - timeSinceStateChange;
-
-        // Set timeout to show typing indicator after remaining delay
-        typingTimeoutsRef.current[playerId] = setTimeout(() => {
-          setVisibleTyping((prev) => ({
-            ...prev,
-            [playerId]: meetingId,
-          }));
-          delete typingTimeoutsRef.current[playerId];
-        }, remainingDelay);
-      } else {
-        // Show immediately if not within state change window
-        setVisibleTyping((prev) => ({
-          ...prev,
-          [playerId]: meetingId,
-        }));
-      }
-    });
-
-    // Cleanup function to clear all timeouts
-    return () => {
-      Object.values(typingTimeoutsRef.current).forEach((timeout) => {
-        clearTimeout(timeout);
-      });
-      typingTimeoutsRef.current = {};
-    };
-  }, [activity.typing, visibleTyping]);
-
   const stateViewingInfo = history.states[stateViewing];
-  const selTab = stateViewingInfo && stateViewingInfo.selTab;
-
-  // Clear visible typing indicators when viewing state or meeting changes
-  useEffect(() => {
-    // Clear all visible typing indicators when viewing state changes
-    setVisibleTyping({});
-    // Clear all pending timeouts
-    Object.values(typingTimeoutsRef.current).forEach((timeout) => {
-      clearTimeout(timeout);
-    });
-    typingTimeoutsRef.current = {};
-  }, [stateViewing, selTab]);
 
   const isPlayerIsolated = (playerId) => isolatedPlayers.has(playerId);
 
@@ -4385,38 +4761,15 @@ export function PlayerRows({ players, className = "", renderMarker, renderRowEnd
       ? rolePrediction
       : stateViewingInfo.roles[player.id];
 
-    var showBubbles =
-      (Object.keys(history.states[history.currentState].dead).includes(self) && Object.keys(history.states[history.currentState].dead)[self] == true) ||
-      players.find((x) => x.id === self) !== undefined;
-    var colorAutoScheme = false;
-    var bubbleColor = "black";
-    if (document.documentElement.classList.length === 0) {
-      colorAutoScheme = true;
-    } else {
-      if (!document.documentElement.classList.contains("light-mode")) {
-        if (!document.documentElement.classList.contains("dark-mode")) {
-          colorAutoScheme = true;
-        } else {
-          bubbleColor = "white";
-        }
-      } else {
-        bubbleColor = "black";
-      }
-    }
-
-    if (colorAutoScheme) {
-      if (window.matchMedia("(prefers-color-scheme: dark)").matches) {
-        bubbleColor = "white";
-      }
-    }
-
     const readyCheck = readyCheckInfo?.active;
     const isReady = readyCheck && readyCheckInfo.readyPlayers[player.id];
 
     return (
-      <div 
-        className={`player ${className ? className : ""}`} data-player-name={player.name} 
+      <RosterRow
+        className={className}
         key={player.id}
+        participant={player}
+        hasRoleColumn={stateViewing !== -1}
         style={readyCheck ? {
           boxShadow: isReady ? "inset 4px 0 0 #4caf50" : "inset 4px 0 0 #e02626",
           backgroundColor: isReady ? "#4caf500c" : "#e026260c",
@@ -4458,7 +4811,6 @@ export function PlayerRows({ players, className = "", renderMarker, renderRowEnd
                 square: true,
               })}
               dead={className === "dead"}
-              active={activity.speaking[player.id]}
               noLink={stateViewing >= 0 && game.options.anonymousGame}
               includeMiniprofile
             />
@@ -4490,15 +4842,6 @@ export function PlayerRows({ players, className = "", renderMarker, renderRowEnd
             </Box>
           );
         })()}
-        {selTab && showBubbles && visibleTyping[player.id] === selTab && (
-          <ReactLoading
-            className={`typing-icon ${stateViewing != -1 ? "has-role" : ""}`}
-            type="bubbles"
-            color={bubbleColor}
-            width="20"
-            height="20"
-          />
-        )}
         {readyCheck && (
           <Box sx={{ marginLeft: "auto", display: "flex", alignItems: "center" }}>
             {isReady ?
@@ -4516,7 +4859,7 @@ export function PlayerRows({ players, className = "", renderMarker, renderRowEnd
             {renderRowEnd(player)}
           </Box>
         )}
-      </div>
+      </RosterRow>
     );
   });
 
@@ -4532,7 +4875,7 @@ export function PlayerList(props) {
   const stateViewingInfo = history.states[game.stateViewing];
   const orderedPlayers = getOrderedPlayers(game.players);
   const alivePlayers = orderedPlayers.filter(
-    (p) => !stateViewingInfo.dead[p.id] && !p.left
+    (p) => !stateViewingInfo.dead[p.id] && !stateViewingInfo.exorcised[p.id] && !p.left
   );
   const deadPlayers = orderedPlayers.filter(
     (p) =>
@@ -4548,8 +4891,10 @@ export function PlayerList(props) {
     <Stack
       direction="row"
       spacing={1}
+      useFlexGap
       sx={{
         width: "100%",
+        flexWrap: "wrap",
         alignItems: "center",
       }}
     >
@@ -4617,7 +4962,7 @@ export function PlayerList(props) {
             renderMarker={renderMarker}
             renderRowEnd={renderRowEnd}
           />
-          <PregameSpectatorRows />
+          <SpectatorRows />
           <RehostInvite priority={2} />
         </div>
       }
@@ -4625,14 +4970,11 @@ export function PlayerList(props) {
   );
 }
 
-// Who is spectating. Everyone sees it in pregame; once the game starts only
-// spectators do (players keep the eye count in the header).
-function PregameSpectatorRows() {
+export function SpectatorRows() {
   const game = useContext(GameContext);
   const user = useContext(UserContext);
   const theme = useTheme();
-
-  const watching = pregameSpectatorList(game.spectators, {
+  const watching = visibleSpectatorList(game.spectators, {
     currentState: game.history?.currentState,
     stateViewing: game.stateViewing,
     review: game.review,
@@ -4647,7 +4989,7 @@ function PregameSpectatorRows() {
         Spectators
       </div>
       {watching.map((spectator) => (
-        <div className="player pregame-spectator" key={spectator.id}>
+        <RosterRow participant={spectator} className="pregame-spectator" key={spectator.id}>
           <NameWithAvatar
             {...playerNameWithAvatarProps(spectator, {
               user,
@@ -4656,7 +4998,7 @@ function PregameSpectatorRows() {
             })}
             includeMiniprofile
           />
-        </div>
+        </RosterRow>
       ))}
     </div>
   );
@@ -6418,7 +6760,22 @@ function SettingsForm({ handleClose = null, onLeave = null }) {
       step: 0.1,
       value: settings.importantVolume,
     },
+    {
+      label: "Virtualize transcript",
+      ref: "virtualizeTranscript",
+      type: "boolean",
+      value: settings.virtualizeTranscript,
+    },
   ]);
+
+  // Settings may load after this form mounts; reflect the persisted preference.
+  useEffect(() => {
+    updateFormFields({
+      ref: "virtualizeTranscript",
+      prop: "value",
+      value: settings.virtualizeTranscript,
+    });
+  }, [settings.virtualizeTranscript, updateFormFields]);
 
   function handleFieldChange(action) {
     if (
@@ -6486,6 +6843,11 @@ function SettingsForm({ handleClose = null, onLeave = null }) {
         </Button>
       )}
       <Form compact fields={formFields.slice(1)} onChange={handleFieldChange} />
+      <Typography variant="caption" color="text.secondary">
+        Virtualization keeps long chats responsive by rendering only nearby messages.
+        To use browser Find (Ctrl/Cmd+F) or select the full history, turn off
+        Virtualize transcript and click Save. Loading the full history may be slower.
+      </Typography>
     </Stack>
   );
 
@@ -6549,7 +6911,7 @@ export function SettingsMenu() {
     <SideMenu
       title="Settings"
       isAccordionMenu
-      scrollable={expanded}
+      scrollable
       content={<SettingsForm handleClose={handleClose} />}
       expanded={expanded}
       onChange={handleToggle}
@@ -6666,18 +7028,81 @@ function FirstGameModal(props) {
 export function SpeechFilter() {
   const game = useContext(GameContext);
   const {
+    active,
     isolationEnabled,
     setIsolationEnabled,
     speechFilters: filters,
     setSpeechFilters: setFilters,
-    stateViewing,
+    speechFilterOpen,
+    setSpeechFilterOpen,
+    players,
+    spectators,
   } = game;
+
+  const containsRef = useRef(null);
+  const focusOnOpen = useRef(false);
+
+  const focusContains = useCallback(() => {
+    const input = containsRef.current;
+    // A collapsed mobile info sheet keeps the content mounted but hidden;
+    // never pull focus into an off-screen field.
+    if (!input || !input.getClientRects().length) return;
+    input.focus();
+    input.select();
+  }, []);
+
+  const openForTyping = useCallback(() => {
+    if (speechFilterOpen) {
+      focusContains();
+      return;
+    }
+    focusOnOpen.current = true;
+    setSpeechFilterOpen(true);
+  }, [focusContains, speechFilterOpen, setSpeechFilterOpen]);
+
+  useSpeechFilterShortcut(active !== false, openForTyping);
+
+  useEffect(() => {
+    if (!speechFilterOpen || !focusOnOpen.current) return undefined;
+    focusOnOpen.current = false;
+    // Let the accordion paint its expanded content before moving the caret.
+    const frame = requestAnimationFrame(focusContains);
+    return () => cancelAnimationFrame(frame);
+  }, [focusContains, speechFilterOpen]);
+
+  // The roster is the authoritative list: the filter is a pick, not a name
+  // guess, and it can target spectators the roster does not list.
+  const playerNames = useMemo(() => {
+    const names = new Set();
+    for (const player of Object.values(players || {})) {
+      if (player?.name) names.add(player.name);
+    }
+    for (const spectator of Object.values(spectators || {})) {
+      if (spectator?.name) names.add(spectator.name);
+    }
+    return [...names].sort((a, b) => a.localeCompare(b));
+  }, [players, spectators]);
 
   const toggleIsolationEnabled = () => setIsolationEnabled(!isolationEnabled);
 
+  // A selected name can outlive the roster entry (a player leaves while the
+  // filter is set). Keep it as an option so the field keeps showing the value
+  // instead of warning that it is not in the list.
+  const fromValue = filters?.from || "";
+  const fromOptions =
+    fromValue && !playerNames.includes(fromValue)
+      ? [fromValue, ...playerNames]
+      : playerNames;
+
+  const filterActive = hasSpeechFilter(filters);
+
+  function clearFilters() {
+    setFilters({ from: "", contains: "" });
+  }
+
   function onFilter(type, value) {
     setFilters(
-      update(filters, {
+      update(filters || { from: "", contains: "" }, {
         [type]: {
           $set: value,
         },
@@ -6685,36 +7110,87 @@ export function SpeechFilter() {
     );
   }
 
-  if (stateViewing < 0) return <></>;
-
   return (
     <SideMenu
-      title="Speech Filters"
+      title={
+        <span>
+          Speech Filters
+          {filterActive && (
+            <span className="speech-filter-status">Filtered</span>
+          )}
+        </span>
+      }
       isAccordionMenu
+      expanded={Boolean(speechFilterOpen)}
+      onChange={() => setSpeechFilterOpen(!speechFilterOpen)}
       content={
         <div className="speech-filters">
-          <div style={{ marginBottom: "10px" }}>
+          <div className="speech-filter-isolate">
             <input
               id="isolateMessagesCheckbox"
               type="checkbox"
-              value={isolationEnabled}
+              checked={Boolean(isolationEnabled)}
               onChange={toggleIsolationEnabled}
             />
             <label htmlFor="isolateMessagesCheckbox"> Isolate messages</label>
           </div>
-          <input
-            type="text"
-            placeholder="From user"
-            value={filters.from}
-            onChange={(e) => onFilter("from", e.target.value)}
-            style={{ marginBottom: "10px" }}
+          <Autocomplete
+            size="small"
+            options={fromOptions}
+            value={filters?.from || null}
+            onChange={(event, value) => onFilter("from", value || "")}
+            autoHighlight
+            renderInput={(params) => (
+              <TextField
+                {...params}
+                variant="standard"
+                placeholder="From player"
+                InputProps={{
+                  ...params.InputProps,
+                  disableUnderline: true,
+                  sx: {
+                    backgroundColor: "var(--scheme-color-sec)",
+                    color: "var(--scheme-color-text)",
+                    px: 1,
+                    borderRadius: "4px",
+                  },
+                }}
+                inputProps={{
+                  ...params.inputProps,
+                  "aria-label": "From player",
+                }}
+              />
+            )}
           />
           <input
+            ref={containsRef}
             type="text"
             placeholder="Contains"
-            value={filters.contains}
+            value={filters?.contains || ""}
             onChange={(e) => onFilter("contains", e.target.value)}
           />
+          {filterActive && (
+            <Button
+              variant="text"
+              color="inherit"
+              size="small"
+              onClick={clearFilters}
+              sx={{
+                alignSelf: "flex-start",
+                px: 0,
+                minWidth: 0,
+                textTransform: "none",
+                color: "var(--scheme-color-text)",
+                opacity: 0.7,
+                "&:hover": {
+                  opacity: 1,
+                  backgroundColor: "transparent",
+                },
+              }}
+            >
+              Clear filters
+            </Button>
+          )}
         </div>
       }
     />
@@ -6740,6 +7216,7 @@ export function PinnedMessages() {
   const sortedPinnedMessages = Object.values(game.pinnedMessages).sort(
     sortMessagesByTimestamp
   );
+  const referenceDestination = getCurrentSpeechTarget(game.history, game.isSpectator).meetingId;
 
   const pinnedMessages = sortedPinnedMessages.map((message, i) => {
     return (
@@ -6753,7 +7230,8 @@ export function PinnedMessages() {
         spectators={game.spectators}
         stateViewing={game.stateViewing}
         key={message.id || message.messageId + message.time || i}
-        onMessageQuote={game.onMessageQuote}
+        onMessageQuote={referenceDestination && game.onMessageQuote}
+        onMessageReply={referenceDestination && game.onMessageReply}
         onPinMessage={game.onPinMessage}
         isMessagePinned={game.isMessagePinned}
         settings={game.settings}
@@ -7225,6 +7703,20 @@ export function useHistoryReducer() {
           }
           break;
         }
+        case "exorcised": {
+          if (history.states[history.currentState]) {
+            return update(history, {
+              states: {
+                [history.currentState]: {
+                  exorcised: {
+                    [action.playerId]: { $set: action.exorcised },
+                  },
+                },
+              },
+            });
+          }
+          break;
+        }
         case "death": {
           if (history.states[history.currentState]) {
             return update(history, {
@@ -7381,6 +7873,7 @@ export function useSettingsReducer() {
     messageLayout: "default",
     legacyObituaries: false,
     highlightMentions: true,
+    virtualizeTranscript: true,
   };
 
   function clampVolume(value, fallback = 1) {
@@ -7499,42 +7992,4 @@ export function useSettingsReducer() {
 
     return newSettings || settings;
   }, defaultSettings);
-}
-
-export function useActivity() {
-  // const volumeThreshold = 0.001;
-  const [activity, updateActivity] = useReducer(
-    (activity, action) => {
-      var newActivity;
-
-      switch (action.type) {
-        case "typing":
-          newActivity = update(activity, {
-            typing: {
-              [action.playerId]: {
-                $set: action.meetingId,
-              },
-            },
-          });
-          break;
-        case "speaking":
-          var newSpeaking = action.players.reduce((speaking, playerId) => {
-            speaking[playerId] = true;
-            return speaking;
-          }, {});
-
-          newActivity = update(activity, {
-            speaking: {
-              $set: newSpeaking,
-            },
-          });
-          break;
-      }
-
-      return newActivity || activity;
-    },
-    { typing: {}, speaking: {} }
-  );
-
-  return [activity, updateActivity];
 }

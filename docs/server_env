@@ -3,6 +3,10 @@ PORT=3000
 UPLOAD_PATH=uploads
 BASE_URL=http://localhost:3001
 
+# optional - full Discord OAuth redirect URL, if it is not BASE_URL + /auth/discord/redirect
+# (or the fixed local address used when NODE_ENV contains "development").
+# DISCORD_CALLBACK_URL=
+
 GAME_PORTS=[3010]
 CHAT_PORT=2999
 SOCKET_PING_INTERVAL=10000
@@ -19,6 +23,10 @@ MONGO_URL=mongodb
 MONGO_DB=ultimafia
 MONGO_USER=admin
 MONGO_PW=password
+
+# optional Redis endpoint; unset or empty uses redis://redis:6379 for Docker
+# Host-run CI sets redis://127.0.0.1:6379 for its mapped service port.
+REDIS_URL=
 
 # any number from 0 to 15
 REDIS_DB=0
@@ -47,6 +55,15 @@ RESERVED_NAMES={}
 #optional
 REPORT_DISCORD_WEBHOOK=[{"boards": ["boardShortId"], "hook": "discordWebhookUrl"}]
 
+# optional - activity-report service. Posts player activity charts to a Discord
+# webhook every 15 minutes. Leave the webhook unset to run the sampler without
+# posting. ACTIVITY_MONGO_USER/PW should be a read-only Mongo user; they fall
+# back to MONGO_USER/MONGO_PW when unset.
+ACTIVITY_DISCORD_WEBHOOK=
+ACTIVITY_MONGO_USER=
+ACTIVITY_MONGO_PW=
+ACTIVITY_REPORT_MINUTES=15
+
 # optional - GitHub PAT used to file user-submitted feedback as issues
 # Token needs "issues: write" permission on the repo below
 GITHUB_ACCESS_TOKEN=
@@ -56,9 +73,10 @@ GITHUB_FEEDBACK_REPO=ultimafia
 #optional - dev use only
 DEV_USERNAME=x
 
-# optional - web push notifications ("your game is starting" while the tab is
-# closed or backgrounded). Push is disabled and the client skips the whole flow
-# when these are unset, so a dev environment works fine without them.
+# optional - web push notifications ("your game is starting" and "your game is in
+# kicks" while the tab is closed or backgrounded). Push is disabled and the client
+# skips the whole flow when these are unset, so a dev environment works fine
+# without them.
 # Generate a pair with:  node -e "console.log(require('web-push').generateVAPIDKeys())"
 # VAPID_SUBJECT must be a mailto: or https: URL identifying the sender; it
 # defaults to BASE_URL.

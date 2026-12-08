@@ -419,16 +419,6 @@ const roleData = {
         },
       ],
     },
-    Soprano: {
-      alignment: "Village",
-      category: "Protective",
-      tags: ["Protective", "Visiting", "Death Interaction", "Basic", "Killing"],
-      description: [
-        "Each night, you can choose to visit one player and protect them from death.",
-        "If you die, the player you most recently protected will also die.",
-      ],
-      nightOrder: [["Protect", PRIORITY_NIGHT_SAVER]],
-    },
     Martyr: {
       alignment: "Village",
       category: "Protective",
@@ -3018,7 +3008,7 @@ const roleData = {
       alignment: "Mafia",
       tags: ["Clean", "Information", "Roles", "Basic", "Kill Interaction"],
       description: [
-        "Once per game at night, you can choose to hide and learn the role of the player killed by the Mafia.",
+        "Once per game at night, you can choose to hide and learn the role of the player killed by the Mafia. (Not a visit)",
         //"Chooses to clean a mafia kill once per game.",
         //"Player's role will be hidden from the town if kill is successful.",
         //"Learns the cleaned player's role.",
