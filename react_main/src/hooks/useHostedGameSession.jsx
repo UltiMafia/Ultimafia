@@ -24,8 +24,8 @@ export function useHostedGameSession() {
     }
     previousSite.current = gameReturnLocations.current.get(location.key);
   }
-  const activeRef = useRef(inGame);
-  activeRef.current = inGame;
+  const routeGameIdRef = useRef(routeGameId);
+  routeGameIdRef.current = routeGameId;
   const [hostedGame, setHostedGame] = useState(null);
   const hostedGameRef = useRef(hostedGame);
   hostedGameRef.current = hostedGame;
@@ -46,14 +46,20 @@ export function useHostedGameSession() {
   // Confirming the leave dialog closes it, which goes Back to remove its
   // history entry. Leave only after that Back lands: replacing the entry first
   // let the Back return to the game page, which rejoined as a spectator.
-  const leaveGameSession = useCallback(() => {
+  const leaveGameSession = useCallback(({ returnToLobby = false } = {}) => {
     const leavingId = hostedGameRef.current?.id ?? null;
     afterOverlayBack(() => {
       // A Leave that waited for the dialog's Back must not end or redirect a
       // different game opened in the meantime.
       if ((hostedGameRef.current?.id ?? null) !== leavingId) return;
+      const activeGameId = routeGameIdRef.current;
+      if (activeGameId && activeGameId !== leavingId) return;
       setHostedGame(null);
-      if (!activeRef.current) return;
+      if (!activeGameId) return;
+      if (returnToLobby) {
+        navigate("/play", { replace: true });
+        return;
+      }
       const previous = previousSite.current;
       navigate(gameIdAt(previous.pathname) ? "/play" : {
         pathname: previous.pathname,

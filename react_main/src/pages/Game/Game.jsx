@@ -274,6 +274,7 @@ export default function Game(props) {
   const [loaded, setLoaded] = useState(false);
   const [review, setReview] = useState(false);
   const [leave, setLeave] = useState(false);
+  const leaveCauseRef = useRef(null);
   const sessionIdentityValid = useGameSessionIdentity(() => setLeave(true));
   const [finished, setFinished] = useState(false);
   const [port, setPort] = useState();
@@ -624,7 +625,19 @@ export default function Game(props) {
     }
   }
 
+  function endSessionFromServer() {
+    if (noLeaveRef.current || leaveCauseRef.current) return false;
+    leaveCauseRef.current = "server";
+    // A late connection lookup must not reopen a session the server closed.
+    connectionRequests.current.invalidate();
+    setLeave(true);
+    user.setInGame((current) => (current === gameId ? null : current));
+    return true;
+  }
+
   function leaveGame() {
+    // A matching socket acknowledgement should not change manual Leave.
+    if (!leaveCauseRef.current) leaveCauseRef.current = "manual";
     stopReadyBellRepeat();
     if (finished) siteInfo.hideAllAlerts();
 
@@ -694,7 +707,9 @@ export default function Game(props) {
   // game only reports that it left, whether by the player's action or because
   // the server ended the game.
   useEffect(() => {
-    if (leave && props.onLeave) props.onLeave();
+    if (leave && props.onLeave) {
+      props.onLeave({ returnToLobby: leaveCauseRef.current === "server" });
+    }
   }, [leave, props.onLeave]);
 
   // Warn before a reload or tab close while a game is in progress. In-app
@@ -1135,6 +1150,7 @@ export default function Game(props) {
 
     socket.on("finished", () => {
       setFinished(true);
+      endSessionFromServer();
     });
 
     // Tutorial games have no kudos at all (the server never starts a vote).
@@ -1420,8 +1436,7 @@ export default function Game(props) {
     socket.on("left", (data) => {
       isSpectatorRef.current = false;
       stopReadyBellRepeatRef.current();
-      if (!noLeaveRef.current) {
-        setLeave(true);
+      if (endSessionFromServer()) {
         siteInfo.hideAllAlerts();
         // The server says why it removed us (e.g. a missed ready check).
         if (data && typeof data.reason === "string") {
