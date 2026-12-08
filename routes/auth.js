@@ -15,6 +15,7 @@ const {
 const { sendFlaggedUserDiscordAlert } = require("./report");
 const { normalizeFingerprint, checkFingerprintBan } = require("../modules/fingerprintBan");
 const { recordLoginFingerprint } = require("../modules/fingerprintLogin");
+const { recordFingerprintDiagnostic } = require("../modules/fingerprintDiagnostics");
 const {
   isArmored,
   sharesSignupEvidenceWithArmor,
@@ -29,14 +30,9 @@ const {
   isAllowedSignupEmail,
 } = require("../modules/authProviders");
 const { planEmailSync } = require("../modules/accountEmail");
+const { resolveDiscordCallbackUrl } = require("../modules/discordCallback");
 
-let callbackUrl;
-
-if (process.env.NODE_ENV.includes("development")) {
-  callbackUrl = "http://127.0.0.1:3000/auth/discord/redirect";
-} else {
-  callbackUrl = process.env.BASE_URL + "/auth/discord/redirect";
-}
+const callbackUrl = resolveDiscordCallbackUrl();
 
 passport.use(
   new DiscordStrategy(
@@ -456,8 +452,16 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
         return armorShared;
       };
 
+      const checks = { ip: bannedSameIP.length ? "match" : "no-match", fingerprint: "not-run" };
+      const recordSignup = (outcome, fp, userId) => recordFingerprintDiagnostic({
+        userId, source: "signup", raw: fingerprint, fp, checks, outcome,
+      });
       if (bannedSameIP.length > 0) {
-        if (!(await signupSharesArmor())) return;
+        if (!(await signupSharesArmor())) {
+          await recordSignup("blocked-ip", fingerprintMatch);
+          return;
+        }
+        checks.ip = "exempt-match";
         logger.warn(
           `Plot Armor: allowed a sign-up from an IP shared with ${bannedSameIP.length} banned user(s), because it shares an IP or device with an armored account.`
         );
@@ -467,7 +471,9 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       if (aliasAccount) throw { emailAliasInUse: true };
 
       var fingerprintBan = fingerprintMatch ? await checkFingerprintBan(fingerprintMatch) : null;
+      checks.fingerprint = fingerprintBan || (fingerprintMatch ? "no-match" : "not-run");
       if (fingerprintBan && (await signupSharesArmor())) {
+        checks.fingerprintExempt = true;
         logger.warn(
           `Plot Armor: allowed a sign-up whose device fingerprint ${
             fingerprintBan === "block" ? "exactly matches" : "partly matches"
@@ -475,7 +481,10 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
         );
         fingerprintBan = null;
       }
-      if (fingerprintBan === "block") throw { banEvasion: true };
+      if (fingerprintBan === "block") {
+        await recordSignup("blocked-fingerprint", fingerprintMatch);
+        throw { banEvasion: true };
+      }
 
       // Apple's private relay addresses are allowed for Apple sign-ins.
       if (!isAllowedSignupEmail(email, provider || "", allowedEmailDomans))
@@ -600,6 +609,11 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       } else {
         await syncRankedCompetitiveAccess(id);
       }
+      checks.restriction = fingerprintRestricted ? "fingerprint" :
+        flagReason?.startsWith("High fraud score") ? "ip-reputation" :
+        flagReason === "Shared IP with flagged user" ? "shared-ip" :
+        flagReason === "Shared email with flagged user" ? "shared-email" : "none";
+      await recordSignup(suspicious ? "restricted" : "allowed", fingerprintMatch, id);
     } else if (!id && bannedUser) {
       //(8) (9) with no running site ban (that case is handled above): another
       // ban takes sign-in away, so the sign-in is refused as before.

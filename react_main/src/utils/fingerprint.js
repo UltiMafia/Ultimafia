@@ -271,10 +271,25 @@ async function collectFingerprint() {
           languages: navigator.languages,
         };
 
+        const stableJson = JSON.stringify(stable);
+        const unstableJson = JSON.stringify(unstable);
+        // The stable snapshot embeds the canvas as a data URL, which alone runs to tens of
+        // kilobytes. Cap generously so it is sent rather than dropped, and report an
+        // oversized snapshot explicitly instead of looking like the client sent nothing.
+        const stableBytes = te.encode(stableJson).length;
+        const unstableBytes = te.encode(unstableJson).length;
         return {
           platform: "web",
-          stable: "v2:" + (await sha256(JSON.stringify(stable))),
-          unstable: "v2:" + (await sha256(JSON.stringify(unstable))),
+          stable: "v2:" + (await sha256(stableJson)),
+          unstable: "v2:" + (await sha256(unstableJson)),
+          ...(import.meta.env.REACT_APP_FINGERPRINT_DIAGNOSTICS === "true"
+            ? {
+                components:
+                  stableBytes <= 200 * 1024 && unstableBytes <= 4096
+                    ? { version: "web-v2", stable: stableJson, unstable: unstableJson }
+                    : { version: "web-v2", tooLarge: true },
+              }
+            : {}),
         };
       })(),
       new Promise((resolve) => {

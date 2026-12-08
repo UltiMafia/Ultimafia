@@ -10,7 +10,7 @@ import { UserContext } from "../../Contexts";
 import "css/forums.css";
 import "css/comments.css";
 import { Loading } from "../../components/Loading";
-import { Box, Button, Paper, Stack, Typography } from "@mui/material";
+import { Box, Button, IconButton, Paper, Stack, Tooltip, Typography } from "@mui/material";
 import { Comment } from "./Comment";
 
 export default function Comments(props) {
@@ -24,6 +24,16 @@ export default function Comments(props) {
   const [comments, setComments] = useState([]);
   const [showInput, setShowInput] = useState(false);
   const [postContent, setPostContent] = useState("");
+  const [image, setImage] = useState(null);
+  const [imagePreview, setImagePreview] = useState("");
+  const imageRef = useRef(null);
+  const [posting, setPosting] = useState(false);
+  const [locked, setLocked] = useState(false);
+  const [lockBusy, setLockBusy] = useState(false);
+  const postingRef = useRef(false);
+  const draftGeneration = useRef(0);
+  const currentLocation = useRef(locationKey);
+  currentLocation.current = locationKey;
   const [loaded, setLoaded] = useState(false);
   const isMountedRef = useRef(true);
 
@@ -33,16 +43,31 @@ export default function Comments(props) {
   useEffect(() => {
     setComments([]);
     setLoaded(false);
+    setLocked(false);
     setShowInput(false);
+    draftGeneration.current++;
+    imageRef.current = null;
+    setImage(null);
     onCommentsPageNav(1);
   }, [locationKey]);
 
   // Cleanup on unmount
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!image) {
+      setImagePreview("");
+      return;
+    }
+    const url = URL.createObjectURL(image);
+    setImagePreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [image]);
 
   function buildQuery(_page) {
     const parts = [`page=${_page}`];
@@ -74,6 +99,10 @@ export default function Comments(props) {
             "\\*"
           );
 
+        const wallLocked = Boolean(data.locked);
+        setLocked(wallLocked);
+        if (wallLocked) setShowInput(false);
+
         setComments(fetched);
         setMaxPage(fetchedMaxPage);
         setPage(Math.min(_page, fetchedMaxPage));
@@ -85,26 +114,86 @@ export default function Comments(props) {
       });
   }
 
+  function onImageSelect(file) {
+    if (postingRef.current) return;
+    if (imageRef.current) {
+      errorAlert(new Error("Remove the current image before adding another."));
+      return;
+    }
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type) ||
+        !file.size || file.size > 5 * 1024 * 1024) {
+      errorAlert(new Error("Choose a PNG, JPEG or WebP image up to 5 MiB."));
+      return;
+    }
+    imageRef.current = file;
+    setImage(file);
+  }
+
+  function removeImage() {
+    imageRef.current = null;
+    setImage(null);
+  }
+
   function onPostSubmit() {
-    if (!postLocation) return;
+    if (!postLocation || postingRef.current) return;
+    postingRef.current = true;
+    setPosting(true);
+    const generation = draftGeneration.current;
+    const submittedLocation = locationKey;
+    let body = { content: postContent, location: postLocation };
+    if (imageRef.current) {
+      body = new FormData();
+      body.append("content", postContent);
+      body.append("location", postLocation);
+      body.append("image", imageRef.current, "pasted-image");
+    }
+    const stillCurrent = () => isMountedRef.current &&
+      generation === draftGeneration.current && currentLocation.current === submittedLocation;
     axios
-      .post("/api/comment", { content: postContent, location: postLocation })
+      .post("/api/comment", body)
       .then(() => {
-        if (isMountedRef.current) {
+        if (stillCurrent()) {
           onCommentsPageNav(1);
           setPostContent("");
           setShowInput(false);
+          removeImage();
         }
       })
       .catch((err) => {
-        if (isMountedRef.current) {
+        if (stillCurrent()) {
           errorAlert(err);
         }
+      })
+      .finally(() => {
+        postingRef.current = false;
+        if (isMountedRef.current) setPosting(false);
       });
   }
 
   function onPostCancel() {
+    if (postingRef.current) return;
+    draftGeneration.current++;
+    removeImage();
     setShowInput(false);
+  }
+
+  function onToggleLock() {
+    if (lockBusy) return;
+    setLockBusy(true);
+    axios
+      .post("/api/mod/lobbyWall/lock")
+      .then((res) => {
+        if (!isMountedRef.current) return;
+        const wallLocked = Boolean(res.data && res.data.locked);
+        setLocked(wallLocked);
+        if (wallLocked) setShowInput(false);
+      })
+      .catch((err) => {
+        if (isMountedRef.current) errorAlert(err);
+      })
+      .finally(() => {
+        if (isMountedRef.current) setLockBusy(false);
+      });
   }
 
   const commentRows = comments.map((comment) => (
@@ -123,7 +212,19 @@ export default function Comments(props) {
 
   if (!loaded) return <Loading small />;
 
-  const canPost = Boolean(postLocation) && user.loggedIn && user.perms.postReply;
+  const isLobbyWall = isMulti
+    ? location.length > 0 &&
+      location.every(
+        (loc) => loc === "lobby" || String(loc).startsWith("lobby-")
+      )
+    : location === "lobby" || String(location || "").startsWith("lobby-");
+  const canLock =
+    isLobbyWall && user.loggedIn && user.perms && user.perms.lockLobbyWall;
+  const canPost =
+    Boolean(postLocation) &&
+    user.loggedIn &&
+    user.perms.postReply &&
+    !locked;
 
   const topBar = (
     <Paper sx={{ p: 1 }}>
@@ -135,17 +236,38 @@ export default function Comments(props) {
           justifyContent: "space-between",
         }}
       >
-        {canPost ? (
-          <Button
-            variant="outlined"
-            size="small"
-            onClick={() => setShowInput(true)}
-          >
-            Post Comment
-          </Button>
-        ) : (
-          <Box />
-        )}
+        <Stack direction="row" spacing={0.5} sx={{ alignItems: "center" }}>
+          {canPost ? (
+            <Button
+              variant="outlined"
+              size="small"
+              onClick={() => setShowInput(true)}
+            >
+              Post Comment
+            </Button>
+          ) : (
+            !canLock && <Box />
+          )}
+          {canLock && (
+            <Tooltip title={locked ? "Unlock lobby wall" : "Lock lobby wall"}>
+              <span>
+                <IconButton
+                  size="small"
+                  aria-label={locked ? "Unlock lobby wall" : "Lock lobby wall"}
+                  onClick={onToggleLock}
+                  disabled={lockBusy}
+                  color={locked ? "error" : "inherit"}
+                  sx={{ width: 32, height: 32 }}
+                >
+                  <i
+                    className={locked ? "fas fa-lock" : "fas fa-lock-open"}
+                    style={{ fontSize: 16 }}
+                  />
+                </IconButton>
+              </span>
+            </Tooltip>
+          )}
+        </Stack>
         <PageNav
           inverted
           page={page}
@@ -177,6 +299,11 @@ export default function Comments(props) {
 
   return (
     <Stack direction="column" spacing={1}>
+      {locked && isLobbyWall && (
+        <Paper sx={{ p: 1 }}>
+          <Typography>The lobby wall is locked.</Typography>
+        </Paper>
+      )}
       <div className="comments-input-wrapper">
         {!showInput && topBar}
         {showInput && (
@@ -193,11 +320,20 @@ export default function Comments(props) {
             }}
           >
             <Stack direction="column" spacing={1} sx={{ flex: "1" }}>
-              <TextEditor value={postContent} onChange={setPostContent} />
+              <TextEditor value={postContent} onChange={setPostContent} pasteImages
+                readOnly={posting} onImageSelect={onImageSelect} />
+              {imagePreview && (
+                <Stack spacing={1} sx={{ alignItems: "flex-start" }}>
+                  <Box component="img" src={imagePreview} alt="Selected comment attachment"
+                    sx={{ maxWidth: "100%", maxHeight: 240 }} />
+                  <Button disabled={posting} onClick={removeImage}>Remove image</Button>
+                </Stack>
+              )}
               <Stack direction="row" spacing={1}>
                 <Button
                   variant="outlined"
                   onClick={onPostCancel}
+                  disabled={posting}
                   sx={{ flex: "1" }}
                 >
                   Cancel
@@ -205,9 +341,10 @@ export default function Comments(props) {
                 <div style={{ flex: "1" }} />
                 <Button
                   onClick={onPostSubmit}
+                  disabled={posting}
                   sx={{ flex: "1", marginLeft: "auto !important" }}
                 >
-                  Post
+                  {posting ? "Posting..." : "Post"}
                 </Button>
               </Stack>
             </Stack>
