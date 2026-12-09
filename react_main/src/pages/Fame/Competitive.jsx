@@ -631,11 +631,11 @@ export default function Competitive() {
           caption = `Next round starts on ${formatUTCDateOnly(
             currentRoundInfo.round.startDate
           )} (UTC)`;
-        } else if (currentRoundInfo.nextEvent.type === "complete") {
+        } else if (currentRoundInfo.nextEvent.type === "graceStart") {
           displayTitle = `Season ${currentRoundInfo.seasonNumber} - Round ${currentRoundInfo.round.number} - Day ${currentRoundInfo.round.currentDay}`;
-          caption = `Current round closes on ${formatUTCDateOnly(
+          caption = `Grace period starts on ${formatUTCDateTime(
             currentRoundInfo.nextEvent.date
-          )} (UTC)`;
+          )}`;
         } else if (currentRoundInfo.nextEvent.type === "account") {
           displayTitle = `Season ${currentRoundInfo.seasonNumber} - Round ${currentRoundInfo.round.number} - Closed`;
           caption = `Round standings confirm on ${formatUTCDateOnly(
@@ -647,6 +647,9 @@ export default function Competitive() {
             currentRoundInfo.nextEvent.date
           )}`;
         }
+      } else if (!currentRoundInfo.round.completed) {
+        displayTitle = `Season ${currentRoundInfo.seasonNumber} - Round ${currentRoundInfo.round.number} - Day ${currentRoundInfo.round.currentDay}`;
+        caption = "The round stays open until a player reaches 1,500 Fortune.";
       } else {
         displayTitle = `Season ${currentRoundInfo.seasonNumber} - Round ${currentRoundInfo.round.number} - Closed`;
         caption = `Round completed on ${formatUTCDateOnly(

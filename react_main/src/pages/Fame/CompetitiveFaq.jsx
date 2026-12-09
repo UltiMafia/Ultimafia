@@ -50,9 +50,9 @@ export default function CompetitiveFaq() {
       </Stack>
       <Typography paragraph>
         All players receive 4 gold hearts per UTC/GMT day while a round is in
-        its open phase. The open phase ends when either someone reaches 1,500
-        fortune points in the round, or the round&apos;s scheduled open days run
-        out—whichever happens first. Gold hearts are consumed when a
+        its open phase, with no fixed day limit. Once someone reaches 1,500
+        fortune points in the round, the open phase ends at the next UTC
+        midnight. Gold hearts are consumed when a
         competitive game finishes (they are not spent if you leave early).
         Hearts roll over between open days, but not into the next round.
       </Typography>
@@ -66,11 +66,10 @@ export default function CompetitiveFaq() {
         How are rounds structured?
       </Typography>
       <Typography paragraph>
-        A competitive season is divided into multiple rounds. Each round has up
-        to eight open days (or fewer if someone hits 1,500 fortune first), then
-        a 24-hour grace period to finish hearts, then four review days, followed
-        by a one day break before the next round begins. During open days and
-        the grace period, players can play competitive games and earn fortune
+        A competitive season has one or more rounds. Open play continues
+        until the grace period begins. After those 24 hours, the round enters
+        four days of review. During open play and the grace period, players can
+        play competitive games and earn fortune
         points. During review days, players cannot play competitive games, and
         admins may review games. After the review days, the standings are
         confirmed and players are awarded prestige points based on how many
