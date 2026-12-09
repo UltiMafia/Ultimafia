@@ -96,11 +96,16 @@ export const GameStatus = (props) => {
       : navigate(buttonUrl)
   );
 
+  const openReviewInNewTab =
+    buttonText === "Review" && Boolean(user.inGame) && user.inGame !== props.game.id;
+
   const GameButton = (
     <Button
       component={Link}
       to={buttonUrl}
       state={membershipState}
+      target={openReviewInNewTab ? "_blank" : undefined}
+      rel={openReviewInNewTab ? "noopener noreferrer" : undefined}
       onClick={isRankedJoin ? tutorialGate.guard : undefined}
       variant={buttonVariant}
       color={buttonColor}
