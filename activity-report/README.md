@@ -12,8 +12,9 @@ volume. It never writes to either site datastore.
 - **Online now.** Accounts in the site's `onlineUsers` Redis sorted set. The
   site writes a heartbeat every 30 seconds and expires entries after 60 seconds
   (`data/constants.js`, `userOnlineTTL`).
-- **Seated now.** Players in `Open` lobbies plus players in `In Progress`
-  games, from the `game:<id>:players` sets.
+- **Seated now.** Players in `Open` lobbies or `In Progress` games, excluding
+  tutorial bots. The report splits them into online seats (recent heartbeat) and
+  offline seats (no recent heartbeat), so an offline seat stays visible.
 - **DAU.** Distinct accounts seen in the trailing 24 hours, from the per-hour
   presence table.
 - **Peak online.** Highest sample since sampling started.
@@ -23,14 +24,19 @@ volume. It never writes to either site datastore.
   `User.joined`.
 - **Games.** Games started in the last 24 hours, games in progress now, games
   per day split into competitive, ranked and unranked, and top game types, all
-  from `Game.startTime`, `Game.ranked` and `Game.competitive`.
+  from `Game.startTime`, `Game.ranked` and `Game.competitive`. Game counts
+  include bot games.
 
 ## Limits
 
 - DAU is exact only from the first sample. There are no historical session
   records to reconstruct earlier days from, so the chart says
   "Needs 24 hours of samples" until a full window exists.
-- A user seated in more than one game counts once per game in the seated total.
+- Tutorial bots are excluded from seated counts. Offline seats are real players
+  without a recent heartbeat and are shown separately. Game counts still include
+  bot games.
+- Tutorial bots are identified by the `tutbot-` prefix. Bot seats created
+  through a dev account are treated as players.
 - The "usual" comparison needs three prior days of samples before it appears.
 - Presence is stored as anonymous user ids, not names.
 

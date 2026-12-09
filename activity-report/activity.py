@@ -234,14 +234,21 @@ def resample_average(samples, minutes, field):
 
 def concurrency_chart(now, samples):
     fig, (online_ax, games_ax) = chart_figure(2, 5.5, "Concurrent players (UTC)")
-    style(online_ax, "Online accounts")
+    style(online_ax, "Online and seated accounts")
     style(games_ax, "Games · 15-minute average")
 
     if samples:
         plot_samples = resample(samples, 5)
         times = [sample[0] for sample in plot_samples]
         online = [sample[1] for sample in plot_samples]
-        in_game = [sample[2] for sample in plot_samples]
+        in_game = [
+            float("nan") if sample[6] is None else sample[6]
+            for sample in plot_samples
+        ]
+        in_game_offline = [
+            float("nan") if sample[8] is None else sample[8]
+            for sample in plot_samples
+        ]
         game_times, open_games = resample_average(samples, 15, 4)
         _, active_games = resample_average(samples, 15, 5)
         start = max(times[0], now - 7 * DAY)
@@ -263,17 +270,25 @@ def concurrency_chart(now, samples):
             linewidth=1.3,
             marker=".",
             markersize=2,
-            label="In game",
+            label="In game · online",
+        )
+        online_ax.plot(
+            times,
+            in_game_offline,
+            color=SERIES[2],
+            linewidth=1.1,
+            linestyle="--",
+            label="In game · offline",
         )
         online_ax.margins(y=0.22)
         online_ax.legend(
             loc="upper left",
-            ncols=2,
+            ncols=3,
             facecolor=SURFACE,
             edgecolor="none",
             framealpha=1,
             labelcolor=INK,
-            fontsize=10,
+            fontsize=9,
         )
 
         games_ax.plot(
@@ -486,7 +501,12 @@ def usual_online(now, samples):
 def activity_payload(now, usage, samples, dau, peak):
     fresh = bool(samples) and now - samples[-1][0] <= timedelta(minutes=5)
     online_now = samples[-1][1] if fresh else None
-    seated_now = samples[-1][2] + samples[-1][3] if fresh else None
+    seated_online_now = (
+        (samples[-1][6] or 0) + (samples[-1][7] or 0) if fresh else None
+    )
+    seated_offline_now = (
+        (samples[-1][8] or 0) + (samples[-1][9] or 0) if fresh else None
+    )
     active_games_now = samples[-1][5] if fresh else None
     dau_now = dau[-1][1] if dau else None
 
@@ -497,8 +517,13 @@ def activity_payload(now, usage, samples, dau, peak):
             "inline": True,
         },
         {
-            "name": "Seated now · games and lobbies",
-            "value": f"**{seated_now:,}**" if seated_now is not None else "Unavailable",
+            "name": "Seated now · online / offline",
+            "value": (
+                f"**{seated_online_now:,}** / **{seated_offline_now:,}**"
+                if seated_online_now is not None
+                and seated_offline_now is not None
+                else "Unavailable"
+            ),
             "inline": True,
         },
         {
@@ -554,8 +579,10 @@ def activity_payload(now, usage, samples, dau, peak):
         "footer": {
             "text": (
                 "Presence is sampled once a minute from the site's online-user set. "
-                "DAU is exact from sampling start; earlier hours are not reconstructed. "
-                "A user seated in more than one game counts once per game."
+                "Seated counts exclude tutorial bots and split online and offline "
+                "seats. Offline seats are real players without a recent heartbeat. "
+                "Game counts include bot games. DAU is exact from sampling start; "
+                "earlier hours are not reconstructed."
             )
         },
         "timestamp": now.isoformat(),
