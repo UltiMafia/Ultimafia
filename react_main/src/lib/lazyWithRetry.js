@@ -16,32 +16,32 @@ function isChunkLoadError(err) {
   );
 }
 
-export function lazyWithRetry(factory) {
-  return lazy(() =>
-    factory().catch((err) => {
-      if (!isChunkLoadError(err) || typeof window === "undefined") throw err;
+export function retryChunkLoad(err) {
+  if (!isChunkLoadError(err) || typeof window === "undefined") throw err;
 
-      const asset = String(err.request || err.message || window.location.pathname);
-      try {
-        const attempted = JSON.parse(
-          window.sessionStorage.getItem(RELOAD_KEY) || "[]"
-        );
-        if (
-          Array.isArray(attempted) &&
-          attempted.length < MAX_RELOAD_ATTEMPTS &&
-          !attempted.includes(asset)
-        ) {
-          window.sessionStorage.setItem(
-            RELOAD_KEY,
-            JSON.stringify([...attempted, asset])
-          );
-          window.location.reload();
-          return new Promise(() => {});
-        }
-      } catch (_) {
-        throw err;
-      }
-      throw err;
-    })
-  );
+  const asset = String(err.request || err.message || window.location.pathname);
+  try {
+    const attempted = JSON.parse(
+      window.sessionStorage.getItem(RELOAD_KEY) || "[]"
+    );
+    if (
+      Array.isArray(attempted) &&
+      attempted.length < MAX_RELOAD_ATTEMPTS &&
+      !attempted.includes(asset)
+    ) {
+      window.sessionStorage.setItem(
+        RELOAD_KEY,
+        JSON.stringify([...attempted, asset])
+      );
+      window.location.reload();
+      return new Promise(() => {});
+    }
+  } catch (_) {
+    throw err;
+  }
+  throw err;
+}
+
+export function lazyWithRetry(factory) {
+  return lazy(() => factory().catch(retryChunkLoad));
 }
