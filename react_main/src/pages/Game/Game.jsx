@@ -3644,7 +3644,7 @@ const MessageRow = React.memo(function MessageRow(props) {
       contentClass += "party ";
     } else if (
       player.anonId == undefined &&
-      player.isBirthday === true
+      (player.isBirthday === true || player.name === "Rainbow")
     ) {
       contentClass += " party ";
     } else if (playerFiddled) {
