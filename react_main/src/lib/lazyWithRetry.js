@@ -1,6 +1,7 @@
 import { lazy } from "react";
 
-const RELOAD_KEY = "ultimafia:chunk-reload";
+const RELOAD_KEY = "ultimafia:chunk-reload:assets";
+const MAX_RELOAD_ATTEMPTS = 32;
 
 function isChunkLoadError(err) {
   if (!err) return false;
@@ -20,17 +21,25 @@ export function lazyWithRetry(factory) {
     factory().catch((err) => {
       if (!isChunkLoadError(err) || typeof window === "undefined") throw err;
 
-      // The shell mounts before the route chunk loads. Keep the failed
-      // asset across reloads so a missing game bundle gets only one retry.
-      const asset = err.request || err.message || window.location.pathname;
+      const asset = String(err.request || err.message || window.location.pathname);
       try {
-        if (window.sessionStorage.getItem(RELOAD_KEY) !== asset) {
-          window.sessionStorage.setItem(RELOAD_KEY, asset);
+        const attempted = JSON.parse(
+          window.sessionStorage.getItem(RELOAD_KEY) || "[]"
+        );
+        if (
+          Array.isArray(attempted) &&
+          attempted.length < MAX_RELOAD_ATTEMPTS &&
+          !attempted.includes(asset)
+        ) {
+          window.sessionStorage.setItem(
+            RELOAD_KEY,
+            JSON.stringify([...attempted, asset])
+          );
           window.location.reload();
           return new Promise(() => {});
         }
       } catch (_) {
-        // Without storage a reload can't be bounded. Surface the load error.
+        throw err;
       }
       throw err;
     })
