@@ -8,6 +8,7 @@ const gameListPaging = require("./gameListPaging");
 const utils = require("../lib/Utils");
 const redis = require("../modules/redis");
 const gameLoadBalancer = require("../modules/gameLoadBalancer");
+const { isRoundPlayable } = require("../modules/competitiveTiming");
 const rehost = require("../modules/rehost");
 const { defaultLobbyName, isCustomLobbyName } = require("../modules/lobbyName");
 const { reviewPlayerSettings } = require("../modules/reviewPlayerSettings");
@@ -1011,7 +1012,7 @@ router.post("/host", async function (req, res) {
       roundInfo = await redis.getCompRoundInfo();
 
       // Check if the competitive round is completed or paused
-      if (!roundInfo.round || roundInfo.round.completed) {
+      if (!isRoundPlayable(roundInfo.round)) {
         errors.forbidden(
           res,
           "Competitive is not currently open. You cannot host competitive games at this time."
@@ -1256,6 +1257,10 @@ router.post("/host", async function (req, res) {
         stateLengths: stateLengths,
         gameTypeOptions: JSON.stringify({ deckSize: req.body.deckSize || "standard" }),
         ...settings,
+        competitiveRound: roundInfo && {
+          season: roundInfo.seasonNumber,
+          number: roundInfo.round.number,
+        },
       });
 
       if (isTestingLobby(lobby))

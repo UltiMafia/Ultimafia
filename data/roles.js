@@ -1528,7 +1528,7 @@ const roleData = {
         "Each night, you can choose to visit two players and give the first player's items to the second player.",
         //"Each night, can choose to visit one player and steal their items.",
         //"Chooses one player to steal from each night and another player to receive their items.",
-        "If the second player is mafia, items will not be transfered.",
+        "If the second player is mafia, items will not be transferred.",
       ],
       nightOrder: [
         ["Transfer Items - Post Kill", PRIORITY_ITEM_TAKER_DEFAULT],
@@ -3104,7 +3104,7 @@ const roleData = {
         "Each night, you can choose to visit one player and give them a broken item.",
         "Broken Guns, Rifles, Knives, and Whiskey, will backfire against the player who used them.",
         "Broken Falcons and Candles will give false information.",
-        "Broken Armor, Crystal balls, Coffee, Keys, Envlopes, Bread, and Syringes will do nothing.",
+        "Broken Armor, Crystal balls, Coffee, Keys, Envelopes, Bread, and Syringes will do nothing.",
       ],
       nightOrder: [["Give Broken Items", PRIORITY_ITEM_GIVER_EARLY]],
     },
@@ -3115,7 +3115,7 @@ const roleData = {
         "Each night, you can choose to visit one player and break any items they are holding.",
         "Broken Guns, Rifles, Knives, and Whiskey, will backfire against the player who used them.",
         "Broken Falcons and Candles will give false information.",
-        "Broken Armor, Crystal balls, Coffee, Keys, Envlopes, Bread, and Syringes will do nothing.",
+        "Broken Armor, Crystal balls, Coffee, Keys, Envelopes, Bread, and Syringes will do nothing.",
       ],
       nightOrder: [
         ["Break Items Agian", PRIORITY_ITEM_TAKER_DEFAULT + 1],
@@ -4320,7 +4320,7 @@ const roleData = {
       tags: ["Meetings", "Meeting Interaction", "Basic", "Day Actions"],
       description: [
         "Once per game during the day, you can choose to start a snowstorm.",
-        "During a snowstorm all players can chat at night and all non-Cult players cannot preform night actions.",
+        "During a snowstorm all players can chat at night and all non-Cult players cannot perform night actions.",
       ],
     },
     Succubus: {
@@ -5400,7 +5400,7 @@ const roleData = {
       ],
       SpecialInteractions: {
         "Blood Moon": [
-          "During the Blood Moon Event, Superheros Wins if no Independents die and non-Lone Independents are counted as an Evil Faction for Village.",
+          "During the Blood Moon Event, Superheroes win if no Independents die and non-Lone Independents are counted as an Evil Faction for Village.",
         ],
       },
     },
@@ -6243,7 +6243,7 @@ const roleData = {
       tags: ["None"],
       description: [
         "Can answer prompts and vote for answers.",
-        "Turns game into a Acrotopia game, where players create backronyms based on Acronyms.",
+        "Turns game into an Acrotopia game, where players create backronyms based on Acronyms.",
       ],
     },
     Gambler: {
@@ -6257,7 +6257,7 @@ const roleData = {
     Host: {
       alignment: "Host",
       tags: ["None"],
-      description: ["Can make Prompets/Acronyms", "Facilitates the game."],
+      description: ["Can make Prompts/Acronyms", "Facilitates the game."],
     },
   },
   "Draw It": {
@@ -6322,7 +6322,7 @@ const roleData = {
       alignment: "Liars",
       tags: ["None"],
       description: [
-        "When a Soldier sucessfully calls a Lie, The Bidder will not lose a dice and the Soldier gains a Gun.",
+        "When a Soldier successfully calls a Lie, the Bidder will not lose a dice and the Soldier gains a Gun.",
       ],
     },
     Host: {

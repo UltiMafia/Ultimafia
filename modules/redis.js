@@ -7,6 +7,7 @@ const constants = require("../data/constants");
 const Random = require("./../lib/Random");
 const utils = require("../lib/Utils");
 const dateOnly = require("../lib/dateOnly");
+const { getRoundNextEvent } = require("./competitiveTiming");
 
 var client = redis.createClient({
   url: process.env.REDIS_URL || "redis://redis:6379",
@@ -906,52 +907,7 @@ async function _getCompRoundInfo(seasonNumber = null, roundNumber = null) {
   });
   roundInfo.standings.sort((a, b) => a.ranking - b.ranking);
 
-  // Help clients know when the next thing is going to happen
-  if (roundInfo.round) {
-    const startDate = new Date(roundInfo.round.startDate);
-    let endOfRoundDay = new Date(startDate);
-
-    // Check to see if the round's current day has ended
-    if (!roundInfo.round.completed) {
-      if (roundInfo.round.currentDay === 0) {
-        roundInfo.nextEvent = {
-          type: "start",
-          date: startDate,
-        };
-      } else if (roundInfo.round.openPhaseEndedAt) {
-        roundInfo.nextEvent = {
-          type: "graceEnd",
-          date: new Date(
-            roundInfo.round.openPhaseEndedAt +
-              constants.competitiveHeartGracePeriodMillis
-          ),
-        };
-      } else {
-        endOfRoundDay.setUTCDate(
-          startDate.getUTCDate() +
-            roundInfo.round.currentDay +
-            roundInfo.round.remainingOpenDays
-        );
-        roundInfo.nextEvent = {
-          type: "complete",
-          date: endOfRoundDay,
-        };
-      }
-    } else if (!roundInfo.round.accounted) {
-      endOfRoundDay.setUTCDate(
-        startDate.getUTCDate() +
-          roundInfo.round.currentDay +
-          roundInfo.round.remainingReviewDays
-      );
-      roundInfo.nextEvent = {
-        type: "account",
-        date: endOfRoundDay,
-      };
-    } else {
-      // there is no next event, this round is over
-    }
-  }
-
+  roundInfo.nextEvent = getRoundNextEvent(roundInfo.round);
   return roundInfo;
 }
 
@@ -985,6 +941,32 @@ async function invalidateCompRoundCache(seasonNumber, roundNumber) {
   const latestKey = "competitive:season:latest:round:latest";
   await client.delAsync(key);
   await client.delAsync(latestKey);
+}
+
+function competitivePendingKey(season, round) {
+  return `competitive:season:${season}:round:${round}:pending`;
+}
+
+async function markCompetitiveResultPending(season, round, gameId, endedAt) {
+  const key = competitivePendingKey(season, round);
+  await client.zaddAsync(key, endedAt, gameId);
+  await client.expireAsync(key, 7 * 24 * 60 * 60);
+}
+
+async function clearCompetitiveResultPending(season, round, gameId) {
+  await client.zremAsync(competitivePendingKey(season, round), gameId);
+}
+
+async function hasPendingCompetitiveResults(season, round, before) {
+  const key = competitivePendingKey(season, round);
+  const games = await client.zrangebyscoreAsync(key, "-inf", `(${before}`);
+  if (!games.length) return false;
+  const statuses = await client.mgetAsync(games.map((id) => `game:${id}:status`));
+  // Broken or removed games cannot publish a score. Drop stale markers so a
+  // departed worker cannot block the round's daily heart grant.
+  const abandoned = games.filter((_, i) => !statuses[i] || statuses[i] === "Broken");
+  if (abandoned.length) await client.zremAsync(key, ...abandoned);
+  return games.length !== abandoned.length;
 }
 
 async function gameExists(gameId) {
@@ -1769,6 +1751,9 @@ module.exports = {
   getFeaturedSetup,
   getCompRoundInfo,
   invalidateCompRoundCache,
+  markCompetitiveResultPending,
+  clearCompetitiveResultPending,
+  hasPendingCompetitiveResults,
   gameExists,
   inGame,
   hostingScheduled,
