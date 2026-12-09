@@ -25,6 +25,9 @@ HISTORY_DAYS = int(os.environ.get("ACTIVITY_HISTORY_DAYS", "28"))
 PRESENCE_HOUR_DAYS = int(os.environ.get("ACTIVITY_PRESENCE_HOUR_DAYS", "120"))
 PRESENCE_DAY_DAYS = int(os.environ.get("ACTIVITY_PRESENCE_DAY_DAYS", "800"))
 GAMES_KEY = "games"
+# Tutorial bot IDs are generated as tutbot-<role>-<id> in
+# Games/core/tutorial/TutorialController.js. They never heartbeat.
+BOT_PREFIX = "tutbot-"
 
 
 def connect():
@@ -46,6 +49,15 @@ def init(db):
         "in_lobby INTEGER NOT NULL, open_games INTEGER NOT NULL, "
         "active_games INTEGER NOT NULL)"
     )
+    columns = {row[1] for row in db.execute("PRAGMA table_info(snapshots)")}
+    for column in (
+        "in_game_online",
+        "in_lobby_online",
+        "in_game_offline",
+        "in_lobby_offline",
+    ):
+        if column not in columns:
+            db.execute(f"ALTER TABLE snapshots ADD COLUMN {column} INTEGER")
     db.execute(
         "CREATE TABLE IF NOT EXISTS presence_hour ("
         "hour INTEGER NOT NULL, user TEXT NOT NULL, PRIMARY KEY (hour, user))"
@@ -64,15 +76,18 @@ def init(db):
 def fetch_presence(client, now_ms):
     """Return the site's current presence view from Redis.
 
-    A user seated in more than one game is counted once per game, because the
-    per-game member sets are the only live source. That is rare and is noted in
-    the report footer.
+    Online is the heartbeat set. Seated counts exclude tutorial bots. The online
+    and offline seated counts split real seats by whether the player also has a
+    recent heartbeat, so an offline seat stays visible. A user seated in more
+    than one game is counted once.
     """
     cutoff = now_ms - ONLINE_TTL_SECONDS * 1000
-    users = client.zrangebyscore("onlineUsers", f"({cutoff}", "+inf")
+    online = set(client.zrangebyscore("onlineUsers", f"({cutoff}", "+inf"))
 
-    in_game = 0
-    in_lobby = 0
+    in_game_all = set()
+    in_lobby_all = set()
+    in_game_human = set()
+    in_lobby_human = set()
     open_games = 0
     active_games = 0
 
@@ -81,26 +96,35 @@ def fetch_presence(client, now_ms):
         pipe = client.pipeline(transaction=False)
         for game_id in game_ids:
             pipe.get(f"game:{game_id}:status")
-            pipe.scard(f"game:{game_id}:players")
+            pipe.smembers(f"game:{game_id}:players")
         replies = pipe.execute()
 
         for index in range(0, len(replies), 2):
             status = replies[index]
-            players = int(replies[index + 1] or 0)
+            players = set(replies[index + 1] or [])
+            humans = {
+                player for player in players if not player.startswith(BOT_PREFIX)
+            }
             if status == "In Progress":
                 active_games += 1
-                in_game += players
+                in_game_all.update(players)
+                in_game_human.update(humans)
             elif status == "Open":
                 open_games += 1
-                in_lobby += players
+                in_lobby_all.update(players)
+                in_lobby_human.update(humans)
 
     return {
-        "online": len(users),
-        "in_game": in_game,
-        "in_lobby": in_lobby,
+        "online": len(online),
+        "in_game": len(in_game_all),
+        "in_lobby": len(in_lobby_all),
+        "in_game_online": len(in_game_human & online),
+        "in_lobby_online": len(in_lobby_human & online),
+        "in_game_offline": len(in_game_human - online),
+        "in_lobby_offline": len(in_lobby_human - online),
         "open_games": open_games,
         "active_games": active_games,
-        "users": users,
+        "users": list(online),
     }
 
 
@@ -119,11 +143,17 @@ def collect(client=None):
         init(db)
         db.execute(
             "INSERT INTO snapshots (minute, sampled_at, online, in_game, in_lobby, "
-            "open_games, active_games) VALUES (?, ?, ?, ?, ?, ?, ?) "
+            "open_games, active_games, in_game_online, in_lobby_online, "
+            "in_game_offline, in_lobby_offline) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(minute) DO UPDATE SET sampled_at=excluded.sampled_at, "
             "online=excluded.online, in_game=excluded.in_game, "
             "in_lobby=excluded.in_lobby, open_games=excluded.open_games, "
-            "active_games=excluded.active_games "
+            "active_games=excluded.active_games, "
+            "in_game_online=excluded.in_game_online, "
+            "in_lobby_online=excluded.in_lobby_online, "
+            "in_game_offline=excluded.in_game_offline, "
+            "in_lobby_offline=excluded.in_lobby_offline "
             "WHERE excluded.sampled_at >= snapshots.sampled_at",
             (
                 minute,
@@ -133,6 +163,10 @@ def collect(client=None):
                 presence["in_lobby"],
                 presence["open_games"],
                 presence["active_games"],
+                presence["in_game_online"],
+                presence["in_lobby_online"],
+                presence["in_game_offline"],
+                presence["in_lobby_offline"],
             ),
         )
         if presence["users"]:
@@ -183,11 +217,19 @@ def _read(sql, params):
 
 
 def history(now, days=7):
-    """Presence samples as (time, online, in_game, in_lobby, open_games, active_games)."""
+    """Presence samples as (time, online, in_game, in_lobby, open_games,
+    active_games, in_game_online, in_lobby_online, in_game_offline,
+    in_lobby_offline).
+
+    The first six fields are raw totals. The last four exclude tutorial bots and
+    split seated players by whether they also heartbeat. They are None for
+    samples written before they were recorded.
+    """
     end = int(now.timestamp())
     start = end // 3600 * 3600 - days * 86400
     rows = _read(
-        "SELECT minute, online, in_game, in_lobby, open_games, active_games "
+        "SELECT minute, online, in_game, in_lobby, open_games, active_games, "
+        "in_game_online, in_lobby_online, in_game_offline, in_lobby_offline "
         "FROM snapshots WHERE minute BETWEEN ? AND ? ORDER BY minute",
         (start, end),
     )
@@ -199,8 +241,12 @@ def history(now, days=7):
             in_lobby,
             open_games,
             active_games,
+            in_game_online,
+            in_lobby_online,
+            in_game_offline,
+            in_lobby_offline,
         )
-        for minute, online, in_game, in_lobby, open_games, active_games in rows
+        for minute, online, in_game, in_lobby, open_games, active_games, in_game_online, in_lobby_online, in_game_offline, in_lobby_offline in rows
     ]
 
 
