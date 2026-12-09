@@ -194,7 +194,7 @@ function Main(props) {
       sx={{
         backgroundColor: "background.paper",
         // Kept mounted, not unmounted, while a game is displayed.
-        display: inGame ? "none" : undefined,
+        display: inGame && !errorContent ? "none" : undefined,
         ...(isPhoneDevice
           ? {
               // A fixed frame that reaches the screen edge. The site bottom nav
