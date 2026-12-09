@@ -259,11 +259,13 @@ var schemas = {
     roleIconCredits: { type: [String], default: [] },
     redHearts: { type: Number, default: 0 },
     goldHearts: { type: Number, default: 0 },
+    competitiveHeartGrantAt: Number,
     kudos: { type: Number, default: 0 },
     karma: { type: Number, default: 0 },
     points: { type: Number, default: 0 },
     pointsNegative: { type: Number, default: 0 },
     championshipPoints: { type: Number, default: 0 },
+    lastCompetitivePrestigeRound: String,
     dailyChallenges: [String],
     dailyChallengesCompleted: { type: Number, default: 0 },
     nameChanged: { type: Boolean, default: false },
@@ -1157,9 +1159,8 @@ var schemas = {
     accounted: { type: Boolean, default: false },
     startDate: { type: String }, // YYYY-MM-DD (inclusive)
     dateCompleted: { type: String }, // YYYY-MM-DD (inclusive)
-    remainingOpenDays: { type: Number, required: true },
     remainingReviewDays: { type: Number, required: true },
-    /** UTC millis when daily hearts stopped; grace period follows before review. */
+    /** UTC millis scheduled for daily heart drops to stop and 24-hour grace to start. */
     openPhaseEndedAt: { type: Number, default: null },
   }),
   CompetitiveGameCompletion: new mongoose.Schema({
@@ -1179,6 +1180,7 @@ var schemas = {
     season: { type: Number },
     points: { type: Number, default: 0 }, // championship points from winning rounds
     tiebreakerPoints: { type: Number, default: 0 }, // points from winning games
+    accountedRounds: [Number],
   }),
   ViolationTicket: new mongoose.Schema(
     {

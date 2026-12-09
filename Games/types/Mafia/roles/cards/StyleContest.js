@@ -53,7 +53,7 @@ module.exports = class StyleContest extends Card {
                   player.queueAlert(
                     `${this.role.name} has granted you ${this.game.formatRole(
                       randomMafiaRole
-                    )}'s abilites!`
+                    )}'s abilities!`
                   );
                 }
               }

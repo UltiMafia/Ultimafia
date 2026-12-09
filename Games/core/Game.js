@@ -29,6 +29,7 @@ const gameSettingData = require("../../data/gamesettings");
 const protips = require("../../data/protips");
 const logger = require("../../modules/logging")("games");
 const constants = require("../../data/constants");
+const { isRoundPlayable, isRoundScoreable, UTC_DAY_MS } = require("../../modules/competitiveTiming");
 const renamedRoleMapping = require("../../data/renamedRoles");
 const renamedModifierMapping = require("../../data/renamedModifiers");
 const routeUtils = require("../../routes/utils");
@@ -84,6 +85,7 @@ module.exports = class Game {
     this.hasIntegrity = true;
     this.ranked = options.settings.ranked;
     this.competitive = options.settings.competitive;
+    this.competitiveRound = options.settings.competitiveRound;
     // As the host set them. A leaver or veg makes the game unranked and
     // uncompetitive (makeUnranked); a rehost still uses these.
     this.originalRanked = Boolean(options.settings.ranked);
@@ -909,6 +911,9 @@ module.exports = class Game {
     }
 
     if (this.competitive) {
+      if (!isRoundPlayable(await this.getBoundCompetitiveRound())) {
+        return "This competitive round is no longer open.";
+      }
       if (!(await routeUtils.verifyPermission(user.id, "playCompetitive"))) {
         return "You are unable to play competitive games. Please contact an admin if this is in error.";
       }
@@ -2361,6 +2366,21 @@ module.exports = class Game {
       return;
     }
     this.starting = true;
+    if (this.competitive && !this.isTest) {
+      let round;
+      try {
+        round = await this.getBoundCompetitiveRound();
+      } catch (err) {
+        logger.error(err);
+        await this.abortStart();
+        return;
+      }
+      if (!this.tableIsFull() || !isRoundPlayable(round)) {
+        await this.abortStart();
+        if (!isRoundPlayable(round)) this.sendAlert("This competitive round is no longer open.");
+        return;
+      }
+    }
 
     // Pregame spectators stop being members of Pregame. makeMeetings keeps
     // them in the spectator meeting.
@@ -4928,7 +4948,13 @@ module.exports = class Game {
       const winnersInfo = winners.getWinnersInfo();
 
       this.finished = true;
+      this.gameEndedAt = Date.now();
       this.clearTimers();
+      if (this.competitive && this.competitiveRound && !this.isTest) {
+        const { season, number } = this.competitiveRound;
+        await redis.markCompetitiveResultPending(season, number, this.id, this.gameEndedAt)
+          .catch((err) => logger.error(err));
+      }
 
       await this.flushIntegrityRefund().catch((e) =>
         logger.warn(
@@ -5472,60 +5498,39 @@ module.exports = class Game {
     }
   }
 
-  async recordCompetitiveCompletions(gameDbId) {
+  async getBoundCompetitiveRound() {
+    if (!this.competitiveRound) return null;
+    const { season, number } = this.competitiveRound;
+    return models.CompetitiveRound.findOne({ season, number }).lean();
+  }
+
+  async recordCompetitiveCompletions(gameDbId, endedAt) {
     try {
-      const currentSeason = await models.CompetitiveSeason.findOne({
-        completed: false,
-      })
-        .sort({ number: -1 })
-        .lean();
-
-      // Nothing to do if there's no active season
-      if (!currentSeason) {
-        return;
-      }
-
-      const seasonNumber = currentSeason.number;
-
-      // Get the current round, if any
-      const currentRound = await models.CompetitiveRound.findOne({
-        season: seasonNumber,
-        completed: false,
-      })
-        .sort({ number: -1 })
-        .lean();
-
-      // Nothing to do if there's no active round
-      if (!currentRound || currentRound.currentDay < 1) {
-        return;
-      }
+      const currentRound = await this.getBoundCompetitiveRound();
+      if (!isRoundScoreable(currentRound, endedAt)) return;
+      const seasonNumber = currentRound.season;
+      const day = Math.floor((endedAt - Date.parse(currentRound.startDate)) / UTC_DAY_MS) + 1;
 
       console.log(
-        `[recordCompetitiveCompletions]: Game ${this.id} completed for season ${seasonNumber} round ${currentRound.number} day ${currentRound.currentDay}`
+        `[recordCompetitiveCompletions]: Game ${this.id} completed for season ${seasonNumber} round ${currentRound.number} day ${day}`
       );
-      for (let player of this.players) {
+      const rows = [];
+      for (const player of this.players) {
         const earned = this.getPointsEarnedForPlayer(player.id);
         if (!player.isBot && earned !== undefined) {
-          const pointsEarned = Math.max(0, earned);
-          console.log(
-            `[recordCompetitiveCompletions]: User ${player.user.id} earned ${pointsEarned} points during game ${this.id} on season ${seasonNumber} round ${currentRound.number} day ${currentRound.currentDay}`
-          );
-          const gameCompletion = new models.CompetitiveGameCompletion({
+          rows.push({
             userId: player.user.id,
             game: gameDbId,
             season: seasonNumber,
             round: currentRound.number,
-            day: currentRound.currentDay,
-            points: pointsEarned,
+            day,
+            points: Math.max(0, earned),
           });
-          await gameCompletion.save();
         }
       }
-
-      await competitive.checkFortuneHammerAndEndOpenPhase(
-        seasonNumber,
-        currentRound
-      );
+      if (!rows.length) return;
+      await models.CompetitiveGameCompletion.insertMany(rows);
+      await competitive.checkFortuneHammerAndEndOpenPhase(seasonNumber, currentRound, endedAt);
     } catch (e) {
       logger.error("Error recording competitive completion: ", e);
     }
@@ -5716,7 +5721,7 @@ module.exports = class Game {
           pastPregamePlayers: JSON.stringify(this.pastPregamePlayers || {}),
           history: JSON.stringify(history),
           startTime: this.startTime,
-          endTime: Date.now(),
+          endTime: this.gameEndedAt ?? Date.now(),
           ranked: this.ranked,
           competitive: this.competitive,
           originalRanked: this.originalRanked,
@@ -5740,6 +5745,9 @@ module.exports = class Game {
           anonymousDeck: this.anonymousDeck,
         });
         const gameDocument = await game.save();
+        if (this.competitive && countsForRankings) {
+          await this.recordCompetitiveCompletions(gameDocument._id, gameDocument.endTime);
+        }
 
         if (countsForRankings) {
           try {
@@ -5751,9 +5759,6 @@ module.exports = class Game {
           }
         }
 
-        if (this.competitive && countsForRankings) {
-          await this.recordCompetitiveCompletions(gameDocument._id);
-        }
 
         const allParticipantIds = Array.from(
           new Set([
@@ -5986,6 +5991,11 @@ module.exports = class Game {
       logger.error(e);
       // this.handleError(e);
     } finally {
+      if (this.originalCompetitive && this.competitiveRound && !this.isTest) {
+        const { season, number } = this.competitiveRound;
+        await redis.clearCompetitiveResultPending(season, number, this.id)
+          .catch((err) => logger.error(err));
+      }
       await this.finalizePostgameCleanup();
     }
   }
