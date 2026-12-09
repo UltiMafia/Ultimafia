@@ -482,10 +482,8 @@ module.exports = {
   initialRedHeartCapacity: 15,
   initialGoldHeartCapacity: 0,
 
-  // X days of open play -> Y days of review -> (14 - X - Y) days of nothing
-  openDaysPerCompetitiveRound: 8,
   reviewDaysPerCompetitiveRound: 4,
-  /** Round open phase ends when any player reaches this many fortune points in the round. */
+  /** Reaching this much round Fortune schedules grace for the next UTC midnight. */
   competitiveRoundFortuneHammer: 1500,
   /** Total fortune a player must have on their account before playing competitive games. */
   competitiveFortuneRequirement: 500,
