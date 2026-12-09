@@ -51,7 +51,12 @@ function fixture() {
   };
   const redis = {
     getUserInfo: async () => ({ name: "Fixture", redHearts: 5, goldHearts: 5, points: 500 }),
-    getCompRoundInfo: async () => ({ round: { completed: false }, seasonPaused: false, allowedSetups: [{ id: setup.id }] }),
+    getCompRoundInfo: async () => ({
+      seasonNumber: 12,
+      round: { season: 12, number: 1, currentDay: 1, completed: false, openPhaseEndedAt: null },
+      seasonPaused: false,
+      allowedSetups: [{ id: setup.id }],
+    }),
     getSetCreatingGame: async () => false, unsetCreatingGame: async () => {},
     inGame: async () => null, hostingScheduled: async () => false,
     getOpenGames: async () => [],
@@ -74,6 +79,7 @@ function fixture() {
       rateLimit: async () => true,
     },
     "./gameListPaging": {}, "../lib/Utils": {}, "../modules/redis": redis,
+    "../modules/competitiveTiming": require("../modules/competitiveTiming"),
     "../modules/gameLoadBalancer": {
       createGame: async (userId, type, settings) => {
         const id = `created-${state.created.length}`;
@@ -106,7 +112,10 @@ describe("Duration HTTP boundary (controlled services)", function () {
     url = `http://127.0.0.1:${server.address().port}/api/game`;
   });
   afterEach(async () => {
-    await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    if (!server) return;
+    const listening = server;
+    server = null;
+    await new Promise((resolve, reject) => listening.close(error => error ? reject(error) : resolve()));
     assert.deepEqual(state.errors, []);
   });
   async function post(payload) {
