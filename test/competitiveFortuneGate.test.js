@@ -44,7 +44,7 @@ const body = {
   extendLength: 1,
 };
 
-function fixture({ points, goldHearts = 4, competitive = true } = {}) {
+function fixture({ points, goldHearts = 4, openPhaseEndedAt = null } = {}) {
   const state = { created: [], games: new Map(), errors: [], authCalls: 0 };
   const setup = {
     id: "fortune-setup",
@@ -64,7 +64,12 @@ function fixture({ points, goldHearts = 4, competitive = true } = {}) {
   };
   const redis = {
     getUserInfo: async () => ({ name: "Fixture", redHearts: 5, goldHearts, points }),
-    getCompRoundInfo: async () => ({ round: { completed: false }, seasonPaused: false, allowedSetups: [{ id: setup.id }] }),
+    getCompRoundInfo: async () => ({
+      seasonNumber: 12,
+      round: { season: 12, number: 1, currentDay: 1, completed: false, openPhaseEndedAt },
+      seasonPaused: false,
+      allowedSetups: [{ id: setup.id }],
+    }),
     getSetCreatingGame: async () => false,
     unsetCreatingGame: async () => {},
     inGame: async () => null,
@@ -95,6 +100,7 @@ function fixture({ points, goldHearts = 4, competitive = true } = {}) {
     "./gameListPaging": {},
     "../lib/Utils": {},
     "../modules/redis": redis,
+    "../modules/competitiveTiming": require("../modules/competitiveTiming"),
     "../modules/gameLoadBalancer": {
       createGame: async (userId, type, settings) => {
         const id = `created-${state.created.length}`;
@@ -176,7 +182,22 @@ describe("Competitive fortune gate over HTTP", function () {
     assert.equal(result.status, 200, result.text);
     assert.equal(fixtureState.state.created.length, 1);
     assert.equal(fixtureState.state.created[0].settings.competitive, true);
+    const { season, number } = fixtureState.state.created[0].settings.competitiveRound;
+    assert.equal(season, 12);
+    assert.equal(number, 1);
     assert.deepEqual(fixtureState.state.errors, []);
+  });
+
+  it("host refuses a round past the grace deadline even before it is marked completed", async function () {
+    const fixtureState = fixture({
+      points: 500,
+      openPhaseEndedAt: Date.now() - constants.competitiveHeartGracePeriodMillis,
+    });
+    const url = await listen(fixtureState);
+    const result = await host(url, body);
+    assert.equal(result.status, 403);
+    assert.equal(result.text, "Competitive is not currently open. You cannot host competitive games at this time.");
+    assert.equal(fixtureState.state.created.length, 0);
   });
 
   it("joining a competitive game is refused below 500 fortune", async function () {
