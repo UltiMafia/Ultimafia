@@ -4,7 +4,7 @@ import React, {
   useEffect,
   Suspense,
 } from "react";
-import { lazyWithRetry, clearChunkReloadFlag } from "./lib/lazyWithRetry";
+import { lazyWithRetry } from "./lib/lazyWithRetry";
 import {
   Route,
   Link,
@@ -46,7 +46,7 @@ import FloatingStrategyWindows from "./components/strategyWindows/FloatingStrate
 import ViewOverlayBoundary from "./components/ViewOverlayBoundary";
 import { AppLocationContext, ViewActivityContext, ViewNavigate } from "./hooks/useViewActivity";
 import { useAppViewport } from "./hooks/useAppViewport";
-import { useHostedGameSession } from "./hooks/useHostedGameSession";
+import { gameIdAt, useHostedGameSession } from "./hooks/useHostedGameSession";
 import { browserReservesBottomSafeArea } from "./utils/platform";
 import "css/main.css";
 import "css/accessibility.css";
@@ -112,6 +112,20 @@ function ErrorBox({ error, resetErrorBoundary }) {
 }
 
 function ErrorFallback({ error, resetErrorBoundary }) {
+  const { pathname } = useLocation();
+  const gameId = gameIdAt(pathname);
+
+  useEffect(() => {
+    if (gameId) {
+      console.error(error);
+      // The game and its router subtree have unmounted. Start the lobby
+      // outside the failed boundary and keep Back from reopening this entry.
+      window.location.replace("/play");
+    }
+  }, [error, gameId]);
+
+  if (gameId) return <a href="/play">Return to lobby</a>;
+
   const errorBox = (
     <ErrorBox error={error} resetErrorBoundary={resetErrorBoundary} />
   );
@@ -183,10 +197,6 @@ function Main(props) {
   }, [inGame]);
 
   const loading = isUserLoading || isSiteInfoLoading;
-
-  useEffect(() => {
-    clearChunkReloadFlag();
-  }, []);
 
   const siteContent = (
     <Stack
