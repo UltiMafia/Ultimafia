@@ -66,4 +66,40 @@ describe("fingerprint diagnostics", function () {
     assert.equal(denied.fingerprint, undefined);
     assert.equal(rows.filter((row) => row.source === "login").length, 1);
   });
+
+  it("accepts a canvas-sized snapshot instead of dropping it", function () {
+    // A real 300x150 canvas data URL measured 82 KB, which the original 48 KB cap
+    // silently discarded on every single login.
+    const canvas = "data:image/png;base64," + "A".repeat(82000);
+    const stable = JSON.stringify({
+      platform: "Win32", hardwareConcurrency: 8, fonts: ["Arial"], canvas,
+      webgl: null, screenSize: [1920, 1080], navigatorKeyCount: 72,
+    });
+    const unstable = JSON.stringify({
+      userAgent: "test", timeZone: "UTC", timezoneOffset: 0, language: "en", languages: ["en"],
+    });
+    const hash = (v) => "v2:" + createHash("sha256").update(v).digest("hex");
+    const fp = { platform: "web", stable: hash(stable), unstable: hash(unstable) };
+    const result = diagnostics.loaded.inspectComponents(
+      { version: "web-v2", stable, unstable }, fp
+    );
+    assert.equal(result.componentStatus, "verified");
+    assert.equal(result.components.stable.canvas, undefined);
+    assert.match(result.components.stable.canvasDigest, /^[0-9a-f]{64}$/);
+  });
+
+  it("distinguishes an oversized snapshot from a missing one", function () {
+    const { inspectComponents } = diagnostics.loaded;
+    const fp = { platform: "web", stable: "v2:x", unstable: "v2:y" };
+    assert.equal(inspectComponents(undefined, fp).componentStatus, "absent");
+    assert.equal(
+      inspectComponents({ version: "web-v2", tooLarge: true }, fp).componentStatus,
+      "oversized"
+    );
+    const huge = "x".repeat(200 * 1024 + 1);
+    assert.equal(
+      inspectComponents({ version: "web-v2", stable: huge, unstable: "{}" }, fp).componentStatus,
+      "invalid"
+    );
+  });
 });
