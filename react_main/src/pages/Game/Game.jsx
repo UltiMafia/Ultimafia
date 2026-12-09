@@ -6976,9 +6976,13 @@ function FirstGameModal(props) {
         </div>
         <div>
           - Our website is open-source! You can contribute code on our{" "}
-          <Link to="/community/forums/board/SiJGWYr6O" {...gameLinkProps} onClick={cancel}>
+          <a
+            href="https://github.com/UltiMafia/Ultimafia"
+            {...gameLinkProps}
+            onClick={cancel}
+          >
             GitHub repository
-          </Link>
+          </a>
           .
         </div>
         <div>
