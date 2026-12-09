@@ -9,6 +9,7 @@ expires the entry after 60 seconds (`data/constants.js`, `userOnlineTTL`), so a
 sample of the sorted set is the site's own view of who is online.
 """
 
+import json
 import os
 import sqlite3
 import time
@@ -76,10 +77,10 @@ def init(db):
 def fetch_presence(client, now_ms):
     """Return the site's current presence view from Redis.
 
-    Online is the heartbeat set. Seated counts exclude tutorial bots. The online
-    and offline seated counts split real seats by whether the player also has a
-    recent heartbeat, so an offline seat stays visible. A user seated in more
-    than one game is counted once.
+    Online is the heartbeat set. Tutorial games and tutorial bots are excluded.
+    The online and offline seated counts split real players by whether they also
+    have a recent heartbeat, so an offline seat stays visible. A user seated in
+    more than one game is counted once.
     """
     cutoff = now_ms - ONLINE_TTL_SECONDS * 1000
     online = set(client.zrangebyscore("onlineUsers", f"({cutoff}", "+inf"))
@@ -96,12 +97,19 @@ def fetch_presence(client, now_ms):
         pipe = client.pipeline(transaction=False)
         for game_id in game_ids:
             pipe.get(f"game:{game_id}:status")
+            pipe.get(f"game:{game_id}:settings")
             pipe.smembers(f"game:{game_id}:players")
         replies = pipe.execute()
 
-        for index in range(0, len(replies), 2):
+        for index in range(0, len(replies), 3):
             status = replies[index]
-            players = set(replies[index + 1] or [])
+            try:
+                settings = json.loads(replies[index + 1] or "{}")
+            except (TypeError, ValueError):
+                settings = {}
+            if not isinstance(settings, dict) or settings.get("tutorial"):
+                continue
+            players = set(replies[index + 2] or [])
             humans = {
                 player for player in players if not player.startswith(BOT_PREFIX)
             }

@@ -579,10 +579,9 @@ def activity_payload(now, usage, samples, dau, peak):
         "footer": {
             "text": (
                 "Presence is sampled once a minute from the site's online-user set. "
-                "Seated counts exclude tutorial bots and split online and offline "
-                "seats. Offline seats are real players without a recent heartbeat. "
-                "Game counts include bot games. DAU is exact from sampling start; "
-                "earlier hours are not reconstructed."
+                "Seated and live game counts exclude tutorials and tutorial bots. "
+                "Seated players are split into online and offline by heartbeat. "
+                "DAU is exact from sampling start; earlier hours are not reconstructed."
             )
         },
         "timestamp": now.isoformat(),
