@@ -1,6 +1,7 @@
 const express = require("express");
 const shortid = require("shortid");
 const constants = require("../data/constants");
+const publicModActionNames = require("../data/publicModActionNames.json");
 const devApiKeys = require("../modules/devApi/keys");
 
 const trophyData = require("../data/trophies");
@@ -3071,9 +3072,14 @@ router.get("/actions", async function (req, res) {
     var staffName = req.query.staffName ? String(req.query.staffName).trim() : "";
     var actionType = req.query.actionType ? String(req.query.actionType).trim() : "";
 
-    var query = {};
+    // Apply the public allowlist before pagination, including filtered requests.
+    var query = { name: { $in: publicModActionNames } };
 
     if (actionType) {
+      if (!publicModActionNames.includes(actionType)) {
+        res.send([]);
+        return;
+      }
       query.name = actionType;
     }
 
