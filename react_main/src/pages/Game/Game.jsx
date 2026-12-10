@@ -1178,6 +1178,10 @@ export default function Game(props) {
       });
     });
 
+    socket.on("hostId", (newHostId) => {
+      setHostId(newHostId);
+    });
+
     socket.on("playerJoin", (player) => {
       updatePlayers({
         type: "add",
