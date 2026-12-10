@@ -52,6 +52,7 @@ var schemas = {
       },
     ],
     ip: [{ type: String, index: true }],
+    linkedAccounts: [{ type: String, index: true }],
     email: [{ type: String, index: true }],
     // One per (platform, stable, unstable); platform allows future clients their own print format. _id:false lets $addToSet de-duplicate by triple.
     fingerprints: [

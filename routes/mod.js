@@ -14,7 +14,8 @@ const models = require("../db/models");
 const routeUtils = require("./utils");
 const {
   clearAllLinkEvidence,
-  addSharedLinkEvidence,
+  addAccountLink,
+  removeAccountLink,
   removeSharedLinkEvidence,
 } = require("../modules/accountLinkage");
 const redis = require("../modules/redis");
@@ -2598,7 +2599,9 @@ router.post("/unlinkAccounts", async (req, res) => {
       return;
     }
 
-    if (removed.ips.length === 0 && removed.fingerprintCount === 0) {
+    const unlinked = await removeAccountLink(userId1, userId2);
+
+    if (removed.ips.length === 0 && removed.fingerprintCount === 0 && !unlinked) {
       res.send({
         removedIpCount: 0,
         removedFingerprintCount: 0,
@@ -2613,7 +2616,7 @@ router.post("/unlinkAccounts", async (req, res) => {
       removedIpCount: removed.ips.length,
       removedFingerprintCount: removed.fingerprintCount,
       // Cached clients can show the result without receiving login identifiers.
-      message: `Removed ${removed.ips.length} shared IP address(es) and ${removed.fingerprintCount} shared device-link record(s) from both users.`,
+      message: `Removed ${removed.ips.length} shared IP address(es) and ${removed.fingerprintCount} shared device-link record(s) from both users${unlinked ? ", and the manual account link" : ""}.`,
     });
   } catch (e) {
     logger.error(e);
@@ -2654,27 +2657,14 @@ router.post("/linkAccounts", async (req, res) => {
       return;
     }
 
-    const added = await addSharedLinkEvidence(userId1, userId2);
-
-    if (!added) {
+    if (!(await addAccountLink(userId1, userId2))) {
       res.status(404);
       res.send("One or both users no longer exist.");
       return;
     }
 
-    if (added.ips.length === 0) {
-      res.send({
-        linkedIpCount: 0,
-        message: "Neither account has a stored login IP, so they could not be linked.",
-      });
-      return;
-    }
-
     routeUtils.createModAction(modId, "Link Accounts", [userId1, userId2]);
-    res.send({
-      linkedIpCount: added.ips.length,
-      message: `Linked the accounts through ${added.ips.length} shared IP address(es).`,
-    });
+    res.send({ message: "Linked the accounts." });
   } catch (e) {
     logger.error(e);
     errors.serverError(res, "Could not link accounts. Please try again.");

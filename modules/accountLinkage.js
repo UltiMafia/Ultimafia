@@ -42,7 +42,7 @@ function fingerprintClause(fingerprint) {
 }
 
 async function getDirectLinkedAccountIds(userId) {
-  const user = await models.User.findOne({ id: userId }).select("ip fingerprints").lean();
+  const user = await models.User.findOne({ id: userId }).select("ip fingerprints linkedAccounts").lean();
   if (!user) return [userId];
 
   const clauses = [];
@@ -54,18 +54,20 @@ async function getDirectLinkedAccountIds(userId) {
     clauses.push(fingerprintClause(fingerprint));
   }
 
-  if (clauses.length === 0) return [userId];
+  const ids = new Set(Array.isArray(user.linkedAccounts) ? user.linkedAccounts.filter(Boolean) : []);
+  ids.add(userId);
+  if (clauses.length === 0) return [...ids];
   const linkedUsers = await models.User.find({ $or: clauses }).select("id ip fingerprints -_id").lean();
   const sourceFingerprints = new Set(normalizedFingerprints(user.fingerprints).map(fingerprintKey));
   const sourceIps = new Set(Array.isArray(user.ip) ? user.ip : []);
-  const ids = new Set(linkedUsers
+  linkedUsers
     .filter((linkedUser) =>
       (Array.isArray(linkedUser.ip) && linkedUser.ip.some((ip) => sourceIps.has(ip))) ||
       normalizedFingerprints(linkedUser.fingerprints).some((fingerprint) => sourceFingerprints.has(fingerprintKey(fingerprint)))
     )
     .map((linkedUser) => linkedUser.id)
-    .filter(Boolean));
-  ids.add(userId);
+    .filter(Boolean)
+    .forEach((id) => ids.add(id));
   return [...ids];
 }
 
@@ -114,22 +116,28 @@ async function removeSharedLinkEvidence(userId1, userId2) {
   return { ips, fingerprintCount: fingerprints.length };
 }
 
-async function addSharedLinkEvidence(userId1, userId2) {
-  const [user1, user2] = await Promise.all([
-    models.User.findOne({ id: userId1 }).select("ip").lean(),
-    models.User.findOne({ id: userId2 }).select("ip").lean(),
-  ]);
-  if (!user1 || !user2) return null;
-
-  const ips = [...new Set([...(user1.ip || []), ...(user2.ip || [])])];
-  if (ips.length === 0) return { ips };
-
+async function addAccountLink(userId1, userId2) {
   const results = await Promise.all([
-    models.User.updateOne({ id: userId1 }, { $addToSet: { ip: { $each: ips } } }),
-    models.User.updateOne({ id: userId2 }, { $addToSet: { ip: { $each: ips } } }),
+    models.User.updateOne({ id: userId1 }, { $addToSet: { linkedAccounts: userId2 } }),
+    models.User.updateOne({ id: userId2 }, { $addToSet: { linkedAccounts: userId1 } }),
   ]);
-  if (results.some((result) => result.matchedCount !== 1)) return null;
-  return { ips };
+  return results.every((result) => result.matchedCount === 1);
+}
+
+async function removeAccountLink(userId1, userId2) {
+  const [user1, user2] = await Promise.all([
+    models.User.findOne({ id: userId1 }).select("linkedAccounts").lean(),
+    models.User.findOne({ id: userId2 }).select("linkedAccounts").lean(),
+  ]);
+  const linked =
+    (user1 && (user1.linkedAccounts || []).includes(userId2)) ||
+    (user2 && (user2.linkedAccounts || []).includes(userId1));
+  if (!linked) return false;
+  await Promise.all([
+    models.User.updateOne({ id: userId1 }, { $pull: { linkedAccounts: userId2 } }),
+    models.User.updateOne({ id: userId2 }, { $pull: { linkedAccounts: userId1 } }),
+  ]);
+  return true;
 }
 
 async function clearAllLinkEvidence() {
@@ -141,7 +149,8 @@ async function clearAllLinkEvidence() {
 module.exports = {
   getDirectLinkedAccountIds,
   normalizedFingerprints,
-  addSharedLinkEvidence,
+  addAccountLink,
+  removeAccountLink,
   removeSharedLinkEvidence,
   clearAllLinkEvidence,
 };
