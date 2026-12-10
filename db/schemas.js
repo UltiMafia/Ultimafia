@@ -124,7 +124,6 @@ var schemas = {
       nameGradientColorB: { type: String, default: "#00c2ff" },
       nameGradientColorC: { type: String, default: "#3dff6a" },
       onlyFriendDMs: { type: Boolean, default: false },
-      allowAllDMs: { type: Boolean, default: false },
       disablePg13Censor: { type: Boolean, default: false },
       disableAllCensors: { type: Boolean, default: false },
       hideDeleted: Boolean,

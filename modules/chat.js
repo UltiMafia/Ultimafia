@@ -124,17 +124,6 @@ async function isAdmin(userId) {
   }));
 }
 
-async function dmRefusal(senderId, member, modIds) {
-  if (modIds.indexOf(senderId) != -1) return null;
-  if (member.settings && member.settings.allowAllDMs) return null;
-  const isFriend = await models.Friend.exists({
-    userId: member.id,
-    friendId: senderId,
-  });
-  if (isFriend) return null;
-  return `${member.name} only accepts DMs from friends.`;
-}
-
 (async function () {
   try {
     process
@@ -338,11 +327,7 @@ async function dmRefusal(senderId, member, modIds) {
                 if (blockMessage) {
                   socket.send("error", blockMessage);
                   return;
-                } else if (
-                  !channel.creatorId &&
-                  member.settings &&
-                  member.settings.onlyFriendDMs
-                ) {
+                } else if (member.settings && member.settings.onlyFriendDMs) {
                   var isFriend = await models.Friend.findOne({
                     userId: member.id,
                     friendId: user.id,
@@ -353,20 +338,6 @@ async function dmRefusal(senderId, member, modIds) {
                       "error",
                       "A user in this channel is only accepting DMs from friends."
                     );
-                    return;
-                  }
-                } else if (
-                  channel.memberIds.length == 2 &&
-                  channel.creatorId &&
-                  channel.creatorId != member.id
-                ) {
-                  const refusal = await dmRefusal(
-                    user.id,
-                    member,
-                    await utils.getModIds()
-                  );
-                  if (refusal) {
-                    socket.send("error", refusal);
                     return;
                   }
                 }
@@ -513,7 +484,7 @@ async function dmRefusal(senderId, member, modIds) {
             users = await models.User.find({
               id: { $in: users },
               deleted: false,
-            }).select("id name settings.allowAllDMs");
+            }).select("id name");
 
             var userIds = users.map((user) => user.id);
             if (await refuseIfDmLocked(socket, user.id, userIds)) return;
@@ -572,16 +543,6 @@ async function dmRefusal(senderId, member, modIds) {
                 `Group chats can have at most ${constants.maxGroupChatMembers} members.`
               );
               return;
-            }
-
-            const modIds = await utils.getModIds();
-            for (let member of users) {
-              if (member.id == user.id) continue;
-              const refusal = await dmRefusal(user.id, member, modIds);
-              if (refusal) {
-                socket.send("error", refusal);
-                return;
-              }
             }
 
             channel = new models.ChatChannel({

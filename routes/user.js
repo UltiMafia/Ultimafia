@@ -2572,7 +2572,6 @@ router.post("/settings/update", async function (req, res) {
     // Boolean settings: store real booleans (String(true)==="true" was confusing loaders/UI)
     const BOOLEAN_SETTINGS = new Set([
       "onlyFriendDMs",
-      "allowAllDMs",
       "disablePokes",
       "disablePg13Censor",
       "disableAllCensors",

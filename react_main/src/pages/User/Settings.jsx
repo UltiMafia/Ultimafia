@@ -332,8 +332,8 @@ export default function Settings() {
       highlight: true,
     },
     {
-      label: "Allow DMs from Anyone",
-      ref: "allowAllDMs",
+      label: "DMs from Friends Only",
+      ref: "onlyFriendDMs",
       type: "boolean",
     },
     {
