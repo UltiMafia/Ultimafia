@@ -274,7 +274,7 @@ async function isAdmin(userId) {
               id: currentChannel,
               rank: { $lte: permInfo.rank },
             })
-              .select("id public creatorId memberIds members lastMessageDate -_id")
+              .select("id public memberIds members lastMessageDate -_id")
               .populate("members", "id name avatar blockedUsers settings -_id");
 
             if (!channel) return;
