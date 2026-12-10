@@ -114,7 +114,7 @@ export default function Setup(props) {
 
   // Extract events from all setup types
   const { rolesDividedByAlignment, rolesDividedByRoleset, banishedRoles, events, eventsPerRoleset } =
-    getRolesByAlignment(siteInfo, props.setup.gameType, props.setup.roles);
+    getRolesByAlignment(siteInfo, props.setup.gameType, props.setup.roles, multi);
 
   var roleCounts = [];
   var overSize = false;
@@ -629,7 +629,37 @@ function BanishedPool({ roles, gameType, otherRoles, small = false }) {
   );
 }
 
-function getRolesByAlignment(siteInfo, gameType, roles) {
+// Within each alignment, roles that appear in more of the sets come first, so
+// the same role lines up across the sets. Ties keep the stored alphabetical order.
+function sortByAppearances(rolesDividedByAlignment, rolesDividedByRoleset) {
+  const appearances = {};
+  for (let i in rolesDividedByRoleset) {
+    for (let role in rolesDividedByRoleset[i]) {
+      appearances[role] = (appearances[role] || 0) + 1;
+    }
+  }
+
+  for (let i in rolesDividedByAlignment) {
+    const sortedRoleset = {};
+    for (let alignment in rolesDividedByAlignment[i]) {
+      const sortedAlignment = {};
+      Object.keys(rolesDividedByAlignment[i][alignment])
+        .map((role, index) => ({ role, index }))
+        .sort(
+          (a, b) =>
+            appearances[b.role] - appearances[a.role] || a.index - b.index
+        )
+        .forEach(({ role }) => {
+          sortedAlignment[role] = rolesDividedByAlignment[i][alignment][role];
+          sortedRoleset[role] = sortedAlignment[role];
+        });
+      rolesDividedByAlignment[i][alignment] = sortedAlignment;
+    }
+    rolesDividedByRoleset[i] = sortedRoleset;
+  }
+}
+
+function getRolesByAlignment(siteInfo, gameType, roles, multi = false) {
   let rolesDividedByAlignment = {};
   let rolesDividedByRoleset = {};
   const banishedRoles = {};
@@ -678,6 +708,10 @@ function getRolesByAlignment(siteInfo, gameType, roles) {
         }
       }
     }
+  }
+
+  if (multi) {
+    sortByAppearances(rolesDividedByAlignment, rolesDividedByRoleset);
   }
 
   return {
@@ -730,7 +764,7 @@ export function FullRoleList({ setup, compact = false }) {
     setup.roles.length > 1;
 
   const { rolesDividedByAlignment, banishedRoles, events, eventsPerRoleset } =
-    getRolesByAlignment(siteInfo, gameType, roles);
+    getRolesByAlignment(siteInfo, gameType, roles, multi);
 
   // holy fricken FREAK this is a 3-dimensional effort
   const rolesetAlignments = Object.keys(rolesDividedByAlignment).map((i) => {
