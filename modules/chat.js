@@ -112,6 +112,29 @@ async function onlyModsBesides(memberIds, userId) {
   return others.every((id) => modIds.indexOf(id) != -1);
 }
 
+async function isAdmin(userId) {
+  const groups = await models.Group.find({
+    name: { $in: ["Owner", "Admin"] },
+  }).select("_id");
+  const user = await models.User.findOne({ id: userId }).select("_id");
+  if (!user || groups.length === 0) return false;
+  return !!(await models.InGroup.exists({
+    user: user._id,
+    group: { $in: groups.map((g) => g._id) },
+  }));
+}
+
+async function dmRefusal(senderId, member, modIds) {
+  if (modIds.indexOf(senderId) != -1) return null;
+  if (member.settings && member.settings.allowAllDMs) return null;
+  const isFriend = await models.Friend.exists({
+    userId: member.id,
+    friendId: senderId,
+  });
+  if (isFriend) return null;
+  return `${member.name} only accepts DMs from friends.`;
+}
+
 (async function () {
   try {
     process
@@ -262,7 +285,7 @@ async function onlyModsBesides(memberIds, userId) {
               id: currentChannel,
               rank: { $lte: permInfo.rank },
             })
-              .select("id public memberIds members lastMessageDate -_id")
+              .select("id public creatorId memberIds members lastMessageDate -_id")
               .populate("members", "id name avatar blockedUsers settings -_id");
 
             if (!channel) return;
@@ -315,7 +338,11 @@ async function onlyModsBesides(memberIds, userId) {
                 if (blockMessage) {
                   socket.send("error", blockMessage);
                   return;
-                } else if (member.settings && member.settings.onlyFriendDMs) {
+                } else if (
+                  !channel.creatorId &&
+                  member.settings &&
+                  member.settings.onlyFriendDMs
+                ) {
                   var isFriend = await models.Friend.findOne({
                     userId: member.id,
                     friendId: user.id,
@@ -326,6 +353,20 @@ async function onlyModsBesides(memberIds, userId) {
                       "error",
                       "A user in this channel is only accepting DMs from friends."
                     );
+                    return;
+                  }
+                } else if (
+                  channel.memberIds.length == 2 &&
+                  channel.creatorId &&
+                  channel.creatorId != member.id
+                ) {
+                  const refusal = await dmRefusal(
+                    user.id,
+                    member,
+                    await utils.getModIds()
+                  );
+                  if (refusal) {
+                    socket.send("error", refusal);
                     return;
                   }
                 }
@@ -472,13 +513,13 @@ async function onlyModsBesides(memberIds, userId) {
             users = await models.User.find({
               id: { $in: users },
               deleted: false,
-            }).select("id name");
+            }).select("id name settings.allowAllDMs");
 
             var userIds = users.map((user) => user.id);
             if (await refuseIfDmLocked(socket, user.id, userIds)) return;
             var channelId = userIdsToChannelId(userIds);
             var channel = await models.ChatChannel.findOne({ id: channelId })
-              .select("id public memberIds members lastMessageDate -_id")
+              .select("id public creatorId memberIds members lastMessageDate -_id")
               .populate("members", "id name avatar -_id");
 
             if (channel) {
@@ -522,9 +563,31 @@ async function onlyModsBesides(memberIds, userId) {
               }
             }
 
+            if (
+              userIds.length > constants.maxGroupChatMembers &&
+              !(await isAdmin(user.id))
+            ) {
+              socket.send(
+                "error",
+                `Group chats can have at most ${constants.maxGroupChatMembers} members.`
+              );
+              return;
+            }
+
+            const modIds = await utils.getModIds();
+            for (let member of users) {
+              if (member.id == user.id) continue;
+              const refusal = await dmRefusal(user.id, member, modIds);
+              if (refusal) {
+                socket.send("error", refusal);
+                return;
+              }
+            }
+
             channel = new models.ChatChannel({
               id: channelId,
               public: false,
+              creatorId: user.id,
               memberIds: userIds,
               lastMessageDate: Date.now(),
             });
@@ -537,7 +600,7 @@ async function onlyModsBesides(memberIds, userId) {
             await channelOpen.save();
 
             channel = await models.ChatChannel.findOne({ id: channelId })
-              .select("id public memberIds members lastMessageDate -_id")
+              .select("id public creatorId memberIds members lastMessageDate -_id")
               .populate("members", "id name avatar -_id");
 
             socket.send("newDirectChannel", {
@@ -671,7 +734,7 @@ async function sendChatInfo(userId, socket) {
     .select("channelId channel -_id")
     .populate({
       path: "channel",
-      select: "id name public memberIds members lastMessageDate -_id",
+      select: "id name public creatorId memberIds members lastMessageDate -_id",
       populate: {
         path: "members",
         select: "id name avatar -_id",
