@@ -1098,6 +1098,34 @@ export function useModCommands(argValues, commandRan, setResults) {
           .catch(errorAlert);
       },
     },
+    "Link Accounts": {
+      perm: "viewAlts",
+      category: "User Management",
+      args: [
+        {
+          label: "User A",
+          name: "userId1",
+          type: "user_search",
+        },
+        {
+          label: "User B",
+          name: "userId2",
+          type: "user_search",
+        },
+      ],
+      run: function () {
+        axios
+          .post("/api/mod/linkAccounts", argValues)
+          .then((res) => {
+            siteInfo.showAlert(
+              (res.data && res.data.message) || "Accounts linked.",
+              "success"
+            );
+            commandRan();
+          })
+          .catch(errorAlert);
+      },
+    },
     "Unlink Accounts": {
       perm: "viewAlts",
       category: "User Management",

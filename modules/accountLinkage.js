@@ -114,6 +114,24 @@ async function removeSharedLinkEvidence(userId1, userId2) {
   return { ips, fingerprintCount: fingerprints.length };
 }
 
+async function addSharedLinkEvidence(userId1, userId2) {
+  const [user1, user2] = await Promise.all([
+    models.User.findOne({ id: userId1 }).select("ip").lean(),
+    models.User.findOne({ id: userId2 }).select("ip").lean(),
+  ]);
+  if (!user1 || !user2) return null;
+
+  const ips = [...new Set([...(user1.ip || []), ...(user2.ip || [])])];
+  if (ips.length === 0) return { ips };
+
+  const results = await Promise.all([
+    models.User.updateOne({ id: userId1 }, { $addToSet: { ip: { $each: ips } } }),
+    models.User.updateOne({ id: userId2 }, { $addToSet: { ip: { $each: ips } } }),
+  ]);
+  if (results.some((result) => result.matchedCount !== 1)) return null;
+  return { ips };
+}
+
 async function clearAllLinkEvidence() {
   const result = await models.User.updateMany({}, { $unset: { ip: "", fingerprints: "" } }).exec();
   if (models.FingerprintDiagnostic) await models.FingerprintDiagnostic.deleteMany({}).exec();
@@ -123,6 +141,7 @@ async function clearAllLinkEvidence() {
 module.exports = {
   getDirectLinkedAccountIds,
   normalizedFingerprints,
+  addSharedLinkEvidence,
   removeSharedLinkEvidence,
   clearAllLinkEvidence,
 };

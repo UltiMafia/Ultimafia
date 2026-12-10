@@ -14,6 +14,7 @@ const models = require("../db/models");
 const routeUtils = require("./utils");
 const {
   clearAllLinkEvidence,
+  addSharedLinkEvidence,
   removeSharedLinkEvidence,
 } = require("../modules/accountLinkage");
 const redis = require("../modules/redis");
@@ -2617,6 +2618,66 @@ router.post("/unlinkAccounts", async (req, res) => {
   } catch (e) {
     logger.error(e);
     errors.serverError(res, "Could not unlink accounts. Please try again.");
+  }
+});
+
+router.post("/linkAccounts", async (req, res) => {
+  res.setHeader("Content-Type", "application/json");
+  try {
+    var modId = await routeUtils.verifyLoggedIn(req);
+    var perm = "viewAlts";
+
+    if (!(await routeUtils.verifyPermission(res, modId, perm))) return;
+
+    var userId1 = String(req.body.userId1 || "").trim();
+    var userId2 = String(req.body.userId2 || "").trim();
+
+    if (!userId1 || !userId2) {
+      res.status(400);
+      res.send("Both users are required.");
+      return;
+    }
+
+    if (userId1 === userId2) {
+      res.status(400);
+      res.send("Users must be different.");
+      return;
+    }
+
+    const users = await models.User.countDocuments({
+      id: { $in: [userId1, userId2] },
+      deleted: false,
+    });
+    if (users !== 2) {
+      res.status(404);
+      res.send("One or both users do not exist.");
+      return;
+    }
+
+    const added = await addSharedLinkEvidence(userId1, userId2);
+
+    if (!added) {
+      res.status(404);
+      res.send("One or both users no longer exist.");
+      return;
+    }
+
+    if (added.ips.length === 0) {
+      res.send({
+        linkedIpCount: 0,
+        message: "Neither account has a stored login IP, so they could not be linked.",
+      });
+      return;
+    }
+
+    routeUtils.createModAction(modId, "Link Accounts", [userId1, userId2]);
+    res.send({
+      linkedIpCount: added.ips.length,
+      message: `Linked the accounts through ${added.ips.length} shared IP address(es).`,
+    });
+  } catch (e) {
+    logger.error(e);
+    errors.serverError(res, "Could not link accounts. Please try again.");
   }
 });
 
