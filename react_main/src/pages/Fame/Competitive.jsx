@@ -28,7 +28,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { UserContext, SiteInfoContext } from "Contexts";
 import { PageNav, SearchBar } from "components/Nav";
 import { useErrorAlert } from "components/Alerts";
-import { formatUTCDateOnly, formatUTCDateTime } from "utils";
+import { formatLocalDateTime, formatUTCDateOnly } from "utils";
 
 export const QUERY_PARAM_SEASON = "season";
 export const QUERY_PARAM_ROUND = "round";
@@ -628,22 +628,22 @@ export default function Competitive() {
       } else if (currentRoundInfo.nextEvent) {
         if (currentRoundInfo.nextEvent.type === "start") {
           displayTitle = `Season ${currentRoundInfo.seasonNumber} - Round ${currentRoundInfo.round.number}`;
-          caption = `Next round starts on ${formatUTCDateOnly(
-            currentRoundInfo.round.startDate
-          )} (UTC)`;
+          caption = `Next round starts on ${formatLocalDateTime(
+            currentRoundInfo.nextEvent.date
+          )}`;
         } else if (currentRoundInfo.nextEvent.type === "graceStart") {
           displayTitle = `Season ${currentRoundInfo.seasonNumber} - Round ${currentRoundInfo.round.number} - Day ${currentRoundInfo.round.currentDay}`;
-          caption = `Grace period starts on ${formatUTCDateTime(
+          caption = `Grace period starts on ${formatLocalDateTime(
             currentRoundInfo.nextEvent.date
           )}`;
         } else if (currentRoundInfo.nextEvent.type === "account") {
           displayTitle = `Season ${currentRoundInfo.seasonNumber} - Round ${currentRoundInfo.round.number} - Closed`;
-          caption = `Round standings confirm on ${formatUTCDateOnly(
+          caption = `Round standings confirm on ${formatLocalDateTime(
             currentRoundInfo.nextEvent.date
-          )} (UTC)`;
+          )}`;
         } else if (currentRoundInfo.nextEvent.type === "graceEnd") {
           displayTitle = `Season ${currentRoundInfo.seasonNumber} - Round ${currentRoundInfo.round.number} - Day ${currentRoundInfo.round.currentDay}`;
-          caption = `Grace period ends on ${formatUTCDateTime(
+          caption = `Grace period ends on ${formatLocalDateTime(
             currentRoundInfo.nextEvent.date
           )}`;
         }
