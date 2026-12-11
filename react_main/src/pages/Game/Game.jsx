@@ -256,6 +256,16 @@ function readyCheckInitSupersededBySpectator(socket, data) {
   return false;
 }
 
+const ReviewSignIn = React.lazy(() =>
+  import("../../components/Auth").then(({ Auth }) => ({ default: Auth }))
+);
+
+const reviewProblemMessages = {
+  "sign-in": "Sign in to UltiMafia to open this review.",
+  unavailable: "This game review is unavailable.",
+  retry: "Couldn’t load this game review.",
+};
+
 export default function Game(props) {
   const user = useContext(UserContext);
   // HTTP connect, socket join and reconnect all belong to the same entry URL,
@@ -273,8 +283,11 @@ export default function Game(props) {
   }
   const [loaded, setLoaded] = useState(false);
   const [review, setReview] = useState(false);
+  const [reviewProblem, setReviewProblem] = useState(null);
+  const [reviewAttempt, setReviewAttempt] = useState(0);
+  const [reviewSignInOpen, setReviewSignInOpen] = useState(false);
+  const initialIdentity = useRef(user.id || null);
   const [leave, setLeave] = useState(false);
-  const sessionIdentityValid = useGameSessionIdentity(() => setLeave(true));
   const [finished, setFinished] = useState(false);
   const [port, setPort] = useState();
   const [gameType, setGameType] = useState();
@@ -399,9 +412,27 @@ export default function Game(props) {
   // Hosted outside the route table, where useParams is empty; fall back to it
   // so the component still works when rendered inside a route.
   const gameId = props.gameId || routeGameId;
-  useGameMembership(socket, gameId, sessionIdentityValid);
   // False while the session is retained but the user is on another page.
   const active = props.active !== false;
+  const sessionIdentityValid = useGameSessionIdentity(() => {
+    if (
+      review &&
+      !loaded &&
+      !leave &&
+      active &&
+      reviewProblem === "sign-in" &&
+      initialIdentity.current === null &&
+      user.id &&
+      gameIdAt(window.location.pathname) === gameId
+    ) {
+      // Open a fresh Review as the signed-in user. Never reuse the guest
+      // session across identities or reload another view or a live game.
+      window.location.reload();
+      return;
+    }
+    setLeave(true);
+  });
+  useGameMembership(socket, gameId, sessionIdentityValid);
   // Socket handlers are created once and would otherwise capture the value of
   // `active` from when they were registered.
   const activeRef = useRef(active);
@@ -935,17 +966,22 @@ export default function Game(props) {
 
         stopAudio();
       };
-    } else {
+    }
+  }, [review]);
+
+  useEffect(() => {
+    if (!review) return;
+    function loadReview() {
       document.title = `Review Game ${gameId} | UltiMafia`;
 
       axios
-        .get(`/api/game/${gameId}/review/data`)
+        .get(`/api/game/${gameId}/review/data`, { signal: request.signal })
         .then((res) => {
+          if (request.signal.aborted) return;
           var data = res.data;
 
           if (data.broken) {
-            setLeave(true);
-            errorAlert("Game not found.");
+            setReviewProblem("unavailable");
             return;
           }
 
@@ -1053,15 +1089,18 @@ export default function Game(props) {
           setLoaded(true);
         })
         .catch((e) => {
-          setLeave(true);
-          if (e?.response?.status === 401) {
-            errorAlert("Please log in to review this game.");
-          } else {
-            errorAlert(e);
-          }
+          if (request.signal.aborted) return;
+          const status = e?.response?.status;
+          setReviewProblem(
+            status === 401 ? "sign-in" : status === 404 ? "unavailable" : "retry"
+          );
         });
     }
-  }, [review]);
+
+    const request = new AbortController();
+    loadReview();
+    return () => request.abort();
+  }, [gameId, review, reviewAttempt]);
 
   useEffect(() => {
     selfRef.current = self;
@@ -1636,7 +1675,35 @@ export default function Game(props) {
   }
 
   if (leave || !sessionIdentityValid) return props.onLeave ? null : <Navigate to="/play" />;
-  else if (!loaded || stateViewing == null)
+  if (reviewProblem) {
+    return (
+      <div className="game">
+        <Stack sx={{ p: 2, mx: "auto", maxWidth: 440 }} spacing={2}>
+          <Typography role="status">{reviewProblemMessages[reviewProblem]}</Typography>
+          <Stack direction="row" spacing={1} flexWrap="wrap">
+            {reviewProblem === "sign-in" && (
+              <Button onClick={() => setReviewSignInOpen(true)}>Sign in</Button>
+            )}
+            <Button onClick={() => {
+              setReviewProblem(null);
+              setReviewAttempt((attempt) => attempt + 1);
+            }}>Retry</Button>
+            <Button onClick={() => navigate("/play")}>Browse lobbies</Button>
+          </Stack>
+          {active && reviewProblem === "sign-in" && reviewSignInOpen && (
+            <React.Suspense fallback={null}>
+              <ReviewSignIn
+                asDialog
+                open
+                onClose={() => setReviewSignInOpen(false)}
+              />
+            </React.Suspense>
+          )}
+        </Stack>
+      </div>
+    );
+  }
+  if (!loaded || stateViewing == null)
     return (
       <div className="game">
         <SportsmanshipJoinModal
