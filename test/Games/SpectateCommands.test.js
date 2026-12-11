@@ -1170,6 +1170,44 @@ describe("Games/SpectateCommands", function () {
         );
     }
 
+    // Builds the same public room for day and dusk so the spectator parity
+    // assertions compare like for like. Uses a Mafia game so the real
+    // spectatorMeetFilter decides which rooms are watchable.
+    async function openPublicChat(ctx, name) {
+      const Meeting = require("../../Games/core/Meeting");
+      const game = await openGame.call(ctx, { mafia: true });
+      const host = makeUser(game.hostId, "host");
+      const other = makeUser(null, "other");
+      const third = makeUser(null, "third");
+      const watch = makeUser(null, "watch");
+      for (const user of [host, other, third]) await game.userJoin(user);
+      await game.userJoin(watch, { spectate: true });
+      await startBare(game);
+      game.currentState = 0;
+      game.addStateToHistories(name == "Village Dusk" ? "Dusk" : "Day");
+      // makeMeetings gives each state its own spectator meeting.
+      const SpectatorMeeting = require("../../Games/core/SpectatorMeeting");
+      game.spectatorMeeting = game.createMeeting(SpectatorMeeting);
+      for (const spectator of game.spectators)
+        game.spectatorMeeting.join(spectator);
+      game.spectatorMeeting.init();
+
+      const room = game.createMeeting(Meeting, name);
+      room.group = true;
+      room.speech = true;
+      for (const player of game.players) room.join(player);
+      room.init();
+      game.sendMeetings();
+      return {
+        game,
+        room,
+        users: [host, other, third, watch],
+        players: game.players.array(),
+        watcher: game.spectators[0],
+        watchSocket: watch.socket,
+      };
+    }
+
     it("delivers pregame messages and quotes once to spectators", async function () {
       const game = await openGame.call(this, { total: 3 });
       const host = makeUser(game.hostId, "host");
@@ -1391,6 +1429,127 @@ describe("Games/SpectateCommands", function () {
         ]);
       }
     });
+
+    for (const name of ["Village", "Village Dusk"]) {
+      it(`shows ${name} chat and typing to spectators`, async function () {
+        const { game, room, players, watchSocket, users } = await openPublicChat(
+          this,
+          name
+        );
+        expect(game.isSpectatorMeeting(room)).to.equal(true);
+        expect(events(watchSocket, "meeting").map((e) => e.data.name)).to.include(name);
+        for (const user of users) user.socket.flushMessages();
+
+        const [speaker] = players;
+        room.speak({ sender: speaker, content: "public line" });
+        expect(heard(watchSocket)).to.deep.equal(["public line"]);
+        const history = game.spectatorHistory.getHistoryInfo()[game.currentState];
+        expect(Object.values(history.meetings).map((m) => m.name)).to.include(name);
+        expect(room.getPlayerMessages("spectator").map((m) => m.content)).to.deep.equal([
+          "public line",
+        ]);
+
+        speaker.socket.sendToServer("typing", { meetingId: room.id, isTyping: true });
+        speaker.socket.sendToServer("typing", { meetingId: room.id, isTyping: false });
+        expect(events(watchSocket, "typing").map((e) => e.data)).to.deep.equal([
+          { playerId: speaker.id, meetingId: room.id },
+          { playerId: speaker.id, meetingId: null },
+        ]);
+
+        // Dead chat keeps its own audience in both day and dusk.
+        const dead = players[1];
+        dead.alive = false;
+        for (const user of users) user.socket.flushMessages();
+        room.speak({ sender: dead, content: "dead line" });
+        expect(heard(watchSocket)).not.to.include("dead line");
+        game.isTalkingDead = () => true;
+        room.speak({ sender: dead, content: "dead line with talking dead" });
+        expect(heard(watchSocket)).not.to.include("dead line with talking dead");
+      });
+    }
+
+    for (const name of ["Village", "Village Dusk"]) {
+      it(`lets spectators quote and reply to ${name} chat like day chat`, async function () {
+        const { game, room, players, watcher, watchSocket, users } =
+          await openPublicChat(this, name);
+        room.speak({ sender: players[0], content: "public original" });
+        const [original] = room.messages;
+        const reference = {
+          messageId: original.id,
+          fromMeetingId: room.id,
+          fromState: game.currentState,
+          messageContent: "not the original",
+        };
+        for (const user of users) user.socket.flushMessages();
+
+        quoteInto(game.spectatorMeeting, watcher, original, room, game.currentState);
+        watcher.socket.sendToServer("reply", {
+          quote: { ...reference, toMeetingId: game.spectatorMeeting.id },
+          message: { content: "spectator reply", meetingId: game.spectatorMeeting.id },
+        });
+        expect(heard(watchSocket)).to.deep.equal([
+          `quote:${original.id}`,
+          `quote:${original.id}`,
+          "spectator reply",
+        ]);
+        for (const user of users.slice(0, 3))
+          expect(heard(user.socket)).not.to.include("spectator reply");
+
+        // A later public day can quote and reply to the same line.
+        game.currentState = 1;
+        game.addStateToHistories("Day");
+        const Meeting = require("../../Games/core/Meeting");
+        const later = game.createMeeting(Meeting, "Village");
+        later.speech = true;
+        for (const player of players) later.join(player);
+        later.init();
+        game.sendMeetings();
+        for (const user of users) user.socket.flushMessages();
+        quoteInto(later, players[1], original, room, 0);
+        players[1].socket.sendToServer("reply", {
+          quote: { ...reference, toMeetingId: later.id },
+          message: { content: "reply from later day", meetingId: later.id },
+        });
+        for (const user of users) {
+          expect(heard(user.socket)).to.deep.equal([
+            `quote:${original.id}`,
+            `quote:${original.id}`,
+            "reply from later day",
+          ]);
+        }
+      });
+    }
+
+    for (const name of ["Village", "Village Dusk"]) {
+      it(`shows a leaked ${name} whisper to spectators but not a private one`, async function () {
+        const { game, room, players, watchSocket, users } = await openPublicChat(
+          this,
+          name
+        );
+        const [sender, recipient] = players;
+        game.isWhispers = () => true;
+        for (const user of users) user.socket.flushMessages();
+
+        game.getWhisperLeakChance = () => 0;
+        room.speak({
+          sender,
+          content: "private line",
+          abilityName: "Whisper",
+          abilityTarget: recipient.id,
+        });
+        game.getWhisperLeakChance = () => 100;
+        room.speak({
+          sender,
+          content: "leaked line",
+          abilityName: "Whisper",
+          abilityTarget: recipient.id,
+          forceLeak: true,
+        });
+
+        expect(heard(recipient.socket)).to.deep.equal(["private line", "leaked line"]);
+        expect(heard(watchSocket)).to.deep.equal(["leaked line"]);
+      });
+    }
 
     it("shows a leaked whisper to spectators but not a private one", async function () {
       const Meeting = require("../../Games/core/Meeting");

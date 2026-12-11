@@ -101,6 +101,7 @@ module.exports = class MafiaGame extends Game {
     this.safehouseVillageHoused = 0;
     this.spectatorMeetFilter = {
       Village: true,
+      "Village Dusk": true,
       Pregame: true,
       Postgame: true,
       Epilogue: true,
