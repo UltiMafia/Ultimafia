@@ -28,7 +28,7 @@ module.exports = class KillVillagePlayerOnDeath extends Card {
               `${this.actor.name} the ${this.role.name} has selected ${this.target.name}. If ${this.target.name} is Village Aligned they will die tonight.`
             );
 
-            if (!this.hasAbility(["Kill", "WhenDead"])) {
+            if (!this.role.hasAbility(["Kill", "WhenDead"])) {
               return;
             }
             //this.hasChoosen = true;
