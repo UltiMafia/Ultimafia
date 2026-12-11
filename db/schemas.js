@@ -703,6 +703,7 @@ var schemas = {
       id: { type: String, index: true },
       name: String,
       public: { type: Boolean, index: true },
+      creatorId: String,
       memberIds: [String],
       rank: { type: Number, default: 0 },
       position: { type: Number, default: 0 },

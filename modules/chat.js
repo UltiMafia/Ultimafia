@@ -112,6 +112,18 @@ async function onlyModsBesides(memberIds, userId) {
   return others.every((id) => modIds.indexOf(id) != -1);
 }
 
+async function isAdmin(userId) {
+  const groups = await models.Group.find({
+    name: { $in: ["Owner", "Admin"] },
+  }).select("_id");
+  const user = await models.User.findOne({ id: userId }).select("_id");
+  if (!user || groups.length === 0) return false;
+  return !!(await models.InGroup.exists({
+    user: user._id,
+    group: { $in: groups.map((g) => g._id) },
+  }));
+}
+
 (async function () {
   try {
     process
@@ -478,7 +490,7 @@ async function onlyModsBesides(memberIds, userId) {
             if (await refuseIfDmLocked(socket, user.id, userIds)) return;
             var channelId = userIdsToChannelId(userIds);
             var channel = await models.ChatChannel.findOne({ id: channelId })
-              .select("id public memberIds members lastMessageDate -_id")
+              .select("id public creatorId memberIds members lastMessageDate -_id")
               .populate("members", "id name avatar -_id");
 
             if (channel) {
@@ -522,9 +534,21 @@ async function onlyModsBesides(memberIds, userId) {
               }
             }
 
+            if (
+              userIds.length > constants.maxGroupChatMembers &&
+              !(await isAdmin(user.id))
+            ) {
+              socket.send(
+                "error",
+                `Group chats can have at most ${constants.maxGroupChatMembers} members.`
+              );
+              return;
+            }
+
             channel = new models.ChatChannel({
               id: channelId,
               public: false,
+              creatorId: user.id,
               memberIds: userIds,
               lastMessageDate: Date.now(),
             });
@@ -537,7 +561,7 @@ async function onlyModsBesides(memberIds, userId) {
             await channelOpen.save();
 
             channel = await models.ChatChannel.findOne({ id: channelId })
-              .select("id public memberIds members lastMessageDate -_id")
+              .select("id public creatorId memberIds members lastMessageDate -_id")
               .populate("members", "id name avatar -_id");
 
             socket.send("newDirectChannel", {
@@ -671,7 +695,7 @@ async function sendChatInfo(userId, socket) {
     .select("channelId channel -_id")
     .populate({
       path: "channel",
-      select: "id name public memberIds members lastMessageDate -_id",
+      select: "id name public creatorId memberIds members lastMessageDate -_id",
       populate: {
         path: "members",
         select: "id name avatar -_id",
