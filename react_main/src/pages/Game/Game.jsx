@@ -1200,6 +1200,10 @@ export default function Game(props) {
       });
     });
 
+    socket.on("hostId", (newHostId) => {
+      setHostId(newHostId);
+    });
+
     socket.on("playerJoin", (player) => {
       updatePlayers({
         type: "add",
@@ -4760,6 +4764,7 @@ export function PlayerRows({ players, className = "", renderMarker, renderRowEnd
     isolatedPlayers,
     readyCheckInfo,
     kudos,
+    hostId,
   } = game;
   const kudosIds = kudosAwardedIds(kudos);
 
@@ -4862,6 +4867,15 @@ export function PlayerRows({ players, className = "", renderMarker, renderRowEnd
             </Box>
           );
         })()}
+        {hostId && player.userId === hostId && (
+          <Tooltip title="Host" arrow>
+            <i
+              className="fas fa-crown"
+              aria-label="Host"
+              style={{ color: "#FFD700", fontSize: "16px", marginLeft: "6px", flexShrink: 0 }}
+            />
+          </Tooltip>
+        )}
         {readyCheck && (
           <Box sx={{ marginLeft: "auto", display: "flex", alignItems: "center" }}>
             {isReady ?
