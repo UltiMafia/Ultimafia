@@ -4,6 +4,8 @@ const path = require("path");
 const vm = require("vm");
 
 const root = path.join(__dirname, "..");
+const publicModLog = require("../modules/publicModLog");
+
 function clientNames() {
   const source = fs.readFileSync(path.join(root, "react_main/src/pages/Policy/Moderation/commands.js"), "utf8");
   const start = source.indexOf("export function useModCommands(");
@@ -12,7 +14,45 @@ function clientNames() {
   return Object.keys(vm.runInNewContext(`(${source.slice(start).replace("export function", "function")})`, context)({}, () => {}, () => {})).sort();
 }
 
-function createHandler(records, names) {
+function createModel(records) {
+  return {
+    find(filter) {
+      let rows = records.filter((r) => {
+        if (filter.name && typeof filter.name === "string" && r.name !== filter.name) return false;
+        if (filter.name && filter.name.$in && !filter.name.$in.includes(r.name)) return false;
+        if (filter.date && filter.date.$gte !== undefined && !(r.date >= filter.date.$gte)) return false;
+        if (filter.date && filter.date.$lt !== undefined && !(r.date < filter.date.$lt)) return false;
+        if (filter.date && filter.date.$gt !== undefined && !(r.date > filter.date.$gt)) return false;
+        return true;
+      });
+      const chain = {
+        select() { return this; },
+        sort(field) {
+          const dir = typeof field === "string" ? (field[0] === "-" ? -1 : 1) : (Object.values(field)[0] || 1);
+          rows.sort((a, b) => dir * (a.date - b.date));
+          return this;
+        },
+        limit(n) { rows = rows.slice(0, n); return this; },
+        populate() { return this; },
+        lean() { return this; },
+        then(resolve, reject) { return Promise.resolve(rows).then(resolve, reject); },
+      };
+      return chain;
+    },
+  };
+}
+
+// The route body runs in a VM, so the real reason-redaction helper is extracted
+// from its own source and bound to the real policy module instead of re-written.
+function realHideAppealVoteReason() {
+  const file = fs.readFileSync(path.join(root, "routes/mod.js"), "utf8");
+  const begin = file.indexOf("function hideAppealVoteReason(");
+  assert(begin >= 0, "hideAppealVoteReason not found");
+  const end = file.indexOf("\n}", begin) + 2;
+  return vm.runInNewContext(`(${file.slice(begin, end)})`, { publicModLog });
+}
+
+function createHandler(records) {
   const file = fs.readFileSync(path.join(root, "routes/mod.js"), "utf8");
   const begin = file.indexOf('router.get("/actions",');
   const end = file.indexOf('router.get("/announcements",', begin);
@@ -21,26 +61,7 @@ function createHandler(records, names) {
   const utilStart = utils.indexOf("async function modelPageQuery(");
   const utilEnd = utils.indexOf("async function createModAction(", utilStart);
   assert(utilStart >= 0 && utilEnd > utilStart, "pagination helper not found");
-  const model = {
-    find(filter) {
-      let rows = records.filter((r) => {
-        if (filter.name && typeof filter.name === "string" && r.name !== filter.name) return false;
-        if (filter.name && filter.name.$in && !filter.name.$in.includes(r.name)) return false;
-        if (filter.date && filter.date.$lt !== undefined && !(r.date < filter.date.$lt)) return false;
-        if (filter.date && filter.date.$gt !== undefined && !(r.date > filter.date.$gt)) return false;
-        return true;
-      });
-      const chain = {
-        select() { return this; },
-        sort(field) { rows.sort((a, b) => field[0] === "-" ? b.date - a.date : a.date - b.date); return this; },
-        limit(n) { rows = rows.slice(0, n); return this; },
-        populate() { return this; },
-        then(resolve, reject) { return Promise.resolve(rows).then(resolve, reject); },
-      };
-      return chain;
-    },
-  };
-  const context = { router: { get(_, fn) { this.handler = fn; } }, models: { ModAction: model }, constants: { modActionPageSize: 7 }, publicModActionNames: names, hideAppealVoteReason: (x) => x, logger: { error(e) { throw e; } }, errors: { serverError() { throw new Error("route failed"); } } };
+  const context = { router: { get(_, fn) { this.handler = fn; } }, models: { ModAction: createModel(records) }, constants: { modActionPageSize: 7 }, publicModLog, hideAppealVoteReason: realHideAppealVoteReason(), logger: { error(e) { throw e; } }, errors: { serverError() { throw new Error("route failed"); } } };
   context.routeUtils = { modelPageQuery: vm.runInNewContext(`(${utils.slice(utilStart, utilEnd).trim()})`) };
   vm.runInNewContext(file.slice(begin, end), context);
   return async (query = {}) => {
@@ -48,6 +69,20 @@ function createHandler(records, names) {
     await context.router.handler({ query }, res);
     return res.body;
   };
+}
+
+// The member activity feed reads the same collection through its own helper.
+function createFeed(records) {
+  const file = fs.readFileSync(path.join(root, "routes/siteActivity.js"), "utf8");
+  const begin = file.indexOf("async function fetchModActions(");
+  const end = file.indexOf("async function fetchReports(", begin);
+  assert(begin >= 0 && end > begin, "feed fetcher not found");
+  const context = {
+    models: { ModAction: createModel(records) },
+    truncate: (text) => text,
+    publicModLog,
+  };
+  return vm.runInNewContext(`(${file.slice(begin, end).trim()})`, context);
 }
 
 describe("public moderation action log", function () {
@@ -58,7 +93,7 @@ describe("public moderation action log", function () {
     const records = [];
     for (let i = 0; i < 8; i++) records.push({ name: "Fingerprint Diagnostics View", date: 100 - i });
     for (let i = 0; i < 9; i++) records.push({ name: "Site Ban", date: 80 - i });
-    const get = createHandler(records, names);
+    const get = createHandler(records);
     const first = await get();
     assert.strictEqual(first.length, 7);
     assert(first.every((r) => r.name === "Site Ban"));
@@ -73,5 +108,50 @@ describe("public moderation action log", function () {
   it("keeps the public allowlist aligned with actual client command names", function () {
     const publicNames = require("../data/publicModActionNames.json");
     assert.deepStrictEqual([...publicNames].sort(), clientNames());
+  });
+
+  it("keeps every alias label public and pointed at a stored action name", function () {
+    const aliases = require("../data/publicModActionAliases.json");
+    const publicNames = require("../data/publicModActionNames.json");
+    for (const [label, storedNames] of Object.entries(aliases)) {
+      assert(publicNames.includes(label), `${label} must stay in the public allowlist`);
+      assert(Array.isArray(storedNames) && storedNames.length > 0, `${label} needs a stored name`);
+      assert(!publicNames.includes(storedNames[0]), `${label} maps to a name the log does not store`);
+      assert.deepStrictEqual(publicModLog.storedNamesForActionType(label), storedNames);
+    }
+  });
+
+  it("returns contributor credit history under the label the client filters by", async function () {
+    const records = [
+      { name: "Manage Contributor Credit", date: 50, args: ["userA", "coder"] },
+      { name: "Manage Contributor Credit", date: 49, args: ["userB", "designer"] },
+      { name: "Adjust Competitive Points", date: 60, args: ["game1", "userC", "5"] },
+    ];
+    const get = createHandler(records);
+
+    const all = await get();
+    assert.deepStrictEqual(Array.from(all, (r) => r.name), ["Manage Credits", "Manage Credits"]);
+
+    const filtered = await get({ actionType: "Manage Credits" });
+    assert.deepStrictEqual(Array.from(filtered, (r) => r.name), ["Manage Credits", "Manage Credits"]);
+  });
+
+  it("applies the same public policy to the member activity feed, before its limit", async function () {
+    const records = [];
+    for (let i = 0; i < 10; i++) records.push({ _id: `private${i}`, name: "Fingerprint Diagnostics View", date: 1000 - i, modId: "mod", args: ["userX"] });
+    records.push({ _id: "vote", name: "Vote On Ban Appeal", date: 500, modId: "mod", args: ["bannedUser", "appeal1"], reason: "secret justification" });
+    records.push({ _id: "credit", name: "Manage Contributor Credit", date: 400, modId: "mod", args: ["user9", "artist"] });
+    records.push({ _id: "ban", name: "Site Ban", date: 300, modId: "mod", args: ["user8", "1 day"] });
+
+    const feed = createFeed(records);
+    const page = await feed(0, 3);
+
+    assert.deepStrictEqual(Array.from(page, (r) => r.targetLabel), ["Vote On Ban Appeal", "Manage Credits", "Site Ban"]);
+    assert(page.every((r) => !String(r.contentPreview).includes("secret justification")));
+    assert.strictEqual(page[1].contentPreview, "user9 artist");
+
+    const everything = await feed(0, 50);
+    assert.strictEqual(everything.length, 3);
+    assert(everything.every((r) => r.targetLabel !== "Fingerprint Diagnostics View"));
   });
 });
