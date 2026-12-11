@@ -45,7 +45,7 @@ function RoleMechanics({ gameType, roleName, roleData, showCopy = false }) {
     }))
     .filter((mechanic) => mechanic.definition);
 
-  if (!mechanics.length) return null;
+  if (!mechanics.length && !showCopy) return null;
 
   function copyRole() {
     const text = [
@@ -61,9 +61,11 @@ function RoleMechanics({ gameType, roleName, roleData, showCopy = false }) {
 
   return (
     <Stack direction="column" spacing={1}>
-      <Typography>
-        <span style={{ fontWeight: "bold" }}>Mechanics</span>
-      </Typography>
+      {mechanics.length > 0 && (
+        <Typography>
+          <span style={{ fontWeight: "bold" }}>Mechanics</span>
+        </Typography>
+      )}
       {mechanics.map((mechanic) => (
         <Typography key={mechanic.name}>
           <span style={{ fontWeight: "bold" }}>{mechanic.name}</span>:{" "}
