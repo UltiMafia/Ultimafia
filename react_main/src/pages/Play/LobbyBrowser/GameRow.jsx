@@ -14,6 +14,7 @@ import HostGameDialogue from "components/HostGameDialogue";
 import {
   Box,
   Button,
+  Chip,
   IconButton,
   Stack,
   Tooltip,
@@ -22,6 +23,7 @@ import {
 import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
 import { getRowColor, getSetupBackgroundColor } from "./gameRowColors.js";
 import StateIcon from "components/StateIcon";
+import { ScheduledCountdown } from "components/ScheduledCountdown";
 
 export const GameStatus = (props) => {
   const navigate = useNavigate();
@@ -340,6 +342,20 @@ export const GameRow = (props) => {
                   {filterProfanity(lobbyName, user.settings)}
                 </Typography>
               </Box>
+              {props.game.scheduled && props.game.status === "Open" && (
+                <Chip
+                  size="small"
+                  variant="outlined"
+                  icon={<i className="far fa-clock" />}
+                  label={
+                    <ScheduledCountdown
+                      scheduled={props.game.scheduled}
+                      prefix="Starts in "
+                    />
+                  }
+                  sx={{ ml: 0.5, flexShrink: 0 }}
+                />
+              )}
               {(showRedoButton || canBreakGame) && (
                 <Stack
                   direction="row"
