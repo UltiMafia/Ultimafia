@@ -683,6 +683,17 @@ module.exports = class Player {
       );
     });
 
+    socket.on("extendPregameWait", () => {
+      try {
+        if (this.user.id != this.game.hostId) return;
+        if (!this.game.canExtendPregameWait()) return;
+
+        this.game.extendPregameWait();
+      } catch (e) {
+        logger.error(e);
+      }
+    });
+
     // Tutorial box: Next (message steps) and Continue (next phase).
     socket.on("tutorialNext", () => {
       try {
