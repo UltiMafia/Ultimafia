@@ -338,6 +338,8 @@ function StrategiesBase({
         key={strategy.id}
         disableGutters
         expanded={isExpanded}
+        // Collapsed guides otherwise keep their entire rich-text DOM in layout.
+        slotProps={{ transition: { unmountOnExit: true } }}
         sx={
           strategy.deleted
             ? { backgroundColor: "#9b4c4c !important" }
@@ -753,9 +755,11 @@ function StrategiesBase({
   );
 }
 
-export function StrategiesPanel(props) {
+// Live game updates do not change the guide panel's setup props. Keep open
+// guides rendered without reparsing their Markdown on every incoming message.
+export const StrategiesPanel = React.memo(function StrategiesPanel(props) {
   return <StrategiesBase {...props} variant="panel" />;
-}
+});
 
 export function StrategiesSection(props) {
   return <StrategiesBase variant="section" {...props} />;

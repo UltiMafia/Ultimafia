@@ -109,6 +109,22 @@ async function main() {
         );
         checks += 2;
 
+        const guidePanel = page.getByTestId("panel-open");
+        const firstGuide = guidePanel.getByTestId("strategy-row").filter({ hasText: "Vote on day one" });
+        await firstGuide.waitFor();
+        const guideBody = guidePanel.locator(".md-paragraph");
+        assert.equal(await guideBody.count(), 0, "closed guides must not mount Markdown");
+        await firstGuide.click();
+        await guideBody.getByText("Pressure", { exact: true }).waitFor();
+        assert.equal(await guideBody.count(), 1, "only the open guide mounts Markdown");
+        await firstGuide.click();
+        await guideBody.waitFor({ state: "detached" });
+        await firstGuide.click();
+        await guideBody.getByText("Pressure", { exact: true }).waitFor();
+        await firstGuide.click();
+        await guideBody.waitFor({ state: "detached" });
+        checks += 4;
+
         // Pop out the first panel's guides.
         await page.locator("[data-testid=strategy-popout]").first().click();
         const win = page.locator("[data-testid=strategy-window]");
