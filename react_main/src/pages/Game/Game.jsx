@@ -311,6 +311,13 @@ export default function Game(props) {
     contains: "",
   });
   const [speechFilterOpen, setSpeechFilterOpen] = useState(false);
+  // The transcript reports how many messages match the Message Search and
+  // which one the reader is on; the panel's arrows call back into it.
+  const [speechSearchStatus, setSpeechSearchStatus] = useState({
+    count: 0,
+    position: -1,
+  });
+  const speechSearchStepRef = useRef(null);
   const [isolationEnabled, setIsolationEnabled] = useState(false);
   const [isolatedPlayers, setIsolatedPlayers] = useState(new Set());
   const [dev, setDev] = useState(false);
@@ -1685,6 +1692,9 @@ export default function Game(props) {
       setSpeechFilters: setSpeechFilters,
       speechFilterOpen,
       setSpeechFilterOpen,
+      speechSearchStatus,
+      setSpeechSearchStatus,
+      speechSearchStepRef,
       isolationEnabled,
       setIsolationEnabled,
       isolatedPlayers,
@@ -2830,7 +2840,7 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
   // Server rows (alerts, obituaries, winners) survive a speech filter, so the
   // transcript is not necessarily empty when no speech matches. Count only
   // speech rows to decide whether to explain the sparse chat.
-  const hasSpeechRows = messages.some((row) => {
+  const isSpeechRow = (row) => {
     const message = row?.props?.message;
     return (
       message &&
@@ -2838,7 +2848,69 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
       !message.winners &&
       !message.obituaries
     );
+  };
+  const hasSpeechRows = messages.some(isSpeechRow);
+
+  // Message Search: the speech rows left by the filters, in transcript order.
+  // The panel's arrows step through them and scroll each into view the same
+  // way a quote jump does.
+  const [searchCursor, setSearchCursor] = useState(null);
+  const searchMatches = useMemo(() => {
+    if (!filterActive) return [];
+    return messages
+      .filter((row) => isSpeechRow(row) && row.props.message.id != null)
+      .map((row) => ({
+        message: String(row.props.message.id),
+        meeting: String(row.props.message.meetingId),
+        state: String(row.props.sourceState ?? row.props.stateViewing),
+      }));
+  }, [messages, filterActive]);
+  const searchPosition =
+    searchCursor == null
+      ? -1
+      : searchMatches.findIndex((match) => match.message === searchCursor);
+
+  function stepSearch(direction) {
+    const count = searchMatches.length;
+    if (!count) return;
+    const next =
+      searchPosition < 0
+        ? direction > 0
+          ? 0
+          : count - 1
+        : (searchPosition + direction + count) % count;
+    const match = searchMatches[next];
+    const target = { ...match, tab: selTab };
+    setSearchCursor(match.message);
+    quoteJumpRef.current = target;
+    setQuoteJump(target);
+    setAutoScroll(false);
+  }
+
+  useEffect(() => {
+    setSearchCursor(null);
+  }, [filterFrom, filterContains]);
+
+  const { setSpeechSearchStatus, speechSearchStepRef } = game;
+  useEffect(() => {
+    if (!speechSearchStepRef) return undefined;
+    speechSearchStepRef.current = stepSearch;
+    return () => {
+      speechSearchStepRef.current = null;
+    };
   });
+  useEffect(() => {
+    const count = searchMatches.length;
+    setSpeechSearchStatus?.((prev) =>
+      prev.count === count && prev.position === searchPosition
+        ? prev
+        : { count, position: searchPosition }
+    );
+  }, [searchMatches.length, searchPosition, setSpeechSearchStatus]);
+  useEffect(
+    () => () => setSpeechSearchStatus?.({ count: 0, position: -1 }),
+    [setSpeechSearchStatus]
+  );
   const filterEmpty = filterActive && !hasSpeechRows;
   const filterEmptyText =
     filterFrom && filterContains
@@ -7033,9 +7105,14 @@ export function SpeechFilter() {
     setSpeechFilters: setFilters,
     speechFilterOpen,
     setSpeechFilterOpen,
+    speechSearchStatus,
+    speechSearchStepRef,
     players,
     spectators,
   } = game;
+  const searchCount = speechSearchStatus?.count || 0;
+  const searchPosition = speechSearchStatus?.position ?? -1;
+  const stepSearch = (direction) => speechSearchStepRef?.current?.(direction);
 
   const containsRef = useRef(null);
   const focusOnOpen = useRef(false);
@@ -7112,7 +7189,7 @@ export function SpeechFilter() {
     <SideMenu
       title={
         <span>
-          Speech Filters
+          Message Search
           {filterActive && (
             <span className="speech-filter-status">Filtered</span>
           )}
@@ -7123,15 +7200,45 @@ export function SpeechFilter() {
       onChange={() => setSpeechFilterOpen(!speechFilterOpen)}
       content={
         <div className="speech-filters">
-          <div className="speech-filter-isolate">
+          <div className="speech-search-row">
             <input
-              id="isolateMessagesCheckbox"
-              type="checkbox"
-              checked={Boolean(isolationEnabled)}
-              onChange={toggleIsolationEnabled}
+              ref={containsRef}
+              type="text"
+              placeholder="Contains"
+              value={filters?.contains || ""}
+              onChange={(e) => onFilter("contains", e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter") return;
+                e.preventDefault();
+                stepSearch(e.shiftKey ? -1 : 1);
+              }}
             />
-            <label htmlFor="isolateMessagesCheckbox"> Isolate messages</label>
+            <IconButton
+              size="small"
+              aria-label="Previous match"
+              title="Previous match (Shift+Enter)"
+              disabled={!searchCount}
+              onClick={() => stepSearch(-1)}
+            >
+              <i className="fas fa-chevron-up" />
+            </IconButton>
+            <IconButton
+              size="small"
+              aria-label="Next match"
+              title="Next match (Enter)"
+              disabled={!searchCount}
+              onClick={() => stepSearch(1)}
+            >
+              <i className="fas fa-chevron-down" />
+            </IconButton>
           </div>
+          {searchCount > 0 && (
+            <div className="speech-search-count" role="status">
+              {searchPosition < 0
+                ? `${searchCount} ${searchCount === 1 ? "match" : "matches"}`
+                : `${searchPosition + 1} of ${searchCount}`}
+            </div>
+          )}
           <Autocomplete
             size="small"
             options={fromOptions}
@@ -7160,13 +7267,15 @@ export function SpeechFilter() {
               />
             )}
           />
-          <input
-            ref={containsRef}
-            type="text"
-            placeholder="Contains"
-            value={filters?.contains || ""}
-            onChange={(e) => onFilter("contains", e.target.value)}
-          />
+          <div className="speech-filter-isolate">
+            <input
+              id="isolateMessagesCheckbox"
+              type="checkbox"
+              checked={Boolean(isolationEnabled)}
+              onChange={toggleIsolationEnabled}
+            />
+            <label htmlFor="isolateMessagesCheckbox"> Isolate messages</label>
+          </div>
           {filterActive && (
             <Button
               variant="text"
