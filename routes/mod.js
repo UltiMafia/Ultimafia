@@ -14,6 +14,8 @@ const models = require("../db/models");
 const routeUtils = require("./utils");
 const {
   clearAllLinkEvidence,
+  addAccountLink,
+  removeAccountLink,
   removeSharedLinkEvidence,
 } = require("../modules/accountLinkage");
 const redis = require("../modules/redis");
@@ -2597,7 +2599,9 @@ router.post("/unlinkAccounts", async (req, res) => {
       return;
     }
 
-    if (removed.ips.length === 0 && removed.fingerprintCount === 0) {
+    const unlinked = await removeAccountLink(userId1, userId2);
+
+    if (removed.ips.length === 0 && removed.fingerprintCount === 0 && !unlinked) {
       res.send({
         removedIpCount: 0,
         removedFingerprintCount: 0,
@@ -2612,11 +2616,58 @@ router.post("/unlinkAccounts", async (req, res) => {
       removedIpCount: removed.ips.length,
       removedFingerprintCount: removed.fingerprintCount,
       // Cached clients can show the result without receiving login identifiers.
-      message: `Removed ${removed.ips.length} shared IP address(es) and ${removed.fingerprintCount} shared device-link record(s) from both users.`,
+      message: `Removed ${removed.ips.length} shared IP address(es) and ${removed.fingerprintCount} shared device-link record(s) from both users${unlinked ? ", and the manual account link" : ""}.`,
     });
   } catch (e) {
     logger.error(e);
     errors.serverError(res, "Could not unlink accounts. Please try again.");
+  }
+});
+
+router.post("/linkAccounts", async (req, res) => {
+  res.setHeader("Content-Type", "application/json");
+  try {
+    var modId = await routeUtils.verifyLoggedIn(req);
+    var perm = "viewAlts";
+
+    if (!(await routeUtils.verifyPermission(res, modId, perm))) return;
+
+    var userId1 = String(req.body.userId1 || "").trim();
+    var userId2 = String(req.body.userId2 || "").trim();
+
+    if (!userId1 || !userId2) {
+      res.status(400);
+      res.send("Both users are required.");
+      return;
+    }
+
+    if (userId1 === userId2) {
+      res.status(400);
+      res.send("Users must be different.");
+      return;
+    }
+
+    const users = await models.User.countDocuments({
+      id: { $in: [userId1, userId2] },
+      deleted: false,
+    });
+    if (users !== 2) {
+      res.status(404);
+      res.send("One or both users do not exist.");
+      return;
+    }
+
+    if (!(await addAccountLink(userId1, userId2))) {
+      res.status(404);
+      res.send("One or both users no longer exist.");
+      return;
+    }
+
+    routeUtils.createModAction(modId, "Link Accounts", [userId1, userId2]);
+    res.send({ message: "Linked the accounts." });
+  } catch (e) {
+    logger.error(e);
+    errors.serverError(res, "Could not link accounts. Please try again.");
   }
 });
 
