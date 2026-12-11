@@ -60,7 +60,11 @@ module.exports = class CannotChangeVote extends Effect {
   }
 
   remove() {
-    if (this.targetMeeting && this.targetMeeting.members[this.player.id]) {
+    if (
+      this.targetMeeting &&
+      !this.targetMeeting.finished &&
+      this.targetMeeting.members[this.player.id]
+    ) {
       if (!this.targetMeeting.noUnvote) {
         this.targetMeeting.members[this.player.id].canUnvote = true;
       }
