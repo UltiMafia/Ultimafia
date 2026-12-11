@@ -20,10 +20,11 @@ import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
 import { GameSettingCount } from "./Roles";
 import { KUDOS_ICON } from "pages/User/profileIcons";
 import { useSheet } from "./Sheet";
-import { useAppLocation, useViewActive } from "../hooks/useViewActivity";
+import { useAppLocation, useGamePageLinkProps, useViewActive } from "../hooks/useViewActivity";
 import { LatestRequest } from "../lib/latestRequest.js";
 
 export function PopoverContent({ title, content, page = null, icon = <></>, subTitle = <></> }) {
+  const gameLinkProps = useGamePageLinkProps();
   let wrappedTitle = (
     <Stack
       direction="row"
@@ -51,7 +52,7 @@ export function PopoverContent({ title, content, page = null, icon = <></>, subT
 
   if (page) {
     wrappedTitle = (
-      <Link component={RouterLink} to={page}>
+      <Link component={RouterLink} to={page} {...gameLinkProps}>
         {wrappedTitle}
       </Link>
     );
