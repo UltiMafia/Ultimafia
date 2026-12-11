@@ -4,6 +4,7 @@ import { SearchBar } from "./Nav";
 import { hyphenDelimit } from "../utils";
 import { Alignments, getModifiedRoleBadgeClass } from "../Constants";
 import {
+  Button,
   Link,
   List,
   ListItem,
@@ -27,6 +28,66 @@ import { getKeyboardActivationProps } from "../utils/keyboard";
 import { getAlignmentColor, SmallRoleList } from "./Setup";
 import { CellSearch, Cell } from "./CellSearch";
 
+// Skill ratings say who a role suits, not how it plays.
+const SKILL_TAGS = ["Basic", "Advanced", "Expert"];
+
+// What a role's tags mean, from the tag definitions, with a button that copies
+// the role's description and these lines as one line of plain text for pasting
+// into chat. The button is offered only when the popover can be clicked.
+function RoleMechanics({ gameType, roleName, roleData, showCopy = false }) {
+  const siteInfo = useContext(SiteInfoContext);
+  const definitions = siteInfo.tags?.[gameType] || [];
+  const mechanics = (roleData?.tags || [])
+    .filter((tag) => !SKILL_TAGS.includes(tag))
+    .map((tag) => ({
+      name: tag,
+      definition: definitions.find((t) => t.name === tag)?.definition,
+    }))
+    .filter((mechanic) => mechanic.definition);
+
+  if (!mechanics.length && !showCopy) return null;
+
+  function copyRole() {
+    const text = [
+      `${roleName}:`,
+      ...(roleData?.description || []),
+      ...mechanics.map((m) => `${m.name}: ${m.definition}`),
+    ].join(" ");
+    navigator.clipboard
+      .writeText(text)
+      .then(() => siteInfo.showAlert("Copied role description", "success"))
+      .catch(() => siteInfo.showAlert("Could not copy the description", "error"));
+  }
+
+  return (
+    <Stack direction="column" spacing={1}>
+      {mechanics.length > 0 && (
+        <Typography>
+          <span style={{ fontWeight: "bold" }}>Mechanics</span>
+        </Typography>
+      )}
+      {mechanics.map((mechanic) => (
+        <Typography key={mechanic.name}>
+          <span style={{ fontWeight: "bold" }}>{mechanic.name}</span>:{" "}
+          {mechanic.definition}
+        </Typography>
+      ))}
+      {showCopy && (
+        <Button
+          size="small"
+          variant="outlined"
+          color="inherit"
+          startIcon={<i className="fas fa-copy" />}
+          onClick={copyRole}
+          sx={{ alignSelf: "flex-start", textTransform: "none" }}
+        >
+          Copy
+        </Button>
+      )}
+    </Stack>
+  );
+}
+
 export function RoleDetails({
   gameType,
   roleName,
@@ -34,6 +95,7 @@ export function RoleDetails({
   skin = null,
   showHeader = true,
   modifiersOverride = null,
+  showCopy = false,
 }) {
   const user = useContext(UserContext);
   const siteInfo = useContext(SiteInfoContext);
@@ -237,6 +299,12 @@ export function RoleDetails({
       {DescriptionLines}
       {Modifiers}
       {SpecialInteractions}
+      <RoleMechanics
+        gameType={gameType}
+        roleName={roleName}
+        roleData={roleData}
+        showCopy={showCopy}
+      />
     </Stack>
   );
 }
@@ -590,6 +658,12 @@ export function RoleCount({
         {DescriptionLines}
         {Modifiers}
         {SpecialInteractions}
+        <RoleMechanics
+          gameType={gameType}
+          roleName={roleName}
+          roleData={roleData}
+          showCopy={openByClick}
+        />
       </Stack>
     );
     popoverPage = `/learn/role/${roleName}`;
@@ -1516,6 +1590,7 @@ export function InlineRoleMention({
               gameType={gameType}
               roleName={roleName}
               showHeader={false}
+              showCopy={openByClick}
             />
           }
           page={`/learn/role/${roleName}`}
