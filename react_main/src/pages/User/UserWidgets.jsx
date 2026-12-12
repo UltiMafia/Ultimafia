@@ -711,23 +711,27 @@ export function NameWithAvatar(props) {
     closePopover,
   } = usePopoverOpen();
 
-  const popoverOpen = includeMiniprofile && canOpenPopover;
+  const popoverOpen =
+    includeMiniprofile && canOpenPopover && !isPhone && !noLink && props.showPopover !== false;
+  const profileId = userProfile?.id;
 
   useEffect(() => {
-    if (includeMiniprofile && id) {
+    if (popoverOpen && id && profileId !== id) {
+      const controller = new AbortController();
       axios
-        .get(`/api/user/${id}/profile`)
+        .get(`/api/user/${id}/profile`, { signal: controller.signal })
         .then((res) => {
-          res.data.props = props;
-          setUserProfile(res.data);
+          if (!controller.signal.aborted) setUserProfile(res.data);
         })
         .catch((error) => {
+          if (controller.signal.aborted) return;
           console.warn(
             `Couldn't retrieve profile for ${id} (this error is harmless if they're a bot)`
           );
         });
+      return () => controller.abort();
     }
-  }, []);
+  }, [popoverOpen, id, profileId]);
 
   var contents = (
     <Stack
@@ -836,10 +840,10 @@ export function NameWithAvatar(props) {
         >
           {contents}
         </div>
-        {!isPhone && (
+        {popoverOpen && (
           <div>
             <Popover
-              open={props.showPopover !== false && popoverOpen}
+              open
               sx={{ pointerEvents: openByClick ? "auto" : "none" }}
               anchorEl={anchorEl}
               anchorOrigin={{
@@ -853,10 +857,10 @@ export function NameWithAvatar(props) {
               onClose={handleMiniprofileClose}
               disableScrollLock
             >
-              {userProfile && (
+              {userProfile && profileId === id && (
                 <React.Suspense fallback={null}>
                   <Miniprofile
-                    user={userProfile}
+                    user={{ ...userProfile, props }}
                     game={game}
                     key={userProfile.id}
                   />

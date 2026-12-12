@@ -1575,6 +1575,12 @@ export default function Game(props) {
       .then((res) => {
         if (!request.isCurrent()) return;
         const game = res.data;
+        // /info returns a saved record (endTime, no live status) when the
+        // worker has retired the game. Live postgame still needs its socket.
+        if (game.endTime && !game.status) {
+          setReview(true);
+          return;
+        }
         const ranked = !!game.settings?.ranked;
         const competitive = !!game.settings?.competitive;
         const alreadyInGame = user.inGame === gameId;
@@ -4817,6 +4823,7 @@ export function SideMenu({
   expanded,
   onChange,
   isAccordionMenu = false,
+  mountOnEnter = false,
   defaultExpanded = false,
   disabled = false,
   contentPadding = "8px 16px",
@@ -4857,6 +4864,7 @@ export function SideMenu({
       className={`side-menu ${scrollable ? "scrollable" : ""}`}
       defaultExpanded={defaultExpanded}
       expanded={expanded}
+      slotProps={{ transition: { mountOnEnter } }}
       disableGutters
       onChange={handleToggle}
       disabled={disabled}
@@ -7114,6 +7122,7 @@ export function SettingsMenu() {
     <SideMenu
       title="Settings"
       isAccordionMenu
+      mountOnEnter
       scrollable
       content={<SettingsForm handleClose={handleClose} />}
       expanded={expanded}
@@ -7329,6 +7338,7 @@ export function SpeechFilter() {
         </span>
       }
       isAccordionMenu
+      mountOnEnter
       expanded={Boolean(speechFilterOpen)}
       onChange={() => setSpeechFilterOpen(!speechFilterOpen)}
       content={

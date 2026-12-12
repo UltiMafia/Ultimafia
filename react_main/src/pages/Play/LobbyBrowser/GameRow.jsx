@@ -219,7 +219,8 @@ export const GameRow = (props) => {
   const user = useContext(UserContext);
   const siteInfo = useContext(SiteInfoContext);
   const errorAlert = useErrorAlert();
-  const [ishostGameDialogueOpen, setIshostGameDialogueOpen] = useState(false);
+  // Build the hosting form on first use, retaining edits across close/reopen.
+  const [ishostGameDialogueOpen, setIshostGameDialogueOpen] = useState(null);
 
   const showLobbyName = props.showLobbyName;
   const canBreakGame = user.perms?.breakGame && !props.game.broken;
@@ -246,12 +247,14 @@ export const GameRow = (props) => {
   return (
     <div className="shiny-container" style={{ minWidth: "0px" }}>
       {props.game.competitive && <i className="shiny" />}
-      <HostGameDialogue
-        open={ishostGameDialogueOpen}
-        setOpen={setIshostGameDialogueOpen}
-        setup={props.game.setup}
-        defaultLobby={props.game.lobby}
-      />
+      {ishostGameDialogueOpen !== null && (
+        <HostGameDialogue
+          open={ishostGameDialogueOpen}
+          setOpen={setIshostGameDialogueOpen}
+          setup={props.game.setup}
+          defaultLobby={props.game.lobby}
+        />
+      )}
       <Stack
         direction="row"
         spacing={1}
