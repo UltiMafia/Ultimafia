@@ -990,6 +990,9 @@ export default function Game(props) {
           updateHistory({
             type: "set",
             history: JSON.parse(data.history),
+            spectatorHistory: data.spectatorHistory
+              ? JSON.parse(data.spectatorHistory)
+              : undefined,
           });
 
           var players = {};
@@ -2452,6 +2455,7 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
     stateViewing,
     updateHistory,
     settings,
+    review,
     speechFilters: filters,
     spectators,
   } = game;
@@ -2467,6 +2471,35 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
   const winners = stateInfo ? stateInfo.winners : null;
   const selTab = stateInfo && stateInfo.selTab;
 
+  const reviewSpectatorHistory = review ? history.spectatorHistory : undefined;
+  const reviewSpectatorMessages = useMemo(() => {
+    if (!reviewSpectatorHistory) return [];
+    return Object.entries(reviewSpectatorHistory)
+      .flatMap(([state, meetings]) =>
+        Object.values(meetings).flatMap((meeting) =>
+          mergeSpectatorChat([], meeting).map((message) => ({
+            ...message,
+            transcriptState: state,
+          }))
+        )
+      )
+      .sort((a, b) => a.time - b.time);
+  }, [reviewSpectatorHistory]);
+  // Share lookup data with the existing quote/reply renderer, without adding
+  // spectator meetings to the phase tabs or the normal combined transcript.
+  const quoteHistory = useMemo(() => {
+    if (!reviewSpectatorHistory) return history;
+    const states = { ...history.states };
+    for (const [state, meetings] of Object.entries(reviewSpectatorHistory)) {
+      const original = states[state];
+      if (original) {
+        states[state] = { ...original, meetings: { ...original.meetings, ...meetings } };
+      }
+    }
+    return { ...history, states };
+  }, [history, reviewSpectatorHistory]);
+  const [viewSpectatorChat, setViewSpectatorChat] = useState(false);
+  const showingSpectatorChat = viewSpectatorChat && reviewSpectatorMessages.length > 0;
   const [speechInput, setSpeechInput] = useState("");
   const [autoScroll, setAutoScrollState] = useState(true);
   const [mouseMoved, setMouseMoved] = useState(false);
@@ -2478,7 +2511,7 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
   const [quoteJump, setQuoteJump] = useState(null);
   const quoteJumpRef = useRef(null);
   const onQuoteJump = useCallback((quote) => {
-    const sourceState = history.states[quote.fromState];
+    const sourceState = quoteHistory.states[quote.fromState];
     const sourceMeeting = sourceState?.meetings?.[quote.fromMeetingId];
     const sourceMessage = sourceMeeting?.messages?.find(
       (entry) => entry.id === quote.messageId
@@ -2492,10 +2525,15 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
     const sourceSpectatorChat = findSpectatorChatMeeting(sourceState.meetings, isSpectator);
     const sourceTab = sourceTabs.find((meeting) => meeting.id === quote.fromMeetingId);
     const spectatorSource = sourceSpectatorChat?.id === quote.fromMeetingId;
-    if (!singleState && !sourceTab && !spectatorSource) {
+    const reviewSpectatorSource = Boolean(
+      reviewSpectatorHistory?.[quote.fromState]?.[quote.fromMeetingId]
+    );
+    if (!singleState && !sourceTab && !spectatorSource && !reviewSpectatorSource) {
       return;
     }
+    setViewSpectatorChat(reviewSpectatorSource);
     const target = {
+      reviewSpectatorSource,
       state: String(quote.fromState),
       meeting: String(quote.fromMeetingId),
       message: String(quote.messageId),
@@ -2504,11 +2542,11 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
     quoteJumpRef.current = target;
     setQuoteJump(target);
     setAutoScroll(false);
-    if (!singleState) {
+    if (!singleState && !reviewSpectatorSource) {
       updateHistory({ type: "selTab", state: quote.fromState, meetingId: target.tab });
       game.updateStateViewing({ type: "set", stateNum: Number(quote.fromState) });
     }
-  }, [history, isSpectator, singleState, updateHistory, game.updateStateViewing]);
+  }, [quoteHistory, reviewSpectatorHistory, isSpectator, singleState, updateHistory, game.updateStateViewing]);
 
   const speechMeetings = getSpeechMeetings(meetings);
   const spectatorChatMeeting = findSpectatorChatMeeting(meetings, isSpectator);
@@ -2527,6 +2565,7 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
   }
 
   function onTabChange(event, newValue) {
+    setViewSpectatorChat(false);
     updateHistory({
       type: "selTab",
       state: stateViewing,
@@ -2660,20 +2699,24 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
     isPregame: history.currentState == -1,
   });
   const canSpeak =
-    !!speechTarget.meetingId && stateViewing === history.currentState;
+    !showingSpectatorChat && !!speechTarget.meetingId && stateViewing === history.currentState;
   const referenceDestination = stateViewing === history.currentState
     ? speechTarget.meetingId
     : getCurrentSpeechTarget(history, isSpectator).meetingId;
 
   const messages = useMemo(() => {
     var messageData;
-    if (singleState) {
+    if (showingSpectatorChat) {
+      messageData = filterTranscriptMessages(
+        reviewSpectatorMessages, players, spectators, filters, quoteHistory
+      );
+    } else if (singleState) {
       messageData = filterTranscriptMessages(
         getAllMessagesToDisplay(history),
         players,
         spectators,
         filters,
-        history
+        quoteHistory
       );
     } else {
       messageData = getMessagesToDisplay(
@@ -2682,7 +2725,7 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
         obituaries,
         winners,
         stateViewing,
-        history,
+        quoteHistory,
         selTab,
         players,
         settings,
@@ -2708,11 +2751,13 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
       );
       previousMessage = message;
 
+      const messageState = message.transcriptState ??
+        (singleState ? message.fromState : stateViewing);
       return (
         <Message
           message={message}
           review={game.review}
-          history={history}
+          history={quoteHistory}
           players={players}
           self={game.self}
           isSpectator={game.isSpectator}
@@ -2722,8 +2767,8 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
               ? rowStateClass(stateViewing)
               : stateViewing
           }
-          meetingState={singleState ? message.fromState : stateViewing}
-          sourceState={singleState ? message.fromState : stateViewing}
+          meetingState={messageState}
+          sourceState={messageState}
           onQuoteJump={onQuoteJump}
           key={message.id || message.messageId + message.time || i}
           onMessageQuote={referenceDestination && game.onMessageQuote
@@ -2743,6 +2788,9 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
     });
   }, [
     history,
+    quoteHistory,
+    reviewSpectatorMessages,
+    showingSpectatorChat,
     meetings,
     alerts,
     obituaries,
@@ -2769,8 +2817,8 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
   ]);
 
   useEffect(() => {
-    if (!quoteJump) return;
-    if (!singleState &&
+    if (!quoteJump || showingSpectatorChat !== quoteJump.reviewSpectatorSource) return;
+    if (!showingSpectatorChat && !singleState &&
         (String(stateViewing) !== quoteJump.state || selTab !== quoteJump.tab)) return;
     setAutoScroll(false);
     const container = speechDisplayRef.current;
@@ -2812,7 +2860,7 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
     };
     finish();
     return () => cancelAnimationFrame(frame);
-  }, [quoteJump, singleState, stateViewing, selTab, messages, windowed]);
+  }, [quoteJump, showingSpectatorChat, singleState, stateViewing, selTab, messages, windowed]);
 
   // Typing and unrelated game updates must not repeatedly measure the entire
   // transcript. Cancel pending work when the user scrolls away or changes tabs.
@@ -2957,7 +3005,7 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
         }}
       >
         <Tabs
-          value={selTab || false}
+          value={showingSpectatorChat ? false : selTab || false}
           onChange={onTabChange}
           sx={{
             flexGrow: 1,
@@ -2988,6 +3036,22 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
           )}
         </Tabs>
 
+        {reviewSpectatorMessages.length > 0 && (
+          <Button
+            size="small"
+            aria-pressed={showingSpectatorChat}
+            variant={showingSpectatorChat ? "outlined" : "text"}
+            onClick={() => {
+              setQuoteJump(null);
+              quoteJumpRef.current = null;
+              setAutoScroll(false);
+              setViewSpectatorChat(!showingSpectatorChat);
+            }}
+            sx={{ flexShrink: 0, textTransform: "none" }}
+          >
+            Spectator Chat
+          </Button>
+        )}
         <Box sx={{ flexShrink: 0, ml: 1 }}>
           <Timer />
         </Box>
@@ -3008,7 +3072,9 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
           </div>
         )}
         {windowed ? <WindowedTranscript
-          key={JSON.stringify([singleState, stateViewing, selTab, settings.messageLayout])}
+          key={JSON.stringify(showingSpectatorChat
+            ? ["spectator", settings.messageLayout]
+            : [singleState, stateViewing, selTab, settings.messageLayout])}
           rows={messages}
           speechDisplayRef={speechDisplayRef}
           onScroll={onSpeechScroll}
@@ -3016,6 +3082,7 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
           startAtEnd={!game.review && (singleState || stateViewing === history.currentState)}
           paddingStart={isPhoneDevice && !singleState ? 60 : 0}
         /> : <div
+          key={showingSpectatorChat ? "spectator" : "game"}
           className="speech-display"
           data-name-animation-viewport
           style={{ paddingTop: isPhoneDevice && !singleState ? 60 : undefined }}
@@ -3988,7 +4055,7 @@ const MessageRow = React.memo(function MessageRow(props) {
               {message.spectatorChat && (
                 <span
                   className="spectator-chat-tag"
-                  title="Spectator chat: only spectators can see this"
+                  title={props.review ? "Spectator chat" : "Spectator chat: only spectators can see this"}
                 >
                   <i className="fas fa-eye" /> Spectator
                 </span>
@@ -4034,7 +4101,7 @@ const MessageRow = React.memo(function MessageRow(props) {
               {message.spectatorChat && (
                 <span
                   className="spectator-chat-tag"
-                  title="Spectator chat: only spectators can see this"
+                  title={props.review ? "Spectator chat" : "Spectator chat: only spectators can see this"}
                 >
                   <i className="fas fa-eye" /> Spectator
                 </span>
@@ -7488,7 +7555,11 @@ export function useHistoryReducer() {
           var stateIds = Object.keys(action.history)
             .map((a) => parseInt(a))
             .sort((a, b) => a - b);
-          const newHistory = { states: action.history, pausedActions: [] };
+          const newHistory = {
+            states: action.history,
+            pausedActions: [],
+            spectatorHistory: action.spectatorHistory,
+          };
 
           if (stateIds[0] == -2) newHistory.currentState = -2;
           else newHistory.currentState = stateIds[stateIds.length - 1];
