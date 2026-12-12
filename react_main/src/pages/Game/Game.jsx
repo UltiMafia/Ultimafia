@@ -11,6 +11,7 @@ import React, {
 } from "react";
 import { useParams, Navigate, Link, useLocation, useNavigate } from "react-router-dom";
 import update from "immutability-helper";
+import { unstable_batchedUpdates } from "react-dom";
 import axios from "axios";
 import { RosterRow, RosterTypingProvider } from "./RosterTyping";
 
@@ -1541,14 +1542,20 @@ export default function Game(props) {
       isSpectating ? "?spectate=true" : ""
     }`;
 
-    axios
-      .get(url, { signal: request.signal })
+    const started = isSpectating &&
+      props.takeSpectatorEntry?.(gameId, user.id, request.signal);
+    const response = started || axios.get(url, { signal: request.signal });
+    response
       .then((res) => {
         if (!request.isCurrent()) return;
-        setGameType(res.data.type);
-        setPort(res.data.port);
-        setToken(res.data.token || false);
-        setHostId(res.data.hostId);
+        // React 17 doesn't batch promise callbacks. Publish the complete
+        // connection together so the socket effect sees one consistent set.
+        unstable_batchedUpdates(() => {
+          setGameType(res.data.type);
+          setPort(res.data.port);
+          setToken(res.data.token || false);
+          setHostId(res.data.hostId);
+        });
       })
       .catch((e) => {
         if (!request.isCurrent()) return;

@@ -1,5 +1,6 @@
 import React, { useContext, useState } from "react";
 import { useRankedTutorialGate } from "components/TutorialPrompt";
+import { StartSpectating } from "hooks/useSpectatorEntry";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
 
@@ -28,6 +29,8 @@ import { ScheduledCountdown } from "components/ScheduledCountdown";
 export const GameStatus = (props) => {
   const navigate = useNavigate();
   const user = useContext(UserContext);
+  const startSpectating = useContext(StartSpectating);
+  const onSpectate = (event) => startSpectating?.(event, props.game.id, user.id);
   const isPhoneDevice = useIsPhoneDevice();
   const showGameState = props.showGameState;
 
@@ -103,7 +106,7 @@ export const GameStatus = (props) => {
       component={Link}
       to={buttonUrl}
       state={membershipState}
-      onClick={isRankedJoin ? tutorialGate.guard : undefined}
+      onClick={isRankedJoin ? tutorialGate.guard : buttonText === "Spectate" ? onSpectate : undefined}
       variant={buttonVariant}
       color={buttonColor}
       disabled={buttonDisabled}
@@ -122,6 +125,7 @@ export const GameStatus = (props) => {
       component={Link}
       to={`/game/${props.game.id}?spectate=true`}
       state={{ requestedMembership: "spectator" }}
+      onClick={onSpectate}
       variant="outlined"
       color="inherit"
       sx={{

@@ -47,6 +47,7 @@ import ViewOverlayBoundary from "./components/ViewOverlayBoundary";
 import { AppLocationContext, ViewActivityContext, ViewNavigate } from "./hooks/useViewActivity";
 import { useAppViewport } from "./hooks/useAppViewport";
 import { gameIdAt, useHostedGameSession } from "./hooks/useHostedGameSession";
+import { StartSpectating, useSpectatorEntry } from "./hooks/useSpectatorEntry";
 import { browserReservesBottomSafeArea } from "./utils/platform";
 import "css/main.css";
 import "css/accessibility.css";
@@ -202,6 +203,7 @@ function Main(props) {
     return () => root.removeAttribute("data-bottom-inset");
   }, []);
   const { inGame, hostedGameId, hostedGameSearch, leaveGameSession } = useHostedGameSession();
+  const spectatorEntry = useSpectatorEntry(hostedGameId);
   // A lobby Join/Spectate click carries the requested role in navigation
   // state. The mounted Game applies it over its existing socket.
   const membershipRequest = location.state?.requestedMembership
@@ -321,6 +323,7 @@ function Main(props) {
           key={hostedGameId}
           gameId={hostedGameId}
           joinSearch={hostedGameSearch}
+          takeSpectatorEntry={spectatorEntry.take}
           active={inGame}
           membershipRequest={membershipRequest}
           onLeave={leaveGameSession}
@@ -344,7 +347,9 @@ function Main(props) {
             <DmWindowProvider>
             <InGameContext.Provider value={inGame}>
               <ViewOverlayBoundary active={!inGame}>
+                <StartSpectating.Provider value={spectatorEntry.start}>
                   {siteContent}
+                </StartSpectating.Provider>
               </ViewOverlayBoundary>
             </InGameContext.Provider>
             {/* Floating DMs follow the user across site pages and are

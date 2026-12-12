@@ -4,6 +4,7 @@
 // PLAYER=Alice MESSAGE='last line' node perf/lobby-entry.e2e.cjs 3410 3411
 // For a saved game set MODE=review and use a line visible in Pregame.
 // For a live Night 1 set MODE=history and use the first Day 1 line.
+// CHECK_RETAINED=1 also verifies Back → Spectate reuses the live session.
 const assert = require("node:assert/strict");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const { STATE, GAME, PLAYER, MESSAGE, MODE = "live" } = process.env;
@@ -23,9 +24,12 @@ async function run(browser, port) {
     const page = await context.newPage();
     const errors = [];
     let profiles = 0;
+    let connectCount = 0;
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("request", (req) => {
-      if (new URL(req.url()).pathname.endsWith("/profile")) profiles++;
+      const path = new URL(req.url()).pathname;
+      if (path.endsWith("/profile")) profiles++;
+      if (path === `/api/game/${GAME}/connect`) connectCount++;
     });
     await page.addInitScript(() => {
       localStorage.setItem("cookieConsent", "rejected");
@@ -56,7 +60,22 @@ async function run(browser, port) {
       )));
     }, { player: PLAYER, message: MESSAGE });
     const result = { port, mode: MODE, home: await home.jsonValue(), [MODE === "history" ? "previousDay" : "entry"]: await entry.jsonValue() };
+    // Tab and Back clicks can move the pointer over an avatar. Count only
+    // profiles requested before the first transcript was ready.
+    result.profiles = profiles;
+    if (process.env.CHECK_LAZY) assert.equal(profiles, 0, "Unopened profiles fetched");
     if (MODE === "live") {
+      const connections = await page.evaluate((game) => performance.getEntriesByType("resource")
+        .filter((e) => new URL(e.name).pathname === `/api/game/${game}/connect`)
+        .map((e) => ({
+          start: Math.round(e.startTime - window.clickTime),
+          duration: Math.round(e.responseEnd - e.startTime),
+          queue: Math.round(e.requestStart - e.startTime),
+          server: Object.fromEntries(e.serverTiming.map((t) => [t.name, t.duration])),
+        })), GAME);
+      assert.equal(connectCount, 1, "Expected one game connection request");
+      assert.equal(connections.length, 1, "Missing connection timing");
+      result.connect = connections[0];
       for (const name of ["Pregame", "Day 1"]) {
         await page.getByRole("tab", { name, exact: true }).click();
         const elapsed = await page.waitForFunction(({ name, message }) => {
@@ -68,10 +87,18 @@ async function run(browser, port) {
         }, { name, message: MESSAGE });
         result[name] = await elapsed.jsonValue();
       }
+      if (process.env.CHECK_RETAINED) {
+        await page.mouse.move(0, 0);
+        await page.goBack();
+        await link.click();
+        await page.mouse.move(0, 0);
+        const chat = page.locator(".game-session .speech-wrapper .speech-display:visible");
+        await chat.filter({ hasText: MESSAGE }).first().waitFor();
+        assert.equal(connectCount, 1, "Reopening the retained game issued another token");
+      }
     }
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ ...result, profiles }));
-    if (process.env.CHECK_LAZY) assert.equal(profiles, 0, "Unopened profiles fetched");
+    console.log(JSON.stringify(result));
   } finally {
     await context.close();
   }
