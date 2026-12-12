@@ -1,11 +1,6 @@
-import React, { useEffect } from "react";
-import { useTheme } from "@mui/material/styles";
+import React from "react";
 import {
   Typography,
-  Link,
-  List,
-  ListItem,
-  ListItemText,
   Table,
   TableHead,
   TableRow,
@@ -14,6 +9,7 @@ import {
   TableContainer,
   Stack,
 } from "@mui/material";
+import { useCompetitiveFortuneRequirement } from "hooks/useCompetitiveFortuneRequirement";
 import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
 
 const POINTS_ICON = require(`images/points.png`);
@@ -21,6 +17,7 @@ const PRESTIGE_ICON = require(`images/prestige.png`);
 
 export default function CompetitiveFaq() {
   const isPhoneDevice = useIsPhoneDevice();
+  const fortuneRequirement = useCompetitiveFortuneRequirement();
 
   return (
     <>
@@ -103,11 +100,13 @@ export default function CompetitiveFaq() {
         Fortune points may also be earned during ranked games, but they will not
         contribute to your competitive standing.
       </Typography>
-      <Typography paragraph>
-        You need at least 500 fortune on your account before you can play
-        competitive games. Fortune earned in ranked games counts toward that
-        total.
-      </Typography>
+      {fortuneRequirement !== null && (
+        <Typography paragraph>
+          {fortuneRequirement === 0
+            ? "No fortune is required to play competitive games."
+            : `You need at least ${fortuneRequirement} fortune on your account before you can play competitive games. Fortune earned in ranked games counts toward that total.`}
+        </Typography>
+      )}
       <Typography variant="h3" gutterBottom>
         How are payouts calculated?
       </Typography>

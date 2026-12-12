@@ -18,7 +18,7 @@ import {
   Typography,
 } from "@mui/material";
 import { UserContext } from "Contexts";
-import { COMPETITIVE_FORTUNE_REQUIREMENT } from "Constants";
+import { useCompetitiveFortuneRequirement } from "hooks/useCompetitiveFortuneRequirement";
 import { useErrorAlert } from "components/Alerts";
 import Form from "components/Form";
 import { useForm } from "components/Form";
@@ -170,6 +170,9 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
   const lobby = getFormFieldValue("lobby");
   const isRanked = getFormFieldValue("ranked");
   const isCompetitive = getFormFieldValue("competitive");
+  const fortuneRequirement = useCompetitiveFortuneRequirement(
+    Boolean(open && isCompetitive)
+  );
 
   const previousModes = useRef({ ranked: isRanked, competitive: isCompetitive });
   useEffect(() => {
@@ -210,9 +213,10 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
     alertText = `You are unable to play competitive games. Please contact an admin if this is in error.`;
   } else if (
     isCompetitive &&
-    fortune < COMPETITIVE_FORTUNE_REQUIREMENT
+    fortuneRequirement > 0 &&
+    fortune < fortuneRequirement
   ) {
-    alertText = `You need at least ${COMPETITIVE_FORTUNE_REQUIREMENT} fortune to play competitive games. You have ${fortune}.`;
+    alertText = `You need at least ${fortuneRequirement} fortune to play competitive games. You have ${fortune}.`;
   }
 
   return (
@@ -263,6 +267,11 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
             />
             {hostError && <Alert severity="error">{hostError}</Alert>}
             {alertText && <Alert severity="warning">{alertText}</Alert>}
+            {isCompetitive && !alertText && fortuneRequirement === 0 && (
+              <Alert severity="info">
+                No fortune is required to play competitive games.
+              </Alert>
+            )}
             <Form compact fields={formFields} onChange={updateFormFields} />
           </Stack>
         </DialogContent>

@@ -80,6 +80,7 @@ function fixture() {
     },
     "./gameListPaging": {}, "../lib/Utils": {}, "../modules/redis": redis,
     "../modules/competitiveTiming": require("../modules/competitiveTiming"),
+    "../modules/competitiveFortune": { checkFortune: async () => null },
     "../modules/gameLoadBalancer": {
       createGame: async (userId, type, settings) => {
         const id = `created-${state.created.length}`;

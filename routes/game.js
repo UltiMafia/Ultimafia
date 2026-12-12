@@ -9,6 +9,7 @@ const utils = require("../lib/Utils");
 const redis = require("../modules/redis");
 const gameLoadBalancer = require("../modules/gameLoadBalancer");
 const { isRoundPlayable } = require("../modules/competitiveTiming");
+const competitiveFortune = require("../modules/competitiveFortune");
 const rehost = require("../modules/rehost");
 const { defaultLobbyName, isCustomLobbyName } = require("../modules/lobbyName");
 const { reviewPlayerSettings } = require("../modules/reviewPlayerSettings");
@@ -73,12 +74,7 @@ async function userCanPlayCompetitive(userId) {
     return "You cannot play competitive games because your Gold Hearts are depleted.";
   }
 
-  const fortune = Number(user.points) || 0;
-  if (fortune < constants.competitiveFortuneRequirement) {
-    return `You need at least ${constants.competitiveFortuneRequirement} fortune to play competitive games.`;
-  }
-
-  return null;
+  return competitiveFortune.checkFortune(user.points);
 }
 
 router.post("/leave", async function (req, res) {

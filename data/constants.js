@@ -485,7 +485,7 @@ module.exports = {
   reviewDaysPerCompetitiveRound: 4,
   /** Reaching this much round Fortune schedules grace for the next UTC midnight. */
   competitiveRoundFortuneHammer: 1500,
-  /** Total fortune a player must have on their account before playing competitive games. */
+  /** Default account fortune needed to play competitive games, unless changed by staff. */
   competitiveFortuneRequirement: 500,
   /** After open phase ends, players have this long to spend remaining gold hearts before they reset. */
   competitiveHeartGracePeriodMillis: 24 * 60 * 60 * 1000,

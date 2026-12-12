@@ -51,6 +51,7 @@ const ObjectID = mongo.ObjectID;
 const axios = require("axios");
 const fortunePoints = require("../../modules/fortunePoints");
 const competitive = require("../../modules/competitive");
+const competitiveFortune = require("../../modules/competitiveFortune");
 const {
   syncRankedCompetitiveAccess,
 } = require("../../modules/userEligibility");
@@ -971,10 +972,7 @@ module.exports = class Game {
         return "You cannot play competitive games because your Gold Hearts are depleted.";
       }
 
-      const fortune = Number(info.points) || 0;
-      if (fortune < constants.competitiveFortuneRequirement) {
-        return `You need at least ${constants.competitiveFortuneRequirement} fortune to play competitive games.`;
-      }
+      return competitiveFortune.checkFortune(info.points);
     }
 
     return null;

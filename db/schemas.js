@@ -1141,6 +1141,11 @@ var schemas = {
     },
     createdAt: { type: Number, index: true, default: Date.now },
   }),
+  CompetitiveFortune: new mongoose.Schema({
+    _id: String,
+    requirement: Number,
+  }),
+
   CompetitiveSeason: new mongoose.Schema({
     number: { type: Number, index: true, unique: true },
     setups: [{ type: mongoose.Schema.Types.ObjectId, ref: "Setup" }],
