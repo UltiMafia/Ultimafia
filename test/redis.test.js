@@ -72,6 +72,20 @@ describe("Redis", function () {
       info.settings.spectating.should.be.true;
       info.players.should.have.lengthOf(0);
 
+      const connection = await redis.getGameConnectionInfo(gameId);
+      connection.settings.should.deep.equal(info.settings);
+      connection.players.should.deep.equal(info.players);
+      should.not.exist(await redis.getGameConnectionInfo("random"));
+
+      await redis.client.saddAsync(`game:${gameId}:players`, "seated");
+      (await redis.getGameConnectionInfo(gameId)).players.should.deep.equal(["seated"]);
+      await redis.client.zaddAsync(`game:${gameId}:reservations`, 1, "reserved");
+      await redis.client.setAsync(
+        `game:${gameId}:settings`,
+        JSON.stringify({ scheduled: Date.now() + 60000 })
+      );
+      (await redis.getGameConnectionInfo(gameId)).players.should.deep.equal(["reserved"]);
+
       await redis.setGameStatus(gameId, "inProgress");
       info = await redis.getGameInfo(gameId);
       info.status.should.equal("inProgress");

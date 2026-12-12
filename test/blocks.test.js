@@ -218,7 +218,7 @@ describe("blocks", function () {
     let gameInfo;
     beforeEach(function () {
       gameInfo = null;
-      stub(redis, "getGameInfo", async () => gameInfo);
+      stub(redis, "getGameConnectionInfo", async () => gameInfo);
       stub(redis, "inGame", async () => false);
     });
 
