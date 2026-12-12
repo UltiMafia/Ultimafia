@@ -8,7 +8,7 @@ const express = require("express");
 const constants = require("../data/constants");
 const root = path.join(__dirname, "..");
 
-function load(relative, dependencies) {
+function load(relative, dependencies, globals = {}) {
   const filename = path.join(root, relative);
   const module = { exports: {} };
   vm.runInNewContext(fs.readFileSync(filename, "utf8"), {
@@ -18,6 +18,7 @@ function load(relative, dependencies) {
     setTimeout,
     clearTimeout,
     process: { env: { NODE_ENV: "test", BOT_KEY: "unused-fixture-bot-key" } },
+    ...globals,
     require(name) {
       assert.ok(Object.hasOwn(dependencies, name), `Unexpected dependency ${relative}: ${name}`);
       return dependencies[name];
@@ -56,13 +57,37 @@ function fixture({ points, goldHearts = 4, openPhaseEndedAt = null } = {}) {
     roles: '[{"Villager":4,"Mafioso":1}]',
   };
   const setupDoc = { ...setup, toJSON: () => ({ ...setup }) };
+  let setting;
+  let now = 100_000;
+  const errors = require("../lib/errors");
   const models = {
+    CompetitiveFortune: {
+      findById(id) {
+        assert.equal(id, "requirement");
+        return query(setting);
+      },
+      async updateOne(filter, update, options) {
+        assert.equal(filter._id, "requirement");
+        assert.equal(options.upsert, true);
+        setting = { requirement: update.$set.requirement };
+      },
+    },
+    ModAction: class {
+      constructor(fields) { Object.assign(this, fields); }
+      async save() { state.action = this; }
+    },
     Setup: { findOne: () => query(setupDoc) },
     LeavePenalty: { findOne: () => query(null) },
     Game: { findOne: () => query(null) },
     User: { findOne: () => query({ _id: "host-db", id: "host", name: "Fixture" }) },
   };
+  const makeFortune = () => load("modules/competitiveFortune.js", {
+    "../db/models": models,
+    "../data/constants": constants,
+  }, { Date: { now: () => now } });
+  const competitiveFortune = makeFortune();
   const redis = {
+    hasPermission: async (id, name) => id === "admin" && name === "manageCompetitive",
     getUserInfo: async () => ({ name: "Fixture", redHearts: 5, goldHearts, points }),
     getCompRoundInfo: async () => ({
       seasonNumber: 12,
@@ -101,6 +126,7 @@ function fixture({ points, goldHearts = 4, openPhaseEndedAt = null } = {}) {
     "../lib/Utils": {},
     "../modules/redis": redis,
     "../modules/competitiveTiming": require("../modules/competitiveTiming"),
+    "../modules/competitiveFortune": competitiveFortune,
     "../modules/gameLoadBalancer": {
       createGame: async (userId, type, settings) => {
         const id = `created-${state.created.length}`;
@@ -121,8 +147,30 @@ function fixture({ points, goldHearts = 4, openPhaseEndedAt = null } = {}) {
   });
   const app = express();
   app.use(express.json());
+  app.use((req, res, next) => {
+    const id = req.get("x-fixture-user");
+    req.session = { user: id ? { id } : null };
+    next();
+  });
   app.use("/api/game", router);
-  return { state, app };
+  app.use("/api/competitive", load("routes/competitive.js", {
+    express, shortid: require("shortid"), "../lib/Random": {},
+    "../db/models": models, "../modules/redis": redis, mongodb: {},
+    "./utils": load("routes/utils.js", {
+      shortid: require("shortid"), "../db/models": models, "../modules/redis": redis,
+      "../lib/Random": {}, "../data/constants": constants, "../json/names": {},
+      "../lib/errors": errors, "../modules/accountLinkage": {},
+    }),
+    "../modules/logging": () => ({ error: (error) => state.errors.push(String(error)) }),
+    "../lib/errors": errors,
+    "../modules/competitiveTiming": require("../modules/competitiveTiming"),
+    "../modules/competitiveFortune": competitiveFortune,
+  }));
+  return {
+    state, app, competitiveFortune, makeFortune, redis, models,
+    advance: (ms) => { now += ms; },
+    seed: (value) => { setting = { requirement: value }; },
+  };
 }
 
 describe("Competitive fortune gate over HTTP", function () {
@@ -153,10 +201,101 @@ describe("Competitive fortune gate over HTTP", function () {
     return { status: response.status, text: await response.text() };
   }
 
+  function requirementUrl(url) {
+    return new URL("/api/competitive/fortuneRequirement", url);
+  }
+
+  function saveRequirement(url, requirement, actor = "admin") {
+    return fetch(requirementUrl(url), {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-fixture-user": actor },
+      body: JSON.stringify({ requirement }),
+      signal: AbortSignal.timeout(5000),
+    });
+  }
+
+  it("publishes the default, then honors a saved value and 0 without restarting the web process", async function () {
+    const fixtureState = fixture({ points: -1 });
+    const url = await listen(fixtureState);
+    const initial = await fetch(requirementUrl(url));
+    assert.equal(initial.status, 200);
+    assert.equal((await initial.json()).requirement, 500);
+    const saved = await saveRequirement(url, 700);
+    assert.equal(saved.status, 200);
+    assert.equal((await saved.json()).requirement, 700);
+    assert.equal((await (await fetch(requirementUrl(url))).json()).requirement, 700);
+    assert.equal((await host(url, body)).text, "You need at least 700 fortune to play competitive games.");
+    assert.equal((await saveRequirement(url, 0)).status, 200);
+    const result = await host(url, body);
+    assert.equal(result.status, 200, result.text);
+    assert.ok(!require("../modules/publicModLog").publicStoredNames().includes(fixtureState.state.action.name));
+  });
+
+  it("rejects member and unauthenticated updates without modifying the setting", async function () {
+    const fixtureState = fixture({});
+    fixtureState.seed(700);
+    const url = await listen(fixtureState);
+    const member = await saveRequirement(url, 0, "member");
+    assert.equal(member.status, 403);
+    assert.equal(await member.text(), "You do not have the required permissions.");
+    const guest = await saveRequirement(url, 0, "");
+    assert.equal(guest.status, 401);
+    assert.equal(await fixtureState.makeFortune().getRequirement(), 700);
+  });
+
+  it("rejects invalid values without corrupting the stored setting", async function () {
+    const fixtureState = fixture({});
+    fixtureState.seed(700);
+    const url = await listen(fixtureState);
+    for (const value of [-1, NaN, 0.5, 1_000_001, "500", undefined]) {
+      assert.equal((await saveRequirement(url, value)).status, 400, String(value));
+      assert.equal(await fixtureState.makeFortune().getRequirement(), 700);
+    }
+    // JSON encodes NaN as null; also test non-JSON NaN at the accessor boundary.
+    assert.equal(await fixtureState.competitiveFortune.setRequirement(NaN), false);
+    assert.equal(await fixtureState.makeFortune().getRequirement(), 700);
+  });
+
+  it("refreshes another process's cache after 30 seconds and falls back for invalid storage", async function () {
+    const { competitiveFortune, makeFortune, advance, seed } = fixture();
+    const worker = makeFortune();
+    assert.equal(await worker.getRequirement(), 500);
+    assert.equal(await competitiveFortune.setRequirement(700), true);
+    assert.equal(await makeFortune().getRequirement(), 700, "fresh process reads Mongo");
+    advance(29_999);
+    assert.equal(await worker.getRequirement(), 500);
+    advance(1);
+    assert.equal(await worker.getRequirement(), 700);
+    for (const value of [-1, NaN, 0.5, 1_000_001, "500", undefined]) {
+      seed(value);
+      assert.equal(await makeFortune().getRequirement(), 500);
+    }
+  });
+
+  it("uses the runtime requirement in the worker seat gate without starting a game worker", async function () {
+    const { competitiveFortune, models, redis } = fixture({ points: -1 });
+    const source = fs.readFileSync(path.join(root, "Games/core/Game.js"), "utf8");
+    const start = source.indexOf("  async seatBlockReason(user) {");
+    const end = source.indexOf("  async seatPlayer(user, isBot) {", start);
+    assert.ok(start >= 0 && end > start);
+    const game = vm.runInNewContext(`({${source.slice(start, end)}})`, {
+      constants, models, redis, competitiveFortune,
+      routeUtils: { verifyPermission: async () => true },
+      isRoundPlayable: () => true,
+    });
+    game.banned = {};
+    game.competitive = true;
+    game.getBoundCompetitiveRound = async () => ({});
+    await competitiveFortune.setRequirement(700);
+    assert.equal(await game.seatBlockReason({ id: "player" }), "You need at least 700 fortune to play competitive games.");
+    await competitiveFortune.setRequirement(0);
+    assert.equal(await game.seatBlockReason({ id: "player" }), null);
+  });
+
   it("host rejects a competitive game below 500 fortune", async function () {
     const fixtureState = fixture({ points: 499 });
     const url = await listen(fixtureState);
-    assert.equal(constants.competitiveFortuneRequirement, 500);
+    assert.equal(await fixtureState.competitiveFortune.getRequirement(), 500);
     assert.equal(fixtureState.state.authCalls, 0);
     const result = await host(url, body);
     assert.equal(result.status, 400);
