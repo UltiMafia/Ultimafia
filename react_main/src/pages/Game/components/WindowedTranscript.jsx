@@ -1,6 +1,7 @@
 // Opt-in transcript window. Measurement and scroll compensation share one owner.
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { useViewActive } from "../../../hooks/useViewActivity";
 import {
   estimateTranscriptRowHeight,
   transcriptLayoutMetrics,
@@ -189,6 +190,24 @@ export function WindowedTranscript({ rows, speechDisplayRef, onScroll, autoScrol
     scrollEndThreshold: 10,
   });
   virtualizerRef.current = virtualizer;
+
+  // A retained game is display:none in the lobby. The browser restores
+  // scrollTop without a scroll event, leaving the window on the first rows.
+  // Resync to the actual viewport, not necessarily the end of the chat.
+  const viewActive = useViewActive();
+  const wasActive = useRef(viewActive);
+  useLayoutEffect(() => {
+    const resumed = viewActive && !wasActive.current;
+    wasActive.current = viewActive;
+    if (!resumed) return;
+    const frame = requestAnimationFrame(() => {
+      const el = speechDisplayRef.current;
+      if (el?.clientHeight && el.scrollTop !== virtualizer.scrollOffset) {
+        el.dispatchEvent(new Event("scroll"));
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [viewActive, speechDisplayRef, virtualizer]);
 
   // All deltas above the first visible item must be compensated, in either
   // direction. A re-measured item spanning the fold grows below the reading
