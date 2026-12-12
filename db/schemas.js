@@ -444,6 +444,7 @@ var schemas = {
     // Seats that left during pregame: { seatId: {name, avatar, colors} }.
     pastPregamePlayers: { type: String, default: "{}" },
     history: String,
+    spectatorHistory: String,
     startTime: Number,
     endTime: { type: Number, index: true },
     ranked: Boolean,

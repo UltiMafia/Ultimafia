@@ -90,6 +90,41 @@ async function main() {
       }
       return previous;
     };
+    // An ordinary review viewer has the transcript as a separate section.
+    // It must not replace phase navigation or require a live spectator seat.
+    const spectatorTab = page.getByRole("button", { name: "Spectator Chat" });
+    await page.goto(`http://127.0.0.1:${server.address().port}/?st=1&spectatorReview=0`);
+    await page.waitForFunction(() => window.__ready);
+    assert.equal(await spectatorTab.count(), 0);
+    console.log("PASS no Spectator Chat section on reviews without a transcript");
+    passes++;
+    for (const singleState of [false, true]) {
+      for (const fullDOM of [false, true]) {
+        await page.goto(`http://127.0.0.1:${server.address().port}/?st=1&spectatorReview=1&singleState=${+singleState}&fullDOM=${+fullDOM}`);
+        await page.waitForFunction(() => window.__ready);
+        const source = '.message[data-message-id="spec-0"][data-message-state="1"][data-message-meeting="s1"]';
+        assert.equal(await page.locator(source).count(), 0, "not mixed into ordinary chat");
+        await spectatorTab.click();
+        await page.locator(source).waitFor();
+        await page.waitForFunction(() => document.querySelector(".speech-display").scrollHeight > 10000);
+        await scrollToEnd();
+        const spectatorQuote = page.locator('[data-message-id="spec-quote"] .quote-jump-header');
+        await spectatorQuote.waitFor();
+        assert.equal(await page.locator(source).count(), fullDOM ? 1 : 0);
+        await spectatorQuote.click();
+        await page.locator(`${source}.reply-jump-highlight`).waitFor();
+        await spectatorTab.click();
+        assert.equal(await page.locator(source).count(), 0);
+        await page.locator('[data-message-id="m1aaaaaa"]').waitFor();
+        console.log(`PASS spectator review cross-state quote, ${singleState ? "single" : "multi"}-state, ${fullDOM ? "full DOM" : "windowed"}`);
+        passes++;
+      }
+    }
+    if (process.argv.includes("--spectator-review")) {
+      assert.deepEqual(errors, [], "no browser errors");
+      console.log(`${passes} spectator review cases passed; no browser errors`);
+      return;
+    }
     for (const layout of ["default", "defaultLarge", "compactInline", "compactAligned"]) {
       for (const fullDOM of [false, true]) {
         await open(`quoteJump=1&layout=${layout}&fullDOM=${fullDOM ? 1 : 0}`);

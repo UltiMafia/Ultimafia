@@ -5744,6 +5744,9 @@ module.exports = class Game {
         // Only include players who left and had roles assigned
         var playersLeft = playersGone.filter((p) => this.originalRoles[p.id]);
 
+        const spectatorHistory = this.spectatorsOld.length
+          ? this.spectatorHistory.getSpectatorTranscript()
+          : undefined;
         var game = new models.Game({
           id: this.id,
           type: this.type,
@@ -5767,6 +5770,7 @@ module.exports = class Game {
           // they left behind (their pregame chat keeps the old seat id).
           pastPregamePlayers: JSON.stringify(this.pastPregamePlayers || {}),
           history: JSON.stringify(history),
+          spectatorHistory,
           startTime: this.startTime,
           endTime: this.gameEndedAt ?? Date.now(),
           ranked: this.ranked,
