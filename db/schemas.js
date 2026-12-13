@@ -314,6 +314,7 @@ var schemas = {
       closed: Boolean,
       unique: Boolean,
       uniqueWithoutModifier: Boolean,
+      separateConversionPhases: { type: Boolean, default: false },
       useRoleGroups: Boolean,
       roleGroupSizes: [Number],
       roles: String,
