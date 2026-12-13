@@ -867,7 +867,7 @@ var schemas = {
       },
       type: {
         type: String,
-        enum: trophyData.trophyTypes || ["gold", "silver", "bronze", "crown"], // Fallback if trophies not loaded
+        enum: trophyData.trophyTypes || ["gold", "silver", "bronze", "crown", "umlivebronze", "umlivesilver", "umlivegold"], // Fallback if trophies not loaded
         default: trophyData.defaultTrophyType || "silver",
         index: true,
       },
