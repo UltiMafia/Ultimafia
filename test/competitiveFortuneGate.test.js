@@ -101,6 +101,7 @@ function fixture({ points, goldHearts = 4, openPhaseEndedAt = null } = {}) {
     hostingScheduled: async () => false,
     getOpenGames: async () => [],
     getGameInfo: async (id) => state.games.get(id),
+    getGameConnectionInfo: async (id) => state.games.get(id),
     createAuthToken: async () => "token",
   };
   const lobbyName = require("../modules/lobbyName");

@@ -11,6 +11,7 @@ import React, {
 } from "react";
 import { useParams, Navigate, Link, useLocation, useNavigate } from "react-router-dom";
 import update from "immutability-helper";
+import { unstable_batchedUpdates } from "react-dom";
 import axios from "axios";
 import { RosterRow, RosterTypingProvider } from "./RosterTyping";
 
@@ -1541,14 +1542,20 @@ export default function Game(props) {
       isSpectating ? "?spectate=true" : ""
     }`;
 
-    axios
-      .get(url, { signal: request.signal })
+    const started = isSpectating &&
+      props.takeSpectatorEntry?.(gameId, user.id, request.signal);
+    const response = started || axios.get(url, { signal: request.signal });
+    response
       .then((res) => {
         if (!request.isCurrent()) return;
-        setGameType(res.data.type);
-        setPort(res.data.port);
-        setToken(res.data.token || false);
-        setHostId(res.data.hostId);
+        // React 17 doesn't batch promise callbacks. Publish the complete
+        // connection together so the socket effect sees one consistent set.
+        unstable_batchedUpdates(() => {
+          setGameType(res.data.type);
+          setPort(res.data.port);
+          setToken(res.data.token || false);
+          setHostId(res.data.hostId);
+        });
       })
       .catch((e) => {
         if (!request.isCurrent()) return;
@@ -1575,6 +1582,12 @@ export default function Game(props) {
       .then((res) => {
         if (!request.isCurrent()) return;
         const game = res.data;
+        // /info returns a saved record (endTime, no live status) when the
+        // worker has retired the game. Live postgame still needs its socket.
+        if (game.endTime && !game.status) {
+          setReview(true);
+          return;
+        }
         const ranked = !!game.settings?.ranked;
         const competitive = !!game.settings?.competitive;
         const alreadyInGame = user.inGame === gameId;
@@ -4817,6 +4830,7 @@ export function SideMenu({
   expanded,
   onChange,
   isAccordionMenu = false,
+  mountOnEnter = false,
   defaultExpanded = false,
   disabled = false,
   contentPadding = "8px 16px",
@@ -4857,6 +4871,7 @@ export function SideMenu({
       className={`side-menu ${scrollable ? "scrollable" : ""}`}
       defaultExpanded={defaultExpanded}
       expanded={expanded}
+      slotProps={{ transition: { mountOnEnter } }}
       disableGutters
       onChange={handleToggle}
       disabled={disabled}
@@ -7114,6 +7129,7 @@ export function SettingsMenu() {
     <SideMenu
       title="Settings"
       isAccordionMenu
+      mountOnEnter
       scrollable
       content={<SettingsForm handleClose={handleClose} />}
       expanded={expanded}
@@ -7329,6 +7345,7 @@ export function SpeechFilter() {
         </span>
       }
       isAccordionMenu
+      mountOnEnter
       expanded={Boolean(speechFilterOpen)}
       onChange={() => setSpeechFilterOpen(!speechFilterOpen)}
       content={

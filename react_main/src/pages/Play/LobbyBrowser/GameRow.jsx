@@ -1,5 +1,6 @@
 import React, { useContext, useState } from "react";
 import { useRankedTutorialGate } from "components/TutorialPrompt";
+import { StartSpectating } from "hooks/useSpectatorEntry";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
 
@@ -28,6 +29,8 @@ import { ScheduledCountdown } from "components/ScheduledCountdown";
 export const GameStatus = (props) => {
   const navigate = useNavigate();
   const user = useContext(UserContext);
+  const startSpectating = useContext(StartSpectating);
+  const onSpectate = (event) => startSpectating?.(event, props.game.id, user.id);
   const isPhoneDevice = useIsPhoneDevice();
   const showGameState = props.showGameState;
 
@@ -103,7 +106,7 @@ export const GameStatus = (props) => {
       component={Link}
       to={buttonUrl}
       state={membershipState}
-      onClick={isRankedJoin ? tutorialGate.guard : undefined}
+      onClick={isRankedJoin ? tutorialGate.guard : buttonText === "Spectate" ? onSpectate : undefined}
       variant={buttonVariant}
       color={buttonColor}
       disabled={buttonDisabled}
@@ -122,6 +125,7 @@ export const GameStatus = (props) => {
       component={Link}
       to={`/game/${props.game.id}?spectate=true`}
       state={{ requestedMembership: "spectator" }}
+      onClick={onSpectate}
       variant="outlined"
       color="inherit"
       sx={{
@@ -219,7 +223,8 @@ export const GameRow = (props) => {
   const user = useContext(UserContext);
   const siteInfo = useContext(SiteInfoContext);
   const errorAlert = useErrorAlert();
-  const [ishostGameDialogueOpen, setIshostGameDialogueOpen] = useState(false);
+  // Build the hosting form on first use, retaining edits across close/reopen.
+  const [ishostGameDialogueOpen, setIshostGameDialogueOpen] = useState(null);
 
   const showLobbyName = props.showLobbyName;
   const canBreakGame = user.perms?.breakGame && !props.game.broken;
@@ -246,12 +251,14 @@ export const GameRow = (props) => {
   return (
     <div className="shiny-container" style={{ minWidth: "0px" }}>
       {props.game.competitive && <i className="shiny" />}
-      <HostGameDialogue
-        open={ishostGameDialogueOpen}
-        setOpen={setIshostGameDialogueOpen}
-        setup={props.game.setup}
-        defaultLobby={props.game.lobby}
-      />
+      {ishostGameDialogueOpen !== null && (
+        <HostGameDialogue
+          open={ishostGameDialogueOpen}
+          setOpen={setIshostGameDialogueOpen}
+          setup={props.game.setup}
+          defaultLobby={props.game.lobby}
+        />
+      )}
       <Stack
         direction="row"
         spacing={1}

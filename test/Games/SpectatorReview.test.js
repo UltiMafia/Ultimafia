@@ -96,6 +96,7 @@ function reviewFixture(stored) {
       verifyPermission: async () => false,
     },
     "../lib/Utils": { remapCustomEmotes() {} },
+    "../modules/competitiveFortune": {},
     "../modules/reviewPlayerSettings": require("../../modules/reviewPlayerSettings"),
     "../modules/devApi/policy": { devApiEnabled: () => true },
     "../modules/logging": () => ({ error(e) { throw e; } }),

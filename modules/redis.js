@@ -1051,6 +1051,26 @@ async function clearHostingScheduled(userId) {
   await client.delAsync(`user:${userId}:scheduled`);
 }
 
+// Admission only needs routing, access settings and the block-check roster.
+// Pipeline these reads instead of fetching the full lobby card field by field.
+async function getGameConnectionInfo(gameId) {
+  const prefix = `game:${gameId}:`;
+  const replies = await client.batch()
+    .sismember("games", gameId)
+    .mget(["type", "port", "hostId", "lobby", "settings"].map(key => prefix + key))
+    .smembers(prefix + "players")
+    .execAsync();
+  // A failed roster read must never turn into an empty block check.
+  for (const reply of replies) if (reply instanceof Error) throw reply;
+  const [exists, [type, port, hostId, lobby, rawSettings], seated] = replies;
+  if (!exists) return;
+  const settings = JSON.parse(rawSettings || "{}");
+  const players = settings.scheduled && settings.scheduled >= Date.now()
+    ? await getGameReservations(gameId)
+    : seated;
+  return { type, port, hostId, lobby, settings, players };
+}
+
 async function getGameInfo(gameId, idsOnly) {
   if (!(await gameExists(gameId))) return;
 
@@ -1766,6 +1786,7 @@ module.exports = {
   releaseRehost,
   setHostingScheduled,
   clearHostingScheduled,
+  getGameConnectionInfo,
   getGameInfo,
   setPlayerDead,
   getDeadPlayers,

@@ -526,7 +526,10 @@ router.get("/:id/connect", async function (req, res) {
   try {
     var gameId = String(req.params.id);
     var userId = await routeUtils.verifyLoggedIn(req, true);
-    var game = await redis.getGameInfo(gameId, true);
+    const [game, currentGameId] = await Promise.all([
+      redis.getGameConnectionInfo(gameId),
+      userId ? redis.inGame(userId) : null,
+    ]);
 
     const now = Date.now();
     const isSpectating = req.query.spectate === "true";
@@ -549,7 +552,8 @@ router.get("/:id/connect", async function (req, res) {
     // Approved game blocks against the host and seated players, either way
     // (skipped if the user is already in this game so they can finish it).
     // Applies to spectating too.
-    if (userId && (await redis.inGame(userId)) !== gameId) {
+    const userInThisGame = userId && currentGameId === gameId;
+    if (userId && !userInThisGame) {
       const others = [game.hostId, ...(game.players || [])];
       if (await blocks.gameBlockedWithAny(userId, others)) {
         errors.forbidden(
@@ -561,8 +565,6 @@ router.get("/:id/connect", async function (req, res) {
     }
 
     // If the user is in this game, then ignore all checks so that they can finish out the game
-    const userInThisGame = userId && (await redis.inGame(userId)) === gameId;
-
     if (!userInThisGame) {
       // Ranked checks
       if (userId && game.settings.ranked && !isSpectating) {

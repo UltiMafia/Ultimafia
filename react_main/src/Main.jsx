@@ -47,6 +47,7 @@ import ViewOverlayBoundary from "./components/ViewOverlayBoundary";
 import { AppLocationContext, ViewActivityContext, ViewNavigate } from "./hooks/useViewActivity";
 import { useAppViewport } from "./hooks/useAppViewport";
 import { gameIdAt, useHostedGameSession } from "./hooks/useHostedGameSession";
+import { StartSpectating, useSpectatorEntry } from "./hooks/useSpectatorEntry";
 import { browserReservesBottomSafeArea } from "./utils/platform";
 import "css/main.css";
 import "css/accessibility.css";
@@ -141,8 +142,10 @@ function ErrorFallbackNoMain({ error, resetErrorBoundary }) {
 // any Main state change (e.g. crossing the md breakpoint on resize/rotation,
 // theme change) unmounted and remounted the whole page: its API calls re-ran
 // and the game page reconnected its socket.
-const Game = lazyWithRetry(() => import("pages/Game/Game"));
-const Play = lazyWithRetry(() => import("pages/Play/Play"));
+const loadGame = () => import("pages/Game/Game");
+const loadPlay = () => import("pages/Play/Play");
+const Game = lazyWithRetry(loadGame);
+const Play = lazyWithRetry(loadPlay);
 const Community = lazyWithRetry(() => import("pages/Community/Community"));
 const Fame = lazyWithRetry(() => import("pages/Fame/Fame"));
 const Learn = lazyWithRetry(() => import("pages/Learn/Learn"));
@@ -151,6 +154,26 @@ const SiteActivity = lazyWithRetry(() => import("pages/Activity/Activity"));
 const User = lazyWithRetry(() => import("pages/User/User"));
 const Welcome = lazyWithRetry(() => import("pages/Welcome/Welcome"));
 const Banned = lazyWithRetry(() => import("pages/Banned/Banned"));
+
+// Resolve the landing route while site metadata loads, before mounting the
+// shell. Signed-in visitors don't need the Firebase sign-in page or a second
+// navigation to restore their lobby filter.
+function LandingRedirect({ firstPage }) {
+  const user = useContext(UserContext);
+  const lobby = localStorage.getItem("lobby") || "All";
+  useEffect(() => {
+    if (!user.loggedIn) return;
+    const url = `/api/game/list?list=all&lobby=${encodeURIComponent(lobby)}&last=Infinity&page=1`;
+    firstPage.current = {
+      url,
+      userId: user.id,
+      started: performance.now(),
+      response: axios.get(url).catch(() => null),
+    };
+  }, [firstPage, user.loggedIn, user.id, lobby]);
+  if (!user.loggedIn) return <Navigate to="/welcome" replace />;
+  return <Navigate to={`/play?lobby=${encodeURIComponent(lobby)}`} replace />;
+}
 
 // The game session is rendered outside the route table, so the route table must
 // not treat a game URL as an unknown site path and redirect away from it.
@@ -180,6 +203,7 @@ function Main(props) {
     return () => root.removeAttribute("data-bottom-inset");
   }, []);
   const { inGame, hostedGameId, hostedGameSearch, leaveGameSession } = useHostedGameSession();
+  const spectatorEntry = useSpectatorEntry(hostedGameId);
   // A lobby Join/Spectate click carries the requested role in navigation
   // state. The mounted Game applies it over its existing socket.
   const membershipRequest = location.state?.requestedMembership
@@ -197,6 +221,16 @@ function Main(props) {
   }, [inGame]);
 
   const loading = isUserLoading || isSiteInfoLoading;
+  const firstPage = React.useRef(null);
+
+  // Overlap route code with session and site metadata. A speculative import
+  // failure must not reload the current page; the route owns error recovery.
+  useEffect(() => {
+    if (inGame) loadGame().catch(() => {});
+    else if (location.pathname === "/play" || location.pathname === "/") {
+      loadPlay().catch(() => {});
+    }
+  }, [inGame, location.pathname]);
 
   const siteContent = (
     <Stack
@@ -249,7 +283,7 @@ function Main(props) {
               <Suspense fallback={<Loading small />}>
                 <RetainedSiteRoutes active={!inGame}>
                   <Route path="welcome" element={<Welcome />} />
-                  <Route path="play/*" element={<Play />} />
+                  <Route path="play/*" element={<Play firstPage={firstPage} />} />
                   <Route path="community/*" element={<Community />} />
                   <Route path="fame/*" element={<Fame />} />
                   <Route path="learn/*" element={<Learn />} />
@@ -289,6 +323,7 @@ function Main(props) {
           key={hostedGameId}
           gameId={hostedGameId}
           joinSearch={hostedGameSearch}
+          takeSpectatorEntry={spectatorEntry.take}
           active={inGame}
           membershipRequest={membershipRequest}
           onLeave={leaveGameSession}
@@ -298,8 +333,9 @@ function Main(props) {
 
   const mainContent = (
     <SiteInfoProvider setSiteInfoLoading={setSiteInfoLoading}>
-      {loading && <Loading />}
-      {!loading && (
+      {location.pathname === "/" && !isUserLoading && <LandingRedirect firstPage={firstPage} />}
+      {(loading || location.pathname === "/") && <Loading />}
+      {!loading && location.pathname !== "/" && (
         <AppLocationContext.Provider value={location}>
         {/* Guide windows are hosted here rather than inside the game page, so a
             popped-out guide stays on screen while the user plays and while
@@ -311,7 +347,9 @@ function Main(props) {
             <DmWindowProvider>
             <InGameContext.Provider value={inGame}>
               <ViewOverlayBoundary active={!inGame}>
+                <StartSpectating.Provider value={spectatorEntry.start}>
                   {siteContent}
+                </StartSpectating.Provider>
               </ViewOverlayBoundary>
             </InGameContext.Provider>
             {/* Floating DMs follow the user across site pages and are
@@ -352,7 +390,6 @@ function Main(props) {
           >
             <SnowstormController />
             <Routes>
-              <Route path="/" element={<Navigate to="/welcome" />} />
               {/* Full page, outside the site shell: a site-banned user can
                   see why and appeal, and nothing else. */}
               <Route path="/banned" element={<Banned />} />
