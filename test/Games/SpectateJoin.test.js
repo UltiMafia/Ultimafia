@@ -12,6 +12,7 @@ const models = require("../../db/models");
 
 let seq = 0;
 const createdUserIds = [];
+const createdRoundIds = [];
 
 function nextId(prefix) {
   seq += 1;
@@ -41,6 +42,7 @@ async function makeGame(extra) {
       private: true,
       ranked: !!extra.ranked,
       competitive: !!extra.competitive,
+      competitiveRound: extra.competitiveRound,
       spectating: extra.spectating !== false,
       readyCheck: extra.readyCheck !== false,
       stateLengths: { Day: 1000, Night: 1000 },
@@ -77,6 +79,7 @@ describe("Games/SpectateJoin", function () {
     await models.User.deleteMany({ id: { $in: createdUserIds } });
     await models.Ban.deleteMany({ userId: { $in: createdUserIds } });
     await models.LeavePenalty.deleteMany({ userId: { $in: createdUserIds } });
+    await models.CompetitiveRound.deleteMany({ _id: { $in: createdRoundIds } });
   });
 
   afterEach(async function () {
@@ -412,8 +415,17 @@ describe("Games/SpectateJoin", function () {
     await ranked.cancel();
     this.currentGame = null;
 
+    const round = await models.CompetitiveRound.create({
+      season: Date.now(),
+      number: 1,
+      startDate: new Date().toISOString().slice(0, 10),
+      currentDay: 1,
+      remainingReviewDays: 4,
+    });
+    createdRoundIds.push(round._id);
     const competitive = await openGame.call(this, {
       competitive: true,
+      competitiveRound: { season: round.season, number: round.number },
       total: 2,
     });
     const compUser = makeUser(null, "comp");

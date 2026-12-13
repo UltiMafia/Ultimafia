@@ -328,7 +328,7 @@ export const slangList = {
   },
   wifom: {
     definition:
-      "Wine in Front of Me. A scenario in which the analysis of the game is complicated by social engineering meant to confuse and draw out opponents.",
+      "Wine In Front of Me. Often describing a mind game where you predict what an opponent expects you to do, then choose the move that exploits that expectation, often through layered bluffing and counter-bluffing.",
     emoji: "🍷",
   },
   rxn: {

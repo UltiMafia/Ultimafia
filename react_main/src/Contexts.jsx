@@ -156,6 +156,13 @@ export function UserProvider({
       // A later request starting is not a reason to drop this accepted snapshot.
       // Updaters apply in order; only an account/session change invalidates it.
       if (sessionRequest !== sessionRequestRef.current || current.id !== userId) return current;
+      // An unchanged balance shouldn't re-render every user context consumer.
+      if (
+        current.redHearts === data.redHearts &&
+        current.goldHearts === data.goldHearts &&
+        current.redHeartRefreshTimestamp === data.redHeartRefreshTimestamp &&
+        current.goldHeartRefreshTimestamp === data.goldHeartRefreshTimestamp
+      ) return current;
       return {
         ...current,
         redHearts: data.redHearts,

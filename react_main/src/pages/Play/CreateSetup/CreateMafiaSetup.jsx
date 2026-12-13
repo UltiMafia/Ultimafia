@@ -194,6 +194,14 @@ export default function CreateMafiaSetup() {
       min: "1",
       max: "49",
     },
+    {
+      label: "Separate Conversion Phases",
+      ref: "separateConversionPhases",
+      type: "boolean",
+      value: false,
+      infoTooltip:
+        "Run Becoming, Swapping, and Converting before Night when the setup includes a role for that phase.",
+    },
   ]);
 
   const formFieldValueMods = {
@@ -217,6 +225,7 @@ export default function CreateMafiaSetup() {
         gameSettings: gameSettings,
         name: formFields[0].value,
         startState: "Night",
+        separateConversionPhases: fieldValue("separateConversionPhases") === true,
         unique: formFields[2].value,
         uniqueWithoutModifier: formFields[3].value,
         useRoleGroups: roleData.useRoleGroups,

@@ -452,6 +452,13 @@ export function SetupPage() {
   const mergedGranular = getGranularForFilter(statsGameFilter);
 
   let closedRoleInfo = [];
+  if (setup.gameType === "Mafia") {
+    closedRoleInfo.push(
+      <Typography key="separateConversionPhases">
+        Separate Conversion Phases: {setup.separateConversionPhases === true ? "On" : "Off"}
+      </Typography>
+    );
+  }
   // Roles
   if (setup.closed) {
     closedRoleInfo.push(
@@ -850,7 +857,9 @@ export function SetupPage() {
             <>
               {closedRoleInfo.length > 0 && (
                 <div className="box-panel">
-                  <div className="heading">Closed Setup Info</div>
+                  <div className="heading">
+                    {setup.gameType === "Mafia" ? "Setup Info" : "Closed Setup Info"}
+                  </div>
                   <div className="content">{closedRoleInfo}</div>
                 </div>
               )}

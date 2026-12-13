@@ -1,6 +1,7 @@
 const express = require("express");
 const shortid = require("shortid");
 const constants = require("../data/constants");
+const publicModLog = require("../modules/publicModLog");
 const devApiKeys = require("../modules/devApi/keys");
 
 const trophyData = require("../data/trophies");
@@ -903,7 +904,7 @@ async function verifyAppealAdmin(req, res) {
 
 // The public mod log never shows a ban appeal vote's justification.
 function hideAppealVoteReason(action) {
-  if (!action || action.name !== "Vote On Ban Appeal") return action;
+  if (!action || !publicModLog.isReasonPrivate(action.name)) return action;
   const plain =
     typeof action.toJSON === "function" ? action.toJSON() : { ...action };
   delete plain.reason;
@@ -2512,6 +2513,30 @@ router.post("/kick", async (req, res) => {
   }
 });
 
+// Limited to staff who can administer site-wide device evidence.
+router.get("/fingerprintDiagnostics", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  try {
+    const modId = await routeUtils.verifyLoggedIn(req, true);
+    if (!modId) return res.sendStatus(401);
+    if (!(await routeUtils.verifyPermission(res, modId, "clearAllIPs"))) return;
+    const { userId, components } = req.query;
+    if (typeof userId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(userId)) {
+      return res.sendStatus(400);
+    }
+    // Token-authenticated external API callers cannot retrieve device records.
+    if (req.devApi) return res.sendStatus(403);
+    const includeComponents = components === "true";
+    if (includeComponents) await routeUtils.createModAction(modId, "Fingerprint Diagnostics View", [userId]);
+    const rows = await models.FingerprintDiagnostic.find({ userId, expiresAt: { $gt: new Date() } })
+      .select(`-_id +checks${includeComponents ? " +components" : ""}`)
+      .sort({ at: -1 }).limit(20).lean();
+    res.json(rows);
+  } catch (_) {
+    errors.serverError(res, "Could not read fingerprint diagnostics.");
+  }
+});
+
 router.post("/clearAllIPs", async (req, res) => {
   try {
     var userId = await routeUtils.verifyLoggedIn(req);
@@ -3047,10 +3072,19 @@ router.get("/actions", async function (req, res) {
     var staffName = req.query.staffName ? String(req.query.staffName).trim() : "";
     var actionType = req.query.actionType ? String(req.query.actionType).trim() : "";
 
-    var query = {};
+    // Apply the public allowlist before pagination, including filtered requests.
+    // A label the client offers can stand for a differently named stored
+    // action, so resolve it through the alias map instead of trusting it.
+    var query = { name: { $in: publicModLog.publicStoredNames() } };
 
     if (actionType) {
-      query.name = actionType;
+      var storedNames = publicModLog.storedNamesForActionType(actionType);
+
+      if (!storedNames) {
+        res.send([]);
+        return;
+      }
+      query.name = { $in: storedNames };
     }
 
     if (staffName) {
@@ -3080,7 +3114,9 @@ router.get("/actions", async function (req, res) {
     // The mod log is public. Ban appeal vote justifications are for the
     // admins only, so older vote entries that stored one as the reason
     // don't show it.
-    res.send(actions.map(hideAppealVoteReason));
+    res.send(
+      actions.map(hideAppealVoteReason).map(publicModLog.toDisplayAction)
+    );
   } catch (e) {
     logger.error(e);
     errors.serverError(res, "Could not load mod actions. Please refresh and try again.");
