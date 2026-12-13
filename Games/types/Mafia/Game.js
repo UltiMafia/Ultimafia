@@ -274,7 +274,9 @@ module.exports = class MafiaGame extends Game {
   async playerLeave(player) {
     await super.playerLeave(player);
 
-    if (this.started && !this.finished) {
+    // A tutorial's human leaving has already cancelled the game above: do not
+    // queue a leave action into a closed game.
+    if (this.started && !this.finished && !this._tutorialClosing) {
       let toRecord =
         player.alive ||
         this.graveyardParticipation ||
@@ -965,6 +967,7 @@ module.exports = class MafiaGame extends Game {
   }
 
   createNextStateTimer(stateInfo) {
+    if (this.tutorialSettings) return;
     let length = stateInfo.length;
     const isSpeedRounds = Boolean(this.getGameSetting("Speed Rounds"));
 

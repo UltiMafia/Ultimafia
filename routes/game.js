@@ -264,6 +264,9 @@ router.get("/list", async function (req, res) {
       if (hidden.size) games = games.filter((g) => !hidden.has(g.hostId));
     }
 
+    // Script-only tutorials have no lobby setup document and are never
+    // browseable, even with permission to see other private games.
+    games = games.filter((game) => !game.settings.tutorial && game.settings.setup !== tutorialSetup.id);
     var liveCount = games.length;
     games = games.slice(start, end);
 
@@ -390,13 +393,14 @@ async function closeOldTutorial(userId, gameId) {
         new Promise((resolve) => setTimeout(resolve, 5000)),
       ]);
     } catch (e) {
-      // Already closed on the game server; clear what is left below.
       logger.error(e);
     }
+    // A timeout/unreachable worker is not evidence that the game is gone.
+    if (await redis.gameExists(gameId)) return false;
   }
 
-  // The game is gone (or was just closed): drop the stale in-game flag.
-  if ((await redis.inGame(userId)) == gameId) await redis.leaveGame(userId);
+  // Clear only this game's pointer, never a newly acquired membership.
+  await redis.leaveGame(userId, gameId);
   return true;
 }
 
@@ -445,7 +449,7 @@ async function hostTutorial(res, userId, storyline) {
       // long" close fires at once: the lobby shuts 30 seconds later unless
       // the game has started by then.
       pregameWaitLength: 1,
-      // The script advances the game; these are just a safety net.
+      // The controller advances phases; tutorials do not run a phase clock.
       stateLengths: { Day: 20 * 60 * 1000, Night: 20 * 60 * 1000 },
       gameTypeOptions: JSON.stringify({}),
       tutorial: { storyline: story.id },
@@ -489,8 +493,8 @@ async function hostTutorial(res, userId, storyline) {
       } catch (e) {
         logger.error(e);
       }
-      if ((await redis.inGame(userId)) == created)
-        await redis.leaveGame(userId);
+      if (await redis.gameExists(created)) break;
+      await redis.leaveGame(userId, created);
     }
 
     if (!gameId) {
