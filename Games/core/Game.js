@@ -323,8 +323,12 @@ module.exports = class Game {
   }
 
   // These wall-clock timers must survive phase changes and failed runs.
+  isTutorial() {
+    return Boolean(this.tutorialSettings || this.tutorial);
+  }
+
   isTutorialHuman(player) {
-    return this.tutorialSettings && !player.isBot && !player.left &&
+    return this.isTutorial() && !player.isBot && !player.left &&
       player.connectionAccountId === this.hostId;
   }
 
@@ -433,8 +437,18 @@ module.exports = class Game {
 
   async cancel() {
     if (this._cancelPromise) return this._cancelPromise;
-    if (this.tutorialSettings) {
+    if (this.isTutorial()) {
       if (this.postgameOver) return this._endPostgamePromise;
+      // A finished tutorial still closes its postgame, and that path removes
+      // the game; cancelling first would leave the postgame unclosed.
+      if (this.finished && !this._endPostgameStarted) {
+        this.stopTutorialLifecycle();
+        // Start the postgame first: it refuses to run once cancellation has
+        // been marked. The flag still marks this game as closing.
+        const closing = this.endPostgame();
+        this._tutorialClosing = true;
+        return closing;
+      }
       this._tutorialClosing = true;
       this.stopTutorialLifecycle();
       this.clearTimers();
@@ -455,9 +469,9 @@ module.exports = class Game {
 
     try {
       await redis.deleteGame(this.id);
-      if (this.tutorialSettings) await redis.leaveGame(this.hostId, this.id);
+      if (this.isTutorial()) await redis.leaveGame(this.hostId, this.id);
     } finally {
-      if (this.tutorialSettings) {
+      if (this.isTutorial()) {
         for (const player of this.players) {
           if (player.left) continue;
           player.left = true;
@@ -710,7 +724,7 @@ module.exports = class Game {
 
   async userJoin(user, joinOptions) {
     const isBot = joinOptions === true || !!(joinOptions && joinOptions.isBot);
-    const spectate = !this.tutorialSettings && !!(
+    const spectate = !this.isTutorial() && !!(
       joinOptions &&
       joinOptions !== true &&
       (joinOptions.spectate === true || joinOptions.spectate === "true")
@@ -735,13 +749,13 @@ module.exports = class Game {
         return;
       }
 
-      if (this._tutorialClosing || (this.tutorialSettings && this.postgameOver)) {
+      if (this._tutorialClosing || (this.isTutorial() && this.postgameOver)) {
         user.send("left");
         if (user.socket.close) user.socket.close();
         else user.disconnect();
         return;
       }
-      if (this.tutorialSettings && !isBot && user.id !== this.hostId) {
+      if (this.isTutorial() && !isBot && user.id !== this.hostId) {
         user.send("error", "This is a private tutorial game.");
         user.socket.terminate();
         return;
@@ -829,7 +843,7 @@ module.exports = class Game {
       }
 
       // Tutorials seat only their human and their scripted bots.
-      if (this.tutorialSettings) {
+      if (this.isTutorial()) {
         if (!player && this.currentState === -1 && !this._tutorialClosing)
           await this.seatPlayer(user, isBot);
         if (this._tutorialClosing || this.postgameOver) {
@@ -1082,11 +1096,11 @@ module.exports = class Game {
       if (alreadySeated.length) return null;
 
       const seatWrite = redis.joinGame(user.id, this.id, this.ranked, this.competitive);
-      if (this.tutorialSettings) this._tutorialSeatWrite = seatWrite;
+      if (this.isTutorial()) this._tutorialSeatWrite = seatWrite;
       try {
         await seatWrite;
       } finally {
-        if (this.tutorialSettings) this._tutorialSeatWrite = null;
+        if (this.isTutorial()) this._tutorialSeatWrite = null;
       }
       if (this._tutorialClosing) return null;
 
@@ -1446,7 +1460,7 @@ module.exports = class Game {
     }
 
     // The tutorial's one human must keep their seat.
-    if (this.tutorialSettings) {
+    if (this.isTutorial()) {
       return "You cannot move to spectators during the tutorial.";
     }
 
@@ -1534,7 +1548,7 @@ module.exports = class Game {
   async userLeave(userId) {
     const player = this.findJoinedPlayer({ id: userId }, false);
 
-    if (this.tutorialSettings && userId === this.hostId) {
+    if (this.isTutorial() && userId === this.hostId) {
       await this.cancel();
       return;
     }
@@ -3758,7 +3772,7 @@ module.exports = class Game {
 
   createNextStateTimer(stateInfo) {
     // The phase clock is paused in tutorials (see checkAllMeetingsReady).
-    if (this.tutorialSettings) return;
+    if (this.isTutorial()) return;
     if (this.isTest) {
       this.createTimer("main", stateInfo.length, () => this.gotoNextState());
     } else {
@@ -4099,7 +4113,7 @@ module.exports = class Game {
   checkAllMeetingsReady() {
     // Tutorials never advance on their own: the player clicks Continue
     // (TutorialController.onContinue calls gotoNextState directly).
-    if (this.tutorialSettings && this.started && !this.finished) return;
+    if (this.isTutorial() && this.started && !this.finished) return;
 
     var allReady = true;
 
@@ -5703,7 +5717,7 @@ module.exports = class Game {
 
   async finalizePostgameCleanup() {
     if (this._postgameCleanupDone) return;
-    if (this.tutorialSettings) this.stopTutorialLifecycle();
+    if (this.isTutorial()) this.stopTutorialLifecycle();
 
     this._postgameCleanupDone = true;
     this.postgameOver = true;
@@ -5750,7 +5764,7 @@ module.exports = class Game {
     // callers cannot start a second persist path.
     this._endPostgameStarted = true;
     this.postgameOver = true;
-    if (this.tutorialSettings) this.stopTutorialLifecycle();
+    if (this.isTutorial()) this.stopTutorialLifecycle();
     this.clearTimers();
     this.clearBotKudosTimers();
     this.broadcast("finished");
