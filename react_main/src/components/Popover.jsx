@@ -649,6 +649,10 @@ export function parseSetupPopover(setup, siteInfo, gameTypeOptions = {}) {
     result.push(
       <InfoSection title={sectionName} key="roles">
         <InfoRow title="Closed roles" content={setup.closed} />
+        <InfoRow
+          title="Separate Conversion Phases"
+          content={setup.separateConversionPhases === true}
+        />
         {rolesetSettings}
       </InfoSection>
     );

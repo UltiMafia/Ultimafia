@@ -14,6 +14,7 @@ const {
   CONVERSION_PHASES,
   isConversionNightPhase: nameIsConversionPhase,
   resolveMigoOldDemons,
+  usesSeparateConversionPhases,
   setupUsesPhase,
 } = require("./const/ConversionPhases");
 const modifierData = require("../../../data/modifiers");
@@ -197,6 +198,9 @@ module.exports = class MafiaGame extends Game {
   }
 
   noteMigoNewDemon(actor, player, wasDemon) {
+    // In regular Night, resolve the conversion normally without queuing a
+    // cross-phase Demon replacement for the next night.
+    if (!usesSeparateConversionPhases(this)) return;
     if (!this.isDemonPlayer(player)) return;
     if (wasDemon) {
       // Demon into Demon: the new Demon's kill does not land tonight.

@@ -272,7 +272,7 @@ router.get("/list", async function (req, res) {
     ];
     const setupDocs = setupIds.length
       ? await models.Setup.find({ id: { $in: setupIds } }).select(
-          "id gameType name roles closed gameSettings useRoleGroups roleGroupSizes count total -_id"
+          "id gameType name roles closed gameSettings useRoleGroups roleGroupSizes separateConversionPhases count total -_id"
         )
       : [];
     const setupMap = new Map(
@@ -324,7 +324,7 @@ router.get("/list", async function (req, res) {
       var finishedSelect =
         "id type setup lobby lobbyName anonymousGame anonymousDeck ranked competitive private spectating guests readyCheck noVeg stateLengths gameTypeOptions broken winnersInfo playerIdMap playerAlignmentMap pastPregamePlayers endTime -_id";
       var finishedSetupSelect =
-        "id gameType name roles closed useRoleGroups roleGroupSizes count total -_id";
+        "id gameType name roles closed useRoleGroups roleGroupSizes separateConversionPhases count total -_id";
       // A few extra rows so that dropping a repeated id still fills the page.
       var finishedLimit = finishedNeeded + FINISHED_DEDUPE_SLACK;
       var finishedGames;
