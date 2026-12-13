@@ -101,7 +101,7 @@ function reviewFixture(stored) {
     "../modules/logging": () => ({ error(e) { throw e; } }),
     "../lib/errors": require("../../lib/errors"),
   };
-  for (const name of ["../Games/core/tutorial/storylines", "../Games/core/tutorial/setup", "./gameListPaging", "../modules/redis", "../modules/gameLoadBalancer", "../modules/competitiveTiming", "../modules/rehost", "../modules/lobbyName", "../modules/blocks", "axios"]) dependencies[name] = {};
+  for (const name of ["../Games/core/tutorial/storylines", "../Games/core/tutorial/setup", "./gameListPaging", "../modules/redis", "../modules/gameLoadBalancer", "../modules/competitiveTiming", "../modules/competitiveFortune", "../modules/rehost", "../modules/lobbyName", "../modules/blocks", "axios"]) dependencies[name] = {};
   const app = express();
   app.use("/api/game", load("routes/game.js", dependencies));
   return app;
