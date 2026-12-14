@@ -96,6 +96,9 @@ describe("moderation fingerprint parity endpoints", function () {
   before(async function () {
     database = await createFingerprintMongo();
     models = database.models;
+    models.FingerprintDiagnostic = models.User.db.model(
+      "FingerprintDiagnostic", require("../db/schemas").FingerprintDiagnostic
+    );
     ranks = new Map();
     allowed = new Set();
     const redis = {
@@ -111,6 +114,7 @@ describe("moderation fingerprint parity endpoints", function () {
     };
     routerLoad = loadModerationRouter(models, redis);
     handlers = {
+      diagnostics: findHandler(routerLoad.router, "get", "/fingerprintDiagnostics"),
       alts: findHandler(routerLoad.router, "get", "/alts"),
       ban: findHandler(routerLoad.router, "post", "/ban"),
       unban: findHandler(routerLoad.router, "post", "/unban"),
@@ -130,6 +134,42 @@ describe("moderation fingerprint parity endpoints", function () {
     allowed.clear();
     ranks.set("mod", 10);
     ["ban", "unban", "viewAlts", "clearAllIPs"].forEach((permission) => allowed.add(`mod:${permission}`));
+  });
+
+  it("returns diagnostics with or without components without logging a mod action", async function () {
+    const components = { language: "en" };
+    await models.FingerprintDiagnostic.create({
+      userId: "target", expiresAt: new Date(Date.now() + 60000), components,
+    });
+    const routeUtils = require("../routes/utils");
+    const original = routeUtils.createModAction;
+    const calls = [];
+    routeUtils.createModAction = async (...args) => { calls.push(args); };
+    try {
+      for (const include of [false, true]) {
+        const query = { userId: "target" };
+        if (include) query.components = "true";
+        const res = response();
+        await handlers.diagnostics(request({ query }), res);
+        res.statusCode.should.equal(200);
+        res.headers["Cache-Control"].should.equal("no-store");
+        res.body.should.have.length(1);
+        res.body[0].userId.should.equal("target");
+        if (include) res.body[0].components.should.deep.equal(components);
+        else res.body[0].should.not.have.property("components");
+        calls.should.be.empty;
+      }
+    } finally {
+      routeUtils.createModAction = original;
+    }
+  });
+
+  it("requires clearAllIPs for diagnostic views and prevents caching denials", async function () {
+    allowed.delete("mod:clearAllIPs");
+    const res = response();
+    await handlers.diagnostics(request({ query: { userId: "target", components: "true" } }), res);
+    res.statusCode.should.equal(403);
+    res.headers["Cache-Control"].should.equal("no-store");
   });
 
   async function users(documents) {

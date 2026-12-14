@@ -2527,7 +2527,6 @@ router.get("/fingerprintDiagnostics", async (req, res) => {
     // Token-authenticated external API callers cannot retrieve device records.
     if (req.devApi) return res.sendStatus(403);
     const includeComponents = components === "true";
-    if (includeComponents) await routeUtils.createModAction(modId, "Fingerprint Diagnostics View", [userId]);
     const rows = await models.FingerprintDiagnostic.find({ userId, expiresAt: { $gt: new Date() } })
       .select(`-_id +checks${includeComponents ? " +components" : ""}`)
       .sort({ at: -1 }).limit(20).lean();
