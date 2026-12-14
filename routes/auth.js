@@ -15,7 +15,7 @@ const {
 const { sendFlaggedUserDiscordAlert } = require("./report");
 const { normalizeFingerprint, checkFingerprintBan } = require("../modules/fingerprintBan");
 const { recordLoginFingerprint } = require("../modules/fingerprintLogin");
-const { recordFingerprintDiagnostic } = require("../modules/fingerprintDiagnostics");
+const { recordFingerprintDiagnostic, inspectComponents } = require("../modules/fingerprintDiagnostics");
 const {
   isArmored,
   sharesSignupEvidenceWithArmor,
@@ -33,6 +33,18 @@ const { planEmailSync } = require("../modules/accountEmail");
 const { resolveDiscordCallbackUrl } = require("../modules/discordCallback");
 
 const callbackUrl = resolveDiscordCallbackUrl();
+
+const SUSPICIOUS_RESTRICT_PERMISSIONS = [
+  "vote",
+  "createThread",
+  "postReply",
+  "publicChat",
+  "privateChat",
+  "playGame",
+  "editBio",
+  "editPronouns",
+  "changeName",
+];
 
 passport.use(
   new DiscordStrategy(
@@ -344,6 +356,14 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       deleted: true,
     }).select("id discordId");
     const fingerprintMatch = normalizeFingerprint(fingerprint);
+    if (fingerprintMatch) {
+      // Only a server-verified snapshot may add the canvas-independent core
+      // digest; a client-supplied coreDigest is ignored by normalizeFingerprint.
+      const inspected = inspectComponents(fingerprint?.components, fingerprintMatch);
+      if (inspected.componentStatus === "verified") {
+        fingerprintMatch.coreDigest = inspected.coreDigest;
+      }
+    }
 
     // The Firebase account changed its email (verified): sign in to the same
     // site account and store the new address instead of making a new account.
@@ -396,7 +416,10 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
           { id: banAccount.id },
           { $addToSet: { ip: ip } }
         );
-        await recordLoginFingerprint(banAccount.id, fingerprint);
+        await recordLoginFingerprint(banAccount.id, fingerprint, {
+          checks: { fingerprint: "not-run" },
+          outcome: "blocked-account",
+        });
         // A restricted session that only the ban page endpoints read
         // (routes/banPage.js, gated in app.js by modules/banSessionGate.js);
         // the user is still signed out everywhere else.
@@ -580,17 +603,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
         await routeUtils.banUser(
           id,
           0,
-          [
-            "vote",
-            "createThread",
-            "postReply",
-            "publicChat",
-            "privateChat",
-            "playGame",
-            "editBio",
-            "editPronouns",
-            "changeName",
-          ],
+          SUSPICIOUS_RESTRICT_PERMISSIONS,
           "ipFlag"
         );
         await routeUtils.createNotification(
@@ -624,7 +637,10 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
         }
       );
 
-      await recordLoginFingerprint(bannedUser.id, fingerprint);
+      await recordLoginFingerprint(bannedUser.id, fingerprint, {
+        checks: { fingerprint: "not-run" },
+        outcome: "blocked-account",
+      });
 
       return;
     } else if (id && bannedUser) {
@@ -670,7 +686,54 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       }
 
       await models.User.updateOne({ id: id }, { $addToSet: { ip: ip } });
-      await recordLoginFingerprint(id, fingerprint);
+
+      const loginUser = await models.User.findOne({ id }).select("name flagged").lean();
+      const fingerprintBan = fingerprintMatch ? await checkFingerprintBan(fingerprintMatch) : null;
+      const checks = {
+        fingerprint: fingerprintBan || (fingerprintMatch ? "no-match" : "not-run"),
+      };
+      let restricted = false;
+      if (fingerprintBan) {
+        const activeIpFlag = await models.Ban.exists({
+          userId: id,
+          type: "ipFlag",
+          $or: [{ expires: 0 }, { expires: { $gt: Date.now() } }],
+        });
+        // A manual whitelist clears the ipFlag restriction; do not re-flag a
+        // cleared shared-device false positive on every later login.
+        const cleared = models.ModAction
+          ? await models.ModAction.exists({ name: "Whitelist", args: id })
+          : null;
+        if (isArmored(id)) {
+          checks.review = "armored";
+        } else if (cleared) {
+          checks.review = "whitelisted";
+        } else if (loginUser?.flagged || activeIpFlag) {
+          restricted = true;
+        } else {
+          await models.User.updateOne({ id }, { $set: { flagged: true } });
+          await routeUtils.banUser(id, 0, SUSPICIOUS_RESTRICT_PERMISSIONS, "ipFlag");
+          await routeUtils.createNotification(
+            {
+              // Same vague cover story as the sign-up restriction.
+              content: `Your IP address has been flagged as suspicious. Please message an admin or moderator in the chat panel to gain full access to the site. A list of moderators can be found by clicking on this message.`,
+              icon: "flag",
+              link: "/policy/moderation",
+            },
+            [id]
+          );
+          sendFlaggedUserDiscordAlert(
+            loginUser?.name || id,
+            id,
+            "Device fingerprint matches a banned user"
+          );
+          restricted = true;
+        }
+      }
+      await recordLoginFingerprint(id, fingerprint, {
+        checks,
+        outcome: restricted ? "restricted" : "allowed",
+      });
 
       // Link Discord profile if logging in with Discord.
       if (discordProfile && !user.discordId) {

@@ -119,5 +119,51 @@ describe("modules/fingerprintBan", function () {
       should.equal(classifyFingerprintMatch(null, fp), null);
       should.equal(classifyFingerprintMatch(undefined, fp), null);
     });
+
+    it("matches on a verified coreDigest only with the same unstable environment", function () {
+      const core = "a".repeat(64);
+      const current = { ...fp, stable: "new", coreDigest: core };
+      classifyFingerprintMatch(
+        [{ platform: "web", stable: "old", unstable: fp.unstable, coreDigest: core }],
+        current
+      ).should.equal("block");
+      should.equal(
+        classifyFingerprintMatch(
+          [{ platform: "web", stable: "old", unstable: "other", coreDigest: core }],
+          current
+        ),
+        null
+      );
+      should.equal(
+        classifyFingerprintMatch(
+          [{ platform: "web", stable: "old", unstable: "", coreDigest: core }],
+          { ...current, unstable: "" }
+        ),
+        null
+      );
+    });
+
+    it("requires a matching core on the same platform and ignores malformed cores", function () {
+      const core = "a".repeat(64);
+      const current = { ...fp, stable: "new", coreDigest: core };
+      should.equal(
+        classifyFingerprintMatch(
+          [{ platform: "ios", stable: "old", unstable: fp.unstable, coreDigest: core }],
+          current
+        ),
+        null
+      );
+      should.equal(
+        classifyFingerprintMatch(
+          [{ platform: "web", stable: "old", unstable: fp.unstable, coreDigest: "short" }],
+          { ...fp, stable: "new", coreDigest: "short" }
+        ),
+        null
+      );
+      should.equal(
+        classifyFingerprintMatch([{ ...fp, stable: "old", coreDigest: core }], { ...fp, stable: "new", coreDigest: "b".repeat(64) }),
+        null
+      );
+    });
   });
 });

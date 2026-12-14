@@ -1,11 +1,12 @@
 const assert = require("node:assert/strict");
+const { createHash } = require("node:crypto");
 const Module = require("node:module");
 const schemas = require("../db/schemas");
 const { createFingerprintMongo } = require("./helpers/fingerprintMongo");
 
 describe("Firebase auth fingerprint evidence parity", function () {
   this.timeout(20000);
-  let database, models, handler, identity;
+  let database, models, handler, identity, diagnostics;
   const previous = new Map();
   const environment = new Map();
   const fp = { platform: "web", stable: "auth-device", unstable: "exact" };
@@ -45,7 +46,7 @@ describe("Firebase auth fingerprint evidence parity", function () {
     replace("passport", { use() {}, serializeUser() {}, deserializeUser() {}, authenticate() { return () => {}; } });
     replace("passport-discord", { Strategy: class {} });
     reload("../modules/fingerprintBan");
-    reload("../modules/fingerprintDiagnostics");
+    diagnostics = reload("../modules/fingerprintDiagnostics");
     reload("../modules/fingerprintLogin");
     reload("../modules/accountLinkage");
     reload("../routes/utils");
@@ -177,12 +178,100 @@ describe("Firebase auth fingerprint evidence parity", function () {
     });
   }
 
-  it("does not block returning sign-in on an exact game-banned device match", async function () {
+  it("restricts returning sign-in on a new exact game-banned device match", async function () {
     await gameBannedDevice();
     await account();
     const { req, res } = await login();
     assert.equal(res.statusCode, 200);
     assert.equal(req.session.user.id, "login-user");
+    const user = await models.User.findOne({ id: "login-user" }).lean();
+    assert.equal(user.flagged, true);
+    assert.equal(await models.Ban.countDocuments({ userId: "login-user", type: "ipFlag", permissions: "playGame" }), 1);
+    const rows = await models.FingerprintDiagnostic.find({ userId: "login-user", source: "login" }).select("+checks").lean();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].checks.fingerprint, "block");
+    assert.equal(rows[0].outcome, "restricted");
+  });
+
+  it("restricts a returning account when a login device partially matches a banned account", async function () {
+    await models.User.create({ id: "banned", name: "banned", email: ["other@example.test"], banned: true, fingerprints: [{ ...fp, unstable: "other" }] });
+    await account();
+    const { req, res } = await login();
+    assert.equal(res.statusCode, 200);
+    const user = await models.User.findOne({ id: "login-user" }).lean();
+    assert.equal(user.flagged, true);
+    assert.equal(await models.Ban.countDocuments({ userId: "login-user", type: "ipFlag", permissions: "playGame" }), 1);
+    const rows = await models.FingerprintDiagnostic.find({ userId: "login-user", source: "login" }).select("+checks").lean();
+    assert.equal(rows[0].checks.fingerprint, "restrict");
+    assert.equal(rows[0].outcome, "restricted");
+  });
+
+  it("does not re-restrict a returning account that staff whitelisted", async function () {
+    await models.User.create({ id: "banned", name: "banned", email: ["other@example.test"], banned: true, fingerprints: [{ ...fp, unstable: "other" }] });
+    await account({ fingerprints: [fp] });
+    await models.ModAction.create({ id: "w1", modId: "mod", name: "Whitelist", args: ["login-user"], date: Date.now() });
+    const { req, res } = await login();
+    assert.equal(res.statusCode, 200);
+    const user = await models.User.findOne({ id: "login-user" }).lean();
+    assert.equal(user.flagged, false);
+    assert.equal(await models.Ban.countDocuments({ userId: "login-user", type: "ipFlag" }), 0);
+    const rows = await models.FingerprintDiagnostic.find({ userId: "login-user", source: "login" }).select("+checks").lean();
+    assert.equal(rows[0].checks.fingerprint, "restrict");
+    assert.equal(rows[0].checks.review, "whitelisted");
+    assert.equal(rows[0].outcome, "allowed");
+  });
+
+  it("does not duplicate the login restriction or notification on repeated matched logins", async function () {
+    await gameBannedDevice();
+    await account();
+    await login();
+    await login();
+    const user = await models.User.findOne({ id: "login-user" }).lean();
+    assert.equal(user.flagged, true);
+    assert.equal(await models.Ban.countDocuments({ userId: "login-user", type: "ipFlag" }), 1);
+    assert.equal(await models.Notification.countDocuments({ user: "login-user" }), 1);
+    const rows = await models.FingerprintDiagnostic.find({ userId: "login-user", source: "login" }).sort({ at: 1 }).select("+checks").lean();
+    assert.equal(rows.length, 2);
+    assert.deepEqual(rows.map((row) => row.outcome), ["restricted", "restricted"]);
+    assert.deepEqual(rows.map((row) => row.checks.fingerprint), ["block", "block"]);
+  });
+
+  it("blocks a returning login when only the canvas component changed", async function () {
+    const mk = (canvas) => {
+      const stable = JSON.stringify({
+        platform: "Win32", hardwareConcurrency: 8, fonts: ["Arial"], canvas,
+        webgl: null, screenSize: [1920, 1080], navigatorKeyCount: 72,
+      });
+      const unstable = JSON.stringify({
+        userAgent: "test", timeZone: "UTC", timezoneOffset: 0, language: "en", languages: ["en"],
+      });
+      const hash = (value) => "v2:" + createHash("sha256").update(value).digest("hex");
+      return {
+        platform: "web",
+        stable: hash(stable),
+        unstable: hash(unstable),
+        components: { version: "web-v2", stable, unstable },
+      };
+    };
+    const oldRaw = mk("data:image/png;base64,AA==");
+    const newRaw = mk("data:image/png;base64,BB==");
+    const oldFp = { platform: "web", stable: oldRaw.stable, unstable: oldRaw.unstable };
+    const oldCore = diagnostics.inspectComponents(oldRaw.components, oldFp).coreDigest;
+    assert.match(oldCore, /^[0-9a-f]{64}$/);
+    await models.User.create({
+      id: "banned", name: "banned", email: ["other@example.test"], banned: true,
+      fingerprints: [{ platform: "web", stable: oldRaw.stable, unstable: oldRaw.unstable, coreDigest: oldCore }],
+    });
+    await account();
+    const { req, res } = await login({ fingerprint: newRaw });
+    assert.equal(res.statusCode, 200);
+    assert.notEqual(newRaw.stable, oldRaw.stable);
+    const user = await models.User.findOne({ id: "login-user" }).lean();
+    assert.equal(user.flagged, true);
+    assert.match(user.fingerprints[0].coreDigest, /^[0-9a-f]{64}$/);
+    const rows = await models.FingerprintDiagnostic.find({ userId: "login-user", source: "login" }).select("+checks").lean();
+    assert.equal(rows[0].checks.fingerprint, "block");
+    assert.equal(rows[0].outcome, "restricted");
   });
 
   it("distinguishes absent signup evidence from a fingerprint seen at later sign-in", async function () {

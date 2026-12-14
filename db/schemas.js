@@ -53,9 +53,9 @@ var schemas = {
     ],
     ip: [{ type: String, index: true }],
     email: [{ type: String, index: true }],
-    // One per (platform, stable, unstable); platform allows future clients their own print format. _id:false lets $addToSet de-duplicate by triple.
+    // One per (platform, stable, unstable); platform allows future clients their own print format. _id:false lets $addToSet de-duplicate by triple. coreDigest is a server-derived digest of the stable components minus canvas so canvas randomisation cannot break a match.
     fingerprints: [
-      { _id: false, platform: { type: String, index: true }, stable: { type: String, index: true }, unstable: { type: String, index: true } },
+      { _id: false, platform: { type: String, index: true }, stable: { type: String, index: true }, unstable: { type: String, index: true }, coreDigest: { type: String, index: true } },
     ],
     birthday: String,
     pronouns: {

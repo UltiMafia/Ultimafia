@@ -11,6 +11,25 @@ const object = (v, keys) => v && !Array.isArray(v) && typeof v === "object" && O
 const MAX_STABLE_BYTES = 200 * 1024;
 const MAX_UNSTABLE_BYTES = 4096;
 
+// Digest of the stable fields except canvas. Canvas is kept in the raw stable
+// hash, but privacy browsers randomise it per session (Firefox
+// resistFingerprinting), so matching this canvas-independent core keeps a
+// returning device recognisable while still requiring the same platform.
+function stableCoreDigest(stable) {
+  return digest(JSON.stringify({
+    platform: stable.platform,
+    hardwareConcurrency: stable.hardwareConcurrency,
+    fonts: [...stable.fonts].sort(),
+    webgl: stable.webgl ? {
+      vendor: stable.webgl.vendor,
+      renderer: stable.webgl.renderer,
+      pixels: stable.webgl.pixels,
+    } : null,
+    screenSize: [...stable.screenSize].sort((a, b) => b - a),
+    navigatorKeyCount: stable.navigatorKeyCount,
+  }));
+}
+
 function inspectComponents(raw, fp) {
   if (raw == null) return { componentStatus: "absent" };
   if (!fp || fp.platform !== "web" || raw.version !== "web-v2") return { componentStatus: "unsupported" };
@@ -48,7 +67,11 @@ function inspectComponents(raw, fp) {
     return { componentStatus: "mismatch" };
   }
   const { canvas, ...fields } = stable;
-  return { componentStatus: "verified", components: { stable: { ...fields, canvasDigest: canvas ? digest(canvas) : null }, unstable } };
+  return {
+    componentStatus: "verified",
+    components: { stable: { ...fields, canvasDigest: canvas ? digest(canvas) : null }, unstable },
+    coreDigest: stableCoreDigest(stable),
+  };
 }
 
 async function recordFingerprintDiagnostic({ userId, source, raw, fp, checks, outcome }) {
@@ -68,4 +91,4 @@ async function recordFingerprintDiagnostic({ userId, source, raw, fp, checks, ou
   }
 }
 
-module.exports = { inspectComponents, recordFingerprintDiagnostic };
+module.exports = { inspectComponents, stableCoreDigest, recordFingerprintDiagnostic };

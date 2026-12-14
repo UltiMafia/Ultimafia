@@ -10,20 +10,43 @@ function normalizeFingerprint(raw) {
   return values;
 }
 
+function validCoreDigest(value) {
+  return typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+}
+
 function classifyFingerprintMatch(records, fp) {
   let stableMatch = false;
+  const core = validCoreDigest(fp.coreDigest) ? fp.coreDigest : null;
   for (const record of records || []) {
-    if (record.platform !== fp.platform || record.stable !== fp.stable) continue;
-    if ((record.unstable || "") === fp.unstable) return "block";
-    stableMatch = true;
+    if (!record || typeof record !== "object" || record.platform !== fp.platform) continue;
+    if (record.stable === fp.stable) {
+      if ((record.unstable || "") === fp.unstable) return "block";
+      stableMatch = true;
+      continue;
+    }
+    // A changed stable hash from a canvas-randomising browser can still be
+    // the same device, but only trust the core when the mutable environment
+    // matches too; a core-only mismatch must not become a soft restriction.
+    if (
+      core &&
+      fp.unstable &&
+      validCoreDigest(record.coreDigest) &&
+      record.coreDigest === core &&
+      (record.unstable || "") === fp.unstable
+    ) {
+      return "block";
+    }
   }
   return stableMatch ? "restrict" : null;
 }
 
 async function checkFingerprintBan(fp) {
-  const users = await models.User.find({
-    fingerprints: { $elemMatch: { platform: fp.platform, stable: fp.stable } },
-  }).select("id banned fingerprints").lean();
+  const clauses = [{ fingerprints: { $elemMatch: { platform: fp.platform, stable: fp.stable } } }];
+  if (validCoreDigest(fp.coreDigest)) {
+    clauses.push({ fingerprints: { $elemMatch: { platform: fp.platform, coreDigest: fp.coreDigest } } });
+  }
+  const users = await models.User.find(clauses.length === 1 ? clauses[0] : { $or: clauses })
+    .select("id banned fingerprints").lean();
   const siteRecords = users.filter((user) => user.banned).flatMap((user) => user.fingerprints);
   const siteMatch = classifyFingerprintMatch(siteRecords, fp);
   if (siteMatch === "block") return siteMatch;

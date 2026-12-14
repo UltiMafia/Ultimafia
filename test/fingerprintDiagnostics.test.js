@@ -102,4 +102,30 @@ describe("fingerprint diagnostics", function () {
       "invalid"
     );
   });
+
+  it("derives a canvas-independent core digest from verified components", function () {
+    const { inspectComponents } = diagnostics.loaded;
+    const unstable = JSON.stringify({ userAgent: "test", timeZone: "UTC", timezoneOffset: 0, language: "en", languages: ["en"] });
+    const base = {
+      platform: "Win32", hardwareConcurrency: 8, fonts: ["Tahoma", "Arial"],
+      canvas: "data:image/png;base64,AA==", webgl: { vendor: "V", renderer: "R", pixels: "a".repeat(64) },
+      screenSize: [1920, 1080], navigatorKeyCount: 72,
+    };
+    const build = (stableObj) => {
+      const stable = JSON.stringify(stableObj);
+      const hash = (v) => "v2:" + createHash("sha256").update(v).digest("hex");
+      const raw = { platform: "web", stable: hash(stable), unstable: hash(unstable) };
+      return inspectComponents({ version: "web-v2", stable, unstable }, raw);
+    };
+    const first = build(base);
+    const otherCanvas = build({ ...base, canvas: "data:image/png;base64,BB==" });
+    const otherScreen = build({ ...base, screenSize: [1920, 1200] });
+    const reorderedFonts = build({ ...base, fonts: ["Arial", "Tahoma"] });
+    assert.equal(first.componentStatus, "verified");
+    assert.match(first.coreDigest, /^[0-9a-f]{64}$/);
+    assert.equal(first.coreDigest, otherCanvas.coreDigest);
+    assert.notEqual(first.components.stable.canvasDigest, otherCanvas.components.stable.canvasDigest);
+    assert.notEqual(first.coreDigest, otherScreen.coreDigest);
+    assert.equal(first.coreDigest, reorderedFonts.coreDigest);
+  });
 });
