@@ -3,6 +3,7 @@ const mongoose = require("mongoose");
 const crypto = require("crypto");
 const models = require("../db/models");
 const routeUtils = require("./utils");
+const publicModLog = require("../modules/publicModLog");
 const { getBasicUserInfo } = require("../modules/redis");
 const logger = require("../modules/logging")(".");
 const errors = require("../lib/errors");
@@ -473,7 +474,12 @@ async function fetchTrophies(cutoff, limit) {
 }
 
 async function fetchModActions(cutoff, limit) {
-  const rows = await models.ModAction.find({ date: { $gte: cutoff } })
+  // The activity feed is member-facing, so it reads the mod log through the
+  // same public policy as /api/mod/actions instead of showing everything.
+  const rows = await models.ModAction.find({
+    name: { $in: publicModLog.publicStoredNames() },
+    date: { $gte: cutoff },
+  })
     .sort({ date: -1 })
     .limit(limit)
     .lean();
@@ -484,9 +490,14 @@ async function fetchModActions(cutoff, limit) {
     actorId: r.modId,
     timestamp: r.date,
     targetType: "modAction",
-    targetLabel: r.name,
+    targetLabel: publicModLog.displayName(r.name),
     contentPreview: truncate(
-      [(r.args || []).join(" "), r.reason].filter(Boolean).join(" · ")
+      [
+        (r.args || []).join(" "),
+        publicModLog.isReasonPrivate(r.name) ? "" : r.reason,
+      ]
+        .filter(Boolean)
+        .join(" · ")
     ),
     link: null,
   }));

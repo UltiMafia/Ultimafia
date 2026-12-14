@@ -1236,8 +1236,10 @@ iframe {
 }
 
 .profile .trophy-case .trophy-icon {
-  width: 30px;
+  width: auto;
   height: 30px;
+  max-width: 30px;
+  object-fit: contain;
   image-rendering: auto;
 }
 

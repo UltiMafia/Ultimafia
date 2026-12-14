@@ -259,11 +259,13 @@ var schemas = {
     roleIconCredits: { type: [String], default: [] },
     redHearts: { type: Number, default: 0 },
     goldHearts: { type: Number, default: 0 },
+    competitiveHeartGrantAt: Number,
     kudos: { type: Number, default: 0 },
     karma: { type: Number, default: 0 },
     points: { type: Number, default: 0 },
     pointsNegative: { type: Number, default: 0 },
     championshipPoints: { type: Number, default: 0 },
+    lastCompetitivePrestigeRound: String,
     dailyChallenges: [String],
     dailyChallengesCompleted: { type: Number, default: 0 },
     nameChanged: { type: Boolean, default: false },
@@ -312,6 +314,7 @@ var schemas = {
       closed: Boolean,
       unique: Boolean,
       uniqueWithoutModifier: Boolean,
+      separateConversionPhases: { type: Boolean, default: false },
       useRoleGroups: Boolean,
       roleGroupSizes: [Number],
       roles: String,
@@ -442,6 +445,7 @@ var schemas = {
     // Seats that left during pregame: { seatId: {name, avatar, colors} }.
     pastPregamePlayers: { type: String, default: "{}" },
     history: String,
+    spectatorHistory: String,
     startTime: Number,
     endTime: { type: Number, index: true },
     ranked: Boolean,
@@ -863,7 +867,7 @@ var schemas = {
       },
       type: {
         type: String,
-        enum: trophyData.trophyTypes || ["gold", "silver", "bronze", "crown"], // Fallback if trophies not loaded
+        enum: trophyData.trophyTypes || ["gold", "silver", "bronze", "crown", "umlivebronze", "umlivesilver", "umlivegold"], // Fallback if trophies not loaded
         default: trophyData.defaultTrophyType || "silver",
         index: true,
       },
@@ -926,6 +930,18 @@ var schemas = {
       toJSON: { virtuals: true },
     }
   ),
+  FingerprintDiagnostic: new mongoose.Schema({
+    userId: String,
+    source: { type: String, enum: ["signup", "login"] },
+    at: Date,
+    expiresAt: { type: Date, expires: 0 },
+    signal: String,
+    componentStatus: String,
+    outcome: String,
+    checks: { type: mongoose.Schema.Types.Mixed, select: false },
+    fingerprint: { type: mongoose.Schema.Types.Mixed, select: false },
+    components: { type: mongoose.Schema.Types.Mixed, select: false },
+  }).index({ userId: 1, at: -1 }),
   Announcement: new mongoose.Schema(
     {
       id: { type: String, index: true },
@@ -1126,6 +1142,11 @@ var schemas = {
     },
     createdAt: { type: Number, index: true, default: Date.now },
   }),
+  CompetitiveFortune: new mongoose.Schema({
+    _id: String,
+    requirement: Number,
+  }),
+
   CompetitiveSeason: new mongoose.Schema({
     number: { type: Number, index: true, unique: true },
     setups: [{ type: mongoose.Schema.Types.ObjectId, ref: "Setup" }],
@@ -1145,9 +1166,8 @@ var schemas = {
     accounted: { type: Boolean, default: false },
     startDate: { type: String }, // YYYY-MM-DD (inclusive)
     dateCompleted: { type: String }, // YYYY-MM-DD (inclusive)
-    remainingOpenDays: { type: Number, required: true },
     remainingReviewDays: { type: Number, required: true },
-    /** UTC millis when daily hearts stopped; grace period follows before review. */
+    /** UTC millis scheduled for daily heart drops to stop and 24-hour grace to start. */
     openPhaseEndedAt: { type: Number, default: null },
   }),
   CompetitiveGameCompletion: new mongoose.Schema({
@@ -1167,6 +1187,7 @@ var schemas = {
     season: { type: Number },
     points: { type: Number, default: 0 }, // championship points from winning rounds
     tiebreakerPoints: { type: Number, default: 0 }, // points from winning games
+    accountedRounds: [Number],
   }),
   ViolationTicket: new mongoose.Schema(
     {

@@ -12,6 +12,7 @@ const logger = require("./logging")(".");
 const routeUtils = require("../routes/utils");
 
 function createJobs() {
+  let competitiveTickRunning = false;
   const jobs = {
     recordLastActive: {
       run: async function () {
@@ -346,8 +347,17 @@ function createJobs() {
     },
     competitivePeriodic: {
       run: async function () {
-        await competitive.progressCompetitive();
-        await competitive.accountCompetitiveRounds();
+        // Only the www process accounts rounds; never overlap two ticks.
+        if (competitiveTickRunning) return;
+        competitiveTickRunning = true;
+        try {
+          await competitive.progressCompetitive();
+          await competitive.accountCompetitiveRounds();
+        } catch (e) {
+          logger.error(e);
+        } finally {
+          competitiveTickRunning = false;
+        }
       },
       interval: 1000 * 300,
     },

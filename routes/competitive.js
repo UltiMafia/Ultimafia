@@ -9,6 +9,50 @@ const ObjectID = mongo.ObjectID;
 const routeUtils = require("./utils");
 const logger = require("../modules/logging")("(competitive)");
 const errors = require("../lib/errors");
+const { getRoundNextEvent } = require("../modules/competitiveTiming");
+const competitiveFortune = require("../modules/competitiveFortune");
+
+// Public read: the same threshold is shown to players and in the mod panel.
+router.get("/fortuneRequirement", async function (req, res) {
+  try {
+    res.set("Cache-Control", "no-store");
+    res.json({
+      requirement: await competitiveFortune.getRequirement(),
+      maxRequirement: competitiveFortune.MAX_REQUIREMENT,
+    });
+  } catch (e) {
+    logger.error(e);
+    errors.serverError(res, "Could not load the competitive fortune requirement.");
+  }
+});
+
+router.post("/fortuneRequirement", async function (req, res) {
+  try {
+    const userId = await routeUtils.verifyLoggedIn(req, true);
+    if (!userId) return errors.unauthorized(res, "Not logged in");
+    if (!(await routeUtils.verifyPermission(res, userId, "manageCompetitive")))
+      return;
+
+    const { requirement } = req.body || {};
+    if (!(await competitiveFortune.setRequirement(requirement))) {
+      return errors.badRequest(
+        res,
+        `Enter a whole number from 0 to ${competitiveFortune.MAX_REQUIREMENT} (0 disables the requirement).`
+      );
+    }
+
+    // Deliberately not listed in the public mod log allowlist.
+    await routeUtils
+      .createModAction(userId, "Set Competitive Fortune Requirement", [
+        String(requirement),
+      ])
+      .catch((e) => logger.error(e));
+    res.json({ requirement });
+  } catch (e) {
+    logger.error(e);
+    errors.serverError(res, "Could not save the competitive fortune requirement.");
+  }
+});
 
 const iso8601DateRegex = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -288,91 +332,6 @@ router.post("/disqualify", async function (req, res) {
   }
 });
 
-router.post("/endRoundEarly", async function (req, res) {
-  try {
-    const modUserId = await routeUtils.verifyLoggedIn(req);
-
-    if (!(await routeUtils.verifyPermission(res, modUserId, "manageCompetitive")))
-      return;
-
-    const season = Number.parseInt(req.body.season, 10);
-    const round = Number.parseInt(req.body.round, 10);
-
-    if (isNaN(season) || season < 1) {
-      res.status(400);
-      res.send("Season must be a positive number.");
-      return;
-    }
-
-    if (isNaN(round) || round < 1) {
-      res.status(400);
-      res.send("Round must be a positive number.");
-      return;
-    }
-
-    const competitiveRound = await models.CompetitiveRound.findOne({
-      season,
-      number: round,
-    }).lean();
-
-    if (!competitiveRound) {
-      res.status(404);
-      res.send("Round not found.");
-      return;
-    }
-
-    // Only allow this while a round is actively in open days.
-    if (competitiveRound.currentDay < 1 || competitiveRound.completed) {
-      res.status(400);
-      res.send("Round is not live.");
-      return;
-    }
-
-    if (competitiveRound.remainingOpenDays <= 0) {
-      res.status(400);
-      res.send(
-        "Round can only be ended early during open days, not during review days."
-      );
-      return;
-    }
-
-    if (competitiveRound.remainingReviewDays <= 0) {
-      res.status(400);
-      res.send("Round has no review days remaining.");
-      return;
-    }
-
-    const now = new Date();
-
-    await models.CompetitiveRound.updateOne(
-      { _id: ObjectID(competitiveRound._id) },
-      {
-        $set: {
-          openPhaseEndedAt: now.getTime(),
-          remainingOpenDays: 0,
-        },
-        $inc: {
-          currentDay: 1,
-        },
-      }
-    );
-
-    await redis.invalidateCompRoundCache(season, round);
-
-    routeUtils.createModAction(modUserId, "End Round Early", [season, round]);
-
-    res.json({
-      message:
-        "Round open phase ended; players have 24 hours to finish remaining gold hearts.",
-      season,
-      round,
-    });
-  } catch (e) {
-    logger.error(e);
-    errors.serverError(res, "Error ending round early. Please try again.");
-  }
-});
-
 // Get all seasons
 router.get("/seasons", async function (req, res) {
   try {
@@ -387,7 +346,13 @@ router.get("/seasons", async function (req, res) {
       .sort({ number: 1 })
       .lean();
 
-    res.json(seasons);
+    res.json(seasons.map((season) => ({
+      ...season,
+      rounds: season.rounds.map((round) => ({
+        ...round,
+        nextEvent: getRoundNextEvent(round),
+      })),
+    })));
   } catch (e) {
     logger.error(e);
     errors.serverError(res, "Could not load seasons. Please refresh and try again.");

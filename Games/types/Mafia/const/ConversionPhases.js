@@ -31,10 +31,12 @@ function isConversionNightPhase(name) {
   return phaseByName(name) != null;
 }
 
-// Phase presence is decided from the setup, not from who is currently alive.
-// Keeping the hook so the cards still name the phase they meet in.
-function attachConversionPhase(card, phaseName) {
-  card.conversionPhase = phaseName;
+function usesSeparateConversionPhases(game) {
+  return game.setup?.separateConversionPhases === true;
+}
+
+function conversionMeetingState(game, phaseName) {
+  return usesSeparateConversionPhases(game) ? phaseName : "Night";
 }
 
 function setupRoleNames(game) {
@@ -73,6 +75,7 @@ function setupRoleNames(game) {
 }
 
 function setupUsesPhase(game, phaseName) {
+  if (!usesSeparateConversionPhases(game)) return false;
   const phase = phaseByName(phaseName);
   if (!phase) return false;
   const names = setupRoleNames(game);
@@ -184,7 +187,8 @@ module.exports = {
   CONVERSION_PHASES,
   phaseByName,
   isConversionNightPhase,
-  attachConversionPhase,
+  usesSeparateConversionPhases,
+  conversionMeetingState,
   setupUsesPhase,
   resolveMigoOldDemons,
 };

@@ -54,6 +54,7 @@ function generateMafiaSetupManifest(setup, roles) {
     lines = [
       `Name: ${setup.name}`,
       `Starting state: ${setup.startState}`,
+      `Separate conversion phases: ${setup.separateConversionPhases === true}`,
       `Events per night: ${setup.EventsPerNight}`,
       `Chance of no event: ${setup.NoEventChance}%`,
       `No death limit: ${setup.noDeathLimit}`,
@@ -113,7 +114,7 @@ router.get("/id", async function (req, res) {
     var setup = await models.Setup.findOne({
       id: String(req.query.query),
     }).select(
-      "id gameType name roles closed useRoleGroups roleGroupSizes gameSettings count total -_id"
+      "id gameType name roles closed useRoleGroups roleGroupSizes gameSettings separateConversionPhases count total -_id"
     );
     var setups = setup ? [setup] : [];
 
@@ -266,7 +267,7 @@ router.get("/search", async function (req, res) {
       .skip(start)
       .limit(pageSize)
       .select(
-        "id gameType name roles closed useRoleGroups roleGroupSizes gameSettings count total featured ranked competitive -_id"
+        "id gameType name roles closed useRoleGroups roleGroupSizes gameSettings separateConversionPhases count total featured ranked competitive -_id"
       )
       .populate("creator", "id name avatar tag -_id");
     var count = await models.Setup.countDocuments(search);
@@ -977,6 +978,8 @@ router.post("/create", async function (req, res) {
     var setup = Object(req.body);
     setup.gameType = String(setup.gameType);
     setup.name = String(setup.name || "");
+    setup.separateConversionPhases =
+      setup.gameType === "Mafia" && setup.separateConversionPhases === true;
     setup.roles = Object(setup.roles);
     setup.count = Object(setup.count);
     (setup.gameSettings = setup.gameSettings),
@@ -1117,7 +1120,10 @@ router.post("/create", async function (req, res) {
       count: JSON.stringify(setup.count),
     };
 
-    const hash = oHash(obj);
+    // Missing and false are the same setup. Preserve historical hashes for
+    // ordinary-night setups while giving the opt-in variant its own identity.
+    const { separateConversionPhases, ...legacyHashFields } = obj;
+    const hash = oHash(separateConversionPhases ? obj : legacyHashFields);
     const existingSetup = await models.Setup.findOne({ hash });
 
     if (

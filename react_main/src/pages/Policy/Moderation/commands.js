@@ -912,6 +912,9 @@ export function useModCommands(argValues, commandRan, setResults) {
             { value: "gold", label: "Gold" },
             { value: "silver", label: "Silver" },
             { value: "bronze", label: "Bronze" },
+            { value: "umlivegold", label: "UM Live Gold" },
+            { value: "umlivesilver", label: "UM Live Silver" },
+            { value: "umlivebronze", label: "UM Live Bronze" },
           ],
           default: "silver",
         },
@@ -1594,37 +1597,6 @@ export function useModCommands(argValues, commandRan, setResults) {
           .then((res) => {
             siteInfo.showAlert(
               res.data?.message || "User disqualified from round.",
-              "success"
-            );
-            commandRan();
-          })
-          .catch(errorAlert);
-      },
-    },
-    "End Round Early": {
-      perm: "manageCompetitive",
-      category: "Competitive Management",
-      args: [
-        {
-          label: "Season",
-          name: "season",
-          type: "number",
-        },
-        {
-          label: "Round",
-          name: "round",
-          type: "number",
-        },
-      ],
-      run: function () {
-        axios
-          .post("/api/competitive/endRoundEarly", {
-            season: Number(argValues.season),
-            round: Number(argValues.round),
-          })
-          .then((res) => {
-            siteInfo.showAlert(
-              res.data?.message || "Round moved to first review day.",
               "success"
             );
             commandRan();

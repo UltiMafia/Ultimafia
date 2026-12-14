@@ -368,6 +368,32 @@ if (params.get("quoteJump") === "1") {
     game.stateViewing = st + 1;
   }
 }
+if (params.has("spectatorReview")) {
+  game.review = true;
+  game.transcriptWindowing = params.get("fullDOM") !== "1";
+  game.history.states[st + 1] = {
+    name: "Night 1", alerts: [], meetings: {},
+  };
+  game.spectators = { watcher: { id: "watcher", name: "Watcher" } };
+  if (params.get("spectatorReview") === "1") {
+    game.history.spectatorHistory = {
+      [st]: { s1: {
+        id: "s1", name: "Spectator Meeting", speech: true,
+        messages: Array.from({ length: 401 }, (_, i) => ({
+          id: `spec-${i}`, senderId: "watcher", meetingId: "s1",
+          content: `Spectator line ${i}`, time: t0 + i * 31000,
+        })),
+      } },
+      [st + 1]: { s2: {
+        id: "s2", name: "Spectator Meeting", speech: true,
+        messages: [{
+          id: "spec-quote", isQuote: true, senderId: "watcher", toMeetingId: "s2",
+          messageId: "spec-0", fromMeetingId: "s1", fromState: st, time: t0 + 500 * 31000,
+        }],
+      } },
+    };
+  }
+}
 window.__replies = [];
 window.__quotes = [];
 window.__pins = [];
@@ -502,7 +528,7 @@ function FixtureGame({ children }) {
           setSpeechFilters,
           isolationEnabled,
           setIsolationEnabled,
-          ...(params.get("crossState") === "1"
+          ...(params.get("crossState") === "1" || params.has("spectatorReview")
             ? { stateViewing, history, updateStateViewing, updateHistory }
             : {}),
         }}
@@ -528,7 +554,7 @@ ReactDOM.render(
           }}
         >
           <FixtureAlerts><FixtureGame>
-            <GameTypeContext.Provider value={{ singleState: false }}>
+            <GameTypeContext.Provider value={{ singleState: params.get("singleState") === "1" }}>
               <Box
                 className="game"
                 sx={{

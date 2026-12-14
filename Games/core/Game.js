@@ -29,6 +29,7 @@ const gameSettingData = require("../../data/gamesettings");
 const protips = require("../../data/protips");
 const logger = require("../../modules/logging")("games");
 const constants = require("../../data/constants");
+const { isRoundPlayable, isRoundScoreable, UTC_DAY_MS } = require("../../modules/competitiveTiming");
 const renamedRoleMapping = require("../../data/renamedRoles");
 const renamedModifierMapping = require("../../data/renamedModifiers");
 const routeUtils = require("../../routes/utils");
@@ -41,18 +42,24 @@ const kicksReminder = require("./kicksReminder");
 const devControls = require("./devControls");
 const gameEventLog = require("../../modules/gameEventLog");
 const KUDOS_DISCONNECT_GRACE_MS = 20000;
+const PREGAME_EXTENSION_MS = 60 * 60 * 1000;
+const PREGAME_EXTENSION_WINDOW_MS = 60 * 1000;
+const MAX_PREGAME_WAIT_HOURS = 6;
 const VegKickMeeting = require("./VegKickMeeting");
 const mongo = require("mongodb");
 const ObjectID = mongo.ObjectID;
 const axios = require("axios");
 const fortunePoints = require("../../modules/fortunePoints");
 const competitive = require("../../modules/competitive");
+const competitiveFortune = require("../../modules/competitiveFortune");
 const {
   syncRankedCompetitiveAccess,
 } = require("../../modules/userEligibility");
 const stockMarket = require("../../lib/StockMarket");
 const skillRating = require("../../modules/skillRating");
 const TutorialController = require("./tutorial/TutorialController");
+const TUTORIAL_DISCONNECT_MS = 5 * 60 * 1000;
+const TUTORIAL_IDLE_MS = 30 * 60 * 1000;
 
 module.exports = class Game {
   constructor(options) {
@@ -84,6 +91,7 @@ module.exports = class Game {
     this.hasIntegrity = true;
     this.ranked = options.settings.ranked;
     this.competitive = options.settings.competitive;
+    this.competitiveRound = options.settings.competitiveRound;
     // As the host set them. A leaver or veg makes the game unranked and
     // uncompetitive (makeUnranked); a rehost still uses these.
     this.originalRanked = Boolean(options.settings.ranked);
@@ -128,6 +136,7 @@ module.exports = class Game {
       options.settings.pregameWaitLength != null
         ? options.settings.pregameWaitLength
         : 1;
+    this.pregameExtensions = 0;
     this.pregameCountdownLength =
       options.settings.pregameCountdownLength != null
         ? options.settings.pregameCountdownLength
@@ -271,7 +280,11 @@ module.exports = class Game {
           this.competitive
         );
         this.startHostingTimer();
-        if (this.tutorialSettings) await this.initTutorial();
+        if (this.tutorialSettings) {
+          this.scheduleTutorialDisconnect();
+          this.resetTutorialIdle();
+          await this.initTutorial();
+        }
       } else {
         await redis.setHostingScheduled(this.hostId, this.id);
         this.queueScheduleNotifications();
@@ -292,14 +305,6 @@ module.exports = class Game {
   // free to start another one.
   async abandonTutorialSetup() {
     try {
-      if (this.tutorial) this.tutorial.destroy();
-      this.clearTimers();
-      for (const p of this.players) {
-        if (p.user && p.user.id && (await redis.inGame(p.user.id)) == this.id)
-          await redis.leaveGame(p.user.id);
-      }
-      if ((await redis.inGame(this.hostId)) == this.id)
-        await redis.leaveGame(this.hostId);
       await this.cancel();
     } catch (e) {
       logger.error(e);
@@ -317,28 +322,64 @@ module.exports = class Game {
     await this.tutorial.addBots();
   }
 
-  // The tutorial's only human left: stop the script and close the game.
-  async endTutorialEarly(player) {
-    if (this._tutorialClosing) return;
-    this._tutorialClosing = true;
-    try {
-      this.tutorial.destroy();
-      this.clearTimers();
-      player.send("left");
-      player.left = true;
-      setTimeout(() => {
-        try {
-          if (player.user) player.user.disconnect();
-        } catch (e) {}
-      }, 100);
-      for (const p of this.players) await redis.leaveGame(p.user.id);
-      // Finished: close the postgame (persists nothing for tutorials).
-      // Mid-game: drop the game outright.
-      if (this.finished) await this.endPostgame();
-      await this.cancel();
-    } catch (e) {
-      logger.error(e);
+  // These wall-clock timers must survive phase changes and failed runs.
+  isTutorial() {
+    return Boolean(this.tutorialSettings || this.tutorial);
+  }
+
+  isTutorialHuman(player) {
+    return this.isTutorial() && !player.isBot && !player.left &&
+      player.connectionAccountId === this.hostId;
+  }
+
+  scheduleTutorialDisconnect(player, socket) {
+    if (this._tutorialClosing || this.postgameOver) return;
+    if (player && (!this.isTutorialHuman(player) || player.socket !== socket ||
+        socket.readyState < 2)) return;
+    clearTimeout(this._tutorialDisconnectTimer);
+    const timeout = setTimeout(() => {
+      if (this._tutorialDisconnectTimer !== timeout) return;
+      if (player && (player.socket !== socket || socket.readyState < 2)) return;
+      this.cancel().catch((e) => logger.error(e));
+    }, TUTORIAL_DISCONNECT_MS);
+    this._tutorialDisconnectTimer = timeout;
+    timeout.unref?.();
+  }
+
+  tutorialSocketAttached(player, socket) {
+    if (!this.isTutorialHuman(player) || this._tutorialClosing || this.postgameOver) return;
+    if (socket.readyState >= 2) {
+      this.scheduleTutorialDisconnect(player, socket);
+      return;
     }
+    clearTimeout(this._tutorialDisconnectTimer);
+    this._tutorialDisconnectTimer = null;
+    // Reconnect is not activity: refreshing or reconnecting cannot keep an
+    // unattended tutorial alive indefinitely.
+  }
+
+  resetTutorialIdle() {
+    clearTimeout(this._tutorialIdleTimer);
+    const timeout = setTimeout(() => {
+      if (this._tutorialIdleTimer === timeout)
+        this.cancel().catch((e) => logger.error(e));
+    }, TUTORIAL_IDLE_MS);
+    this._tutorialIdleTimer = timeout;
+    timeout.unref?.();
+  }
+
+  noteTutorialActivity(player, socket) {
+    if (!this.isTutorialHuman(player) || this._tutorialClosing || this.postgameOver ||
+        player.socket !== socket || socket.readyState !== 1) return;
+    this.resetTutorialIdle();
+  }
+
+  stopTutorialLifecycle() {
+    clearTimeout(this._tutorialDisconnectTimer);
+    clearTimeout(this._tutorialIdleTimer);
+    this._tutorialDisconnectTimer = this._tutorialIdleTimer = null;
+    for (const timeout of this.timeouts) clearTimeout(timeout);
+    this.tutorial?.destroy();
   }
 
   async markTutorialCompleted() {
@@ -395,29 +436,115 @@ module.exports = class Game {
   }
 
   async cancel() {
-    for (let timeout of this.timeouts) clearTimeout(timeout);
-
-    gameEventLog.close(this);
-    delete games[this.id];
-    await redis.deleteGame(this.id);
+    if (this._cancelPromise) return this._cancelPromise;
+    if (this.isTutorial()) {
+      if (this.postgameOver) return this._endPostgamePromise;
+      // A finished tutorial still closes its postgame, and that path removes
+      // the game; cancelling first would leave the postgame unclosed.
+      if (this.finished && !this._endPostgameStarted) {
+        this.stopTutorialLifecycle();
+        // Start the postgame first: it refuses to run once cancellation has
+        // been marked. The flag still marks this game as closing.
+        const closing = this.endPostgame();
+        this._tutorialClosing = true;
+        return closing;
+      }
+      this._tutorialClosing = true;
+      this.stopTutorialLifecycle();
+      this.clearTimers();
+    }
+    return (this._cancelPromise = this.cancelAndRemove());
   }
 
-  startHostingTimer() {
+  async cancelAndRemove() {
+    for (let timeout of this.timeouts) clearTimeout(timeout);
+
+    // A seat write already in flight must settle before deleteGame snapshots
+    // the roster. Closing tutorials reject all subsequent seat attempts.
+    if (this._tutorialSeatWrite) await this._tutorialSeatWrite.catch((e) => logger.error(e));
+
+    for (let spectator of Array.from(this.spectators)) {
+      spectator.leaveGame();
+    }
+
+    try {
+      await redis.deleteGame(this.id);
+      if (this.isTutorial()) await redis.leaveGame(this.hostId, this.id);
+    } finally {
+      if (this.isTutorial()) {
+        for (const player of this.players) {
+          if (player.left) continue;
+          player.left = true;
+          player.send("left");
+          player.socket.clearListeners();
+          if (player.socket.close) player.socket.close();
+          else player.user.disconnect();
+        }
+        this.events.removeAllListeners();
+      }
+      gameEventLog.close(this);
+      delete games[this.id];
+      // Let a control-socket caller enqueue its acknowledgement first.
+      setImmediate(() => deprecationCheck());
+    }
+  }
+
+  startHostingTimer(delay = this.pregameWaitLength * 60 * 60 * 1000) {
     this.createTimer(
       "pregameWait",
-      this.pregameWaitLength * 60 * 60 * 1000,
+      delay,
       () => {
         this.sendAlert(
           "Waited too long to start…This game will be closed in the next 30 seconds."
         );
 
         this.createTimer("pregameWait", 30 * 1000, async () => {
+          if (this.started || this.starting || games[this.id] !== this) return;
+
+          if (this.players.length == 0) {
+            await this.cancel();
+            return;
+          }
+
           for (let p of Array.from(this.players)) {
+            if (this.started || this.starting || games[this.id] !== this) return;
             await this.kickPlayer(p);
           }
         });
       }
     );
+  }
+
+  getPregameExtensionsLeft() {
+    return Math.max(
+      0,
+      Math.floor(
+        MAX_PREGAME_WAIT_HOURS - this.pregameWaitLength - this.pregameExtensions
+      )
+    );
+  }
+
+  canExtendPregameWait() {
+    const timer = this.timers["pregameWait"];
+
+    return (
+      !this.started &&
+      !!timer &&
+      !timer.done &&
+      timer.timeLeft() > 0 &&
+      timer.timeLeft() <= PREGAME_EXTENSION_WINDOW_MS &&
+      this.getPregameExtensionsLeft() > 0
+    );
+  }
+
+  extendPregameWait() {
+    const timeLeft = this.getTimeLeft("pregameWait");
+
+    this.clearTimer("pregameWait");
+    this.pregameExtensions++;
+    this.startHostingTimer(timeLeft + PREGAME_EXTENSION_MS);
+    this.sendAlert("The lobby was extended by 60 minutes.");
+    this.broadcast("options", this.getOptionsPayload());
   }
 
   broadcast(eventName, data) {
@@ -597,7 +724,7 @@ module.exports = class Game {
 
   async userJoin(user, joinOptions) {
     const isBot = joinOptions === true || !!(joinOptions && joinOptions.isBot);
-    const spectate = !!(
+    const spectate = !this.isTutorial() && !!(
       joinOptions &&
       joinOptions !== true &&
       (joinOptions.spectate === true || joinOptions.spectate === "true")
@@ -622,7 +749,13 @@ module.exports = class Game {
         return;
       }
 
-      if (this.tutorial && !isBot && user.id !== this.hostId) {
+      if (this._tutorialClosing || (this.isTutorial() && this.postgameOver)) {
+        user.send("left");
+        if (user.socket.close) user.socket.close();
+        else user.disconnect();
+        return;
+      }
+      if (this.isTutorial() && !isBot && user.id !== this.hostId) {
         user.send("error", "This is a private tutorial game.");
         user.socket.terminate();
         return;
@@ -707,6 +840,18 @@ module.exports = class Game {
         }
         this.removeSpectator(spectator);
         spectator = null;
+      }
+
+      // Tutorials seat only their human and their scripted bots.
+      if (this.isTutorial()) {
+        if (!player && this.currentState === -1 && !this._tutorialClosing)
+          await this.seatPlayer(user, isBot);
+        if (this._tutorialClosing || this.postgameOver) {
+          user.send("left");
+          if (user.socket.close) user.socket.close();
+          else user.disconnect();
+        }
+        return;
       }
 
       const omniscient = await this.canSpectateOmnisciently(user);
@@ -909,6 +1054,9 @@ module.exports = class Game {
     }
 
     if (this.competitive) {
+      if (!isRoundPlayable(await this.getBoundCompetitiveRound())) {
+        return "This competitive round is no longer open.";
+      }
       if (!(await routeUtils.verifyPermission(user.id, "playCompetitive"))) {
         return "You are unable to play competitive games. Please contact an admin if this is in error.";
       }
@@ -918,10 +1066,7 @@ module.exports = class Game {
         return "You cannot play competitive games because your Gold Hearts are depleted.";
       }
 
-      const fortune = Number(info.points) || 0;
-      if (fortune < constants.competitiveFortuneRequirement) {
-        return `You need at least ${constants.competitiveFortuneRequirement} fortune to play competitive games.`;
-      }
+      return competitiveFortune.checkFortune(info.points);
     }
 
     return null;
@@ -934,6 +1079,7 @@ module.exports = class Game {
 
     try {
       if (
+        this._tutorialClosing ||
         this.currentState != -1 ||
         this.players.length >= this.setup.total ||
         this.banned[user.id]
@@ -949,7 +1095,14 @@ module.exports = class Game {
       );
       if (alreadySeated.length) return null;
 
-      await redis.joinGame(user.id, this.id, this.ranked, this.competitive);
+      const seatWrite = redis.joinGame(user.id, this.id, this.ranked, this.competitive);
+      if (this.isTutorial()) this._tutorialSeatWrite = seatWrite;
+      try {
+        await seatWrite;
+      } finally {
+        if (this.isTutorial()) this._tutorialSeatWrite = null;
+      }
+      if (this._tutorialClosing) return null;
 
       player = new this.Player(user, this, isBot);
       player.init();
@@ -1307,7 +1460,7 @@ module.exports = class Game {
     }
 
     // The tutorial's one human must keep their seat.
-    if (this.tutorial) {
+    if (this.isTutorial()) {
       return "You cannot move to spectators during the tutorial.";
     }
 
@@ -1395,8 +1548,8 @@ module.exports = class Game {
   async userLeave(userId) {
     const player = this.findJoinedPlayer({ id: userId }, false);
 
-    if (this.tutorial && player && userId == this.hostId) {
-      await this.endTutorialEarly(player);
+    if (this.isTutorial() && userId === this.hostId) {
+      await this.cancel();
       return;
     }
 
@@ -1405,9 +1558,7 @@ module.exports = class Game {
       await redis.leaveGame(userId, this.id);
 
       if (this.players.length == 0) {
-        gameEventLog.close(this);
-        delete games[this.id];
-        await redis.deleteGame(this.id);
+        await this.cancel();
       }
 
       return;
@@ -1434,8 +1585,8 @@ module.exports = class Game {
   async playerLeave(player) {
     // The tutorial's human leaving (in-game Leave, or the tutorial box's
     // "Back to Play") closes the whole game, so nothing keeps them in-game.
-    if (this.tutorial && player.user && player.user.id === this.hostId) {
-      await this.endTutorialEarly(player);
+    if (this.isTutorialHuman(player)) {
+      await this.cancel();
       return;
     }
     // Leave removes push subscriptions; disconnect alone does not. Use the
@@ -1991,6 +2142,7 @@ module.exports = class Game {
       originalCompetitive: this.originalCompetitive,
       readyCheck: this.readyCheck,
       noVeg: this.noVeg,
+      pregameExtensionsLeft: this.getPregameExtensionsLeft(),
     };
   }
 
@@ -2361,6 +2513,21 @@ module.exports = class Game {
       return;
     }
     this.starting = true;
+    if (this.competitive && !this.isTest) {
+      let round;
+      try {
+        round = await this.getBoundCompetitiveRound();
+      } catch (err) {
+        logger.error(err);
+        await this.abortStart();
+        return;
+      }
+      if (!this.tableIsFull() || !isRoundPlayable(round)) {
+        await this.abortStart();
+        if (!isRoundPlayable(round)) this.sendAlert("This competitive round is no longer open.");
+        return;
+      }
+    }
 
     // Pregame spectators stop being members of Pregame. makeMeetings keeps
     // them in the spectator meeting.
@@ -3605,7 +3772,7 @@ module.exports = class Game {
 
   createNextStateTimer(stateInfo) {
     // The phase clock is paused in tutorials (see checkAllMeetingsReady).
-    if (this.tutorial && !this.tutorial.done) return;
+    if (this.isTutorial()) return;
     if (this.isTest) {
       this.createTimer("main", stateInfo.length, () => this.gotoNextState());
     } else {
@@ -3946,8 +4113,7 @@ module.exports = class Game {
   checkAllMeetingsReady() {
     // Tutorials never advance on their own: the player clicks Continue
     // (TutorialController.onContinue calls gotoNextState directly).
-    if (this.tutorial && this.started && !this.finished && !this.tutorial.done)
-      return;
+    if (this.isTutorial() && this.started && !this.finished) return;
 
     var allReady = true;
 
@@ -4928,7 +5094,13 @@ module.exports = class Game {
       const winnersInfo = winners.getWinnersInfo();
 
       this.finished = true;
+      this.gameEndedAt = Date.now();
       this.clearTimers();
+      if (this.competitive && this.competitiveRound && !this.isTest) {
+        const { season, number } = this.competitiveRound;
+        await redis.markCompetitiveResultPending(season, number, this.id, this.gameEndedAt)
+          .catch((err) => logger.error(err));
+      }
 
       await this.flushIntegrityRefund().catch((e) =>
         logger.warn(
@@ -4936,6 +5108,7 @@ module.exports = class Game {
         )
       );
 
+      if (this._tutorialClosing) return;
       this.winners = winners;
       this.currentState = -2;
 
@@ -5047,7 +5220,7 @@ module.exports = class Game {
   }
 
   ensurePostgameTimer() {
-    if (!this.finished || this.postgameOver || this.isTest) return;
+    if (!this.finished || this.postgameOver || this.isTest || this._tutorialClosing) return;
     if (this.timers.postgame) return;
 
     try {
@@ -5472,60 +5645,39 @@ module.exports = class Game {
     }
   }
 
-  async recordCompetitiveCompletions(gameDbId) {
+  async getBoundCompetitiveRound() {
+    if (!this.competitiveRound) return null;
+    const { season, number } = this.competitiveRound;
+    return models.CompetitiveRound.findOne({ season, number }).lean();
+  }
+
+  async recordCompetitiveCompletions(gameDbId, endedAt) {
     try {
-      const currentSeason = await models.CompetitiveSeason.findOne({
-        completed: false,
-      })
-        .sort({ number: -1 })
-        .lean();
-
-      // Nothing to do if there's no active season
-      if (!currentSeason) {
-        return;
-      }
-
-      const seasonNumber = currentSeason.number;
-
-      // Get the current round, if any
-      const currentRound = await models.CompetitiveRound.findOne({
-        season: seasonNumber,
-        completed: false,
-      })
-        .sort({ number: -1 })
-        .lean();
-
-      // Nothing to do if there's no active round
-      if (!currentRound || currentRound.currentDay < 1) {
-        return;
-      }
+      const currentRound = await this.getBoundCompetitiveRound();
+      if (!isRoundScoreable(currentRound, endedAt)) return;
+      const seasonNumber = currentRound.season;
+      const day = Math.floor((endedAt - Date.parse(currentRound.startDate)) / UTC_DAY_MS) + 1;
 
       console.log(
-        `[recordCompetitiveCompletions]: Game ${this.id} completed for season ${seasonNumber} round ${currentRound.number} day ${currentRound.currentDay}`
+        `[recordCompetitiveCompletions]: Game ${this.id} completed for season ${seasonNumber} round ${currentRound.number} day ${day}`
       );
-      for (let player of this.players) {
+      const rows = [];
+      for (const player of this.players) {
         const earned = this.getPointsEarnedForPlayer(player.id);
         if (!player.isBot && earned !== undefined) {
-          const pointsEarned = Math.max(0, earned);
-          console.log(
-            `[recordCompetitiveCompletions]: User ${player.user.id} earned ${pointsEarned} points during game ${this.id} on season ${seasonNumber} round ${currentRound.number} day ${currentRound.currentDay}`
-          );
-          const gameCompletion = new models.CompetitiveGameCompletion({
+          rows.push({
             userId: player.user.id,
             game: gameDbId,
             season: seasonNumber,
             round: currentRound.number,
-            day: currentRound.currentDay,
-            points: pointsEarned,
+            day,
+            points: Math.max(0, earned),
           });
-          await gameCompletion.save();
         }
       }
-
-      await competitive.checkFortuneHammerAndEndOpenPhase(
-        seasonNumber,
-        currentRound
-      );
+      if (!rows.length) return;
+      await models.CompetitiveGameCompletion.insertMany(rows);
+      await competitive.checkFortuneHammerAndEndOpenPhase(seasonNumber, currentRound, endedAt);
     } catch (e) {
       logger.error("Error recording competitive completion: ", e);
     }
@@ -5565,6 +5717,7 @@ module.exports = class Game {
 
   async finalizePostgameCleanup() {
     if (this._postgameCleanupDone) return;
+    if (this.isTutorial()) this.stopTutorialLifecycle();
 
     this._postgameCleanupDone = true;
     this.postgameOver = true;
@@ -5603,6 +5756,7 @@ module.exports = class Game {
    * saves / skill ratings cannot be applied multiple times.
    */
   async endPostgame() {
+    if (this._tutorialClosing) return this._cancelPromise;
     if (this._postgameCleanupDone) return this._endPostgamePromise;
     if (this._endPostgameStarted) return this._endPostgamePromise;
 
@@ -5610,6 +5764,7 @@ module.exports = class Game {
     // callers cannot start a second persist path.
     this._endPostgameStarted = true;
     this.postgameOver = true;
+    if (this.isTutorial()) this.stopTutorialLifecycle();
     this.clearTimers();
     this.clearBotKudosTimers();
     this.broadcast("finished");
@@ -5623,10 +5778,9 @@ module.exports = class Game {
     let kudosCoins = {};
 
     try {
-      if (this.tutorial) {
+      if (this.tutorialSettings) {
         // Tutorials never count: no Game record, stats, ratings, hearts,
         // coins or playedGame. Only tutorialCompleted is set (at game end).
-        this.tutorial.destroy();
         this._postgamePersisted = true;
       }
       if (!this._postgamePersisted) {
@@ -5692,6 +5846,9 @@ module.exports = class Game {
         // Only include players who left and had roles assigned
         var playersLeft = playersGone.filter((p) => this.originalRoles[p.id]);
 
+        const spectatorHistory = this.spectatorsOld.length
+          ? this.spectatorHistory.getSpectatorTranscript()
+          : undefined;
         var game = new models.Game({
           id: this.id,
           type: this.type,
@@ -5715,8 +5872,9 @@ module.exports = class Game {
           // they left behind (their pregame chat keeps the old seat id).
           pastPregamePlayers: JSON.stringify(this.pastPregamePlayers || {}),
           history: JSON.stringify(history),
+          spectatorHistory,
           startTime: this.startTime,
-          endTime: Date.now(),
+          endTime: this.gameEndedAt ?? Date.now(),
           ranked: this.ranked,
           competitive: this.competitive,
           originalRanked: this.originalRanked,
@@ -5740,6 +5898,9 @@ module.exports = class Game {
           anonymousDeck: this.anonymousDeck,
         });
         const gameDocument = await game.save();
+        if (this.competitive && countsForRankings) {
+          await this.recordCompetitiveCompletions(gameDocument._id, gameDocument.endTime);
+        }
 
         if (countsForRankings) {
           try {
@@ -5751,9 +5912,6 @@ module.exports = class Game {
           }
         }
 
-        if (this.competitive && countsForRankings) {
-          await this.recordCompetitiveCompletions(gameDocument._id);
-        }
 
         const allParticipantIds = Array.from(
           new Set([
@@ -5986,6 +6144,11 @@ module.exports = class Game {
       logger.error(e);
       // this.handleError(e);
     } finally {
+      if (this.originalCompetitive && this.competitiveRound && !this.isTest) {
+        const { season, number } = this.competitiveRound;
+        await redis.clearCompetitiveResultPending(season, number, this.id)
+          .catch((err) => logger.error(err));
+      }
       await this.finalizePostgameCleanup();
     }
   }

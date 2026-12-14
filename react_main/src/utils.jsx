@@ -249,11 +249,11 @@ export function formatUTCDateOnly(value) {
   return date.toLocaleDateString(undefined, { timeZone: "UTC" });
 }
 
-export function formatUTCDateTime(value) {
+export function formatLocalDateTime(value) {
   if (!value) return "";
 
   const date = new Date(value);
   if (isNaN(date.getTime())) return "";
 
-  return `${date.toLocaleDateString(undefined, { timeZone: "UTC" })} ${date.toLocaleTimeString(undefined, { timeZone: "UTC" })} UTC`;
+  return `${date.toLocaleDateString()} ${date.toLocaleTimeString(undefined, { timeZoneName: "short" })}`;
 }
