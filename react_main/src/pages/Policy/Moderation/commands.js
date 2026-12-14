@@ -1806,7 +1806,7 @@ export function useModCommands(argValues, commandRan, setResults) {
   });
 
   // Mod-action log entries written by /mod/banAppeal/rule.
-  ["Accept Ban Appeal", "Deny Ban Appeal", "Vote On Ban Appeal"].forEach(
+  ["Accept Ban Appeal", "Deny Ban Appeal"].forEach(
     (actionName) => {
       commands[actionName] = {
         perm: "unban",
@@ -1815,7 +1815,6 @@ export function useModCommands(argValues, commandRan, setResults) {
         args: [
           { label: "User", name: "userId", type: "user_search" },
           { label: "Appeal Id", name: "appealId", type: "text" },
-          { label: "Vote", name: "vote", type: "text", optional: true },
         ],
         run: () => {},
       };

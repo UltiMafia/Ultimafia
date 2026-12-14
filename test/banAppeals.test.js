@@ -978,11 +978,12 @@ describe("site ban page and appeals", function () {
       // The public mod log, signed out.
       const log = await call(handlers.modLog, null);
       log.statusCode.should.equal(200);
-      log.body.some((action) => action.name === "Vote On Ban Appeal").should.equal(true);
+      log.body.some((action) => action.name === "Vote On Ban Appeal").should.equal(false);
       JSON.stringify(log.body).should.not.contain(SECRET);
 
       // The admins still see both justifications on the case.
       const c = (await call(handlers.pageCase, "owner", { params: { appealId } })).body;
+      c.votes.map((v) => v.vote).sort().should.deep.equal(["accept", "deny"]);
       c.votes.map((v) => v.justification).sort().should.deep.equal([SECRET, `${SECRET}-cmd`]);
     });
   });

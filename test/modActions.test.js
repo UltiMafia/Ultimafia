@@ -105,9 +105,22 @@ describe("public moderation action log", function () {
     assert.strictEqual((await get({ actionType: "Site Ban" })).length, 7);
   });
 
-  it("keeps the public allowlist aligned with actual client command names", function () {
+  const privateAppealNames = ["Vote On Ban Appeal", "Ban Appeal Vote", "Ban Appeal Tally"];
+
+  it("hides appeal votes and tallies even with direct filters, but publishes decisions", async function () {
+    const decisions = ["Accept Ban Appeal", "Deny Ban Appeal"];
+    const get = createHandler([...privateAppealNames, ...decisions].map((name, i) => ({ name, date: 100 - i })));
+    assert.deepStrictEqual(Array.from(await get(), (action) => action.name), decisions);
+    for (const actionType of privateAppealNames)
+      assert.strictEqual((await get({ actionType })).length, 0);
+  });
+
+  it("keeps public actions renderable without publishing private console commands", function () {
     const publicNames = require("../data/publicModActionNames.json");
-    assert.deepStrictEqual([...publicNames].sort(), clientNames());
+    const names = clientNames();
+    assert(names.includes("Ban Appeal Vote"));
+    assert(names.includes("Ban Appeal Tally"));
+    assert.deepStrictEqual([...publicNames].sort(), names.filter((name) => !privateAppealNames.includes(name)));
   });
 
   it("keeps every alias label public and pointed at a stored action name", function () {
@@ -139,14 +152,16 @@ describe("public moderation action log", function () {
   it("applies the same public policy to the member activity feed, before its limit", async function () {
     const records = [];
     for (let i = 0; i < 10; i++) records.push({ _id: `private${i}`, name: "Fingerprint Diagnostics View", date: 1000 - i, modId: "mod", args: ["userX"] });
-    records.push({ _id: "vote", name: "Vote On Ban Appeal", date: 500, modId: "mod", args: ["bannedUser", "appeal1"], reason: "secret justification" });
+    for (const name of privateAppealNames)
+      records.push({ _id: name, name, date: 500, modId: "mod", args: ["bannedUser", "appeal1", "deny"], reason: "secret justification" });
+    records.push({ _id: "decision", name: "Deny Ban Appeal", date: 450, modId: "mod", args: ["bannedUser", "appeal1"] });
     records.push({ _id: "credit", name: "Manage Contributor Credit", date: 400, modId: "mod", args: ["user9", "artist"] });
     records.push({ _id: "ban", name: "Site Ban", date: 300, modId: "mod", args: ["user8", "1 day"] });
 
     const feed = createFeed(records);
     const page = await feed(0, 3);
 
-    assert.deepStrictEqual(Array.from(page, (r) => r.targetLabel), ["Vote On Ban Appeal", "Manage Credits", "Site Ban"]);
+    assert.deepStrictEqual(Array.from(page, (r) => r.targetLabel), ["Deny Ban Appeal", "Manage Credits", "Site Ban"]);
     assert(page.every((r) => !String(r.contentPreview).includes("secret justification")));
     assert.strictEqual(page[1].contentPreview, "user9 artist");
 
