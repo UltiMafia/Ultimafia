@@ -360,7 +360,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       // Only a server-verified snapshot may add the canvas-independent core
       // digest; a client-supplied coreDigest is ignored by normalizeFingerprint.
       const inspected = inspectComponents(fingerprint?.components, fingerprintMatch);
-      if (inspected.componentStatus === "verified") {
+      if (inspected.componentStatus === "verified" && inspected.coreDigest) {
         fingerprintMatch.coreDigest = inspected.coreDigest;
       }
     }
@@ -688,17 +688,15 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       await models.User.updateOne({ id: id }, { $addToSet: { ip: ip } });
 
       const loginUser = await models.User.findOne({ id }).select("name flagged").lean();
-      const fingerprintBan = fingerprintMatch ? await checkFingerprintBan(fingerprintMatch) : null;
+      const fingerprintBan = fingerprintMatch
+        ? await checkFingerprintBan(fingerprintMatch, { excludeUserId: id })
+        : null;
       const checks = {
         fingerprint: fingerprintBan || (fingerprintMatch ? "no-match" : "not-run"),
       };
       let restricted = false;
       if (fingerprintBan) {
-        const activeIpFlag = await models.Ban.exists({
-          userId: id,
-          type: "ipFlag",
-          $or: [{ expires: 0 }, { expires: { $gt: Date.now() } }],
-        });
+        const activeIpFlag = await models.Ban.exists(activeBanQuery(id, { type: "ipFlag" }));
         // A manual whitelist clears the ipFlag restriction; do not re-flag a
         // cleared shared-device false positive on every later login.
         const cleared = models.ModAction
@@ -708,26 +706,48 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
           checks.review = "armored";
         } else if (cleared) {
           checks.review = "whitelisted";
-        } else if (loginUser?.flagged || activeIpFlag) {
+        } else if (activeIpFlag) {
+          restricted = true;
+        } else if (loginUser?.flagged) {
           restricted = true;
         } else {
-          await models.User.updateOne({ id }, { $set: { flagged: true } });
-          await routeUtils.banUser(id, 0, SUSPICIOUS_RESTRICT_PERMISSIONS, "ipFlag");
-          await routeUtils.createNotification(
-            {
-              // Same vague cover story as the sign-up restriction.
-              content: `Your IP address has been flagged as suspicious. Please message an admin or moderator in the chat panel to gain full access to the site. A list of moderators can be found by clicking on this message.`,
-              icon: "flag",
-              link: "/policy/moderation",
-            },
-            [id]
-          );
-          sendFlaggedUserDiscordAlert(
-            loginUser?.name || id,
-            id,
-            "Device fingerprint matches a banned user"
-          );
-          restricted = true;
+          // Claim the restriction atomically so concurrent matched logins do
+          // not create duplicate bans or notifications. On a Ban save failure
+          // release the claim so the next login retries the authoritative ban.
+          const claimed = await models.User.findOneAndUpdate(
+            { id, flagged: { $ne: true } },
+            { $set: { flagged: true } },
+            { new: true }
+          ).select("_id").lean();
+          if (!claimed) {
+            restricted = true;
+          } else {
+            try {
+              await routeUtils.banUser(id, 0, SUSPICIOUS_RESTRICT_PERMISSIONS, "ipFlag");
+            } catch (e) {
+              await models.User.updateOne({ id, flagged: true }, { $set: { flagged: false } });
+              throw e;
+            }
+            try {
+              await routeUtils.createNotification(
+                {
+                  // Same vague cover story as the sign-up restriction.
+                  content: `Your IP address has been flagged as suspicious. Please message an admin or moderator in the chat panel to gain full access to the site. A list of moderators can be found by clicking on this message.`,
+                  icon: "flag",
+                  link: "/policy/moderation",
+                },
+                [id]
+              );
+              sendFlaggedUserDiscordAlert(
+                loginUser?.name || id,
+                id,
+                "Device fingerprint matches a banned user"
+              );
+            } catch (e) {
+              logger.warn(`Login fingerprint restriction notice failed for ${id}`);
+            }
+            restricted = true;
+          }
         }
       }
       await recordLoginFingerprint(id, fingerprint, {

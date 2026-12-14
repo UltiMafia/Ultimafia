@@ -24,14 +24,18 @@ function rawWithComponents(canvas = "data:image/png;base64,AA==") {
 
 describe("modules/fingerprintLogin", function () {
   this.timeout(10000);
-  let database, models, recordLoginFingerprint, loaded;
+  let database, models, recordLoginFingerprint, loaded, previousCore;
   before(async function () {
     database = await createFingerprintMongo();
     models = database.models;
     loaded = loadWithModels("../../modules/fingerprintLogin", models);
     ({ recordLoginFingerprint } = loaded.loaded);
+    previousCore = process.env.FINGERPRINT_CORE_MATCHING;
+    process.env.FINGERPRINT_CORE_MATCHING = "true";
   });
   after(async function () {
+    if (previousCore === undefined) delete process.env.FINGERPRINT_CORE_MATCHING;
+    else process.env.FINGERPRINT_CORE_MATCHING = previousCore;
     if (loaded) loaded.restore();
     if (database) await database.close();
   });
@@ -73,5 +77,17 @@ describe("modules/fingerprintLogin", function () {
     user = await models.User.findOne({ id: "with-core" }).lean();
     assert.equal(user.fingerprints.length, 2);
     assert.equal(user.fingerprints[1].coreDigest, core);
+  });
+
+  it("de-duplicates concurrent logins for the same triple", async function () {
+    const raw = rawWithComponents();
+    await models.User.create({ id: "race", name: "race", email: ["race@example.test"] });
+    await Promise.all([
+      recordLoginFingerprint("race", raw),
+      recordLoginFingerprint("race", { platform: "web", stable: raw.stable, unstable: raw.unstable }),
+    ]);
+    const user = await models.User.findOne({ id: "race" }).lean();
+    assert.equal(user.fingerprints.length, 1);
+    assert.match(user.fingerprints[0].coreDigest, /^[0-9a-f]{64}$/);
   });
 });

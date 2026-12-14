@@ -6,6 +6,15 @@ const {
 } = require("../modules/fingerprintBan");
 
 describe("modules/fingerprintBan", function () {
+  let previousCore;
+  before(function () {
+    previousCore = process.env.FINGERPRINT_CORE_MATCHING;
+    process.env.FINGERPRINT_CORE_MATCHING = "true";
+  });
+  after(function () {
+    if (previousCore === undefined) delete process.env.FINGERPRINT_CORE_MATCHING;
+    else process.env.FINGERPRINT_CORE_MATCHING = previousCore;
+  });
   describe("normalizeFingerprint", function () {
     it("rejects null, undefined and non-objects", function () {
       [null, undefined, "web", 1, true, []].forEach((raw) =>
@@ -164,6 +173,24 @@ describe("modules/fingerprintBan", function () {
         classifyFingerprintMatch([{ ...fp, stable: "old", coreDigest: core }], { ...fp, stable: "new", coreDigest: "b".repeat(64) }),
         null
       );
+    });
+
+    it("ignores a stored core digest when core matching is disabled", function () {
+      const core = "a".repeat(64);
+      const current = { ...fp, stable: "new", coreDigest: core };
+      const saved = process.env.FINGERPRINT_CORE_MATCHING;
+      process.env.FINGERPRINT_CORE_MATCHING = "false";
+      try {
+        should.equal(
+          classifyFingerprintMatch(
+            [{ platform: "web", stable: "old", unstable: fp.unstable, coreDigest: core }],
+            current
+          ),
+          null
+        );
+      } finally {
+        process.env.FINGERPRINT_CORE_MATCHING = saved;
+      }
     });
   });
 });

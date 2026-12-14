@@ -26,7 +26,7 @@ describe("Firebase auth fingerprint evidence parity", function () {
     models = database.models;
     models.SiteActivity = models.User.db.model("SiteActivity", schemas.SiteActivity);
     models.FingerprintDiagnostic = models.User.db.model("FingerprintDiagnostic", schemas.FingerprintDiagnostic);
-    for (const [name, value] of Object.entries({ NODE_ENV: "test", EMAIL_DOMAINS: '["example.test"]', FIREBASE_JSON_FILE: "parity-firebase-fixture.json", IP_API_IGNORE: "true", FINGERPRINT_DIAGNOSTICS: "true" })) {
+    for (const [name, value] of Object.entries({ NODE_ENV: "test", EMAIL_DOMAINS: '["example.test"]', FIREBASE_JSON_FILE: "parity-firebase-fixture.json", IP_API_IGNORE: "true", FINGERPRINT_DIAGNOSTICS: "true", FINGERPRINT_CORE_MATCHING: "true" })) {
       environment.set(name, process.env[name]);
       process.env[name] = value;
     }
@@ -134,6 +134,11 @@ describe("Firebase auth fingerprint evidence parity", function () {
     await models.Ban.create({ id: "game-ban", userId: "game-banned", type: "game", permissions: ["playGame"], expires: 0, ...ban });
   }
 
+  async function siteBannedDevice({ fingerprints = [fp], banned = true } = {}) {
+    await models.User.create({ id: "banned", name: "banned", email: ["other@example.test"], banned, fingerprints });
+    await models.Ban.create({ id: "site-ban", userId: "banned", type: "site", permissions: ["signIn"], expires: 0 });
+  }
+
   for (const [description, expiry] of [["a permanent", () => 0], ["an unexpired", () => Date.now() + 60000]]) {
     it(`blocks signup on a full device match to ${description} game ban`, async function () {
       await gameBannedDevice({ ban: { expires: expiry() } });
@@ -194,7 +199,7 @@ describe("Firebase auth fingerprint evidence parity", function () {
   });
 
   it("restricts a returning account when a login device partially matches a banned account", async function () {
-    await models.User.create({ id: "banned", name: "banned", email: ["other@example.test"], banned: true, fingerprints: [{ ...fp, unstable: "other" }] });
+    await siteBannedDevice({ fingerprints: [{ ...fp, unstable: "other" }] });
     await account();
     const { req, res } = await login();
     assert.equal(res.statusCode, 200);
@@ -207,7 +212,7 @@ describe("Firebase auth fingerprint evidence parity", function () {
   });
 
   it("does not re-restrict a returning account that staff whitelisted", async function () {
-    await models.User.create({ id: "banned", name: "banned", email: ["other@example.test"], banned: true, fingerprints: [{ ...fp, unstable: "other" }] });
+    await siteBannedDevice({ fingerprints: [{ ...fp, unstable: "other" }] });
     await account({ fingerprints: [fp] });
     await models.ModAction.create({ id: "w1", modId: "mod", name: "Whitelist", args: ["login-user"], date: Date.now() });
     const { req, res } = await login();
@@ -262,6 +267,7 @@ describe("Firebase auth fingerprint evidence parity", function () {
       id: "banned", name: "banned", email: ["other@example.test"], banned: true,
       fingerprints: [{ platform: "web", stable: oldRaw.stable, unstable: oldRaw.unstable, coreDigest: oldCore }],
     });
+    await models.Ban.create({ id: "site-ban", userId: "banned", type: "site", permissions: ["signIn"], expires: 0 });
     await account();
     const { req, res } = await login({ fingerprint: newRaw });
     assert.equal(res.statusCode, 200);
@@ -286,7 +292,7 @@ describe("Firebase auth fingerprint evidence parity", function () {
   });
 
   it("still blocks exact banned-device signup without creating an account", async function () {
-    await models.User.create({ id: "banned", name: "banned", email: ["other@example.test"], banned: true, fingerprints: [fp] });
+    await siteBannedDevice({ fingerprints: [fp] });
     const { req, res } = await login();
     assert.equal(res.statusCode, 403);
     assert.deepEqual(JSON.parse(res.body), { signupBlocked: true });
@@ -295,7 +301,7 @@ describe("Firebase auth fingerprint evidence parity", function () {
   });
 
   it("still restricts rather than hard-blocks a stable-only banned-device signup", async function () {
-    await models.User.create({ id: "banned", name: "banned", email: ["other@example.test"], banned: true, fingerprints: [{ ...fp, unstable: "other" }] });
+    await siteBannedDevice({ fingerprints: [{ ...fp, unstable: "other" }] });
     const { req, res } = await login();
     assert.equal(res.statusCode, 200);
     const user = await models.User.findOne({ email: identity.email }).lean();
@@ -303,5 +309,90 @@ describe("Firebase auth fingerprint evidence parity", function () {
     assert.equal(req.session.user.id, user.id);
     assert.deepEqual(user.fingerprints, [fp]);
     assert.equal(await models.Ban.countDocuments({ userId: user.id, type: "ipFlag" }), 1);
+  });
+
+  it("does not escalate the signing-in account's own temporary game ban", async function () {
+    await account({ fingerprints: [fp] });
+    await models.Ban.create({
+      id: "own-game-ban", userId: "login-user", type: "game",
+      permissions: ["playGame"], expires: Date.now() + 60000,
+    });
+    const { res } = await login();
+    assert.equal(res.statusCode, 200);
+    const user = await models.User.findOne({ id: "login-user" }).lean();
+    assert.equal(user.flagged, false);
+    assert.equal(await models.Ban.countDocuments({ userId: "login-user", type: "ipFlag" }), 0);
+    assert.equal(await models.Ban.countDocuments({ userId: "login-user", type: "game", permissions: "playGame" }), 1);
+    const rows = await models.FingerprintDiagnostic.find({ userId: "login-user", source: "login" }).select("+checks").lean();
+    assert.equal(rows[0].checks.fingerprint, "no-match");
+    assert.equal(rows[0].outcome, "allowed");
+  });
+
+  it("ignores a stale banned flag whose site ban expired", async function () {
+    await models.User.create({
+      id: "banned", name: "banned", email: ["other@example.test"], banned: true,
+      fingerprints: [{ ...fp, unstable: "other" }],
+    });
+    await models.Ban.create({
+      id: "expired-site-ban", userId: "banned", type: "site",
+      permissions: ["signIn"], expires: Date.now() - 60000,
+    });
+    await account();
+    const { res } = await login();
+    assert.equal(res.statusCode, 200);
+    const user = await models.User.findOne({ id: "login-user" }).lean();
+    assert.equal(user.flagged, false);
+    assert.equal(await models.Ban.countDocuments({ userId: "login-user", type: "ipFlag" }), 0);
+  });
+
+  it("matches an active site ban even when the banned flag is false", async function () {
+    await siteBannedDevice({ banned: false });
+    await account();
+    const { res } = await login();
+    assert.equal(res.statusCode, 200);
+    const user = await models.User.findOne({ id: "login-user" }).lean();
+    assert.equal(user.flagged, true);
+    assert.equal(await models.Ban.countDocuments({ userId: "login-user", type: "ipFlag" }), 1);
+    const rows = await models.FingerprintDiagnostic.find({ userId: "login-user", source: "login" }).select("+checks").lean();
+    assert.equal(rows[0].checks.fingerprint, "block");
+    assert.equal(rows[0].outcome, "restricted");
+  });
+
+  it("creates one restriction and notification for concurrent matched logins", async function () {
+    await gameBannedDevice();
+    await account();
+    await Promise.all([login(), login()]);
+    const user = await models.User.findOne({ id: "login-user" }).lean();
+    assert.equal(user.flagged, true);
+    assert.equal(await models.Ban.countDocuments({ userId: "login-user", type: "ipFlag" }), 1);
+    assert.equal(await models.Notification.countDocuments({ user: "login-user" }), 1);
+  });
+
+  it("retries the restriction on the next login after a ban write failure", async function () {
+    await gameBannedDevice();
+    await account();
+    const utils = require("../routes/utils");
+    const originalBanUser = utils.banUser;
+    let fail = true;
+    utils.banUser = async function (...args) {
+      if (fail) {
+        fail = false;
+        throw new Error("ban write failed");
+      }
+      return originalBanUser.apply(this, args);
+    };
+    try {
+      await login();
+      let user = await models.User.findOne({ id: "login-user" }).lean();
+      assert.equal(user.flagged, false);
+      assert.equal(await models.Ban.countDocuments({ userId: "login-user", type: "ipFlag" }), 0);
+      const second = await login();
+      assert.equal(second.res.statusCode, 200);
+      user = await models.User.findOne({ id: "login-user" }).lean();
+      assert.equal(user.flagged, true);
+      assert.equal(await models.Ban.countDocuments({ userId: "login-user", type: "ipFlag" }), 1);
+    } finally {
+      utils.banUser = originalBanUser;
+    }
   });
 });
