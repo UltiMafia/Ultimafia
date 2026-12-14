@@ -23,6 +23,7 @@ function createModel(records) {
         if (filter.date && filter.date.$gte !== undefined && !(r.date >= filter.date.$gte)) return false;
         if (filter.date && filter.date.$lt !== undefined && !(r.date < filter.date.$lt)) return false;
         if (filter.date && filter.date.$gt !== undefined && !(r.date > filter.date.$gt)) return false;
+        if (filter.modId && filter.modId.$in && !filter.modId.$in.includes(r.modId)) return false;
         return true;
       });
       const chain = {
@@ -52,7 +53,7 @@ function realHideAppealVoteReason() {
   return vm.runInNewContext(`(${file.slice(begin, end)})`, { publicModLog });
 }
 
-function createHandler(records) {
+function createHandler(records, users = []) {
   const file = fs.readFileSync(path.join(root, "routes/mod.js"), "utf8");
   const begin = file.indexOf('router.get("/actions",');
   const end = file.indexOf('router.get("/announcements",', begin);
@@ -61,7 +62,7 @@ function createHandler(records) {
   const utilStart = utils.indexOf("async function modelPageQuery(");
   const utilEnd = utils.indexOf("async function createModAction(", utilStart);
   assert(utilStart >= 0 && utilEnd > utilStart, "pagination helper not found");
-  const context = { router: { get(_, fn) { this.handler = fn; } }, models: { ModAction: createModel(records) }, constants: { modActionPageSize: 7 }, publicModLog, hideAppealVoteReason: realHideAppealVoteReason(), logger: { error(e) { throw e; } }, errors: { serverError() { throw new Error("route failed"); } } };
+  const context = { router: { get(_, fn) { this.handler = fn; } }, models: { ModAction: createModel(records), User: createModel(users) }, constants: { modActionPageSize: 7 }, publicModLog, hideAppealVoteReason: realHideAppealVoteReason(), logger: { error(e) { throw e; } }, errors: { serverError() { throw new Error("route failed"); } } };
   context.routeUtils = { modelPageQuery: vm.runInNewContext(`(${utils.slice(utilStart, utilEnd).trim()})`) };
   vm.runInNewContext(file.slice(begin, end), context);
   return async (query = {}) => {
@@ -115,6 +116,26 @@ describe("public moderation action log", function () {
       assert.strictEqual((await get({ actionType })).length, 0);
   });
 
+  it("publishes appeal decisions as system actions and hides historical decisive voters", async function () {
+    const records = [
+      { name: "Accept Ban Appeal", date: 100, modId: "decisiveAdmin", args: ["bannedUser", "appeal1"] },
+      { name: "Deny Ban Appeal", date: 90, modId: "decisiveAdmin", args: ["bannedUser", "appeal2"] },
+      { name: "Site Ban", date: 80, modId: "decisiveAdmin", args: ["bannedUser", "1 day"] },
+    ];
+    const get = createHandler(records, [{ id: "decisiveAdmin", name: "DecisiveAdmin" }]);
+    const all = await get();
+    assert.deepStrictEqual(Array.from(all, (action) => action.name), ["Accept Ban Appeal", "Deny Ban Appeal", "Site Ban"]);
+    for (const decision of all.slice(0, 2)) {
+      assert.strictEqual("modId" in decision, false);
+      assert.strictEqual("mod" in decision, false);
+    }
+    assert.strictEqual(all[2].modId, "decisiveAdmin");
+
+    const filtered = await get({ staffName: "DecisiveAdmin" });
+    assert.deepStrictEqual(Array.from(filtered, (action) => action.name), ["Site Ban"]);
+    assert.strictEqual((await get({ staffName: "DecisiveAdmin", actionType: "Deny Ban Appeal" })).length, 0);
+  });
+
   it("keeps public actions renderable without publishing private console commands", function () {
     const publicNames = require("../data/publicModActionNames.json");
     const names = clientNames();
@@ -162,6 +183,7 @@ describe("public moderation action log", function () {
     const page = await feed(0, 3);
 
     assert.deepStrictEqual(Array.from(page, (r) => r.targetLabel), ["Deny Ban Appeal", "Manage Credits", "Site Ban"]);
+    assert.strictEqual(page[0].actorId, null);
     assert(page.every((r) => !String(r.contentPreview).includes("secret justification")));
     assert.strictEqual(page[1].contentPreview, "user9 artist");
 

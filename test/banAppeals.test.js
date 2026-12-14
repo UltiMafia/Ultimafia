@@ -37,6 +37,7 @@ function loadRouters(models, redis) {
     "../modules/banAppeals",
     "../routes/mod",
     "../routes/banPage",
+    "../routes/siteActivity",
   ];
   const paths = [...Object.keys(stubbed), ...reloaded].map(require.resolve);
   const previous = new Map(paths.map((path) => [path, require.cache[path]]));
@@ -48,10 +49,12 @@ function loadRouters(models, redis) {
     delete require.cache[require.resolve(request)];
   const modRouter = require("../routes/mod");
   const banPageRouter = require("../routes/banPage");
+  const siteActivityRouter = require("../routes/siteActivity");
   const banAppeals = require("../modules/banAppeals");
   return {
     modRouter,
     banPageRouter,
+    siteActivityRouter,
     banAppeals,
     restore() {
       for (const path of paths) {
@@ -77,6 +80,10 @@ function response() {
     headers: {},
     setHeader(name, value) {
       this.headers[name] = value;
+    },
+    set(name, value) {
+      this.headers[name] = value;
+      return this;
     },
     status(code) {
       this.statusCode = code;
@@ -189,6 +196,7 @@ describe("site ban page and appeals", function () {
       pageCase: findHandler(loaded.modRouter, "get", "/banAppeals/:appealId"),
       pageVote: findHandler(loaded.modRouter, "post", "/banAppeals/:appealId/vote"),
       modLog: findHandler(loaded.modRouter, "get", "/actions"),
+      feed: findHandler(loaded.siteActivityRouter, "get", "/feed"),
     };
   });
 
@@ -985,6 +993,38 @@ describe("site ban page and appeals", function () {
       const c = (await call(handlers.pageCase, "owner", { params: { appealId } })).body;
       c.votes.map((v) => v.vote).sort().should.deep.equal(["accept", "deny"]);
       c.votes.map((v) => v.justification).sort().should.deep.equal([SECRET, `${SECRET}-cmd`]);
+    });
+
+    it("publishes a resolved appeal as a system decision without naming the decisive voter in public responses", async function () {
+      const appealId = await filed();
+      (await pageVote("otherAdmin", appealId, "accept", "first vote")).statusCode.should.equal(200);
+      (await pageVote("banningAdmin", appealId, "accept", "resolves the appeal")).statusCode.should.equal(200);
+
+      const decision = await models.ModAction.findOne({ name: "Accept Ban Appeal" }).lean();
+      should.exist(decision);
+      should.not.exist(decision.modId);
+
+      // Signed-out public moderation log.
+      const log = await call(handlers.modLog, null);
+      log.statusCode.should.equal(200);
+      const logged = log.body.find((action) => action.name === "Accept Ban Appeal");
+      should.exist(logged);
+      should.not.exist(logged.modId);
+      should.not.exist(logged.mod);
+
+      // Staff-name filters must not tie the decision to the decisive voter.
+      const filtered = await call(handlers.modLog, null, { query: { staffName: "BanningAdmin" } });
+      filtered.statusCode.should.equal(200);
+      filtered.body.some((action) => action.name === "Accept Ban Appeal").should.equal(false);
+
+      // Signed-in member activity feed.
+      const feed = await call(handlers.feed, "target", {
+        query: { window: "24h", categories: "mod" },
+      });
+      feed.statusCode.should.equal(200);
+      const feedDecision = feed.body.items.find((item) => item.targetLabel === "Accept Ban Appeal");
+      should.exist(feedDecision);
+      should.equal(feedDecision.actorId, null);
     });
   });
 
