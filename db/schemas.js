@@ -989,6 +989,8 @@ var schemas = {
     _id: { type: String },
     createdAt: Number,
     clearedAt: Number,
+    clearToken: String,
+    blacklistedAt: Number,
     noticeAt: Number,
     alertAt: Number,
   }, { versionKey: false }),

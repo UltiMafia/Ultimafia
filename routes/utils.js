@@ -254,6 +254,7 @@ async function banUser(
   extra = {}
 ) {
   var ban = new models.Ban({
+    ...(extra._id ? { _id: extra._id } : {}),
     id: shortid.generate(),
     userId,
     modId,

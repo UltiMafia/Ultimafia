@@ -54,10 +54,15 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // before this collection existed stay cleared.
 async function isSuspiciousCleared(userId) {
   if (!models.SuspiciousFlag) return false;
-  const claim = await models.SuspiciousFlag.findOne({
-    _id: userId, clearedAt: { $exists: true },
-  }).select("_id").lean();
-  if (claim) return true;
+  const claim = await models.SuspiciousFlag.findOne({ _id: userId })
+    .select("clearedAt blacklistedAt")
+    .lean();
+  if (claim) {
+    if (claim.clearedAt && (!claim.blacklistedAt || claim.clearedAt > claim.blacklistedAt)) {
+      return true;
+    }
+    if (claim.blacklistedAt) return false;
+  }
   if (!models.ModAction) return false;
   if (!(await models.ModAction.exists({ name: "Whitelist", args: userId }))) return false;
   try {
@@ -88,8 +93,8 @@ function suspiciousBanObjectId(userId) {
   return new mongoose.Types.ObjectId(hex);
 }
 
-function signupUserObjectId(uid, email) {
-  const identity = uid ? `uid:${uid}` : `email:${email}`;
+function signupUserObjectId(email) {
+  const identity = `email:${String(email || "").trim().toLowerCase()}`;
   const hex = crypto
     .createHash("sha256")
     .update(`site-account:${identity}`)
@@ -121,9 +126,12 @@ async function clearRacedRestriction(userId) {
 }
 
 async function syncClearedRestriction(userId) {
-  const live = await models.Ban.exists(activeBanQuery(userId, { type: "ipFlag" }));
-  if (live) await clearRacedRestriction(userId);
-  else await redis.cacheUserPermissions(userId);
+  if (!(await isSuspiciousCleared(userId))) return false;
+  // Whitelist may have been interrupted after deleting bans but before
+  // clearing the flag; reconcile all derived state under the durable exemption.
+  await models.Ban.deleteMany({ userId, type: "ipFlag" });
+  await models.User.updateOne({ id: userId }, { $set: { flagged: false } });
+  await redis.cacheUserPermissions(userId);
   return false;
 }
 
@@ -175,11 +183,7 @@ async function ensureSuspiciousRestriction(userId, name, flagReason) {
   // A concurrent whitelist may have cleared the account while this request was
   // creating its Ban; the durable exemption wins.
   if (await isSuspiciousCleared(userId)) {
-    if (createdBanId) {
-      await models.Ban.deleteOne({ _id: createdBanId, type: "ipFlag" });
-    }
-    await redis.cacheUserPermissions(userId);
-    return false;
+    return syncClearedRestriction(userId);
   }
 
   await models.User.updateOne({ id: userId }, { $set: { flagged: true } });
@@ -200,13 +204,10 @@ async function ensureSuspiciousRestriction(userId, name, flagReason) {
   if (!ban.flagNoticeAt) {
     const deterministicId =
       String(ban._id) === String(suspiciousBanObjectId(userId));
-    const legacyNotified =
-      !createdBanId &&
-      !deterministicId &&
-      (!ban.createdAt || Date.now() - ban.createdAt > 60 * 60 * 1000);
+    const legacyNotified = !createdBanId && !deterministicId;
     if (legacyNotified) {
-      // Legacy blacklist/auto rows already sent this notice before markers
-      // existed; record it so later logins do not duplicate it.
+      // Legacy random-id auto/blacklist rows already sent this notice before
+      // markers existed; record it so later logins do not duplicate it.
       await models.Ban.updateOne(
         { _id: ban._id, flagNoticeAt: { $exists: false } },
         { $set: { flagNoticeAt: Date.now() } }
@@ -693,7 +694,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
     if (!user && !bannedUser && !deletedUser) {
       // Serialize concurrent first sign-ups for the same verified identity so
       // only one site account (and one restriction/notice) can be created.
-      const lockKey = uid ? `uid:${uid}` : `email:${email}`;
+      const lockKey = `email:${String(email || "").trim().toLowerCase()}`;
       const owner = crypto.randomBytes(12).toString("hex");
       let locked = false;
       try {
@@ -853,7 +854,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
 
       id = shortid.generate();
       user = new models.User({
-        _id: signupUserObjectId(uid, email),
+        _id: signupUserObjectId(email),
         id: id,
         name: name,
         email: email,
@@ -991,18 +992,34 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       let restricted = false;
       const activeIpFlag = await models.Ban.exists(activeBanQuery(id, { type: "ipFlag" }));
       const claimDoc = models.SuspiciousFlag
-        ? await models.SuspiciousFlag.findOne({ _id: id }).select("clearedAt").lean()
+        ? await models.SuspiciousFlag.findOne({ _id: id })
+            .select("clearedAt blacklistedAt")
+            .lean()
         : null;
-      const activeClaim = claimDoc && !claimDoc.clearedAt;
-      const clearedClaim = claimDoc && claimDoc.clearedAt;
+      const clearedClaim = Boolean(
+        claimDoc &&
+          claimDoc.clearedAt &&
+          (!claimDoc.blacklistedAt || claimDoc.clearedAt > claimDoc.blacklistedAt)
+      );
+      const activeClaim = Boolean(claimDoc && !clearedClaim);
       // Reconcile even without a fingerprint: cache refresh, notices, pending
       // claims and already-flagged accounts must recover before the session.
       if (fingerprintBan || activeIpFlag || activeClaim || clearedClaim || loginUser?.flagged) {
         if (isArmored(id)) {
           checks.review = "armored";
         } else if (clearedClaim || (await isSuspiciousCleared(id))) {
-          checks.review = "whitelisted";
-          await syncClearedRestriction(id);
+          if (await isSuspiciousCleared(id)) {
+            checks.review = "whitelisted";
+            await syncClearedRestriction(id);
+          } else {
+            const stillRestricted = await ensureSuspiciousRestriction(
+              id,
+              loginUser?.name || id,
+              "Suspicious account restriction"
+            );
+            if (stillRestricted) restricted = true;
+            else checks.review = "whitelisted";
+          }
         } else {
           const stillRestricted = await ensureSuspiciousRestriction(
             id,

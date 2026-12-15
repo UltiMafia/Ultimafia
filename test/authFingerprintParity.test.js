@@ -587,6 +587,19 @@ describe("Firebase auth fingerprint evidence parity", function () {
     assert.equal(await models.Notification.countDocuments({ user: "login-user" }), 0);
   });
 
+  it("suppresses a duplicate notice for a legacy random-id restriction without markers", async function () {
+    await account({ flagged: true });
+    const legacyBan = await models.Ban.create({
+      id: "legacy-flag", userId: "login-user", type: "ipFlag", expires: 0,
+      permissions: ["playGame"], auto: true, createdAt: Date.now(),
+    });
+    const { res } = await login({ fingerprint: null });
+    assert.equal(res.statusCode, 200);
+    assert.equal(await models.Notification.countDocuments({ user: "login-user" }), 0);
+    const updated = await models.Ban.findById(legacyBan._id).lean();
+    assert.ok(updated.flagNoticeAt);
+  });
+
   it("creates one account, ban and notice for concurrent first sign-ups", async function () {
     await gameBannedDevice({ fingerprints: [{ ...fp, unstable: "other" }] });
     const results = await Promise.all([login(), login()]);
