@@ -21,9 +21,11 @@ describe("fingerprint diagnostics access-log suppression", function () {
     const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
     assert.match(app, /skip:\s*\(req\)\s*=>\s*isPrivateAccessPath\(req\.path\)\s*\|\|\s*isPrivateAccessPath\(req\.originalUrl\)/);
     const nginx = fs.readFileSync(path.join(root, "react_main", "nginx.conf"), "utf8");
-    assert.match(
-      nginx,
-      /location ~\* \^\/api\/mod\/fingerprintDiagnostics\/\?\$ \{[\s\S]*?access_log off;/
-    );
+    const exempt = nginx.match(
+      /location ~\* \^\/api\/mod\/fingerprintDiagnostics\/\?\$ \{[\s\S]*?access_log off;[\s\S]*?\}/g
+    ) || [];
+    assert.ok(exempt.some((block) => /proxy_pass\s+http:\/\/backend:3000/.test(block)));
+    assert.ok(exempt.some((block) => /return 301 https:\/\/\$host\$request_uri/.test(block)));
+    assert.ok(exempt.length >= 2);
   });
 });
