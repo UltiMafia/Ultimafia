@@ -106,17 +106,22 @@ describe("public moderation action log", function () {
     assert.strictEqual((await get({ actionType: "Site Ban" })).length, 7);
   });
 
-  const privateAppealNames = ["Vote On Ban Appeal", "Ban Appeal Vote", "Ban Appeal Tally"];
+  const privateAppealNames = [
+    "Vote On Ban Appeal",
+    "Ban Appeal Vote",
+    "Ban Appeal Tally",
+    "Accept Ban Appeal",
+    "Deny Ban Appeal",
+  ];
 
-  it("hides appeal votes and tallies even with direct filters, but publishes decisions", async function () {
-    const decisions = ["Accept Ban Appeal", "Deny Ban Appeal"];
-    const get = createHandler([...privateAppealNames, ...decisions].map((name, i) => ({ name, date: 100 - i })));
-    assert.deepStrictEqual(Array.from(await get(), (action) => action.name), decisions);
+  it("hides every ban appeal action even with direct filters", async function () {
+    const get = createHandler(privateAppealNames.map((name, i) => ({ name, date: 100 - i })));
+    assert.deepStrictEqual(Array.from(await get(), (action) => action.name), []);
     for (const actionType of privateAppealNames)
       assert.strictEqual((await get({ actionType })).length, 0);
   });
 
-  it("publishes appeal decisions as system actions and hides historical decisive voters", async function () {
+  it("hides appeal decisions with historical decisive voters too", async function () {
     const records = [
       { name: "Accept Ban Appeal", date: 100, modId: "decisiveAdmin", args: ["bannedUser", "appeal1"] },
       { name: "Deny Ban Appeal", date: 90, modId: "decisiveAdmin", args: ["bannedUser", "appeal2"] },
@@ -124,12 +129,8 @@ describe("public moderation action log", function () {
     ];
     const get = createHandler(records, [{ id: "decisiveAdmin", name: "DecisiveAdmin" }]);
     const all = await get();
-    assert.deepStrictEqual(Array.from(all, (action) => action.name), ["Accept Ban Appeal", "Deny Ban Appeal", "Site Ban"]);
-    for (const decision of all.slice(0, 2)) {
-      assert.strictEqual("modId" in decision, false);
-      assert.strictEqual("mod" in decision, false);
-    }
-    assert.strictEqual(all[2].modId, "decisiveAdmin");
+    assert.deepStrictEqual(Array.from(all, (action) => action.name), ["Site Ban"]);
+    assert.strictEqual(all[0].modId, "decisiveAdmin");
 
     const filtered = await get({ staffName: "DecisiveAdmin" });
     assert.deepStrictEqual(Array.from(filtered, (action) => action.name), ["Site Ban"]);
@@ -182,13 +183,13 @@ describe("public moderation action log", function () {
     const feed = createFeed(records);
     const page = await feed(0, 3);
 
-    assert.deepStrictEqual(Array.from(page, (r) => r.targetLabel), ["Deny Ban Appeal", "Manage Credits", "Site Ban"]);
-    assert.strictEqual(page[0].actorId, null);
+    assert.deepStrictEqual(Array.from(page, (r) => r.targetLabel), ["Manage Credits", "Site Ban"]);
     assert(page.every((r) => !String(r.contentPreview).includes("secret justification")));
-    assert.strictEqual(page[1].contentPreview, "user9 artist");
+    assert.strictEqual(page[0].contentPreview, "user9 artist");
 
     const everything = await feed(0, 50);
-    assert.strictEqual(everything.length, 3);
+    assert.strictEqual(everything.length, 2);
     assert(everything.every((r) => r.targetLabel !== "Fingerprint Diagnostics View"));
+    assert(everything.every((r) => !["Accept Ban Appeal", "Deny Ban Appeal", "Vote On Ban Appeal", "Ban Appeal Vote", "Ban Appeal Tally"].includes(r.targetLabel)));
   });
 });

@@ -996,7 +996,7 @@ describe("site ban page and appeals", function () {
       c.votes.map((v) => v.justification).sort().should.deep.equal([SECRET, `${SECRET}-cmd`]);
     });
 
-    it("publishes a resolved appeal as a system decision without naming the decisive voter in public responses", async function () {
+    it("hides resolved appeal decisions from public responses while keeping the admin case outcome", async function () {
       const appealId = await filed();
       (await pageVote("otherAdmin", appealId, "accept", "first vote")).statusCode.should.equal(200);
       (await pageVote("banningAdmin", appealId, "accept", "resolves the appeal")).statusCode.should.equal(200);
@@ -1005,27 +1005,24 @@ describe("site ban page and appeals", function () {
       should.exist(decision);
       should.not.exist(decision.modId);
 
-      // Signed-out public moderation log.
+      // Signed-out public moderation log hides every ban appeal action.
       const log = await call(handlers.modLog, null);
       log.statusCode.should.equal(200);
-      const logged = log.body.find((action) => action.name === "Accept Ban Appeal");
-      should.exist(logged);
-      should.not.exist(logged.modId);
-      should.not.exist(logged.mod);
+      log.body.some((action) => /Ban Appeal/.test(String(action.name))).should.equal(false);
 
-      // Staff-name filters must not tie the decision to the decisive voter.
-      const filtered = await call(handlers.modLog, null, { query: { staffName: "BanningAdmin" } });
+      // Staff-name and action-type filters must not uncover hidden decisions.
+      const filtered = await call(handlers.modLog, null, {
+        query: { staffName: "BanningAdmin", actionType: "Accept Ban Appeal" },
+      });
       filtered.statusCode.should.equal(200);
-      filtered.body.some((action) => action.name === "Accept Ban Appeal").should.equal(false);
+      filtered.body.length.should.equal(0);
 
-      // Signed-in member activity feed.
+      // Signed-in member activity feed hides it too.
       const feed = await call(handlers.feed, "target", {
         query: { window: "24h", categories: "mod" },
       });
       feed.statusCode.should.equal(200);
-      const feedDecision = feed.body.items.find((item) => item.targetLabel === "Accept Ban Appeal");
-      should.exist(feedDecision);
-      should.equal(feedDecision.actorId, null);
+      feed.body.items.some((item) => /Ban Appeal/.test(String(item.targetLabel))).should.equal(false);
 
       // Historical decisive-voter rows are shown as System on the admin case.
       await models.ModAction.create({

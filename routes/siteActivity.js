@@ -50,7 +50,7 @@ const WINDOWS = {
 
 // Bump when what the public can see in moderation activity changes so clients
 // cannot revalidate a cached body from the previous visibility policy.
-const PUBLIC_ACTIVITY_POLICY_VERSION = 2;
+const PUBLIC_ACTIVITY_POLICY_VERSION = 3;
 
 function parseWindow(req) {
   const w = String(req.query.window || "24h");
