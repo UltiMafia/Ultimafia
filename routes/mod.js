@@ -747,17 +747,23 @@ router.post("/ban", async (req, res) => {
       await banAppeals.signOutToBanPage(altAccountIds);
     }
 
-    await routeUtils.createNotification(
-      {
-        content: `You have received a violation. Your ${
-          banTypeLabels[banType]
-        } ban expires on ${banExpires.toLocaleString()}.${
-          reason ? ` Reason: ${reason}` : ""
-        }`,
-        icon: "ban",
-      },
-      altAccountIds // Notify only banned alt accounts
-    );
+    const warnings = [];
+    try {
+      await routeUtils.createNotification(
+        {
+          content: `You have received a violation. Your ${
+            banTypeLabels[banType]
+          } ban expires on ${banExpires.toLocaleString()}.${
+            reason ? ` Reason: ${reason}` : ""
+          }`,
+          icon: "ban",
+        },
+        altAccountIds // Notify only banned alt accounts
+      );
+    } catch (e) {
+      logger.error(e);
+      warnings.push("notification");
+    }
 
     const modActionNames = {
       forum: "Forum Ban",
@@ -768,17 +774,29 @@ router.post("/ban", async (req, res) => {
       site: "Site Ban",
     };
 
-    routeUtils.createModAction(
-      userId,
-      modActionNames[banType],
-      [
-        userIdToBan,
-        lengthStr,
-        banScopeLogLabel(scope, altAccountIds, armor.skipped),
-      ],
-      reason
-    );
-    res.sendStatus(200);
+    try {
+      await routeUtils.createModAction(
+        userId,
+        modActionNames[banType],
+        [
+          userIdToBan,
+          lengthStr,
+          banScopeLogLabel(scope, altAccountIds, armor.skipped),
+        ],
+        reason
+      );
+    } catch (e) {
+      logger.error(e);
+      warnings.push("audit log");
+    }
+    if (warnings.length) {
+      res.status(200).json({
+        ok: true,
+        warning: `The ban was applied, but ${warnings.join(" and ")} failed.`,
+      });
+    } else {
+      res.sendStatus(200);
+    }
   } catch (e) {
     logger.error(e);
     errors.serverError(res, "Could not ban user. Please try again.");
@@ -1029,7 +1047,8 @@ router.post("/banAppeals/:appealId/vote", async (req, res) => {
 });
 
 // No reason on the vote entry: the mod log is public and the justification
-// is for the admins only.
+// is for the admins only. The outcome entry is stored as a system action so
+// publishing it does not identify the decisive voter.
 async function recordAppealVoteActions(modId, bannedUserId, result, vote) {
   await routeUtils.createModAction(modId, "Vote On Ban Appeal", [
     bannedUserId,
@@ -1038,7 +1057,7 @@ async function recordAppealVoteActions(modId, bannedUserId, result, vote) {
   ]);
   if (result.decided)
     await routeUtils.createModAction(
-      modId,
+      null,
       result.status === "accepted" ? "Accept Ban Appeal" : "Deny Ban Appeal",
       [bannedUserId, result.appeal.id]
     );
@@ -1172,11 +1191,23 @@ router.post("/unban", async (req, res) => {
       site: "Site Unban",
     };
 
-    routeUtils.createModAction(userId, modActionNames[banType], [
-      userIdToActOn,
-      banScopeLogLabel(scope, altAccountIds, armor.skipped),
-    ]);
-    res.sendStatus(200);
+    let auditLogged = true;
+    try {
+      await routeUtils.createModAction(userId, modActionNames[banType], [
+        userIdToActOn,
+        banScopeLogLabel(scope, altAccountIds, armor.skipped),
+      ]);
+    } catch (e) {
+      logger.error(e);
+      auditLogged = false;
+    }
+    if (auditLogged) res.sendStatus(200);
+    else {
+      res.status(200).json({
+        ok: true,
+        warning: "The unban was applied, but the audit log failed.",
+      });
+    }
   } catch (e) {
     logger.error(e);
     errors.serverError(res, "Could not unban user. Please try again.");
@@ -3094,6 +3125,15 @@ router.get("/actions", async function (req, res) {
       const staffIds = staffUsers.map((u) => u.id);
       if (staffIds.length > 0) {
         query.modId = { $in: staffIds };
+        // Appeal decisions are system-attributed; historical rows retain the
+        // decisive voter's modId, so a staff-name filter must exclude them.
+        const names = (query.name && query.name.$in) || publicModLog.publicStoredNames();
+        const staffVisible = names.filter((name) => !publicModLog.isSystemAction(name));
+        if (!staffVisible.length) {
+          res.send([]);
+          return;
+        }
+        query.name = { $in: staffVisible };
       } else {
         res.send([]);
         return;
@@ -3111,11 +3151,11 @@ router.get("/actions", async function (req, res) {
       ["mod", "id name avatar -_id"]
     );
 
-    // The mod log is public. Ban appeal vote justifications are for the
-    // admins only, so older vote entries that stored one as the reason
-    // don't show it.
+    // The mod log is public. hideAppealVoteReason and toPublicAction remove
+    // private reasons and strip the actor from system-attributed decisions
+    // (including historical rows stored with the decisive voter's modId).
     res.send(
-      actions.map(hideAppealVoteReason).map(publicModLog.toDisplayAction)
+      actions.map(hideAppealVoteReason).map(publicModLog.toPublicAction)
     );
   } catch (e) {
     logger.error(e);
