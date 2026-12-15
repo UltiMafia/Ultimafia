@@ -6,7 +6,6 @@ const cookieParser = require("cookie-parser");
 const bodyParser = require("body-parser");
 const morgan = require("morgan");
 const logger = require("./modules/logging")(".");
-const { isPrivateAccessPath } = require("./modules/accessLogFilter");
 
 const indexRouter = require("./routes/index");
 const authRouter = require("./routes/auth");
@@ -57,13 +56,7 @@ const passport = require("passport");
 
 const app = express();
 
-app.use(
-  morgan("combined", {
-    stream: logger.stream,
-    skip: (req) =>
-      isPrivateAccessPath(req.path) || isPrivateAccessPath(req.originalUrl),
-  })
-);
+app.use(morgan("combined", { stream: logger.stream }));
 // Sign-in may carry an optional device-snapshot payload for fingerprint diagnostics
 // (the canvas data URL alone is tens of kilobytes). Scope the larger limit to auth so
 // every other endpoint keeps the default 100 kb body cap.
