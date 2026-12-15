@@ -16,6 +16,7 @@ const { sendFlaggedUserDiscordAlert } = require("./report");
 const { normalizeFingerprint, checkFingerprintBan } = require("../modules/fingerprintBan");
 const { recordLoginFingerprint } = require("../modules/fingerprintLogin");
 const { recordFingerprintDiagnostic } = require("../modules/fingerprintDiagnostics");
+const { isBlockedIP, BLOCKED_IPV4_RANGES } = require("../modules/blockedIpRange");
 const {
   isArmored,
   sharesSignupEvidenceWithArmor,
@@ -315,6 +316,66 @@ function activeBanQuery(userId, extra = {}, now = Date.now()) {
   };
 }
 
+const IP_FLAG_PERMISSIONS = [
+  "vote",
+  "createThread",
+  "postReply",
+  "publicChat",
+  "privateChat",
+  "playGame",
+  "editBio",
+  "editPronouns",
+  "changeName",
+];
+
+const SUSPICIOUS_IP_NOTIFICATION = {
+  // Deliberately vague: a restricted user is never told which signal matched.
+  content: `Your IP address has been flagged as suspicious. Please message an admin or moderator in the chat panel to gain full access to the site. A list of moderators can be found by clicking on this message.`,
+  icon: "flag",
+  link: "/policy/moderation",
+};
+
+function blockedIPReason() {
+  return `IP in blocked range (${BLOCKED_IPV4_RANGES.join(", ")})`;
+}
+
+// Restrict an existing account that signs in from a blocked IP range.
+// Idempotent: an account already flagged with a running ipFlag ban is left
+// alone, and a moderator's Whitelist clears the restriction for good.
+async function restrictAccountForBlockedIP(userId) {
+  const user = await models.User.findOne({ id: userId })
+    .select("id name flagged")
+    .lean();
+  if (!user) return false;
+  if (await models.ModAction.exists({ name: "Whitelist", args: userId }))
+    return false;
+  const activeBan = await models.Ban.findOne(
+    activeBanQuery(userId, { type: "ipFlag" })
+  )
+    .select("_id")
+    .lean();
+  if (activeBan && user.flagged) return false;
+  await models.User.updateOne({ id: userId }, { $set: { flagged: true } }).exec();
+  if (!activeBan) {
+    await routeUtils.banUser(userId, 0, IP_FLAG_PERMISSIONS, "ipFlag");
+    try {
+      await routeUtils.createNotification(
+        { ...SUSPICIOUS_IP_NOTIFICATION },
+        [userId]
+      );
+    } catch (e) {
+      logger.error(e);
+    }
+    try {
+      sendFlaggedUserDiscordAlert(user.name || userId, userId, blockedIPReason());
+    } catch (e) {
+      logger.error(e);
+    }
+  }
+  await redis.cacheUserPermissions(userId);
+  return true;
+}
+
 async function authSuccess(req, uid, email, discordProfile, fingerprint, provider) {
   try {
     /* *** Scenarios ***
@@ -344,6 +405,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       deleted: true,
     }).select("id discordId");
     const fingerprintMatch = normalizeFingerprint(fingerprint);
+    const ipBlocked = isBlockedIP(ip);
 
     // The Firebase account changed its email (verified): sign in to the same
     // site account and store the new address instead of making a new account.
@@ -452,7 +514,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
         return armorShared;
       };
 
-      const checks = { ip: bannedSameIP.length ? "match" : "no-match", fingerprint: "not-run" };
+      const checks = { ip: bannedSameIP.length ? "match" : "no-match", fingerprint: "not-run", blockedRange: ipBlocked ? "match" : "no-match" };
       const recordSignup = (outcome, fp, userId) => recordFingerprintDiagnostic({
         userId, source: "signup", raw: fingerprint, fp, checks, outcome,
       });
@@ -544,8 +606,12 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       }
 
       var fingerprintRestricted = fingerprintBan === "restrict";
-      var suspicious = fingerprintRestricted;
-      var flagReason = fingerprintRestricted ? "Device fingerprint matches a banned user" : null;
+      var suspicious = fingerprintRestricted || ipBlocked;
+      var flagReason = ipBlocked
+        ? blockedIPReason()
+        : fingerprintRestricted
+        ? "Device fingerprint matches a banned user"
+        : null;
       var flaggedSameIP = await models.User.find({
         ip: ip,
         flagged: true,
@@ -609,7 +675,8 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       } else {
         await syncRankedCompetitiveAccess(id);
       }
-      checks.restriction = fingerprintRestricted ? "fingerprint" :
+      checks.restriction = ipBlocked ? "blocked-ip-range" :
+        fingerprintRestricted ? "fingerprint" :
         flagReason?.startsWith("High fraud score") ? "ip-reputation" :
         flagReason === "Shared IP with flagged user" ? "shared-ip" :
         flagReason === "Shared email with flagged user" ? "shared-email" : "none";
@@ -671,6 +738,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
 
       await models.User.updateOne({ id: id }, { $addToSet: { ip: ip } });
       await recordLoginFingerprint(id, fingerprint);
+      if (ipBlocked) await restrictAccountForBlockedIP(id);
 
       // Link Discord profile if logging in with Discord.
       if (discordProfile && !user.discordId) {
