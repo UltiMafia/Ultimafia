@@ -172,6 +172,32 @@ describe("moderation fingerprint parity endpoints", function () {
     res.headers["Cache-Control"].should.equal("no-store");
   });
 
+  it("denies anonymous, token-authenticated and malformed diagnostic requests", async function () {
+    const anonymous = response();
+    await handlers.diagnostics(
+      { session: {}, query: { userId: "target" }, headers: {}, connection: {} },
+      anonymous
+    );
+    anonymous.statusCode.should.equal(401);
+
+    const malformed = response();
+    await handlers.diagnostics(request({ query: { userId: "../bad" } }), malformed);
+    malformed.statusCode.should.equal(400);
+
+    const routeUtils = require("../routes/utils");
+    const originalVerify = routeUtils.verifyLoggedIn;
+    routeUtils.verifyLoggedIn = async () => "mod";
+    try {
+      const tokenRequest = request({ query: { userId: "target" } });
+      tokenRequest.devApi = true;
+      const denied = response();
+      await handlers.diagnostics(tokenRequest, denied);
+      denied.statusCode.should.equal(403);
+    } finally {
+      routeUtils.verifyLoggedIn = originalVerify;
+    }
+  });
+
   async function users(documents) {
     await models.User.create(documents.map((document) => ({ deleted: false, ...document })));
   }
