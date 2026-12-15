@@ -254,7 +254,6 @@ async function banUser(
   extra = {}
 ) {
   var ban = new models.Ban({
-    ...(extra._id ? { _id: extra._id } : {}),
     id: shortid.generate(),
     userId,
     modId,
@@ -267,8 +266,6 @@ async function banUser(
     scope: extra.scope || undefined,
     reportIds:
       extra.reportIds && extra.reportIds.length ? extra.reportIds : undefined,
-    flagNoticeAt: extra.flagNoticeAt,
-    flagAlertAt: extra.flagAlertAt,
   });
   await ban.save();
   await redis.cacheUserPermissions(userId);

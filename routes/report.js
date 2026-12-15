@@ -300,10 +300,9 @@ async function sendFlaggedUserDiscordAlert(userName, odlld, reason) {
     await axios.post(webhookURL, {
       content: `${ping}${title}${details}`,
       username: "FlagBot",
-    }, { timeout: 2000 });
+    });
   } catch (discordError) {
     logger.warn("Failed to send flagged user Discord notification:", discordError);
-    throw discordError;
   }
 }
 

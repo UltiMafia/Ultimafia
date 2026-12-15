@@ -1,5 +1,4 @@
 const express = require("express");
-const mongoose = require("mongoose");
 const shortid = require("shortid");
 const constants = require("../data/constants");
 const publicModLog = require("../modules/publicModLog");
@@ -30,15 +29,6 @@ const skillRating = require("../modules/skillRating");
 const blocks = require("../modules/blocks");
 const banAppeals = require("../modules/banAppeals");
 const plotArmor = require("../modules/plotArmor");
-function suspiciousBanObjectId(userId) {
-  const hex = crypto
-    .createHash("sha256")
-    .update(`suspicious-ip-flag:${userId}`)
-    .digest("hex")
-    .slice(0, 24);
-  return new mongoose.Types.ObjectId(hex);
-}
-
 const router = express.Router();
 
 router.get("/groups", async function (req, res) {
@@ -1278,81 +1268,18 @@ router.post("/whitelist", async (req, res) => {
 
     if (!(await routeUtils.verifyPermission(res, userId, perm))) return;
 
-    const clearToken = crypto.randomBytes(12).toString("hex");
-    let priorClaim = null;
-    if (models.SuspiciousFlag) {
-      for (let attempt = 0; attempt < 3; attempt++) {
-        try {
-          priorClaim = await models.SuspiciousFlag.findOneAndUpdate(
-            { _id: userIdToActOn },
-            {
-              $set: { clearedAt: Date.now(), clearToken },
-              $unset: { blacklistedAt: 1 },
-              $setOnInsert: { createdAt: Date.now() },
-            },
-            { upsert: true, new: false }
-          ).lean();
-          break;
-        } catch (e) {
-          if (e.code !== 11000 || attempt === 2) throw e;
-        }
-      }
-    }
-
-    try {
-      await models.Ban.deleteMany({
-        userId: userIdToActOn,
-        type: "ipFlag",
-      }).exec();
-    } catch (e) {
-      // Roll back this request's clearance only (fenced by clearToken), never a
-      // concurrent request's successful clearance.
-      if (models.SuspiciousFlag) {
-        if (!priorClaim) {
-          await models.SuspiciousFlag.deleteOne({
-            _id: userIdToActOn,
-            clearToken,
-          }).exec();
-        } else {
-          const restore = { $set: {}, $unset: {} };
-          if (priorClaim.clearedAt) restore.$set.clearedAt = priorClaim.clearedAt;
-          else restore.$unset.clearedAt = 1;
-          if (priorClaim.clearToken) restore.$set.clearToken = priorClaim.clearToken;
-          else restore.$unset.clearToken = 1;
-          if (priorClaim.blacklistedAt) restore.$set.blacklistedAt = priorClaim.blacklistedAt;
-          else restore.$unset.blacklistedAt = 1;
-          if (Object.keys(restore.$set).length === 0) delete restore.$set;
-          if (Object.keys(restore.$unset).length === 0) delete restore.$unset;
-          if (restore.$set || restore.$unset) {
-            await models.SuspiciousFlag.updateOne(
-              { _id: userIdToActOn, clearToken },
-              restore
-            ).exec();
-          }
-        }
-      }
-      throw e;
-    }
+    await models.Ban.deleteMany({
+      userId: userIdToActOn,
+      type: "ipFlag",
+    }).exec();
     await models.User.updateOne(
       { id: userIdToActOn },
       { $set: { flagged: false } }
     ).exec();
     await redis.cacheUserPermissions(userIdToActOn);
 
-    let auditLogged = true;
-    try {
-      await routeUtils.createModAction(userId, "Whitelist", [userIdToActOn]);
-    } catch (e) {
-      logger.error(e);
-      auditLogged = false;
-    }
-    if (auditLogged) res.sendStatus(200);
-    else {
-      res.status(200).json({
-        ok: true,
-        warning: "The whitelist was applied, but the audit log failed.",
-      });
-    }
+    routeUtils.createModAction(userId, "Whitelist", [userIdToActOn]);
+    res.sendStatus(200);
   } catch (e) {
     logger.error(e);
     errors.serverError(res, "Could not whitelist user. Please try again.");
@@ -1455,104 +1382,30 @@ router.post("/blacklist", async (req, res) => {
 
     if (!(await routeUtils.verifyPermission(res, userId, perm))) return;
 
-    if (models.SuspiciousFlag) {
-      try {
-        await models.SuspiciousFlag.updateOne(
-          { _id: userIdToActOn },
-          {
-            $set: { blacklistedAt: Date.now() },
-            $unset: { clearedAt: 1, clearToken: 1 },
-            $setOnInsert: { createdAt: Date.now() },
-          },
-          { upsert: true }
-        ).exec();
-      } catch (e) {
-        if (e.code !== 11000) throw e;
-        await models.SuspiciousFlag.updateOne(
-          { _id: userIdToActOn },
-          { $set: { blacklistedAt: Date.now() }, $unset: { clearedAt: 1, clearToken: 1 } }
-        ).exec();
-      }
-    }
-
-    let blacklistBan = await models.Ban.findOne({
-      userId: userIdToActOn,
-      type: "ipFlag",
-      $or: [{ expires: 0 }, { expires: { $gt: Date.now() } }],
-    });
-    if (blacklistBan) {
-      await redis.cacheUserPermissions(userIdToActOn);
-    } else {
-      try {
-        blacklistBan = await routeUtils.banUser(
-          userIdToActOn,
-          0,
-          [
-            "vote",
-            "createThread",
-            "postReply",
-            "publicChat",
-            "privateChat",
-            "playGame",
-            "editBio",
-            "editPronouns",
-            "changeName",
-          ],
-          "ipFlag",
-          undefined,
-          undefined,
-          { _id: suspiciousBanObjectId(userIdToActOn) }
-        );
-      } catch (e) {
-        if (e.code !== 11000) throw e;
-        blacklistBan = await models.Ban.findOne({
-          _id: suspiciousBanObjectId(userIdToActOn),
-          userId: userIdToActOn,
-          type: "ipFlag",
-        });
-        if (!blacklistBan) throw e;
-        await redis.cacheUserPermissions(userIdToActOn);
-      }
-    }
-
-    // Shared notice claim with login enforcement: only one sender wins.
-    // Existing random-id rows without a marker are legacy rows whose notice was
-    // already delivered by the pre-marker code; record it without resending.
-    const blacklistBanIsLegacyRandom =
-      String(blacklistBan._id) !== String(suspiciousBanObjectId(userIdToActOn));
-    const existingMissingMarker = !blacklistBan.flagNoticeAt;
-    if (blacklistBanIsLegacyRandom && existingMissingMarker) {
-      await models.Ban.updateOne(
-        { _id: blacklistBan._id, flagNoticeAt: { $exists: false } },
-        { $set: { flagNoticeAt: Date.now() } }
-      ).exec();
-    }
-    const blacklistNoticeClaim =
-      blacklistBanIsLegacyRandom && existingMissingMarker
-        ? null
-        : await models.Ban.findOneAndUpdate(
-            { _id: blacklistBan._id, flagNoticeAt: { $exists: false } },
-            { $set: { flagNoticeAt: Date.now() } },
-            { new: true }
-          ).select("_id").lean();
-    if (blacklistNoticeClaim) {
-      try {
-        await routeUtils.createNotification(
-          {
-            content: `Your IP address has been flagged as suspicious. Please message an admin or moderator in the chat panel to gain full access to the site. A list of moderators can be found by clicking on this message.`,
-            icon: "flag",
-            link: "/policy/moderation",
-          },
-          [userIdToActOn]
-        );
-      } catch (e) {
-        await models.Ban.updateOne(
-          { _id: blacklistBan._id },
-          { $unset: { flagNoticeAt: 1 } }
-        ).exec();
-        throw e;
-      }
-    }
+    await routeUtils.banUser(
+      userIdToActOn,
+      0,
+      [
+        "vote",
+        "createThread",
+        "postReply",
+        "publicChat",
+        "privateChat",
+        "playGame",
+        "editBio",
+        "editPronouns",
+        "changeName",
+      ],
+      "ipFlag"
+    );
+    await routeUtils.createNotification(
+      {
+        content: `Your IP address has been flagged as suspicious. Please message an admin or moderator in the chat panel to gain full access to the site. A list of moderators can be found by clicking on this message.`,
+        icon: "flag",
+        link: "/policy/moderation",
+      },
+      [userIdToActOn]
+    );
     await redis.cacheUserInfo(userIdToActOn, true);
     await models.User.updateOne(
       { id: userIdToActOn },
@@ -1560,20 +1413,8 @@ router.post("/blacklist", async (req, res) => {
     ).exec();
     await redis.cacheUserPermissions(userIdToActOn);
 
-    let blacklistAuditLogged = true;
-    try {
-      await routeUtils.createModAction(userId, "Blacklist", [userIdToActOn]);
-    } catch (e) {
-      logger.error(e);
-      blacklistAuditLogged = false;
-    }
-    if (blacklistAuditLogged) res.sendStatus(200);
-    else {
-      res.status(200).json({
-        ok: true,
-        warning: "The blacklist was applied, but the audit log failed.",
-      });
-    }
+    routeUtils.createModAction(userId, "Blacklist", [userIdToActOn]);
+    res.sendStatus(200);
   } catch (e) {
     logger.error(e);
     errors.serverError(res, "Could not blacklist user. Please try again.");

@@ -10,81 +10,35 @@ function normalizeFingerprint(raw) {
   return values;
 }
 
-function validCoreDigest(value) {
-  return (
-    process.env.FINGERPRINT_CORE_MATCHING === "true" &&
-    typeof value === "string" &&
-    /^[0-9a-f]{64}$/.test(value)
-  );
-}
-
 function classifyFingerprintMatch(records, fp) {
   let stableMatch = false;
-  const core = validCoreDigest(fp.coreDigest) ? fp.coreDigest : null;
   for (const record of records || []) {
-    if (!record || typeof record !== "object" || record.platform !== fp.platform) continue;
-    if (record.stable === fp.stable) {
-      if ((record.unstable || "") === fp.unstable) return "block";
-      stableMatch = true;
-      continue;
-    }
-    // A changed stable hash from a canvas-randomising browser can still be
-    // the same device, but only trust the core when the mutable environment
-    // matches too; a core-only mismatch must not become a soft restriction.
-    if (
-      core &&
-      fp.unstable &&
-      validCoreDigest(record.coreDigest) &&
-      record.coreDigest === core &&
-      (record.unstable || "") === fp.unstable
-    ) {
-      return "block";
-    }
+    if (record.platform !== fp.platform || record.stable !== fp.stable) continue;
+    if ((record.unstable || "") === fp.unstable) return "block";
+    stableMatch = true;
   }
   return stableMatch ? "restrict" : null;
 }
 
-// options.excludeUserId keeps a returning account's own fingerprint record out
-// of the evidence: otherwise its temporary game ban would match itself and
-// become a permanent ipFlag restriction.
-async function checkFingerprintBan(fp, { excludeUserId = null } = {}) {
-  const clauses = [{ fingerprints: { $elemMatch: { platform: fp.platform, stable: fp.stable } } }];
-  if (validCoreDigest(fp.coreDigest)) {
-    clauses.push({ fingerprints: { $elemMatch: { platform: fp.platform, coreDigest: fp.coreDigest } } });
-  }
-  const users = await models.User.find(clauses.length === 1 ? clauses[0] : { $or: clauses })
-    .select("id fingerprints").lean();
-  const candidates = excludeUserId ? users.filter((user) => user.id !== excludeUserId) : users;
-  if (!candidates.length) return null;
-
-  // Site-ban status comes from the active Ban rows, matching the ban-page
-  // sign-in path: users.banned can be stale after expiry or lag behind a newer
-  // site ban.
-  const now = Date.now();
-  const active = { $or: [{ expires: 0 }, { expires: { $gt: now } }] };
-  const ids = candidates.map((user) => user.id);
-  const [siteBannedIds, gameBannedIds] = await Promise.all([
-    models.Ban.distinct("userId", {
-      userId: { $in: ids },
-      $and: [
-        { $or: [{ type: "site" }, { type: "bannedUser" }] },
-        active,
-      ],
-    }),
-    models.Ban.distinct("userId", {
-      userId: { $in: ids }, type: "game", permissions: "playGame", ...active,
-    }),
-  ]);
-  const siteBanned = new Set(siteBannedIds);
-  const gameBanned = new Set(gameBannedIds);
-
-  const siteRecords = candidates.filter((user) => siteBanned.has(user.id)).flatMap((user) => user.fingerprints);
+async function checkFingerprintBan(fp) {
+  const users = await models.User.find({
+    fingerprints: { $elemMatch: { platform: fp.platform, stable: fp.stable } },
+  }).select("id banned fingerprints").lean();
+  const siteRecords = users.filter((user) => user.banned).flatMap((user) => user.fingerprints);
   const siteMatch = classifyFingerprintMatch(siteRecords, fp);
   if (siteMatch === "block") return siteMatch;
 
-  const gameRecords = candidates
-    .filter((user) => !siteBanned.has(user.id) && gameBanned.has(user.id))
-    .flatMap((user) => user.fingerprints);
+  const gameCandidates = users.filter((user) => !user.banned);
+  if (!gameCandidates.length) return siteMatch;
+
+  const gameBans = await models.Ban.distinct("userId", {
+    userId: { $in: gameCandidates.map((user) => user.id) },
+    type: "game",
+    permissions: "playGame",
+    $or: [{ expires: 0 }, { expires: { $gt: Date.now() } }],
+  });
+  const gameBannedIds = new Set(gameBans);
+  const gameRecords = gameCandidates.filter((user) => gameBannedIds.has(user.id)).flatMap((user) => user.fingerprints);
   const gameMatch = classifyFingerprintMatch(gameRecords, fp);
 
   // Without an unstable component, a game-ban match is only a partial match.

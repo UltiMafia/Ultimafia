@@ -8,13 +8,12 @@ import {
 
 const labels = {
   allowed: "Allowed", restricted: "Restricted", "blocked-ip": "Blocked by IP",
-  "blocked-account": "Blocked (account ban)",
   "blocked-fingerprint": "Blocked by fingerprint", "not-run": "Not run",
   "no-match": "No match", "exempt-match": "Match (exempt)", block: "Full match",
   restrict: "Partial match", match: "Match", present: "Present", absent: "Absent",
   invalid: "Invalid", verified: "Verified", mismatch: "Hash mismatch", unsupported: "Unsupported",
   "ip-reputation": "IP reputation", "shared-ip": "Shared IP", "shared-email": "Shared email",
-  fingerprint: "Fingerprint match", whitelisted: "Cleared by staff", armored: "Plot Armor",
+  fingerprint: "Fingerprint match",
 };
 const display = (value) => labels[value] ?? value ?? "—";
 const fields = {
@@ -50,7 +49,7 @@ function Timeline({ rows, showComponents }) {
       </Stack>
       <Details values={{ ...row, ...row.checks }} rows={[
         ["signal", "Fingerprint received"], ["componentStatus", "Components"],
-        ...(row.checks ? [["fingerprint", "Fingerprint check"], ["ip", "IP check"], ...(row.checks.fingerprintExempt ? [["exemption", "Fingerprint exemption"]] : []), ...(row.checks.review ? [["review", "Review"]] : []), ...(row.outcome === "restricted" ? [["restriction", "Restriction reason"]] : [])] : []),
+        ...(row.checks ? [["fingerprint", "Fingerprint check"], ["ip", "IP check"], ...(row.checks.fingerprintExempt ? [["exemption", "Fingerprint exemption"]] : []), ...(row.outcome === "restricted" ? [["restriction", "Restriction reason"]] : [])] : []),
       ].map(([key, label]) => key === "exemption" ? ["fingerprintExempt", label] : [key, label])} />
       {showComponents && (row.components ? <>
         <Divider sx={{ my: 1.5 }} />

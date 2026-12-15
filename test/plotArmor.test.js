@@ -280,7 +280,6 @@ describe("PLOT_ARMOR_USER_IDS (Plot Armor)", function () {
       async function setup(kind, armoredFields) {
         identity = { uid: "uid-new", email: signupEmail };
         await models.User.create({ id: "bannedZ", name: "bannedZ", email: ["z@example.test"], banned: true, deleted: false, ...bannedFor[kind] });
-        await models.Ban.create({ id: "bannedz-site-ban", userId: "bannedZ", type: "site", expires: 0, auto: false });
         await models.User.create({ id: "armored", name: "armored", email: ["armored@example.test"], deleted: false, ...armoredFields });
       }
 
