@@ -972,6 +972,9 @@ var schemas = {
       // report(s) whose ruling issued the ban. Older bans have neither.
       scope: String,
       reportIds: { type: [String], default: undefined },
+      // Sparse unique key for idempotent automatic restrictions (for example a
+      // suspicious fingerprint flag created concurrently by signup and login).
+      autoKey: { type: String, unique: true, sparse: true },
     },
     {
       toObject: { virtuals: true },

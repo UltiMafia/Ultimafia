@@ -46,6 +46,54 @@ const SUSPICIOUS_RESTRICT_PERMISSIONS = [
   "changeName",
 ];
 
+// Idempotent suspicious-account restriction used by both sign-up and returning
+// logins. The Ban row is authoritative and claimed with a sparse unique
+// autoKey, so concurrent sign-up/login paths create exactly one permanent
+// ipFlag ban; derived state and notices are only written by the creator, and
+// cache refresh runs on every call so a failed post-save refresh is repaired
+// on the next matched request.
+async function ensureSuspiciousRestriction(userId, name, flagReason) {
+  const active = activeBanQuery(userId, { type: "ipFlag" });
+  let created = false;
+  if (!(await models.Ban.exists(active))) {
+    try {
+      await models.Ban.create({
+        id: shortid.generate(),
+        userId,
+        expires: 0,
+        permissions: SUSPICIOUS_RESTRICT_PERMISSIONS,
+        type: "ipFlag",
+        auto: true,
+        createdAt: Date.now(),
+        autoKey: `suspicious-ip-flag:${userId}`,
+      });
+      created = true;
+    } catch (e) {
+      if (e.code !== 11000) throw e;
+      if (!(await models.Ban.exists(active))) throw e;
+    }
+  }
+  await models.User.updateOne({ id: userId }, { $set: { flagged: true } });
+  if (created) {
+    try {
+      await routeUtils.createNotification(
+        {
+          // Deliberately vague: a restricted user is never told which signal
+          // matched. The true reason goes to the staff-only Discord alert.
+          content: `Your IP address has been flagged as suspicious. Please message an admin or moderator in the chat panel to gain full access to the site. A list of moderators can be found by clicking on this message.`,
+          icon: "flag",
+          link: "/policy/moderation",
+        },
+        [userId]
+      );
+      sendFlaggedUserDiscordAlert(name, userId, flagReason || "Suspicious IP");
+    } catch (e) {
+      logger.warn(`Suspicious restriction notice failed for ${userId}`);
+    }
+  }
+  await redis.cacheUserPermissions(userId);
+}
+
 passport.use(
   new DiscordStrategy(
     {
@@ -599,26 +647,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
 
       if (suspicious) {
         //(6)
-        await models.User.updateOne({ id }, { $set: { flagged: true } }).exec();
-        await routeUtils.banUser(
-          id,
-          0,
-          SUSPICIOUS_RESTRICT_PERMISSIONS,
-          "ipFlag"
-        );
-        await routeUtils.createNotification(
-          {
-            // Deliberately vague: a restricted user is never told which signal matched, even when the
-            // real cause was the device fingerprint. The true reason goes to the staff-only Discord alert
-            // below via flagReason.
-            content: `Your IP address has been flagged as suspicious. Please message an admin or moderator in the chat panel to gain full access to the site. A list of moderators can be found by clicking on this message.`,
-            icon: "flag",
-            link: "/policy/moderation",
-          },
-          [id]
-        );
-
-        sendFlaggedUserDiscordAlert(name, id, flagReason || "Suspicious IP");
+        await ensureSuspiciousRestriction(id, name, flagReason || "Suspicious IP");
       } else {
         await syncRankedCompetitiveAccess(id);
       }
@@ -687,7 +716,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
 
       await models.User.updateOne({ id: id }, { $addToSet: { ip: ip } });
 
-      const loginUser = await models.User.findOne({ id }).select("name flagged").lean();
+      const loginUser = await models.User.findOne({ id }).select("name").lean();
       const fingerprintBan = fingerprintMatch
         ? await checkFingerprintBan(fingerprintMatch, { excludeUserId: id })
         : null;
@@ -696,7 +725,6 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       };
       let restricted = false;
       if (fingerprintBan) {
-        const activeIpFlag = await models.Ban.exists(activeBanQuery(id, { type: "ipFlag" }));
         // A manual whitelist clears the ipFlag restriction; do not re-flag a
         // cleared shared-device false positive on every later login.
         const cleared = models.ModAction
@@ -706,48 +734,13 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
           checks.review = "armored";
         } else if (cleared) {
           checks.review = "whitelisted";
-        } else if (activeIpFlag) {
-          restricted = true;
-        } else if (loginUser?.flagged) {
-          restricted = true;
         } else {
-          // Claim the restriction atomically so concurrent matched logins do
-          // not create duplicate bans or notifications. On a Ban save failure
-          // release the claim so the next login retries the authoritative ban.
-          const claimed = await models.User.findOneAndUpdate(
-            { id, flagged: { $ne: true } },
-            { $set: { flagged: true } },
-            { new: true }
-          ).select("_id").lean();
-          if (!claimed) {
-            restricted = true;
-          } else {
-            try {
-              await routeUtils.banUser(id, 0, SUSPICIOUS_RESTRICT_PERMISSIONS, "ipFlag");
-            } catch (e) {
-              await models.User.updateOne({ id, flagged: true }, { $set: { flagged: false } });
-              throw e;
-            }
-            try {
-              await routeUtils.createNotification(
-                {
-                  // Same vague cover story as the sign-up restriction.
-                  content: `Your IP address has been flagged as suspicious. Please message an admin or moderator in the chat panel to gain full access to the site. A list of moderators can be found by clicking on this message.`,
-                  icon: "flag",
-                  link: "/policy/moderation",
-                },
-                [id]
-              );
-              sendFlaggedUserDiscordAlert(
-                loginUser?.name || id,
-                id,
-                "Device fingerprint matches a banned user"
-              );
-            } catch (e) {
-              logger.warn(`Login fingerprint restriction notice failed for ${id}`);
-            }
-            restricted = true;
-          }
+          await ensureSuspiciousRestriction(
+            id,
+            loginUser?.name || id,
+            "Device fingerprint matches a banned user"
+          );
+          restricted = true;
         }
       }
       await recordLoginFingerprint(id, fingerprint, {

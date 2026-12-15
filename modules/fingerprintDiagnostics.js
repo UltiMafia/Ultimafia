@@ -87,12 +87,14 @@ async function recordFingerprintDiagnostic({ userId, source, raw, fp, checks, ou
   try {
     const at = new Date();
     const inspected = inspectComponents(raw?.components, fp);
+    const { coreDigest: _coreDigest, ...diagnosticFingerprint } = fp || {};
     await models.FingerprintDiagnostic.create({
       userId, source, at, expiresAt: new Date(at.getTime() + retention), checks, outcome,
       signal: !fp ? (raw == null ? "absent" : "invalid") : "present",
       componentStatus: inspected.componentStatus,
       // Denied signups have no account; don't retain component values or hashes.
-      ...(userId && fp ? { fingerprint: fp, components: inspected.components } : {}),
+      // The server-derived core digest stays on User.fingerprints only.
+      ...(userId && fp ? { fingerprint: diagnosticFingerprint, components: inspected.components } : {}),
     });
   } catch (_) {
     console.warn("Could not write fingerprint diagnostic");

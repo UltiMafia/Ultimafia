@@ -53,6 +53,7 @@ describe("fingerprint diagnostics", function () {
   });
   it("stores timestamped login/signup decisions without retaining the raw canvas or denied payload", async function () {
     const raw = fixture(), fp = matcher.loaded.normalizeFingerprint(raw);
+    fp.coreDigest = "a".repeat(64);
     const { recordFingerprintDiagnostic } = diagnostics.loaded;
     await recordFingerprintDiagnostic({ userId: "new", source: "signup", outcome: "allowed", raw, fp, checks: { fingerprint: "no-match" } });
     await recordFingerprintDiagnostic({ userId: "new", source: "login", raw, fp });
@@ -61,6 +62,7 @@ describe("fingerprint diagnostics", function () {
     assert.equal(rows.length, 3);
     const allowed = rows.find((row) => row.outcome === "allowed");
     assert.equal(allowed.checks.fingerprint, "no-match");
+    assert.equal(allowed.fingerprint.coreDigest, undefined);
     assert.equal(allowed.components.stable.platform, "test Ω");
     assert.equal(allowed.components.stable.canvas, undefined);
     assert.match(allowed.components.stable.canvasDigest, /^[0-9a-f]{64}$/);

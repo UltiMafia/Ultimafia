@@ -3,7 +3,7 @@
 Both features are off by default and have separate server controls:
 
 - `FINGERPRINT_DIAGNOSTICS=true` records component snapshots and check outcomes in the seven-day `FingerprintDiagnostic` collection for staff review. It is not required for matching.
-- `FINGERPRINT_CORE_MATCHING=true` derives a canvas-independent `coreDigest` from verified component snapshots and lets fingerprint-ban matching use it. With this flag off, `coreDigest` is neither derived nor matched (existing stored digests are ignored) and only the legacy `platform`/`stable`/`unstable` hashes match. Turn it off to roll back core matching without affecting legacy matching.
+- `FINGERPRINT_CORE_MATCHING=true` derives a canvas-independent `coreDigest` from verified component snapshots and lets fingerprint-ban matching use it. With this flag off, `coreDigest` is neither derived nor matched (existing stored digests are ignored) and only the legacy `platform`/`stable`/`unstable` hashes match. Turn it off to roll back core matching without affecting legacy matching. Turning it off stops new core-only matches but does not lift restrictions already issued.
 
 Component transmission is enabled separately with `REACT_APP_FINGERPRINT_DIAGNOSTICS=true` at web build time. Do not enable any of these without reviewing the site's privacy disclosures and staff permissions.
 

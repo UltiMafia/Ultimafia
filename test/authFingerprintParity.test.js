@@ -6,7 +6,7 @@ const { createFingerprintMongo } = require("./helpers/fingerprintMongo");
 
 describe("Firebase auth fingerprint evidence parity", function () {
   this.timeout(20000);
-  let database, models, handler, identity, diagnostics;
+  let database, models, handler, identity, diagnostics, redisStub;
   const previous = new Map();
   const environment = new Map();
   const fp = { platform: "web", stable: "auth-device", unstable: "exact" };
@@ -31,7 +31,8 @@ describe("Firebase auth fingerprint evidence parity", function () {
       process.env[name] = value;
     }
     replace("../db/models", models);
-    replace("../modules/redis", { async hasPermission() { return true; }, async cacheUserPermissions() {} });
+    redisStub = { async hasPermission() { return true; }, async cacheUserPermissions() {} };
+    replace("../modules/redis", redisStub);
     replace("../modules/logging", () => ({ error() {}, warn() {}, info() {} }));
     replace("../modules/userEligibility", { async syncRankedCompetitiveAccess() {} });
     replace("../routes/report", { sendFlaggedUserDiscordAlert() {} });
@@ -136,7 +137,7 @@ describe("Firebase auth fingerprint evidence parity", function () {
 
   async function siteBannedDevice({ fingerprints = [fp], banned = true } = {}) {
     await models.User.create({ id: "banned", name: "banned", email: ["other@example.test"], banned, fingerprints });
-    await models.Ban.create({ id: "site-ban", userId: "banned", type: "site", permissions: ["signIn"], expires: 0 });
+    await models.Ban.create({ id: "site-ban", userId: "banned", type: "site", expires: 0 });
   }
 
   for (const [description, expiry] of [["a permanent", () => 0], ["an unexpired", () => Date.now() + 60000]]) {
@@ -371,15 +372,14 @@ describe("Firebase auth fingerprint evidence parity", function () {
   it("retries the restriction on the next login after a ban write failure", async function () {
     await gameBannedDevice();
     await account();
-    const utils = require("../routes/utils");
-    const originalBanUser = utils.banUser;
+    const originalCreate = models.Ban.create;
     let fail = true;
-    utils.banUser = async function (...args) {
+    models.Ban.create = async function (...args) {
       if (fail) {
         fail = false;
         throw new Error("ban write failed");
       }
-      return originalBanUser.apply(this, args);
+      return originalCreate.apply(models.Ban, args);
     };
     try {
       await login();
@@ -391,8 +391,53 @@ describe("Firebase auth fingerprint evidence parity", function () {
       user = await models.User.findOne({ id: "login-user" }).lean();
       assert.equal(user.flagged, true);
       assert.equal(await models.Ban.countDocuments({ userId: "login-user", type: "ipFlag" }), 1);
+      assert.equal(await models.Notification.countDocuments({ user: "login-user" }), 1);
     } finally {
-      utils.banUser = originalBanUser;
+      models.Ban.create = originalCreate;
+    }
+  });
+
+  it("repairs an already flagged account that has no active ipFlag ban", async function () {
+    await gameBannedDevice();
+    await account({ flagged: true });
+    const { res } = await login();
+    assert.equal(res.statusCode, 200);
+    const user = await models.User.findOne({ id: "login-user" }).lean();
+    assert.equal(user.flagged, true);
+    assert.equal(await models.Ban.countDocuments({ userId: "login-user", type: "ipFlag" }), 1);
+    assert.equal(await models.Notification.countDocuments({ user: "login-user" }), 1);
+  });
+
+  it("re-runs the permission refresh after a post-save refresh failure", async function () {
+    await gameBannedDevice();
+    await account();
+    const originalRefresh = redisStub.cacheUserPermissions;
+    let calls = 0;
+    let fail = true;
+    redisStub.cacheUserPermissions = async function (...args) {
+      calls++;
+      if (fail) {
+        fail = false;
+        throw new Error("refresh failed");
+      }
+      return originalRefresh.apply(this, args);
+    };
+    try {
+      await login();
+      let user = await models.User.findOne({ id: "login-user" }).lean();
+      assert.equal(user.flagged, true);
+      assert.equal(await models.Ban.countDocuments({ userId: "login-user", type: "ipFlag" }), 1);
+      assert.equal(await models.Notification.countDocuments({ user: "login-user" }), 1);
+      assert.equal(calls, 1);
+      const second = await login();
+      assert.equal(second.res.statusCode, 200);
+      user = await models.User.findOne({ id: "login-user" }).lean();
+      assert.equal(user.flagged, true);
+      assert.equal(await models.Ban.countDocuments({ userId: "login-user", type: "ipFlag" }), 1);
+      assert.equal(await models.Notification.countDocuments({ user: "login-user" }), 1);
+      assert.equal(calls, 2);
+    } finally {
+      redisStub.cacheUserPermissions = originalRefresh;
     }
   });
 });
