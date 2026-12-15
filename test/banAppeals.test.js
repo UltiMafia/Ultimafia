@@ -1805,6 +1805,33 @@ describe("site ban page and appeals", function () {
       res.body.should.contain("Invalid unban scope");
       (await bannedIds()).length.should.equal(3);
     });
+
+    it("reports audit failures on ban/unban without failing the applied change", async function () {
+      const utils = require("../routes/utils");
+      const original = utils.createModAction;
+      let fail = true;
+      utils.createModAction = async function () {
+        if (fail) {
+          fail = false;
+          throw new Error("audit failed");
+        }
+        return original.apply(this, arguments);
+      };
+      try {
+        const banResult = await ban({ scope: "single" });
+        banResult.statusCode.should.equal(200);
+        banResult.body.warning.should.contain("audit log");
+        (await bannedIds()).should.deep.equal(["target"]);
+        (await models.Notification.countDocuments({ user: "target" })).should.equal(1);
+        fail = true;
+        const unbanResult = await unban({ scope: "single" });
+        unbanResult.statusCode.should.equal(200);
+        unbanResult.body.warning.should.contain("audit log");
+        (await bannedIds()).should.deep.equal([]);
+      } finally {
+        utils.createModAction = original;
+      }
+    });
   });
 
   describe("Plot Armor on the mod Ban and Unban cascades", function () {

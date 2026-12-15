@@ -747,17 +747,23 @@ router.post("/ban", async (req, res) => {
       await banAppeals.signOutToBanPage(altAccountIds);
     }
 
-    await routeUtils.createNotification(
-      {
-        content: `You have received a violation. Your ${
-          banTypeLabels[banType]
-        } ban expires on ${banExpires.toLocaleString()}.${
-          reason ? ` Reason: ${reason}` : ""
-        }`,
-        icon: "ban",
-      },
-      altAccountIds // Notify only banned alt accounts
-    );
+    const warnings = [];
+    try {
+      await routeUtils.createNotification(
+        {
+          content: `You have received a violation. Your ${
+            banTypeLabels[banType]
+          } ban expires on ${banExpires.toLocaleString()}.${
+            reason ? ` Reason: ${reason}` : ""
+          }`,
+          icon: "ban",
+        },
+        altAccountIds // Notify only banned alt accounts
+      );
+    } catch (e) {
+      logger.error(e);
+      warnings.push("notification");
+    }
 
     const modActionNames = {
       forum: "Forum Ban",
@@ -768,17 +774,29 @@ router.post("/ban", async (req, res) => {
       site: "Site Ban",
     };
 
-    await routeUtils.createModAction(
-      userId,
-      modActionNames[banType],
-      [
-        userIdToBan,
-        lengthStr,
-        banScopeLogLabel(scope, altAccountIds, armor.skipped),
-      ],
-      reason
-    );
-    res.sendStatus(200);
+    try {
+      await routeUtils.createModAction(
+        userId,
+        modActionNames[banType],
+        [
+          userIdToBan,
+          lengthStr,
+          banScopeLogLabel(scope, altAccountIds, armor.skipped),
+        ],
+        reason
+      );
+    } catch (e) {
+      logger.error(e);
+      warnings.push("audit log");
+    }
+    if (warnings.length) {
+      res.status(200).json({
+        ok: true,
+        warning: `The ban was applied, but ${warnings.join(" and ")} failed.`,
+      });
+    } else {
+      res.sendStatus(200);
+    }
   } catch (e) {
     logger.error(e);
     errors.serverError(res, "Could not ban user. Please try again.");
@@ -1173,11 +1191,23 @@ router.post("/unban", async (req, res) => {
       site: "Site Unban",
     };
 
-    await routeUtils.createModAction(userId, modActionNames[banType], [
-      userIdToActOn,
-      banScopeLogLabel(scope, altAccountIds, armor.skipped),
-    ]);
-    res.sendStatus(200);
+    let auditLogged = true;
+    try {
+      await routeUtils.createModAction(userId, modActionNames[banType], [
+        userIdToActOn,
+        banScopeLogLabel(scope, altAccountIds, armor.skipped),
+      ]);
+    } catch (e) {
+      logger.error(e);
+      auditLogged = false;
+    }
+    if (auditLogged) res.sendStatus(200);
+    else {
+      res.status(200).json({
+        ok: true,
+        warning: "The unban was applied, but the audit log failed.",
+      });
+    }
   } catch (e) {
     logger.error(e);
     errors.serverError(res, "Could not unban user. Please try again.");
