@@ -427,7 +427,7 @@ describe("Firebase auth fingerprint evidence parity", function () {
       let user = await models.User.findOne({ id: "login-user" }).lean();
       assert.equal(user.flagged, true);
       assert.equal(await models.Ban.countDocuments({ userId: "login-user", type: "ipFlag" }), 1);
-      assert.equal(await models.Notification.countDocuments({ user: "login-user" }), 1);
+      assert.equal(await models.Notification.countDocuments({ user: "login-user" }), 0);
       assert.equal(calls, 1);
       const second = await login();
       assert.equal(second.res.statusCode, 200);

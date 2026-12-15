@@ -996,6 +996,7 @@ var schemas = {
   // Firebase identity (uid/email); keyed by the built-in unique _id.
   SignupLock: new mongoose.Schema({
     _id: { type: String },
+    owner: String,
     createdAt: Number,
     expiresAt: Number,
   }, { versionKey: false }),

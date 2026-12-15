@@ -1237,6 +1237,9 @@ router.post("/whitelist", async (req, res) => {
 
     if (!(await routeUtils.verifyPermission(res, userId, perm))) return;
 
+    const priorClaim = models.SuspiciousFlag
+      ? await models.SuspiciousFlag.findOne({ _id: userIdToActOn }).lean()
+      : null;
     if (models.SuspiciousFlag) {
       try {
         await models.SuspiciousFlag.updateOne(
@@ -1253,18 +1256,50 @@ router.post("/whitelist", async (req, res) => {
       }
     }
 
-    await models.Ban.deleteMany({
-      userId: userIdToActOn,
-      type: "ipFlag",
-    }).exec();
+    try {
+      await models.Ban.deleteMany({
+        userId: userIdToActOn,
+        type: "ipFlag",
+      }).exec();
+    } catch (e) {
+      // Do not leave durable clearance alongside a live ban if deletion fails.
+      if (models.SuspiciousFlag) {
+        if (!priorClaim) {
+          await models.SuspiciousFlag.deleteOne({ _id: userIdToActOn }).exec();
+        } else if (priorClaim.clearedAt) {
+          await models.SuspiciousFlag.updateOne(
+            { _id: userIdToActOn },
+            { $set: { clearedAt: priorClaim.clearedAt } }
+          ).exec();
+        } else {
+          await models.SuspiciousFlag.updateOne(
+            { _id: userIdToActOn },
+            { $unset: { clearedAt: 1 } }
+          ).exec();
+        }
+      }
+      throw e;
+    }
     await models.User.updateOne(
       { id: userIdToActOn },
       { $set: { flagged: false } }
     ).exec();
     await redis.cacheUserPermissions(userIdToActOn);
 
-    await routeUtils.createModAction(userId, "Whitelist", [userIdToActOn]);
-    res.sendStatus(200);
+    let auditLogged = true;
+    try {
+      await routeUtils.createModAction(userId, "Whitelist", [userIdToActOn]);
+    } catch (e) {
+      logger.error(e);
+      auditLogged = false;
+    }
+    if (auditLogged) res.sendStatus(200);
+    else {
+      res.status(200).json({
+        ok: true,
+        warning: "The whitelist was applied, but the audit log failed.",
+      });
+    }
   } catch (e) {
     logger.error(e);
     errors.serverError(res, "Could not whitelist user. Please try again.");
@@ -1367,7 +1402,7 @@ router.post("/blacklist", async (req, res) => {
 
     if (!(await routeUtils.verifyPermission(res, userId, perm))) return;
 
-    await routeUtils.banUser(
+    const blacklistBan = await routeUtils.banUser(
       userIdToActOn,
       0,
       [
@@ -1381,22 +1416,29 @@ router.post("/blacklist", async (req, res) => {
         "editPronouns",
         "changeName",
       ],
-      "ipFlag"
+      "ipFlag",
+      undefined,
+      undefined,
+      { flagNoticeAt: Date.now() }
     );
-    await routeUtils.createNotification(
-      {
-        content: `Your IP address has been flagged as suspicious. Please message an admin or moderator in the chat panel to gain full access to the site. A list of moderators can be found by clicking on this message.`,
-        icon: "flag",
-        link: "/policy/moderation",
-      },
-      [userIdToActOn]
-    );
-    // The blacklist route has already delivered the user notice; mark the
-    // existing ipFlag ban so a later login does not send an identical notice.
-    await models.Ban.updateMany(
-      { userId: userIdToActOn, type: "ipFlag" },
-      { $set: { flagNoticeAt: Date.now(), flagAlertAt: Date.now() } }
-    ).exec();
+    try {
+      await routeUtils.createNotification(
+        {
+          content: `Your IP address has been flagged as suspicious. Please message an admin or moderator in the chat panel to gain full access to the site. A list of moderators can be found by clicking on this message.`,
+          icon: "flag",
+          link: "/policy/moderation",
+        },
+        [userIdToActOn]
+      );
+    } catch (e) {
+      if (blacklistBan && blacklistBan._id) {
+        await models.Ban.updateOne(
+          { _id: blacklistBan._id },
+          { $unset: { flagNoticeAt: 1 } }
+        ).exec();
+      }
+      throw e;
+    }
     await redis.cacheUserInfo(userIdToActOn, true);
     await models.User.updateOne(
       { id: userIdToActOn },
