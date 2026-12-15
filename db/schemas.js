@@ -972,15 +972,26 @@ var schemas = {
       // report(s) whose ruling issued the ban. Older bans have neither.
       scope: String,
       reportIds: { type: [String], default: undefined },
-      // Sparse unique key for idempotent automatic restrictions (for example a
-      // suspicious fingerprint flag created concurrently by signup and login).
-      autoKey: { type: String, unique: true, sparse: true },
+      // Retryable/idempotent notice markers for automatic suspicious-account
+      // restrictions (user notification and staff alert respectively).
+      flagNoticeAt: Number,
+      flagAlertAt: Number,
     },
     {
       toObject: { virtuals: true },
       toJSON: { virtuals: true },
     }
   ),
+  // One document per restricted account, keyed by the built-in unique _id so
+  // concurrent signup/login/whitelist paths coordinate without a secondary
+  // unique index. clearedAt is the durable staff whitelist exemption.
+  SuspiciousFlag: new mongoose.Schema({
+    _id: { type: String },
+    createdAt: Number,
+    clearedAt: Number,
+    noticeAt: Number,
+    alertAt: Number,
+  }, { versionKey: false }),
   Emoji: new mongoose.Schema({
     name: String,
     image: String,

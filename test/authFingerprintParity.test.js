@@ -440,4 +440,103 @@ describe("Firebase auth fingerprint evidence parity", function () {
       redisStub.cacheUserPermissions = originalRefresh;
     }
   });
+
+  it("reconciles an existing ipFlag restriction on a login without a fingerprint", async function () {
+    await gameBannedDevice();
+    await account();
+    const originalRefresh = redisStub.cacheUserPermissions;
+    let calls = 0;
+    let fail = true;
+    redisStub.cacheUserPermissions = async function (...args) {
+      calls++;
+      if (fail) {
+        fail = false;
+        throw new Error("refresh failed");
+      }
+      return originalRefresh.apply(this, args);
+    };
+    try {
+      await login();
+      assert.equal(calls, 1);
+      const next = await login({ fingerprint: null });
+      assert.equal(next.res.statusCode, 200);
+      assert.equal(calls, 2);
+      assert.equal(await models.Notification.countDocuments({ user: "login-user" }), 1);
+      const rows = await models.FingerprintDiagnostic.find({ userId: "login-user", source: "login" }).lean();
+      assert.equal(rows.length, 1);
+    } finally {
+      redisStub.cacheUserPermissions = originalRefresh;
+    }
+  });
+
+  it("repairs a failed flagged update and delivers the notice on the next login", async function () {
+    await gameBannedDevice();
+    await account();
+    const originalUpdate = models.User.updateOne;
+    let fail = true;
+    models.User.updateOne = function (...args) {
+      if (fail && args[1] && args[1].$set && args[1].$set.flagged === true) {
+        fail = false;
+        return Promise.reject(new Error("flag update failed"));
+      }
+      return originalUpdate.apply(this, args);
+    };
+    try {
+      await login();
+      let user = await models.User.findOne({ id: "login-user" }).lean();
+      assert.equal(user.flagged, false);
+      assert.equal(await models.Ban.countDocuments({ userId: "login-user", type: "ipFlag" }), 1);
+      assert.equal(await models.Notification.countDocuments({ user: "login-user" }), 0);
+      const second = await login({ fingerprint: null });
+      assert.equal(second.res.statusCode, 200);
+      user = await models.User.findOne({ id: "login-user" }).lean();
+      assert.equal(user.flagged, true);
+      assert.equal(await models.Notification.countDocuments({ user: "login-user" }), 1);
+      assert.equal(await models.Ban.countDocuments({ userId: "login-user", type: "ipFlag" }), 1);
+    } finally {
+      models.User.updateOne = originalUpdate;
+    }
+  });
+
+  it("retries a failed notification on the next login without duplicating the restriction", async function () {
+    await gameBannedDevice();
+    await account();
+    const utils = require("../routes/utils");
+    const originalNotice = utils.createNotification;
+    let calls = 0;
+    utils.createNotification = async function (...args) {
+      calls++;
+      if (calls === 1) throw new Error("notice failed");
+      return originalNotice.apply(this, args);
+    };
+    try {
+      await login();
+      assert.equal(calls, 1);
+      assert.equal(await models.Notification.countDocuments({ user: "login-user" }), 0);
+      const ban = await models.Ban.findOne({ userId: "login-user", type: "ipFlag" }).lean();
+      assert.ok(ban.flagAlertAt);
+      const second = await login();
+      assert.equal(second.res.statusCode, 200);
+      assert.equal(calls, 2);
+      assert.equal(await models.Notification.countDocuments({ user: "login-user" }), 1);
+      assert.equal(await models.Ban.countDocuments({ userId: "login-user", type: "ipFlag" }), 1);
+    } finally {
+      utils.createNotification = originalNotice;
+    }
+  });
+
+  it("blocks signup on an active bannedUser signIn ban", async function () {
+    await models.User.create({
+      id: "banned", name: "banned", email: ["other@example.test"], banned: true, fingerprints: [fp],
+    });
+    await models.Ban.create({
+      id: "banned-user-ban", userId: "banned", type: "bannedUser",
+      permissions: ["signIn"], expires: 0,
+    });
+    const { req, res } = await login();
+    assert.equal(res.statusCode, 403);
+    assert.deepEqual(JSON.parse(res.body), { signupBlocked: true });
+    assert.equal(req.session.user, undefined);
+    assert.equal(await models.User.countDocuments({ email: identity.email }), 0);
+  });
 });

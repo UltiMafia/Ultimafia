@@ -46,52 +46,151 @@ const SUSPICIOUS_RESTRICT_PERMISSIONS = [
   "changeName",
 ];
 
-// Idempotent suspicious-account restriction used by both sign-up and returning
-// logins. The Ban row is authoritative and claimed with a sparse unique
-// autoKey, so concurrent sign-up/login paths create exactly one permanent
-// ipFlag ban; derived state and notices are only written by the creator, and
-// cache refresh runs on every call so a failed post-save refresh is repaired
-// on the next matched request.
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Durable staff whitelist exemption. SuspiciousFlag.clearedAt is authoritative;
+// a historical Whitelist ModAction is backfilled so accounts whitelisted
+// before this collection existed stay cleared.
+async function isSuspiciousCleared(userId) {
+  if (!models.SuspiciousFlag) return false;
+  const claim = await models.SuspiciousFlag.findOne({
+    _id: userId, clearedAt: { $exists: true },
+  }).select("_id").lean();
+  if (claim) return true;
+  if (!models.ModAction) return false;
+  if (!(await models.ModAction.exists({ name: "Whitelist", args: userId }))) return false;
+  try {
+    await models.SuspiciousFlag.updateOne(
+      { _id: userId },
+      { $set: { clearedAt: Date.now() }, $setOnInsert: { createdAt: Date.now() } },
+      { upsert: true }
+    );
+  } catch (e) {
+    // A concurrent upsert can lose the _id race; the cleared row is still durable.
+  }
+  return true;
+}
+
+// Idempotent suspicious-account restriction shared by sign-up and returning
+// logins. The Ban row is authoritative; a SuspiciousFlag document keyed by the
+// built-in unique _id elects one creator across concurrent paths without a
+// secondary unique index. Notices are claimed per Ban row and retried if their
+// write fails; the permission cache is refreshed on every reconciliation.
 async function ensureSuspiciousRestriction(userId, name, flagReason) {
+  if (await isSuspiciousCleared(userId)) return false;
   const active = activeBanQuery(userId, { type: "ipFlag" });
-  let created = false;
-  if (!(await models.Ban.exists(active))) {
+  let ban = await models.Ban.findOne(active).select("_id flagNoticeAt flagAlertAt").lean();
+  let createdBanId = null;
+
+  if (!ban) {
+    let claimed = false;
     try {
-      await models.Ban.create({
-        id: shortid.generate(),
-        userId,
-        expires: 0,
-        permissions: SUSPICIOUS_RESTRICT_PERMISSIONS,
-        type: "ipFlag",
-        auto: true,
-        createdAt: Date.now(),
-        autoKey: `suspicious-ip-flag:${userId}`,
-      });
-      created = true;
+      await models.SuspiciousFlag.create({ _id: userId, createdAt: Date.now() });
+      claimed = true;
     } catch (e) {
       if (e.code !== 11000) throw e;
-      if (!(await models.Ban.exists(active))) throw e;
     }
-  }
-  await models.User.updateOne({ id: userId }, { $set: { flagged: true } });
-  if (created) {
+    if (claimed) {
+      try {
+        const created = await models.Ban.create({
+          id: shortid.generate(),
+          userId,
+          expires: 0,
+          permissions: SUSPICIOUS_RESTRICT_PERMISSIONS,
+          type: "ipFlag",
+          auto: true,
+          createdAt: Date.now(),
+        });
+        ban = created;
+        createdBanId = created._id;
+      } catch (e) {
+        await models.SuspiciousFlag.deleteOne({ _id: userId, clearedAt: { $exists: false } });
+        throw e;
+      }
+    } else {
+      // Another request claimed the restriction (or whitelist cleared it).
+      // Wait briefly for the authoritative Ban; fail closed if it stays pending.
+      for (let i = 0; i < 20 && !ban; i++) {
+        const claim = await models.SuspiciousFlag.findById(userId).select("_id clearedAt").lean();
+        if (!claim) break;
+        if (claim.clearedAt) return false;
+        ban = await models.Ban.findOne(active).select("_id flagNoticeAt flagAlertAt").lean();
+        if (!ban) await sleep(25);
+      }
+      if (!ban) {
+        const claim = await models.SuspiciousFlag.findById(userId).select("_id clearedAt").lean();
+        if (!claim) return ensureSuspiciousRestriction(userId, name, flagReason);
+        if (claim.clearedAt) return false;
+        throw new Error("Suspicious restriction is still pending");
+      }
+    }
+  } else {
     try {
-      await routeUtils.createNotification(
-        {
-          // Deliberately vague: a restricted user is never told which signal
-          // matched. The true reason goes to the staff-only Discord alert.
-          content: `Your IP address has been flagged as suspicious. Please message an admin or moderator in the chat panel to gain full access to the site. A list of moderators can be found by clicking on this message.`,
-          icon: "flag",
-          link: "/policy/moderation",
-        },
-        [userId]
+      await models.SuspiciousFlag.updateOne(
+        { _id: userId },
+        { $setOnInsert: { createdAt: Date.now() } },
+        { upsert: true }
       );
-      sendFlaggedUserDiscordAlert(name, userId, flagReason || "Suspicious IP");
     } catch (e) {
-      logger.warn(`Suspicious restriction notice failed for ${userId}`);
+      // Concurrent claim upsert; an existing row is fine.
     }
   }
+
+  // A concurrent whitelist may have cleared the account while this request was
+  // creating its Ban; the durable exemption wins.
+  if (await isSuspiciousCleared(userId)) {
+    if (createdBanId) {
+      await models.Ban.deleteOne({ _id: createdBanId, type: "ipFlag" });
+      await redis.cacheUserPermissions(userId);
+    }
+    return false;
+  }
+
+  await models.User.updateOne({ id: userId }, { $set: { flagged: true } });
+
+  if (!ban.flagNoticeAt) {
+    const noticeClaim = await models.Ban.findOneAndUpdate(
+      { _id: ban._id, flagNoticeAt: { $exists: false } },
+      { $set: { flagNoticeAt: Date.now() } },
+      { new: true }
+    ).select("_id").lean();
+    if (noticeClaim) {
+      try {
+        await routeUtils.createNotification(
+          {
+            // Deliberately vague: a restricted user is never told which signal
+            // matched. The true reason goes to the staff-only Discord alert.
+            content: `Your IP address has been flagged as suspicious. Please message an admin or moderator in the chat panel to gain full access to the site. A list of moderators can be found by clicking on this message.`,
+            icon: "flag",
+            link: "/policy/moderation",
+          },
+          [userId]
+        );
+      } catch (e) {
+        await models.Ban.updateOne({ _id: ban._id }, { $unset: { flagNoticeAt: 1 } });
+        logger.warn(`Suspicious restriction notification failed for ${userId}`);
+      }
+    }
+  }
+
+  if (!ban.flagAlertAt) {
+    const alertClaim = await models.Ban.findOneAndUpdate(
+      { _id: ban._id, flagAlertAt: { $exists: false } },
+      { $set: { flagAlertAt: Date.now() } },
+      { new: true }
+    ).select("_id").lean();
+    if (alertClaim) {
+      try {
+        await sendFlaggedUserDiscordAlert(name, userId, flagReason || "Suspicious IP");
+      } catch (e) {
+        await models.Ban.updateOne({ _id: ban._id }, { $unset: { flagAlertAt: 1 } });
+        logger.warn(`Suspicious restriction alert failed for ${userId}`);
+      }
+    }
+  }
+
   await redis.cacheUserPermissions(userId);
+  return true;
 }
 
 passport.use(
@@ -572,6 +671,39 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
         name = routeUtils.nameGen().slice(0, constants.maxUserNameLength);
       }
 
+      // Decide suspicious status before saving so a login that races the new
+      // account never sees a normal unflagged user while enforcement is pending.
+      var fingerprintRestricted = fingerprintBan === "restrict";
+      var suspicious = fingerprintRestricted;
+      var flagReason = fingerprintRestricted ? "Device fingerprint matches a banned user" : null;
+      var flaggedSameIP = await models.User.find({
+        ip: ip,
+        flagged: true,
+      }).select("_id");
+      if (!suspicious) {
+        suspicious = flaggedSameIP.length > 0;
+        if (suspicious) flagReason = "Shared IP with flagged user";
+      }
+
+      if (!suspicious) {
+        var flaggedSameEmail = await models.User.find({
+          email,
+          flagged: true,
+        }).select("_id");
+        suspicious = flaggedSameEmail.length > 0;
+        if (suspicious) flagReason = "Shared email with flagged user";
+      }
+
+      if (!suspicious && process.env.IP_API_IGNORE != "true") {
+        logger.warn(`Checking IP: ${ip}`);
+        var res = await axios.get(
+          `${process.env.IP_API_URL}/${process.env.IP_API_KEY}/${ip}?${process.env.IP_API_PARAMS}`
+        );
+        suspicious =
+          res.data && res.data.fraud_score >= Number(process.env.IP_API_THRESH);
+        if (suspicious) flagReason = `High fraud score (${res.data.fraud_score})`;
+      }
+
       id = shortid.generate();
       user = new models.User({
         id: id,
@@ -582,6 +714,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
         lastActive: Date.now(),
         ip: [ip],
         fingerprints: fingerprintMatch ? [fingerprintMatch] : [],
+        flagged: suspicious,
         discordId: discordProfile?.id,
         discordUsername: discordProfile?.username,
         discordName: discordProfile?.global_name,
@@ -612,37 +745,6 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
           { id: req.session.ref },
           { $addToSet: { userReferrals: user._id } }
         );
-      }
-
-      var fingerprintRestricted = fingerprintBan === "restrict";
-      var suspicious = fingerprintRestricted;
-      var flagReason = fingerprintRestricted ? "Device fingerprint matches a banned user" : null;
-      var flaggedSameIP = await models.User.find({
-        ip: ip,
-        flagged: true,
-      }).select("_id");
-      if (!suspicious) {
-        suspicious = flaggedSameIP.length > 0;
-        if (suspicious) flagReason = "Shared IP with flagged user";
-      }
-
-      if (!suspicious) {
-        var flaggedSameEmail = await models.User.find({
-          email,
-          flagged: true,
-        }).select("_id");
-        suspicious = flaggedSameEmail.length > 0;
-        if (suspicious) flagReason = "Shared email with flagged user";
-      }
-
-      if (!suspicious && process.env.IP_API_IGNORE != "true") {
-        logger.warn(`Checking IP: ${ip}`);
-        var res = await axios.get(
-          `${process.env.IP_API_URL}/${process.env.IP_API_KEY}/${ip}?${process.env.IP_API_PARAMS}`
-        );
-        suspicious =
-          res.data && res.data.fraud_score >= Number(process.env.IP_API_THRESH);
-        if (suspicious) flagReason = `High fraud score (${res.data.fraud_score})`;
       }
 
       if (suspicious) {
@@ -716,7 +818,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
 
       await models.User.updateOne({ id: id }, { $addToSet: { ip: ip } });
 
-      const loginUser = await models.User.findOne({ id }).select("name").lean();
+      const loginUser = await models.User.findOne({ id }).select("name flagged").lean();
       const fingerprintBan = fingerprintMatch
         ? await checkFingerprintBan(fingerprintMatch, { excludeUserId: id })
         : null;
@@ -724,23 +826,24 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
         fingerprint: fingerprintBan || (fingerprintMatch ? "no-match" : "not-run"),
       };
       let restricted = false;
-      if (fingerprintBan) {
-        // A manual whitelist clears the ipFlag restriction; do not re-flag a
-        // cleared shared-device false positive on every later login.
-        const cleared = models.ModAction
-          ? await models.ModAction.exists({ name: "Whitelist", args: id })
-          : null;
+      const activeIpFlag = await models.Ban.exists(activeBanQuery(id, { type: "ipFlag" }));
+      // Reconcile even without a fingerprint: cache refresh, notices and
+      // already-flagged accounts must recover before the session is issued.
+      if (fingerprintBan || activeIpFlag || loginUser?.flagged) {
         if (isArmored(id)) {
           checks.review = "armored";
-        } else if (cleared) {
+        } else if (await isSuspiciousCleared(id)) {
           checks.review = "whitelisted";
         } else {
-          await ensureSuspiciousRestriction(
+          const stillRestricted = await ensureSuspiciousRestriction(
             id,
             loginUser?.name || id,
-            "Device fingerprint matches a banned user"
+            fingerprintBan
+              ? "Device fingerprint matches a banned user"
+              : "Suspicious account restriction"
           );
-          restricted = true;
+          if (stillRestricted) restricted = true;
+          else checks.review = "whitelisted";
         }
       }
       await recordLoginFingerprint(id, fingerprint, {

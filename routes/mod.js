@@ -1237,6 +1237,22 @@ router.post("/whitelist", async (req, res) => {
 
     if (!(await routeUtils.verifyPermission(res, userId, perm))) return;
 
+    if (models.SuspiciousFlag) {
+      try {
+        await models.SuspiciousFlag.updateOne(
+          { _id: userIdToActOn },
+          { $set: { clearedAt: Date.now() }, $setOnInsert: { createdAt: Date.now() } },
+          { upsert: true }
+        ).exec();
+      } catch (e) {
+        if (e.code !== 11000) throw e;
+        await models.SuspiciousFlag.updateOne(
+          { _id: userIdToActOn },
+          { $set: { clearedAt: Date.now() } }
+        ).exec();
+      }
+    }
+
     await models.Ban.deleteMany({
       userId: userIdToActOn,
       type: "ipFlag",
@@ -1247,7 +1263,7 @@ router.post("/whitelist", async (req, res) => {
     ).exec();
     await redis.cacheUserPermissions(userIdToActOn);
 
-    routeUtils.createModAction(userId, "Whitelist", [userIdToActOn]);
+    await routeUtils.createModAction(userId, "Whitelist", [userIdToActOn]);
     res.sendStatus(200);
   } catch (e) {
     logger.error(e);

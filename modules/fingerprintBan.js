@@ -64,7 +64,13 @@ async function checkFingerprintBan(fp, { excludeUserId = null } = {}) {
   const active = { $or: [{ expires: 0 }, { expires: { $gt: now } }] };
   const ids = candidates.map((user) => user.id);
   const [siteBannedIds, gameBannedIds] = await Promise.all([
-    models.Ban.distinct("userId", { userId: { $in: ids }, type: "site", ...active }),
+    models.Ban.distinct("userId", {
+      userId: { $in: ids },
+      $and: [
+        { $or: [{ type: "site" }, { type: "bannedUser" }] },
+        active,
+      ],
+    }),
     models.Ban.distinct("userId", {
       userId: { $in: ids }, type: "game", permissions: "playGame", ...active,
     }),
