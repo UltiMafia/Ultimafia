@@ -197,6 +197,7 @@ describe("site ban page and appeals", function () {
       pageVote: findHandler(loaded.modRouter, "post", "/banAppeals/:appealId/vote"),
       modLog: findHandler(loaded.modRouter, "get", "/actions"),
       feed: findHandler(loaded.siteActivityRouter, "get", "/feed"),
+      summary: findHandler(loaded.siteActivityRouter, "get", "/summary"),
     };
   });
 
@@ -1025,6 +1026,41 @@ describe("site ban page and appeals", function () {
       const feedDecision = feed.body.items.find((item) => item.targetLabel === "Accept Ban Appeal");
       should.exist(feedDecision);
       should.equal(feedDecision.actorId, null);
+
+      // Historical decisive-voter rows are shown as System on the admin case.
+      await models.ModAction.create({
+        id: "legacyDecision", modId: "banningAdmin", name: "Deny Ban Appeal",
+        args: ["target", appealId], date: Date.now() - 1000,
+      });
+      const adminCase = (await call(handlers.pageCase, "owner", { params: { appealId } })).body;
+      const decisionRows = adminCase.modActions.filter((action) =>
+        ["Accept Ban Appeal", "Deny Ban Appeal"].includes(action.name)
+      );
+      decisionRows.length.should.equal(2);
+      decisionRows.every((action) => action.modName === "System").should.equal(true);
+    });
+
+    it("keeps member feed and summary ETags stable across private vote writes", async function () {
+      const appealId = await filed();
+      const beforeFeed = await call(handlers.feed, "target", {
+        query: { window: "24h", categories: "mod" },
+      });
+      const beforeSummary = await call(handlers.summary, "target", { query: { window: "24h" } });
+      beforeFeed.statusCode.should.equal(200);
+      beforeSummary.statusCode.should.equal(200);
+      const count = beforeSummary.body.modActionsTaken;
+
+      (await pageVote("otherAdmin", appealId, "accept", "private ballot")).statusCode.should.equal(200);
+
+      const afterFeed = await call(handlers.feed, "target", {
+        query: { window: "24h", categories: "mod" },
+      });
+      const afterSummary = await call(handlers.summary, "target", { query: { window: "24h" } });
+      afterFeed.statusCode.should.equal(200);
+      afterSummary.statusCode.should.equal(200);
+      afterFeed.headers.ETag.should.equal(beforeFeed.headers.ETag);
+      afterSummary.headers.ETag.should.equal(beforeSummary.headers.ETag);
+      afterSummary.body.modActionsTaken.should.equal(count);
     });
   });
 

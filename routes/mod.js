@@ -768,7 +768,7 @@ router.post("/ban", async (req, res) => {
       site: "Site Ban",
     };
 
-    routeUtils.createModAction(
+    await routeUtils.createModAction(
       userId,
       modActionNames[banType],
       [
@@ -1173,7 +1173,7 @@ router.post("/unban", async (req, res) => {
       site: "Site Unban",
     };
 
-    routeUtils.createModAction(userId, modActionNames[banType], [
+    await routeUtils.createModAction(userId, modActionNames[banType], [
       userIdToActOn,
       banScopeLogLabel(scope, altAccountIds, armor.skipped),
     ]);

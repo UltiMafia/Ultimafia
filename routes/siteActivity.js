@@ -48,6 +48,10 @@ const WINDOWS = {
   "30d": 30 * 24 * 60 * 60 * 1000,
 };
 
+// Bump when what the public can see in moderation activity changes so clients
+// cannot revalidate a cached body from the previous visibility policy.
+const PUBLIC_ACTIVITY_POLICY_VERSION = 2;
+
 function parseWindow(req) {
   const w = String(req.query.window || "24h");
   return WINDOWS[w] ? { key: w, ms: WINDOWS[w] } : { key: "24h", ms: WINDOWS["24h"] };
@@ -89,6 +93,7 @@ router.get("/summary", async function (req, res) {
     ]);
     const etag = makeEtag({
       r: "summary",
+      v: PUBLIC_ACTIVITY_POLICY_VERSION,
       w: windowKey,
       fpGame,
       fpUserJoined,
@@ -797,6 +802,7 @@ router.get("/feed", async function (req, res) {
     const sig = Object.fromEntries(sigKeys.map((k, i) => [k, sigValues[i]]));
     const etag = makeEtag({
       r: "feed",
+      v: PUBLIC_ACTIVITY_POLICY_VERSION,
       w: windowKey,
       p: page,
       c: [...categories].sort(),
