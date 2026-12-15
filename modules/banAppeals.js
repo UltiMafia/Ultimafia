@@ -13,6 +13,7 @@ const md5 = require("md5");
 const models = require("../db/models");
 const logger = require("./logging")(".");
 const routeUtils = require("../routes/utils");
+const publicModLog = require("./publicModLog");
 const { SITE_SENDER_ID } = require("./siteSender");
 const { parseUserIdList } = require("../lib/userIdList");
 
@@ -961,15 +962,18 @@ async function getAppealCaseForAdmins(appealId, viewerId) {
         ? names[report.completedBy] || report.completedBy
         : null,
     })),
-    modActions: modActions.map((action) => ({
-      id: action.id,
-      name: action.name,
-      args: action.args || [],
-      date: action.date,
-      modId: action.modId,
-      modName: names[action.modId] || action.modId,
-      issuedThisBan: !!banAction && action.id === banAction.id,
-    })),
+    modActions: modActions.map((action) => {
+      const system = publicModLog.isSystemAction(action.name);
+      return {
+        id: action.id,
+        name: action.name,
+        args: action.args || [],
+        date: action.date,
+        modId: system ? null : action.modId || null,
+        modName: system ? "System" : action.modId ? names[action.modId] || action.modId : "System",
+        issuedThisBan: !!banAction && action.id === banAction.id,
+      };
+    }),
     tally: tallyVotes(appeal.votes, appeal.recipientIds),
     votes: (appeal.votes || []).map((vote) => ({
       voterId: vote.voterId,

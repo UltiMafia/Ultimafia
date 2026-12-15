@@ -23,6 +23,7 @@ function createModel(records) {
         if (filter.date && filter.date.$gte !== undefined && !(r.date >= filter.date.$gte)) return false;
         if (filter.date && filter.date.$lt !== undefined && !(r.date < filter.date.$lt)) return false;
         if (filter.date && filter.date.$gt !== undefined && !(r.date > filter.date.$gt)) return false;
+        if (filter.modId && filter.modId.$in && !filter.modId.$in.includes(r.modId)) return false;
         return true;
       });
       const chain = {
@@ -52,7 +53,7 @@ function realHideAppealVoteReason() {
   return vm.runInNewContext(`(${file.slice(begin, end)})`, { publicModLog });
 }
 
-function createHandler(records) {
+function createHandler(records, users = []) {
   const file = fs.readFileSync(path.join(root, "routes/mod.js"), "utf8");
   const begin = file.indexOf('router.get("/actions",');
   const end = file.indexOf('router.get("/announcements",', begin);
@@ -61,7 +62,7 @@ function createHandler(records) {
   const utilStart = utils.indexOf("async function modelPageQuery(");
   const utilEnd = utils.indexOf("async function createModAction(", utilStart);
   assert(utilStart >= 0 && utilEnd > utilStart, "pagination helper not found");
-  const context = { router: { get(_, fn) { this.handler = fn; } }, models: { ModAction: createModel(records) }, constants: { modActionPageSize: 7 }, publicModLog, hideAppealVoteReason: realHideAppealVoteReason(), logger: { error(e) { throw e; } }, errors: { serverError() { throw new Error("route failed"); } } };
+  const context = { router: { get(_, fn) { this.handler = fn; } }, models: { ModAction: createModel(records), User: createModel(users) }, constants: { modActionPageSize: 7 }, publicModLog, hideAppealVoteReason: realHideAppealVoteReason(), logger: { error(e) { throw e; } }, errors: { serverError() { throw new Error("route failed"); } } };
   context.routeUtils = { modelPageQuery: vm.runInNewContext(`(${utils.slice(utilStart, utilEnd).trim()})`) };
   vm.runInNewContext(file.slice(begin, end), context);
   return async (query = {}) => {
@@ -105,9 +106,42 @@ describe("public moderation action log", function () {
     assert.strictEqual((await get({ actionType: "Site Ban" })).length, 7);
   });
 
-  it("keeps the public allowlist aligned with actual client command names", function () {
+  const privateAppealNames = ["Vote On Ban Appeal", "Ban Appeal Vote", "Ban Appeal Tally"];
+
+  it("hides appeal votes and tallies even with direct filters, but publishes decisions", async function () {
+    const decisions = ["Accept Ban Appeal", "Deny Ban Appeal"];
+    const get = createHandler([...privateAppealNames, ...decisions].map((name, i) => ({ name, date: 100 - i })));
+    assert.deepStrictEqual(Array.from(await get(), (action) => action.name), decisions);
+    for (const actionType of privateAppealNames)
+      assert.strictEqual((await get({ actionType })).length, 0);
+  });
+
+  it("publishes appeal decisions as system actions and hides historical decisive voters", async function () {
+    const records = [
+      { name: "Accept Ban Appeal", date: 100, modId: "decisiveAdmin", args: ["bannedUser", "appeal1"] },
+      { name: "Deny Ban Appeal", date: 90, modId: "decisiveAdmin", args: ["bannedUser", "appeal2"] },
+      { name: "Site Ban", date: 80, modId: "decisiveAdmin", args: ["bannedUser", "1 day"] },
+    ];
+    const get = createHandler(records, [{ id: "decisiveAdmin", name: "DecisiveAdmin" }]);
+    const all = await get();
+    assert.deepStrictEqual(Array.from(all, (action) => action.name), ["Accept Ban Appeal", "Deny Ban Appeal", "Site Ban"]);
+    for (const decision of all.slice(0, 2)) {
+      assert.strictEqual("modId" in decision, false);
+      assert.strictEqual("mod" in decision, false);
+    }
+    assert.strictEqual(all[2].modId, "decisiveAdmin");
+
+    const filtered = await get({ staffName: "DecisiveAdmin" });
+    assert.deepStrictEqual(Array.from(filtered, (action) => action.name), ["Site Ban"]);
+    assert.strictEqual((await get({ staffName: "DecisiveAdmin", actionType: "Deny Ban Appeal" })).length, 0);
+  });
+
+  it("keeps public actions renderable without publishing private console commands", function () {
     const publicNames = require("../data/publicModActionNames.json");
-    assert.deepStrictEqual([...publicNames].sort(), clientNames());
+    const names = clientNames();
+    assert(names.includes("Ban Appeal Vote"));
+    assert(names.includes("Ban Appeal Tally"));
+    assert.deepStrictEqual([...publicNames].sort(), names.filter((name) => !privateAppealNames.includes(name)));
   });
 
   it("keeps every alias label public and pointed at a stored action name", function () {
@@ -139,14 +173,17 @@ describe("public moderation action log", function () {
   it("applies the same public policy to the member activity feed, before its limit", async function () {
     const records = [];
     for (let i = 0; i < 10; i++) records.push({ _id: `private${i}`, name: "Fingerprint Diagnostics View", date: 1000 - i, modId: "mod", args: ["userX"] });
-    records.push({ _id: "vote", name: "Vote On Ban Appeal", date: 500, modId: "mod", args: ["bannedUser", "appeal1"], reason: "secret justification" });
+    for (const name of privateAppealNames)
+      records.push({ _id: name, name, date: 500, modId: "mod", args: ["bannedUser", "appeal1", "deny"], reason: "secret justification" });
+    records.push({ _id: "decision", name: "Deny Ban Appeal", date: 450, modId: "mod", args: ["bannedUser", "appeal1"] });
     records.push({ _id: "credit", name: "Manage Contributor Credit", date: 400, modId: "mod", args: ["user9", "artist"] });
     records.push({ _id: "ban", name: "Site Ban", date: 300, modId: "mod", args: ["user8", "1 day"] });
 
     const feed = createFeed(records);
     const page = await feed(0, 3);
 
-    assert.deepStrictEqual(Array.from(page, (r) => r.targetLabel), ["Vote On Ban Appeal", "Manage Credits", "Site Ban"]);
+    assert.deepStrictEqual(Array.from(page, (r) => r.targetLabel), ["Deny Ban Appeal", "Manage Credits", "Site Ban"]);
+    assert.strictEqual(page[0].actorId, null);
     assert(page.every((r) => !String(r.contentPreview).includes("secret justification")));
     assert.strictEqual(page[1].contentPreview, "user9 artist");
 

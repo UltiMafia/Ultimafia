@@ -112,7 +112,7 @@ function DiagnosticDialog({ userId, close }) {
     <DialogActions sx={{ px: 3, py: 1.5, flexWrap: "wrap" }}>
       {error && <Button disabled={loading} onClick={() => load(request.components)}>Retry</Button>}
       {rows?.some((row) => row.componentStatus === "verified") && <Button disabled={loading} onClick={() => load(!showComponents)}>
-        {showComponents ? "Hide components" : "Show components (audited)"}
+        {showComponents ? "Hide components" : "Show components"}
       </Button>}
       <Button onClick={close}>Close</Button>
     </DialogActions>
