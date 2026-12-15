@@ -64,11 +64,29 @@ async function isSuspiciousCleared(userId) {
     if (claim.blacklistedAt) return false;
   }
   if (!models.ModAction) return false;
-  if (!(await models.ModAction.exists({ name: "Whitelist", args: userId }))) return false;
+  const legacy = await models.ModAction.findOne({
+    name: "Whitelist",
+    args: userId,
+  })
+    .sort({ date: -1 })
+    .select("date")
+    .lean();
+  if (!legacy) return false;
+  const legacyDate = legacy.date || 0;
+  // A legacy whitelist only cleared bans that existed when it ran. Any active
+  // ipFlag ban created after the whitelist action is a newer restriction
+  // (for example a later manual blacklist) and must not be auto-cleared.
+  if (models.Ban) {
+    const newerBan = await models.Ban.findOne({
+      ...activeBanQuery(userId, { type: "ipFlag" }),
+      createdAt: { $gt: legacyDate },
+    }).select("_id").lean();
+    if (newerBan) return false;
+  }
   try {
     await models.SuspiciousFlag.updateOne(
       { _id: userId },
-      { $set: { clearedAt: Date.now() }, $setOnInsert: { createdAt: Date.now() } },
+      { $set: { clearedAt: legacyDate }, $setOnInsert: { createdAt: legacyDate } },
       { upsert: true }
     );
   } catch (e) {

@@ -1247,27 +1247,24 @@ router.post("/whitelist", async (req, res) => {
 
     if (!(await routeUtils.verifyPermission(res, userId, perm))) return;
 
-    const priorClaim = models.SuspiciousFlag
-      ? await models.SuspiciousFlag.findOne({ _id: userIdToActOn }).lean()
-      : null;
     const clearToken = crypto.randomBytes(12).toString("hex");
+    let priorClaim = null;
     if (models.SuspiciousFlag) {
-      try {
-        await models.SuspiciousFlag.updateOne(
-          { _id: userIdToActOn },
-          {
-            $set: { clearedAt: Date.now(), clearToken },
-            $unset: { blacklistedAt: 1 },
-            $setOnInsert: { createdAt: Date.now() },
-          },
-          { upsert: true }
-        ).exec();
-      } catch (e) {
-        if (e.code !== 11000) throw e;
-        await models.SuspiciousFlag.updateOne(
-          { _id: userIdToActOn },
-          { $set: { clearedAt: Date.now(), clearToken }, $unset: { blacklistedAt: 1 } }
-        ).exec();
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          priorClaim = await models.SuspiciousFlag.findOneAndUpdate(
+            { _id: userIdToActOn },
+            {
+              $set: { clearedAt: Date.now(), clearToken },
+              $unset: { blacklistedAt: 1 },
+              $setOnInsert: { createdAt: Date.now() },
+            },
+            { upsert: true, new: false }
+          ).lean();
+          break;
+        } catch (e) {
+          if (e.code !== 11000 || attempt === 2) throw e;
+        }
       }
     }
 
@@ -1295,10 +1292,12 @@ router.post("/whitelist", async (req, res) => {
           else restore.$unset.blacklistedAt = 1;
           if (Object.keys(restore.$set).length === 0) delete restore.$set;
           if (Object.keys(restore.$unset).length === 0) delete restore.$unset;
-          await models.SuspiciousFlag.updateOne(
-            { _id: userIdToActOn, clearToken },
-            restore
-          ).exec();
+          if (restore.$set || restore.$unset) {
+            await models.SuspiciousFlag.updateOne(
+              { _id: userIdToActOn, clearToken },
+              restore
+            ).exec();
+          }
         }
       }
       throw e;
@@ -1486,11 +1485,25 @@ router.post("/blacklist", async (req, res) => {
     }
 
     // Shared notice claim with login enforcement: only one sender wins.
-    const blacklistNoticeClaim = await models.Ban.findOneAndUpdate(
-      { _id: blacklistBan._id, flagNoticeAt: { $exists: false } },
-      { $set: { flagNoticeAt: Date.now() } },
-      { new: true }
-    ).select("_id").lean();
+    // Existing random-id rows without a marker are legacy rows whose notice was
+    // already delivered by the pre-marker code; record it without resending.
+    const blacklistBanIsLegacyRandom =
+      String(blacklistBan._id) !== String(suspiciousBanObjectId(userIdToActOn));
+    const existingMissingMarker = !blacklistBan.flagNoticeAt;
+    if (blacklistBanIsLegacyRandom && existingMissingMarker) {
+      await models.Ban.updateOne(
+        { _id: blacklistBan._id, flagNoticeAt: { $exists: false } },
+        { $set: { flagNoticeAt: Date.now() } }
+      ).exec();
+    }
+    const blacklistNoticeClaim =
+      blacklistBanIsLegacyRandom && existingMissingMarker
+        ? null
+        : await models.Ban.findOneAndUpdate(
+            { _id: blacklistBan._id, flagNoticeAt: { $exists: false } },
+            { $set: { flagNoticeAt: Date.now() } },
+            { new: true }
+          ).select("_id").lean();
     if (blacklistNoticeClaim) {
       try {
         await routeUtils.createNotification(
