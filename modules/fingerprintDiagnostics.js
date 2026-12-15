@@ -11,6 +11,33 @@ const object = (v, keys) => v && !Array.isArray(v) && typeof v === "object" && O
 const MAX_STABLE_BYTES = 200 * 1024;
 const MAX_UNSTABLE_BYTES = 4096;
 
+// Explicit server-side control for the canvas-independent component core.
+// Off by default, matching the diagnostics rollout: disabling it stops new
+// cores being derived and stops matching on existing stored cores, without
+// affecting legacy hash matching.
+function coreMatchingEnabled() {
+  return process.env.FINGERPRINT_CORE_MATCHING === "true";
+}
+
+// Digest of the stable fields except canvas. Canvas is kept in the raw stable
+// hash, but privacy browsers randomise it per session (Firefox
+// resistFingerprinting), so matching this canvas-independent core keeps a
+// returning device recognisable while still requiring the same platform.
+function stableCoreDigest(stable) {
+  return digest(JSON.stringify({
+    platform: stable.platform,
+    hardwareConcurrency: stable.hardwareConcurrency,
+    fonts: [...stable.fonts].sort(),
+    webgl: stable.webgl ? {
+      vendor: stable.webgl.vendor,
+      renderer: stable.webgl.renderer,
+      pixels: stable.webgl.pixels,
+    } : null,
+    screenSize: [...stable.screenSize].sort((a, b) => b - a),
+    navigatorKeyCount: stable.navigatorKeyCount,
+  }));
+}
+
 function inspectComponents(raw, fp) {
   if (raw == null) return { componentStatus: "absent" };
   if (!fp || fp.platform !== "web" || raw.version !== "web-v2") return { componentStatus: "unsupported" };
@@ -48,7 +75,11 @@ function inspectComponents(raw, fp) {
     return { componentStatus: "mismatch" };
   }
   const { canvas, ...fields } = stable;
-  return { componentStatus: "verified", components: { stable: { ...fields, canvasDigest: canvas ? digest(canvas) : null }, unstable } };
+  return {
+    componentStatus: "verified",
+    components: { stable: { ...fields, canvasDigest: canvas ? digest(canvas) : null }, unstable },
+    ...(coreMatchingEnabled() ? { coreDigest: stableCoreDigest(stable) } : {}),
+  };
 }
 
 async function recordFingerprintDiagnostic({ userId, source, raw, fp, checks, outcome }) {
@@ -56,16 +87,18 @@ async function recordFingerprintDiagnostic({ userId, source, raw, fp, checks, ou
   try {
     const at = new Date();
     const inspected = inspectComponents(raw?.components, fp);
+    const { coreDigest: _coreDigest, ...diagnosticFingerprint } = fp || {};
     await models.FingerprintDiagnostic.create({
       userId, source, at, expiresAt: new Date(at.getTime() + retention), checks, outcome,
       signal: !fp ? (raw == null ? "absent" : "invalid") : "present",
       componentStatus: inspected.componentStatus,
       // Denied signups have no account; don't retain component values or hashes.
-      ...(userId && fp ? { fingerprint: fp, components: inspected.components } : {}),
+      // The server-derived core digest stays on User.fingerprints only.
+      ...(userId && fp ? { fingerprint: diagnosticFingerprint, components: inspected.components } : {}),
     });
   } catch (_) {
     console.warn("Could not write fingerprint diagnostic");
   }
 }
 
-module.exports = { inspectComponents, recordFingerprintDiagnostic };
+module.exports = { inspectComponents, stableCoreDigest, coreMatchingEnabled, recordFingerprintDiagnostic };

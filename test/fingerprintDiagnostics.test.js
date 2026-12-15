@@ -12,7 +12,7 @@ function fixture() {
 
 describe("fingerprint diagnostics", function () {
   this.timeout(20000);
-  let db, diagnostics, matcher, previous;
+  let db, diagnostics, matcher, previous, previousCore;
   before(async function () {
     db = await createFingerprintMongo();
     db.models.FingerprintDiagnostic = db.models.User.db.model("FingerprintDiagnostic", schemas.FingerprintDiagnostic);
@@ -20,10 +20,14 @@ describe("fingerprint diagnostics", function () {
     matcher = loadWithModels("../../modules/fingerprintBan", db.models);
     previous = process.env.FINGERPRINT_DIAGNOSTICS;
     process.env.FINGERPRINT_DIAGNOSTICS = "true";
+    previousCore = process.env.FINGERPRINT_CORE_MATCHING;
+    process.env.FINGERPRINT_CORE_MATCHING = "true";
   });
   after(async function () {
     if (previous === undefined) delete process.env.FINGERPRINT_DIAGNOSTICS;
     else process.env.FINGERPRINT_DIAGNOSTICS = previous;
+    if (previousCore === undefined) delete process.env.FINGERPRINT_CORE_MATCHING;
+    else process.env.FINGERPRINT_CORE_MATCHING = previousCore;
     matcher?.restore();
     diagnostics?.restore();
     if (db) await db.close();
@@ -33,7 +37,8 @@ describe("fingerprint diagnostics", function () {
     const fp = matcher.loaded.normalizeFingerprint(raw);
     const { components, ...keys } = raw;
     assert.deepEqual(fp, keys);
-    await db.models.User.create({ id: "legacy", banned: true, fingerprints: [keys] });
+    await db.models.User.create({ id: "legacy", name: "legacy", banned: true, fingerprints: [keys] });
+    await db.models.Ban.create({ id: "legacy-site-ban", userId: "legacy", type: "site", permissions: ["signIn"], expires: 0 });
     assert.equal(await matcher.loaded.checkFingerprintBan(fp), "block");
     assert.equal(await matcher.loaded.checkFingerprintBan({ ...fp, unstable: "different" }), "restrict");
   });
@@ -48,6 +53,7 @@ describe("fingerprint diagnostics", function () {
   });
   it("stores timestamped login/signup decisions without retaining the raw canvas or denied payload", async function () {
     const raw = fixture(), fp = matcher.loaded.normalizeFingerprint(raw);
+    fp.coreDigest = "a".repeat(64);
     const { recordFingerprintDiagnostic } = diagnostics.loaded;
     await recordFingerprintDiagnostic({ userId: "new", source: "signup", outcome: "allowed", raw, fp, checks: { fingerprint: "no-match" } });
     await recordFingerprintDiagnostic({ userId: "new", source: "login", raw, fp });
@@ -56,6 +62,7 @@ describe("fingerprint diagnostics", function () {
     assert.equal(rows.length, 3);
     const allowed = rows.find((row) => row.outcome === "allowed");
     assert.equal(allowed.checks.fingerprint, "no-match");
+    assert.equal(allowed.fingerprint.coreDigest, undefined);
     assert.equal(allowed.components.stable.platform, "test Ω");
     assert.equal(allowed.components.stable.canvas, undefined);
     assert.match(allowed.components.stable.canvasDigest, /^[0-9a-f]{64}$/);
@@ -101,5 +108,45 @@ describe("fingerprint diagnostics", function () {
       inspectComponents({ version: "web-v2", stable: huge, unstable: "{}" }, fp).componentStatus,
       "invalid"
     );
+  });
+
+  it("derives a canvas-independent core digest from verified components", function () {
+    const { inspectComponents } = diagnostics.loaded;
+    const unstable = JSON.stringify({ userAgent: "test", timeZone: "UTC", timezoneOffset: 0, language: "en", languages: ["en"] });
+    const base = {
+      platform: "Win32", hardwareConcurrency: 8, fonts: ["Tahoma", "Arial"],
+      canvas: "data:image/png;base64,AA==", webgl: { vendor: "V", renderer: "R", pixels: "a".repeat(64) },
+      screenSize: [1920, 1080], navigatorKeyCount: 72,
+    };
+    const build = (stableObj) => {
+      const stable = JSON.stringify(stableObj);
+      const hash = (v) => "v2:" + createHash("sha256").update(v).digest("hex");
+      const raw = { platform: "web", stable: hash(stable), unstable: hash(unstable) };
+      return inspectComponents({ version: "web-v2", stable, unstable }, raw);
+    };
+    const first = build(base);
+    const otherCanvas = build({ ...base, canvas: "data:image/png;base64,BB==" });
+    const otherScreen = build({ ...base, screenSize: [1920, 1200] });
+    const reorderedFonts = build({ ...base, fonts: ["Arial", "Tahoma"] });
+    assert.equal(first.componentStatus, "verified");
+    assert.match(first.coreDigest, /^[0-9a-f]{64}$/);
+    assert.equal(first.coreDigest, otherCanvas.coreDigest);
+    assert.notEqual(first.components.stable.canvasDigest, otherCanvas.components.stable.canvasDigest);
+    assert.notEqual(first.coreDigest, otherScreen.coreDigest);
+    assert.equal(first.coreDigest, reorderedFonts.coreDigest);
+  });
+
+  it("does not derive a core digest when core matching is disabled", function () {
+    const raw = fixture();
+    const fp = matcher.loaded.normalizeFingerprint(raw);
+    const saved = process.env.FINGERPRINT_CORE_MATCHING;
+    process.env.FINGERPRINT_CORE_MATCHING = "false";
+    try {
+      const result = diagnostics.loaded.inspectComponents(raw.components, fp);
+      assert.equal(result.componentStatus, "verified");
+      assert.equal(result.coreDigest, undefined);
+    } finally {
+      process.env.FINGERPRINT_CORE_MATCHING = saved;
+    }
   });
 });

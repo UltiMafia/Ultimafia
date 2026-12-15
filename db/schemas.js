@@ -53,9 +53,9 @@ var schemas = {
     ],
     ip: [{ type: String, index: true }],
     email: [{ type: String, index: true }],
-    // One per (platform, stable, unstable); platform allows future clients their own print format. _id:false lets $addToSet de-duplicate by triple.
+    // One per (platform, stable, unstable); platform allows future clients their own print format. _id:false lets $addToSet de-duplicate by triple. coreDigest is a server-derived digest of the stable components minus canvas so canvas randomisation cannot break a match.
     fingerprints: [
-      { _id: false, platform: { type: String, index: true }, stable: { type: String, index: true }, unstable: { type: String, index: true } },
+      { _id: false, platform: { type: String, index: true }, stable: { type: String, index: true }, unstable: { type: String, index: true }, coreDigest: { type: String, index: true } },
     ],
     birthday: String,
     pronouns: {
@@ -972,12 +972,36 @@ var schemas = {
       // report(s) whose ruling issued the ban. Older bans have neither.
       scope: String,
       reportIds: { type: [String], default: undefined },
+      // Retryable/idempotent notice markers for automatic suspicious-account
+      // restrictions (user notification and staff alert respectively).
+      flagNoticeAt: Number,
+      flagAlertAt: Number,
     },
     {
       toObject: { virtuals: true },
       toJSON: { virtuals: true },
     }
   ),
+  // One document per restricted account, keyed by the built-in unique _id so
+  // concurrent signup/login/whitelist paths coordinate without a secondary
+  // unique index. clearedAt is the durable staff whitelist exemption.
+  SuspiciousFlag: new mongoose.Schema({
+    _id: { type: String },
+    createdAt: Number,
+    clearedAt: Number,
+    clearToken: String,
+    blacklistedAt: Number,
+    noticeAt: Number,
+    alertAt: Number,
+  }, { versionKey: false }),
+  // Short-lived claim for concurrent first sign-ups with the same verified
+  // Firebase identity (uid/email); keyed by the built-in unique _id.
+  SignupLock: new mongoose.Schema({
+    _id: { type: String },
+    owner: String,
+    createdAt: Number,
+    expiresAt: Number,
+  }, { versionKey: false }),
   Emoji: new mongoose.Schema({
     name: String,
     image: String,
