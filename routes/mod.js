@@ -1391,6 +1391,12 @@ router.post("/blacklist", async (req, res) => {
       },
       [userIdToActOn]
     );
+    // The blacklist route has already delivered the user notice; mark the
+    // existing ipFlag ban so a later login does not send an identical notice.
+    await models.Ban.updateMany(
+      { userId: userIdToActOn, type: "ipFlag" },
+      { $set: { flagNoticeAt: Date.now(), flagAlertAt: Date.now() } }
+    ).exec();
     await redis.cacheUserInfo(userIdToActOn, true);
     await models.User.updateOne(
       { id: userIdToActOn },

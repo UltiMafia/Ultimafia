@@ -539,4 +539,61 @@ describe("Firebase auth fingerprint evidence parity", function () {
     assert.equal(req.session.user, undefined);
     assert.equal(await models.User.countDocuments({ email: identity.email }), 0);
   });
+
+  it("retries a failed ban write without a fingerprint on the next login", async function () {
+    await gameBannedDevice();
+    await account();
+    const originalCreate = models.Ban.create;
+    let fail = true;
+    models.Ban.create = async function (...args) {
+      if (fail) {
+        fail = false;
+        throw new Error("ban write failed");
+      }
+      return originalCreate.apply(models.Ban, args);
+    };
+    try {
+      await login();
+      assert.equal(await models.Ban.countDocuments({ userId: "login-user", type: "ipFlag" }), 0);
+      assert.equal(await models.SuspiciousFlag.countDocuments({ _id: "login-user" }), 1);
+      const second = await login({ fingerprint: null });
+      assert.equal(second.res.statusCode, 200);
+      assert.equal(await models.Ban.countDocuments({ userId: "login-user", type: "ipFlag" }), 1);
+      assert.equal(await models.Notification.countDocuments({ user: "login-user" }), 1);
+    } finally {
+      models.Ban.create = originalCreate;
+    }
+  });
+
+  it("recovers a pending restriction claim even on a login without a fingerprint", async function () {
+    await account();
+    await models.SuspiciousFlag.create({ _id: "login-user", createdAt: Date.now() });
+    const { res } = await login({ fingerprint: null });
+    assert.equal(res.statusCode, 200);
+    const user = await models.User.findOne({ id: "login-user" }).lean();
+    assert.equal(user.flagged, true);
+    assert.equal(await models.Ban.countDocuments({ userId: "login-user", type: "ipFlag" }), 1);
+    assert.equal(await models.Notification.countDocuments({ user: "login-user" }), 1);
+  });
+
+  it("does not duplicate a notice already sent for an existing restriction", async function () {
+    await account({ flagged: true });
+    await models.Ban.create({
+      id: "existing-flag", userId: "login-user", type: "ipFlag", expires: 0,
+      permissions: ["playGame"], auto: true, flagNoticeAt: Date.now(), flagAlertAt: Date.now(),
+    });
+    const { res } = await login({ fingerprint: null });
+    assert.equal(res.statusCode, 200);
+    assert.equal(await models.Notification.countDocuments({ user: "login-user" }), 0);
+  });
+
+  it("creates one account, ban and notice for concurrent first sign-ups", async function () {
+    await gameBannedDevice({ fingerprints: [{ ...fp, unstable: "other" }] });
+    const results = await Promise.all([login(), login()]);
+    results.forEach(({ res }) => assert.equal(res.statusCode, 200));
+    const users = await models.User.find({ email: identity.email }).lean();
+    assert.equal(users.length, 1);
+    assert.equal(await models.Ban.countDocuments({ userId: users[0].id, type: "ipFlag" }), 1);
+    assert.equal(await models.Notification.countDocuments({ user: users[0].id }), 1);
+  });
 });

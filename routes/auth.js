@@ -3,6 +3,7 @@ const fbAdmin = require("firebase-admin");
 const shortid = require("shortid");
 const axios = require("axios");
 const crypto = require("crypto");
+const mongoose = require("mongoose");
 const constants = require("../data/constants");
 const routeUtils = require("../routes/utils");
 const models = require("../db/models");
@@ -73,58 +74,29 @@ async function isSuspiciousCleared(userId) {
 
 // Idempotent suspicious-account restriction shared by sign-up and returning
 // logins. The Ban row is authoritative; a SuspiciousFlag document keyed by the
-// built-in unique _id elects one creator across concurrent paths without a
-// secondary unique index. Notices are claimed per Ban row and retried if their
-// write fails; the permission cache is refreshed on every reconciliation.
+// built-in unique _id records durable whitelist clearance and pending intent.
+// The Ban uses a deterministic _id derived from the account, so concurrent or
+// retried creations collide on the built-in unique _id and cannot duplicate
+// without any secondary index. Notices are claimed per Ban row and retried if
+// their write fails; the permission cache is refreshed on every reconciliation.
+function suspiciousBanObjectId(userId) {
+  const hex = crypto
+    .createHash("sha256")
+    .update(`suspicious-ip-flag:${userId}`)
+    .digest("hex")
+    .slice(0, 24);
+  return new mongoose.Types.ObjectId(hex);
+}
+
+async function clearRacedRestriction(userId) {
+  await models.Ban.deleteMany({ userId, type: "ipFlag" });
+  await models.User.updateOne({ id: userId }, { $set: { flagged: false } });
+  await redis.cacheUserPermissions(userId);
+}
+
 async function ensureSuspiciousRestriction(userId, name, flagReason) {
   if (await isSuspiciousCleared(userId)) return false;
-  const active = activeBanQuery(userId, { type: "ipFlag" });
-  let ban = await models.Ban.findOne(active).select("_id flagNoticeAt flagAlertAt").lean();
-  let createdBanId = null;
-
-  if (!ban) {
-    let claimed = false;
-    try {
-      await models.SuspiciousFlag.create({ _id: userId, createdAt: Date.now() });
-      claimed = true;
-    } catch (e) {
-      if (e.code !== 11000) throw e;
-    }
-    if (claimed) {
-      try {
-        const created = await models.Ban.create({
-          id: shortid.generate(),
-          userId,
-          expires: 0,
-          permissions: SUSPICIOUS_RESTRICT_PERMISSIONS,
-          type: "ipFlag",
-          auto: true,
-          createdAt: Date.now(),
-        });
-        ban = created;
-        createdBanId = created._id;
-      } catch (e) {
-        await models.SuspiciousFlag.deleteOne({ _id: userId, clearedAt: { $exists: false } });
-        throw e;
-      }
-    } else {
-      // Another request claimed the restriction (or whitelist cleared it).
-      // Wait briefly for the authoritative Ban; fail closed if it stays pending.
-      for (let i = 0; i < 20 && !ban; i++) {
-        const claim = await models.SuspiciousFlag.findById(userId).select("_id clearedAt").lean();
-        if (!claim) break;
-        if (claim.clearedAt) return false;
-        ban = await models.Ban.findOne(active).select("_id flagNoticeAt flagAlertAt").lean();
-        if (!ban) await sleep(25);
-      }
-      if (!ban) {
-        const claim = await models.SuspiciousFlag.findById(userId).select("_id clearedAt").lean();
-        if (!claim) return ensureSuspiciousRestriction(userId, name, flagReason);
-        if (claim.clearedAt) return false;
-        throw new Error("Suspicious restriction is still pending");
-      }
-    }
-  } else {
+  if (models.SuspiciousFlag) {
     try {
       await models.SuspiciousFlag.updateOne(
         { _id: userId },
@@ -132,7 +104,39 @@ async function ensureSuspiciousRestriction(userId, name, flagReason) {
         { upsert: true }
       );
     } catch (e) {
-      // Concurrent claim upsert; an existing row is fine.
+      if (e.code !== 11000) throw e;
+    }
+  }
+  if (await isSuspiciousCleared(userId)) return false;
+
+  const active = activeBanQuery(userId, { type: "ipFlag" });
+  let ban = await models.Ban.findOne(active)
+    .select("_id flagNoticeAt flagAlertAt")
+    .lean();
+  let createdBanId = null;
+  if (!ban) {
+    const banId = suspiciousBanObjectId(userId);
+    try {
+      const created = await models.Ban.create({
+        _id: banId,
+        id: shortid.generate(),
+        userId,
+        expires: 0,
+        permissions: SUSPICIOUS_RESTRICT_PERMISSIONS,
+        type: "ipFlag",
+        auto: true,
+        createdAt: Date.now(),
+      });
+      ban = created;
+      createdBanId = created._id;
+    } catch (e) {
+      // A previous/concurrent create with the same deterministic _id won; the
+      // durable SuspiciousFlag claim stays if the failure was transient.
+      if (e.code !== 11000) throw e;
+      ban = await models.Ban.findOne({ _id: banId, userId, type: "ipFlag" })
+        .select("_id flagNoticeAt flagAlertAt")
+        .lean();
+      if (!ban) throw e;
     }
   }
 
@@ -141,12 +145,18 @@ async function ensureSuspiciousRestriction(userId, name, flagReason) {
   if (await isSuspiciousCleared(userId)) {
     if (createdBanId) {
       await models.Ban.deleteOne({ _id: createdBanId, type: "ipFlag" });
-      await redis.cacheUserPermissions(userId);
     }
+    await redis.cacheUserPermissions(userId);
     return false;
   }
 
   await models.User.updateOne({ id: userId }, { $set: { flagged: true } });
+
+  // Whitelist can complete between the check above and the flagged write.
+  if (await isSuspiciousCleared(userId)) {
+    await clearRacedRestriction(userId);
+    return false;
+  }
 
   if (!ban.flagNoticeAt) {
     const noticeClaim = await models.Ban.findOneAndUpdate(
@@ -187,6 +197,11 @@ async function ensureSuspiciousRestriction(userId, name, flagReason) {
         logger.warn(`Suspicious restriction alert failed for ${userId}`);
       }
     }
+  }
+
+  if (await isSuspiciousCleared(userId)) {
+    await clearRacedRestriction(userId);
+    return false;
   }
 
   await redis.cacheUserPermissions(userId);
@@ -475,6 +490,19 @@ function activeBanQuery(userId, extra = {}, now = Date.now()) {
 }
 
 async function authSuccess(req, uid, email, discordProfile, fingerprint, provider) {
+  var signupLockKey = null;
+  const releaseSignupLock = async () => {
+    if (!signupLockKey) return;
+    const key = signupLockKey;
+    signupLockKey = null;
+    if (models.SignupLock) {
+      try {
+        await models.SignupLock.deleteOne({ _id: key }).exec();
+      } catch (e) {
+        // A stale lock expires on its own; releasing is best effort.
+      }
+    }
+  };
   try {
     /* *** Scenarios ***
             - Signed in
@@ -603,6 +631,57 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
     }
 
     if (!user && !bannedUser && !deletedUser) {
+      // Serialize concurrent first sign-ups for the same verified identity so
+      // only one site account (and one restriction/notice) can be created.
+      const lockKey = uid ? `uid:${uid}` : `email:${email}`;
+      let locked = false;
+      try {
+        await models.SignupLock.create({
+          _id: lockKey,
+          createdAt: Date.now(),
+          expiresAt: Date.now() + 60000,
+        });
+        locked = true;
+        signupLockKey = lockKey;
+      } catch (e) {
+        if (e.code !== 11000) throw e;
+        const existing = await models.SignupLock.findOne({ _id: lockKey }).lean();
+        if (existing && existing.expiresAt < Date.now()) {
+          const deleted = await models.SignupLock.deleteOne({
+            _id: lockKey,
+            expiresAt: existing.expiresAt,
+          });
+          if (deleted.deletedCount) {
+            try {
+              await models.SignupLock.create({
+                _id: lockKey,
+                createdAt: Date.now(),
+                expiresAt: Date.now() + 60000,
+              });
+              locked = true;
+              signupLockKey = lockKey;
+            } catch (e2) {
+              if (e2.code !== 11000) throw e2;
+            }
+          }
+        }
+      }
+      if (!locked) {
+        let winner = null;
+        for (let i = 0; i < 80 && !winner; i++) {
+          await sleep(50);
+          winner = await models.User.findOne({
+            deleted: false,
+            $or: uid ? [{ email }, { fbUid: uid }] : [{ email }],
+          }).select("id deleted discordId fbUid email").lean();
+        }
+        if (!winner) throw new Error("Sign-up already in progress");
+        user = winner;
+        id = winner.id;
+      }
+    }
+
+    if (!user && !bannedUser && !deletedUser) {
       //Create new account (5) (6)
       var bannedSameIP = await models.User.find({
         ip: ip,
@@ -727,6 +806,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       }
 
       await user.save();
+      await releaseSignupLock();
 
       if (process.env.NODE_ENV.includes("development")) {
         var group = await models.Group.findOne({
@@ -827,9 +907,12 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       };
       let restricted = false;
       const activeIpFlag = await models.Ban.exists(activeBanQuery(id, { type: "ipFlag" }));
-      // Reconcile even without a fingerprint: cache refresh, notices and
-      // already-flagged accounts must recover before the session is issued.
-      if (fingerprintBan || activeIpFlag || loginUser?.flagged) {
+      const activeClaim = models.SuspiciousFlag
+        ? await models.SuspiciousFlag.exists({ _id: id, clearedAt: { $exists: false } })
+        : null;
+      // Reconcile even without a fingerprint: cache refresh, notices, pending
+      // claims and already-flagged accounts must recover before the session.
+      if (fingerprintBan || activeIpFlag || activeClaim || loginUser?.flagged) {
         if (isArmored(id)) {
           checks.review = "armored";
         } else if (await isSuspiciousCleared(id)) {
@@ -889,6 +972,8 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
   } catch (e) {
     logger.error(e);
     throw e;
+  } finally {
+    await releaseSignupLock();
   }
 }
 

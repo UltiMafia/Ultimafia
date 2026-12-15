@@ -303,6 +303,7 @@ async function sendFlaggedUserDiscordAlert(userName, odlld, reason) {
     });
   } catch (discordError) {
     logger.warn("Failed to send flagged user Discord notification:", discordError);
+    throw discordError;
   }
 }
 

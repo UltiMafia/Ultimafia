@@ -992,6 +992,13 @@ var schemas = {
     noticeAt: Number,
     alertAt: Number,
   }, { versionKey: false }),
+  // Short-lived claim for concurrent first sign-ups with the same verified
+  // Firebase identity (uid/email); keyed by the built-in unique _id.
+  SignupLock: new mongoose.Schema({
+    _id: { type: String },
+    createdAt: Number,
+    expiresAt: Number,
+  }, { versionKey: false }),
   Emoji: new mongoose.Schema({
     name: String,
     image: String,
