@@ -9,6 +9,11 @@ describe("fingerprint diagnostics access-log suppression", function () {
     assert.equal(isPrivateAccessPath("/api/mod/fingerprintDiagnostics/"), true);
     assert.equal(isPrivateAccessPath("/API/MOD/FINGERPRINTDIAGNOSTICS"), true);
     assert.equal(isPrivateAccessPath("/api/mod/fingerprintDiagnostics?userId=target&components=true"), true);
+    assert.equal(isPrivateAccessPath("/api//mod/fingerprintDiagnostics?userId=target&components=true"), true);
+    assert.equal(isPrivateAccessPath("/api/mod//fingerprintDiagnostics"), true);
+    assert.equal(isPrivateAccessPath("//api/mod/fingerprintDiagnostics"), true);
+    assert.equal(isPrivateAccessPath("/api/mod/./fingerprintDiagnostics/"), true);
+    assert.equal(isPrivateAccessPath("/api/mod/fingerprintDiagnostics"), true);
     assert.equal(isPrivateAccessPath("/api/mod/actions"), false);
     assert.equal(isPrivateAccessPath("/api/mod/fingerprintDiagnosticsExtra"), false);
     assert.equal(isPrivateAccessPath("/api/mod/fingerprintDiagnostics/extra"), false);
