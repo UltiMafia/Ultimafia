@@ -161,6 +161,7 @@ function fixture({ points, goldHearts = 4, openPhaseEndedAt = null } = {}) {
       shortid: require("shortid"), "../db/models": models, "../modules/redis": redis,
       "../lib/Random": {}, "../data/constants": constants, "../json/names": {},
       "../lib/errors": errors, "../modules/accountLinkage": {},
+      "../modules/clientIp": require("../modules/clientIp"),
     }),
     "../modules/logging": () => ({ error: (error) => state.errors.push(String(error)) }),
     "../lib/errors": errors,
