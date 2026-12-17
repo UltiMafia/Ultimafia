@@ -550,6 +550,61 @@ describe("Games/Mafia", function () {
     });
   });
 
+  describe("Bomb", function () {
+    async function attackBomb(leader, save) {
+      await db.promise;
+      await redis.client.flushdbAsync();
+      const game = await makeGame(
+        { total: 4, roles: [{ [leader]: 1, Villager: 1, Doctor: 1, Cop: 1 }] },
+        60000
+      );
+      const roles = getRoles(game);
+      const killer = roles[leader];
+      const holder = roles.Villager;
+      holder.holdItem("Bomb");
+      function vote(player, name, selection) {
+        const meeting = game.getMeetingByName(name);
+        meeting.vote(meeting.members[player.id], selection);
+        expect(meeting.votes[player.id], name).to.equal(selection);
+      }
+
+      vote(killer, "Mafia Kill", holder.id);
+      if (leader === "Disguiser") vote(killer, "Steal Identity", "Yes");
+      vote(roles.Doctor, "Save", roles[save]?.id ?? "*");
+      vote(roles.Cop, "Investigate", "*");
+      if (!game.finished && game.getStateName() === "Night") game.gotoNextState();
+      game.clearTimers();
+      return { holder, killer };
+    }
+
+    for (const leader of ["Mafioso", "Disguiser"]) {
+      it(`kills the ${leader} even when the Doctor saves the Bomb holder`, async function () {
+        const { holder, killer } = await attackBomb(leader, "Villager");
+        expect(holder.alive).to.equal(true);
+        expect(killer.alive).to.equal(false);
+        expect(holder.role.name).to.equal("Villager");
+      });
+    }
+
+    it("kills only the holder when the Doctor saves the Mafioso", async function () {
+      const { holder, killer } = await attackBomb("Mafioso", "Mafioso");
+      expect(holder.alive).to.equal(false);
+      expect(killer.alive).to.equal(true);
+    });
+
+    it("kills both unprotected players", async function () {
+      const { holder, killer } = await attackBomb("Mafioso");
+      expect(holder.alive).to.equal(false);
+      expect(killer.alive).to.equal(false);
+    });
+
+    it("does not blow up a Ninja when the holder is saved", async function () {
+      const { holder, killer } = await attackBomb("Ninja", "Villager");
+      expect(holder.alive).to.equal(true);
+      expect(killer.alive).to.equal(true);
+    });
+  });
+
   describe("Doctor", function () {
     it("should save the villager from dying", async function () {
       await db.promise;
@@ -2122,6 +2177,19 @@ describe("Games/Mafia", function () {
         expect(Janitor.alive).to.equal(killOrder[0] !== "Janitor");
         expect(Villager.alive).to.equal(killOrder[0] !== "Disguiser");
       });
+
+      it(`kills only the leading ${killOrder[0]} when the Bomb holder is saved`, async function () {
+        const { Disguiser, Villager, Janitor } = await playNight({
+          bomb: true,
+          save: "Villager",
+          killOrder,
+        });
+        expect(Villager.alive).to.equal(true);
+        expect(Villager.role.name).to.equal("Villager");
+        expect(Disguiser.role.name).to.equal("Disguiser");
+        expect(Disguiser.alive).to.equal(killOrder[0] !== "Disguiser");
+        expect(Janitor.alive).to.equal(killOrder[0] !== "Janitor");
+      });
     }
 
     it("kills both the Bomb holder and the Disguiser", async function () {
@@ -2131,15 +2199,13 @@ describe("Games/Mafia", function () {
       expect(game.finished).to.equal(true);
     });
 
-    for (const bomb of [false, true]) {
-      it(`prevents the kill and guise when the Doctor saves the ${bomb ? "Bomb holder" : "victim"}`, async function () {
-        const { Disguiser, Villager } = await playNight({ bomb, save: "Villager" });
-        expect(Disguiser.alive).to.equal(true);
-        expect(Villager.alive).to.equal(true);
-        expect(Disguiser.role.name).to.equal("Disguiser");
-        expect(Villager.role.name).to.equal("Villager");
-      });
-    }
+    it("prevents the kill and guise when the Doctor saves an ordinary victim", async function () {
+      const { Disguiser, Villager } = await playNight({ save: "Villager" });
+      expect(Disguiser.alive).to.equal(true);
+      expect(Villager.alive).to.equal(true);
+      expect(Disguiser.role.name).to.equal("Disguiser");
+      expect(Villager.role.name).to.equal("Villager");
+    });
 
     it("protects the disguised killer, not the Bomb holder, on a Doctor save", async function () {
       const saves = new Map();

@@ -200,6 +200,8 @@ function factionKill() {
   // Only move the kill leader if they were the one who stole the identity.
   const killer = this.actor === this.disguiser ? this.visitTarget : this.actor;
   if (this.dominates()) this.target.kill("basic", killer);
+  // Other roles also probe immunity before the kill actually resolves.
+  else this.game.events.emit("mafiaKillPrevented", this.target, killer);
 }
 
 function excludeMafiaOnlyIfNotAnonymous(player) {

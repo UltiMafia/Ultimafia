@@ -6,26 +6,9 @@ const path = require("node:path");
 const vm = require("node:vm");
 const express = require("express");
 const constants = require("../data/constants");
-const root = path.join(__dirname, "..");
+const { loadModule } = require("./helpers/vmModuleLoader");
 
-function load(relative, dependencies, globals = {}) {
-  const filename = path.join(root, relative);
-  const module = { exports: {} };
-  vm.runInNewContext(fs.readFileSync(filename, "utf8"), {
-    module,
-    exports: module.exports,
-    Buffer,
-    setTimeout,
-    clearTimeout,
-    process: { env: { NODE_ENV: "test", BOT_KEY: "unused-fixture-bot-key" } },
-    ...globals,
-    require(name) {
-      assert.ok(Object.hasOwn(dependencies, name), `Unexpected dependency ${relative}: ${name}`);
-      return dependencies[name];
-    },
-  }, { filename });
-  return module.exports;
-}
+const root = path.resolve(__dirname, "..");
 
 function query(value) {
   return {
@@ -81,10 +64,10 @@ function fixture({ points, goldHearts = 4, openPhaseEndedAt = null } = {}) {
     Game: { findOne: () => query(null) },
     User: { findOne: () => query({ _id: "host-db", id: "host", name: "Fixture" }) },
   };
-  const makeFortune = () => load("modules/competitiveFortune.js", {
+  const makeFortune = () => loadModule("modules/competitiveFortune.js", {
     "../db/models": models,
     "../data/constants": constants,
-  }, { Date: { now: () => now } });
+  }, { globals: { Date: { now: () => now } } });
   const competitiveFortune = makeFortune();
   const redis = {
     hasPermission: async (id, name) => id === "admin" && name === "manageCompetitive",
@@ -105,13 +88,13 @@ function fixture({ points, goldHearts = 4, openPhaseEndedAt = null } = {}) {
     createAuthToken: async () => "token",
   };
   const lobbyName = require("../modules/lobbyName");
-  const rehost = load("modules/rehost.js", {
+  const rehost = loadModule("modules/rehost.js", {
     "../db/models": models,
     crypto: require("node:crypto"),
     "./redis": redis,
     "./lobbyName": lobbyName,
   });
-  const router = load("routes/game.js", {
+  const router = loadModule("routes/game.js", {
     "../Games/core/tutorial/storylines": {},
     "../Games/core/tutorial/setup": { id: "fixture-tutorial" },
     express,
@@ -154,13 +137,14 @@ function fixture({ points, goldHearts = 4, openPhaseEndedAt = null } = {}) {
     next();
   });
   app.use("/api/game", router);
-  app.use("/api/competitive", load("routes/competitive.js", {
+  app.use("/api/competitive", loadModule("routes/competitive.js", {
     express, shortid: require("shortid"), "../lib/Random": {},
     "../db/models": models, "../modules/redis": redis, mongodb: {},
-    "./utils": load("routes/utils.js", {
+    "./utils": loadModule("routes/utils.js", {
       shortid: require("shortid"), "../db/models": models, "../modules/redis": redis,
       "../lib/Random": {}, "../data/constants": constants, "../json/names": {},
       "../lib/errors": errors, "../modules/accountLinkage": {},
+      "../modules/clientIp": require("../modules/clientIp"),
     }),
     "../modules/logging": () => ({ error: (error) => state.errors.push(String(error)) }),
     "../lib/errors": errors,

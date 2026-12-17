@@ -7,21 +7,10 @@ const vm = require("node:vm");
 const { execFileSync } = require("node:child_process");
 const express = require("express");
 const constants = require("../data/constants");
-const root = path.join(__dirname, "..");
+const { loadModule } = require("./helpers/vmModuleLoader");
+
+const root = path.resolve(__dirname, "..");
 const clone = value => JSON.parse(JSON.stringify(value));
-function load(relative, dependencies, source) {
-  const filename = path.join(root, relative);
-  const module = { exports: {} };
-  vm.runInNewContext(source || fs.readFileSync(filename, "utf8"), {
-    module, exports: module.exports, Buffer, setTimeout, clearTimeout,
-    process: { env: { NODE_ENV: "test", BOT_KEY: "unused-fixture-bot-key" } },
-    require(name) {
-      assert.ok(Object.hasOwn(dependencies, name), `Unexpected dependency ${relative}: ${name}`);
-      return dependencies[name];
-    },
-  }, { filename });
-  return module.exports;
-}
 function query(value) {
   return {
     select() { return this; }, populate() { return this; }, lean() { return this; },
@@ -67,10 +56,10 @@ function fixture() {
     releaseRehost: async id => { state.claims.delete(id); },
   };
   const lobbyName = require("../modules/lobbyName");
-  const rehost = load("modules/rehost.js", {
+  const rehost = loadModule("modules/rehost.js", {
     "../db/models": models, crypto: require("node:crypto"), "./redis": redis, "./lobbyName": lobbyName,
   });
-  const router = load("routes/game.js", {
+  const router = loadModule("routes/game.js", {
     "../Games/core/tutorial/storylines": {}, "../Games/core/tutorial/setup": { id: "fixture-tutorial" },
     express, "../data/constants": constants, "../db/models": models,
     "./utils": {
@@ -96,7 +85,11 @@ function fixture() {
     axios: () => { throw new Error("No external notifications allowed"); },
     "../modules/devApi/policy": { devApiEnabled: () => false },
     "../lib/errors": require("../lib/errors"),
-  }, process.env.DURATION_ROUTE_BASELINE ? execFileSync("git", ["show", `${process.env.DURATION_ROUTE_BASELINE}:routes/game.js`], { cwd: root, encoding: "utf8" }) : undefined);
+  }, {
+    source: process.env.DURATION_ROUTE_BASELINE
+      ? execFileSync("git", ["show", `${process.env.DURATION_ROUTE_BASELINE}:routes/game.js`], { cwd: root, encoding: "utf8" })
+      : undefined,
+  });
   const app = express();
   app.use(express.json());
   app.use("/api/game", router);
