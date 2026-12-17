@@ -142,11 +142,7 @@ module.exports = class MeetingFaction extends Card {
           action: {
             labels: ["kill", "mafia"],
             priority: PRIORITY_MAFIA_KILL,
-            run: function () {
-              if (this.dominates()) {
-                this.target.kill("basic", this.actor);
-              }
-            },
+            run: factionKill,
           },
         };
       } //End Loop
@@ -182,11 +178,7 @@ module.exports = class MeetingFaction extends Card {
       action: {
         labels: ["kill", "mafia"],
         priority: PRIORITY_MAFIA_KILL,
-        run: function () {
-          if (this.dominates()) {
-            this.target.kill("basic", this.actor);
-          }
-        },
+        run: factionKill,
       },
     };
 
@@ -203,6 +195,12 @@ module.exports = class MeetingFaction extends Card {
     };
   }
 };
+
+function factionKill() {
+  if (this.dominates()) this.target.kill("basic", this.actor);
+  // Other roles also probe immunity before the kill actually resolves.
+  else this.game.events.emit("mafiaKillPrevented", this.target, this.actor);
+}
 
 function excludeMafiaOnlyIfNotAnonymous(player) {
   let mafiaMeeting = player.game.getMeetingByName("Faction Kill");
