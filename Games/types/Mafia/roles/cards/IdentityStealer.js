@@ -1,5 +1,4 @@
 const Card = require("../../Card");
-const Action = require("../../Action");
 const {
   PRIORITY_IDENTITY_STEALER,
   PRIORITY_IDENTITY_STEALER_BLOCK,
@@ -21,16 +20,16 @@ module.exports = class IdentityStealer extends Card {
           run: function () {
             if (this.target == "No") return;
 
-            var originalActor = this.actor;
-
-            for (let action of this.game.actions[0]) {
+            for (const action of this.game.actions[0]) {
               if (
                 action.hasLabels(["kill", "mafia"]) &&
-                action.dominates(action.target, false) &&
-                action.target.alive
+                action.target?.alive &&
+                !action.disguiser &&
+                action.target !== this.actor &&
+                action.dominates(action.target, false)
               ) {
-                stealIdentity.bind(originalActor.role)(action.target);
-                action.target = originalActor;
+                action.disguiser = this.actor;
+                stealIdentity(this.actor, action.target);
                 break;
               }
             }
@@ -42,7 +41,10 @@ module.exports = class IdentityStealer extends Card {
     this.passiveActions = [
       {
         ability: ["OnlyWhenAlive"],
-        actor: role.player,
+        // The role can occupy a different seat on subsequent nights.
+        get actor() {
+          return role.player;
+        },
         state: "Night",
         game: role.game,
         role: role,
@@ -52,36 +54,50 @@ module.exports = class IdentityStealer extends Card {
           var killing = false;
 
           for (let action of this.game.actions[0]) {
-            if (action.hasLabel("stealIdentity") && action.target == "Yes")
+            if (
+              action.actor === this.actor &&
+              action.hasLabel("stealIdentity") &&
+              action.target === "Yes"
+            )
               stealing = true;
             else if (action.hasLabels(["kill", "mafia"])) killing = true;
           }
 
           if (stealing && killing)
             for (let action of this.game.actions[0])
-              if (action.target == this.actor) action.cancel(true);
+              if (
+                action.target === this.actor &&
+                !action.hasLabel("investigate") &&
+                !action.hasLabel("save")
+              )
+                action.cancel(true);
         },
       },
     ];
-    /*
-    this.listeners = {
-      death: function (player, killer, deathType) {
-        let swappedPlayers = this.game
-          .alivePlayers()
-          .filter((p) => p.user.swapped);
-        if (swappedPlayers.length <= 0) {
-          this.game.resetIdentities();
-        }
-      },
-    };
-    */
   }
 };
 
-function stealIdentity(target) {
-  if (!this.game.swaps) this.game.swaps = [];
+function stealIdentity(disguiser, target) {
+  const game = disguiser.game;
+  if (!game.swaps) game.swaps = [];
 
   target.queueAlert(":anon: Someone has stolen your identity!");
-  this.game.swaps.unshift([this.player, target]);
-  this.player.swapIdentity(target);
+  game.swaps.unshift([disguiser, target]);
+
+  // Reports resolve after the kill, but describe the identities selected at night.
+  const appearance = disguiser.getAppearance("investigate");
+  const targetAppearance = target.getAppearance("investigate");
+  disguiser.swapIdentity(target);
+  disguiser.setTempAppearance("investigate", appearance);
+  target.setTempAppearance("investigate", targetAppearance);
+
+  // Doctor protection follows the player, including against Bomb retaliation.
+  [disguiser.tempImmunity, target.tempImmunity] = [
+    target.tempImmunity,
+    disguiser.tempImmunity,
+  ];
+  [disguiser.docImmunity, target.docImmunity] = [
+    target.docImmunity,
+    disguiser.docImmunity,
+  ];
 }
