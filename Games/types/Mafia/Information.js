@@ -161,6 +161,11 @@ module.exports = class MafiaInformation {
     }
   }
 
+  getVisitTargets(action) {
+    const target = action.visitTarget ?? action.target;
+    return Array.isArray(target) ? target : [target];
+  }
+
   getVisits(player, lastNight) {
     var visits = [];
     let actionList = this.game.actions[0];
@@ -168,10 +173,7 @@ module.exports = class MafiaInformation {
       actionList = this.game.lastNightVisits;
     }
     for (let action of actionList) {
-      let toCheck = action.target;
-      if (!Array.isArray(action.target)) {
-        toCheck = [action.target];
-      }
+      const toCheck = this.getVisitTargets(action);
 
       if (
         action.actors.indexOf(player) != -1 &&
@@ -197,12 +199,7 @@ module.exports = class MafiaInformation {
         continue;
       }
 
-      let toCheck = action.target;
-      if (!Array.isArray(action.target)) {
-        toCheck = [action.target];
-      }
-
-      for (let target of toCheck) {
+      for (const target of this.getVisitTargets(action)) {
         if (
           target === player &&
           !action.hasLabel("hidden") &&

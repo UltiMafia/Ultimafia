@@ -29,7 +29,10 @@ module.exports = class IdentityStealer extends Card {
                 action.dominates(action.target, false)
               ) {
                 action.disguiser = this.actor;
+                // Visits refer to the selected seat, but the victim moves to ours.
+                action.visitTarget = action.target;
                 stealIdentity(this.actor, action.target);
+                action.target = this.actor;
                 break;
               }
             }

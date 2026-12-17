@@ -3000,7 +3000,7 @@ const roleData = {
       description: [
         "Each night, you can choose to steal the identity of the player the Mafia kills.",
         //"Chooses to steal the identity of the Mafia kill each night.",
-        "You evade direct kills on the night you disguise, but can still be investigated or saved. A Bomb can still kill you.",
+        "You evade direct kills on the night you disguise, but can still be investigated or saved.",
       ],
       nightOrder: [["Steal Identity", PRIORITY_IDENTITY_STEALER]],
     },

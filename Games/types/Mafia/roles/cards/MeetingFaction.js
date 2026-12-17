@@ -197,11 +197,9 @@ module.exports = class MeetingFaction extends Card {
 };
 
 function factionKill() {
-  // Keep the original visit for trackers. After a guise the victim occupies
-  // the old Disguiser seat, and the killer occupies the selected seat.
-  const victim = this.disguiser || this.target;
-  const killer = this.disguiser ? this.target : this.actor;
-  if (this.dominates(victim)) victim.kill("basic", killer);
+  // Only move the kill leader if they were the one who stole the identity.
+  const killer = this.actor === this.disguiser ? this.visitTarget : this.actor;
+  if (this.dominates()) this.target.kill("basic", killer);
 }
 
 function excludeMafiaOnlyIfNotAnonymous(player) {
