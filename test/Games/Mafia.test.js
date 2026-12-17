@@ -3,6 +3,7 @@ const chai = require("chai"),
   should = chai.should(),
   expect = chai.expect;
 const db = require("../../db/db");
+const { DocSave } = require("../../db/models");
 const redis = require("../../modules/redis");
 const shortid = require("shortid");
 const Game = require("../../Games/types/Mafia/Game");
@@ -2083,7 +2084,180 @@ describe("Games/Mafia", function () {
   });
 
   describe("Disguiser", function () {
-    it("should cancel actions targeting it when it disguises", async function () {
+    async function playNight({
+      bomb = false,
+      save,
+      killOrder = ["Disguiser"],
+    } = {}) {
+      await db.promise;
+      await redis.client.flushdbAsync();
+      const lineup = { Disguiser: 1, Villager: 1, Cop: 1, Doctor: 1, Tracker: 1 };
+      if (killOrder.includes("Janitor")) {
+        lineup.Janitor = 1;
+        lineup.Watcher = 1;
+      }
+      const game = await makeGame(
+        { total: Object.keys(lineup).length, roles: [lineup] },
+        60000
+      );
+      const roles = getRoles(game);
+      const { Disguiser, Villager, Cop, Doctor } = roles;
+      game.clearTimers();
+      if (bomb) Villager.holdItem("Bomb");
+      let protectedFromBomb;
+      game.events.on("immune", (action, player) => {
+        if (action.hasLabel("bomb")) protectedFromBomb = player.id;
+      });
+
+      function vote(player, name, selection) {
+        const meeting = game.getMeetingByName(name);
+        meeting.vote(meeting.members[player.id], selection);
+        expect(meeting.votes[player.id], name).to.equal(selection);
+      }
+
+      for (const role of killOrder) vote(roles[role], "Mafia Kill", Villager.id);
+      if (roles.Janitor) {
+        vote(roles.Janitor, "Clean Death", bomb ? "No" : "Yes");
+        vote(roles.Watcher, "Watch", Villager.id);
+      }
+      vote(Disguiser, "Steal Identity", "Yes");
+      vote(Cop, "Investigate", Disguiser.id);
+      vote(Doctor, "Save", save ? roles[save].id : "*");
+      vote(roles.Tracker, "Track", Disguiser.id);
+      if (game.getStateName() === "Night" && !game.finished) game.gotoNextState();
+      game.clearTimers();
+      return { game, ...roles, protectedFromBomb };
+    }
+
+    it("reports the original name and guilt to the Cop on a successful guise", async function () {
+      const { game, Disguiser, Villager } = await playNight();
+      expect(Disguiser.alive).to.equal(false);
+      expect(Villager.role.name).to.equal("Disguiser");
+      expect(gameHasAlert(game, `${Disguiser.name} is Guilty!`, "Cop")).to.equal(
+        true
+      );
+      expect(Disguiser.getRoleAppearance()).to.equal("Villager");
+    });
+
+    it("reports the original visit to the Tracker", async function () {
+      const { game, Disguiser, Villager } = await playNight();
+      expect(
+        gameHasAlert(game, `${Disguiser.name} visited ${Villager.name}`, "Tracker")
+      ).to.equal(true);
+    });
+
+    it("cleans the dead victim but reports the original visit to the Watcher", async function () {
+      const { game, Disguiser, Villager, Janitor } = await playNight({
+        killOrder: ["Disguiser", "Janitor"],
+      });
+      expect(Disguiser.alive).to.equal(false);
+      expect(Janitor.role.cleanedPlayer.id).to.equal(Disguiser.id);
+      expect(gameHasAlert(game, "'s role is Villager.", "Janitor")).to.equal(true);
+      expect(
+        gameHasAlert(
+          game,
+          `${Villager.name} was visited by ${Disguiser.name} during the night.`,
+          "Watcher"
+        )
+      ).to.equal(true);
+    });
+
+    for (const killOrder of [
+      ["Janitor", "Disguiser"],
+      ["Disguiser", "Janitor"],
+    ]) {
+      it(`retaliates against the ${killOrder[0]} who voted for the Bomb first`, async function () {
+        const { Disguiser, Villager, Janitor } = await playNight({
+          bomb: true,
+          killOrder,
+        });
+        expect(Disguiser.alive).to.equal(false);
+        expect(Villager.role.name).to.equal("Disguiser");
+        expect(Villager.connectionAccountId).to.equal(Disguiser.user.id);
+        expect(Janitor.alive).to.equal(killOrder[0] !== "Janitor");
+        expect(Villager.alive).to.equal(killOrder[0] !== "Disguiser");
+      });
+
+      it(`kills only the leading ${killOrder[0]} when the Bomb holder is saved`, async function () {
+        const { Disguiser, Villager, Janitor } = await playNight({
+          bomb: true,
+          save: "Villager",
+          killOrder,
+        });
+        expect(Villager.alive).to.equal(true);
+        expect(Villager.role.name).to.equal("Villager");
+        expect(Disguiser.role.name).to.equal("Disguiser");
+        expect(Disguiser.alive).to.equal(killOrder[0] !== "Disguiser");
+        expect(Janitor.alive).to.equal(killOrder[0] !== "Janitor");
+      });
+    }
+
+    it("kills both the Bomb holder and the Disguiser", async function () {
+      const { game, Disguiser, Villager } = await playNight({ bomb: true });
+      expect(Disguiser.alive).to.equal(false);
+      expect(Villager.alive).to.equal(false);
+      expect(game.finished).to.equal(true);
+    });
+
+    it("prevents the kill and guise when the Doctor saves an ordinary victim", async function () {
+      const { Disguiser, Villager } = await playNight({ save: "Villager" });
+      expect(Disguiser.alive).to.equal(true);
+      expect(Villager.alive).to.equal(true);
+      expect(Disguiser.role.name).to.equal("Disguiser");
+      expect(Villager.role.name).to.equal("Villager");
+    });
+
+    it("protects the disguised killer, not the Bomb holder, on a Doctor save", async function () {
+      const saves = new Map();
+      const recordSave = (doc) => saves.set(doc.saverId, doc.userId);
+      DocSave.on("save", recordSave);
+      try {
+        const { Disguiser, Villager, Doctor, protectedFromBomb } = await playNight({
+          bomb: true,
+          save: "Disguiser",
+        });
+        expect(protectedFromBomb).to.equal(Villager.id);
+        expect(Disguiser.alive).to.equal(false);
+        expect(Villager.alive).to.equal(true);
+        expect(Villager.role.name).to.equal("Disguiser");
+        expect(Villager.connectionAccountId).to.equal(Disguiser.user.id);
+        await waitForResult(() => saves.has(Doctor.user.id));
+        expect(saves.get(Doctor.user.id)).to.equal(Disguiser.user.id);
+      } finally {
+        DocSave.off("save", recordSave);
+      }
+    });
+
+    for (const leaveEarly of [true, false]) {
+      it(`releases the victim's account ${leaveEarly ? "during the guise" : "at game end"} without clearing a new game`, async function () {
+        const { game, Disguiser, Villager } = await playNight();
+        const victimId = Villager.user.id;
+        const killerId = Disguiser.user.id;
+        const nextGame = shortid.generate();
+        expect(Disguiser.connectionAccountId).to.equal(victimId);
+        expect(await redis.inGame(victimId)).to.equal(game.id);
+        if (leaveEarly) {
+          await game.userLeave(victimId);
+          expect(await redis.inGame(victimId)).to.equal(false);
+          expect(await redis.inGame(killerId)).to.equal(game.id);
+          await redis.joinGame(victimId, nextGame, false, false);
+        }
+
+        Villager.kill("condemn");
+        const [finished, winners] = game.checkWinConditions();
+        expect(finished).to.equal(true);
+        expect(Villager.connectionAccountId).to.equal(victimId);
+        await game.endGame(winners);
+        expect(await redis.inGame(killerId)).to.equal(false);
+        if (!leaveEarly) {
+          expect(await redis.inGame(victimId)).to.equal(false);
+          await redis.joinGame(victimId, nextGame, false, false);
+        }
+        expect(await redis.inGame(victimId)).to.equal(nextGame);
+      });
+    }
+
+    it("should evade a direct kill when it disguises", async function () {
       await db.promise;
       await redis.client.flushdbAsync();
 
