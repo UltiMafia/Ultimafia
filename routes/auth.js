@@ -15,7 +15,10 @@ const {
 const { sendFlaggedUserDiscordAlert } = require("./report");
 const { normalizeFingerprint, checkFingerprintBan } = require("../modules/fingerprintBan");
 const { recordLoginFingerprint } = require("../modules/fingerprintLogin");
-const { recordFingerprintDiagnostic } = require("../modules/fingerprintDiagnostics");
+const {
+  prepareFingerprintDiagnostic,
+  recordFingerprintDiagnostic,
+} = require("../modules/fingerprintDiagnostics");
 const { isBlockedIP, BLOCKED_IPV4_RANGES } = require("../modules/blockedIpRange");
 const {
   isArmored,
@@ -427,11 +430,14 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       deleted: true,
     }).select("id discordId");
     const fingerprintMatch = normalizeFingerprint(fingerprint);
-    const ipBlocked = isBlockedIP(ip);
+    const pending = chosenName === undefined ? null : req.session.pendingSignup;
+    const ips = [...new Set([pending?.ip, ip].filter(Boolean))];
+    const ipBlocked = ips.some(isBlockedIP);
 
     // Another tab may have finished while this profile form was open.
     if (chosenName !== undefined && (user || bannedUser || deletedUser ||
-        (uid && await models.User.exists({ fbUid: uid, deleted: false })))) {
+        (uid && await models.User.exists({ fbUid: uid, deleted: false })) ||
+        (discordProfile?.id && await models.User.exists({ discordId: discordProfile.id })))) {
       delete req.session.pendingSignup;
       return;
     }
@@ -453,11 +459,13 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
           logger.warn(`Email change for user ${uidUser.id} not stored: ${emailPlan.error}`);
           return;
         }
-        if (emailPlan.changed)
+        if (emailPlan.changed) {
+          await models.User.ensureAccountIndexes();
           await models.User.updateOne(
             { id: uidUser.id },
-            { $set: { email: emailPlan.emails } }
+            { $set: { email: emailPlan.emails }, $addToSet: { accountClaims: "email" } }
           );
+        }
         user = uidUser;
       }
     }
@@ -525,37 +533,25 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
 
     if (!user && !bannedUser && !deletedUser) {
       //Create new account (5) (6)
-      var bannedSameIP = await models.User.find({
-        ip: ip,
-        banned: true,
-      }).select("_id");
-
-      // Plot Armor (dev/QA): a sign-up from the armored accounts' own network
-      // or device skips the ban-evasion checks below. Looked up once, only
-      // when one of them matches.
-      var armorShared = null;
-      var signupSharesArmor = async () => {
-        if (armorShared === null)
-          armorShared = await sharesSignupEvidenceWithArmor({
-            ip,
-            fingerprint: fingerprintMatch,
-          });
-        return armorShared;
-      };
-
-      const checks = { ip: bannedSameIP.length ? "match" : "no-match", fingerprint: "not-run", blockedRange: ipBlocked ? "match" : "no-match" };
+      // Recheck each hop separately so an armored network cannot exempt a
+      // banned address used at the other step.
+      const signupSharesArmor = (address) => sharesSignupEvidenceWithArmor({
+        ip: address, fingerprint: fingerprintMatch,
+      });
+      const checks = { ip: "no-match", fingerprint: "not-run", blockedRange: ipBlocked ? "match" : "no-match" };
       const recordSignup = (outcome, fp, userId) => recordFingerprintDiagnostic({
         userId, source: "signup", raw: fingerprint, fp, checks, outcome,
+        diagnostic: pending?.diagnostic,
       });
-      if (bannedSameIP.length > 0) {
-        if (!(await signupSharesArmor())) {
+      for (const address of ips) {
+        if (!(await models.User.exists({ ip: address, banned: true }))) continue;
+        if (!(await signupSharesArmor(address))) {
+          checks.ip = "match";
           await recordSignup("blocked-ip", fingerprintMatch);
           return;
         }
         checks.ip = "exempt-match";
-        logger.warn(
-          `Plot Armor: allowed a sign-up from an IP shared with ${bannedSameIP.length} banned user(s), because it shares an IP or device with an armored account.`
-        );
+        logger.warn("Plot Armor: allowed a sign-up from an IP shared with a banned user.");
       }
 
       var aliasAccount = await findAliasAccount(email);
@@ -563,7 +559,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
 
       var fingerprintBan = fingerprintMatch ? await checkFingerprintBan(fingerprintMatch) : null;
       checks.fingerprint = fingerprintBan || (fingerprintMatch ? "no-match" : "not-run");
-      if (fingerprintBan && (await signupSharesArmor())) {
+      if (fingerprintBan && (await signupSharesArmor(ip))) {
         checks.fingerprintExempt = true;
         logger.warn(
           `Plot Armor: allowed a sign-up whose device fingerprint ${
@@ -587,7 +583,9 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
         const token = crypto.randomBytes(24).toString("hex");
         req.session.pendingSignup = {
           token, expires: Date.now() + 15 * 60 * 1000, uid, email, provider,
+          ip,
           fingerprint: fingerprintMatch,
+          diagnostic: prepareFingerprintDiagnostic(fingerprint, fingerprintMatch),
           discord: discordProfile && {
             id: discordProfile.id,
             username: discordProfile.username,
@@ -602,20 +600,21 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
           !routeUtils.usernameRegex.test(name)) {
         return { nameError: "Choose a valid username." };
       }
-      if (await models.User.exists({ name: new RegExp(`^${name}$`, "i") })) {
-        return { nameError: "That username is taken. Try another one." };
-      }
+      const taken = { nameError: "That username is taken. Try another one." };
+      if (await models.User.exists({ name: new RegExp(`^${name}$`, "i") })) return taken;
+      await models.User.ensureAccountIndexes();
 
       id = shortid.generate();
       user = new models.User({
         id: id,
         name,
         nameChanged: true,
+        accountClaims: ["name", "email", uid ? "fbUid" : "discordId"],
         email: email,
         fbUid: uid,
         joined: Date.now(),
         lastActive: Date.now(),
-        ip: [ip],
+        ip: ips,
         fingerprints: fingerprintMatch ? [fingerprintMatch] : [],
         discordId: discordProfile?.id,
         discordUsername: discordProfile?.username,
@@ -628,7 +627,15 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
         user.dev = true;
       }
 
-      await user.save();
+      try {
+        await user.save();
+      } catch (err) {
+        if (err.code !== 11000) throw err;
+        if (err.keyPattern?.name) return taken;
+        // Another request claimed the verified identity. Don't sign in to it.
+        delete req.session.pendingSignup;
+        return;
+      }
 
       if (process.env.NODE_ENV.includes("development")) {
         var group = await models.Group.findOne({
@@ -657,7 +664,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
         ? "Device fingerprint matches a banned user"
         : null;
       var flaggedSameIP = await models.User.find({
-        ip: ip,
+        ip: { $in: ips },
         flagged: true,
       }).select("_id");
       if (!suspicious) {
@@ -674,10 +681,11 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
         if (suspicious) flagReason = "Shared email with flagged user";
       }
 
-      if (!suspicious && process.env.IP_API_IGNORE != "true") {
-        logger.warn(`Checking IP: ${ip}`);
+      for (const address of ips) {
+        if (suspicious || process.env.IP_API_IGNORE === "true") break;
+        logger.warn(`Checking IP: ${address}`);
         var res = await axios.get(
-          `${process.env.IP_API_URL}/${process.env.IP_API_KEY}/${ip}?${process.env.IP_API_PARAMS}`
+          `${process.env.IP_API_URL}/${process.env.IP_API_KEY}/${address}?${process.env.IP_API_PARAMS}`
         );
         suspicious =
           res.data && res.data.fraud_score >= Number(process.env.IP_API_THRESH);
@@ -772,7 +780,10 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
           return;
         } else if (!user.fbUid) {
           // User exists but no Firebase UID yet - link it for legacy accounts
-          await models.User.updateOne({ id: id }, { $set: { fbUid: uid } });
+          await models.User.ensureAccountIndexes();
+          await models.User.updateOne(
+            { id }, { $set: { fbUid: uid }, $addToSet: { accountClaims: "fbUid" } }
+          );
         }
       }
 
@@ -786,9 +797,12 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
 
       // Link Discord profile if logging in with Discord.
       if (discordProfile && !user.discordId) {
+        if (await models.User.exists({ discordId: discordProfile.id })) return;
+        await models.User.ensureAccountIndexes();
         await models.User.updateOne(
-          { id: id },
+          { id },
           {
+            $addToSet: { accountClaims: "discordId" },
             $set: {
               discordId: discordProfile.id,
               discordUsername: discordProfile.username,

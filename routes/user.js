@@ -3780,6 +3780,7 @@ router.post("/name", async function (req, res) {
     // Update name and record previous name
     const updateQuery = {
       $set: { name: name, nameChanged: true },
+      $addToSet: { accountClaims: "name" },
       $inc: { "itemsOwned.nameChange": -1 },
     };
 
@@ -3793,6 +3794,7 @@ router.post("/name", async function (req, res) {
       };
     }
 
+    await models.User.ensureAccountIndexes();
     await models.User.updateOne({ id: userId }, updateQuery).exec();
 
     await redis.cacheUserInfo(userId, true);
@@ -3807,6 +3809,8 @@ router.post("/name", async function (req, res) {
 
     res.sendStatus(200);
   } catch (e) {
+    if (e.code === 11000 && e.keyPattern?.name)
+      return errors.conflict(res, "There is already a user with this name.");
     logger.error(e);
     errors.serverError(res, "Could not change username. Please try again.");
   }
@@ -4323,8 +4327,13 @@ router.post("/account/email/sync", async function (req, res) {
       errors.unprocessable(res, plan.error);
       return;
     }
-    if (plan.changed)
-      await models.User.updateOne({ id: userId }, { $set: { email: plan.emails } });
+    if (plan.changed) {
+      await models.User.ensureAccountIndexes();
+      await models.User.updateOne(
+        { id: userId },
+        { $set: { email: plan.emails }, $addToSet: { accountClaims: "email" } }
+      );
+    }
     res.send({ email: plan.email, changed: plan.changed });
   } catch (e) {
     logger.error(e);

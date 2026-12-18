@@ -1,11 +1,12 @@
 const assert = require("node:assert/strict");
 const Module = require("node:module");
+const { createHash } = require("node:crypto");
 const schemas = require("../db/schemas");
 const { createFingerprintMongo } = require("./helpers/fingerprintMongo");
 
 describe("Firebase auth fingerprint evidence parity", function () {
   this.timeout(20000);
-  let database, models, handler, identity, discordVerify;
+  let database, models, handler, identity, discordVerify, rename;
   const previous = new Map();
   const environment = new Map();
   const fp = { platform: "web", stable: "auth-device", unstable: "exact" };
@@ -30,7 +31,12 @@ describe("Firebase auth fingerprint evidence parity", function () {
       process.env[name] = value;
     }
     replace("../db/models", models);
-    replace("../modules/redis", { async hasPermission() { return true; }, async cacheUserPermissions() {} });
+    replace("../modules/redis", {
+      async hasPermission() { return true; }, async cacheUserPermissions() {},
+      async getUserItemsOwned() { return { nameChange: 1 }; }, async cacheUserInfo() {},
+    });
+    replace("../lib/StockMarket", {});
+    replace("../modules/skillRating", {});
     replace("../modules/logging", () => ({ error() {}, warn() {}, info() {} }));
     replace("../modules/userEligibility", { async syncRankedCompetitiveAccess() {} });
     replace("../routes/report", { sendFlaggedUserDiscordAlert() {} });
@@ -57,6 +63,7 @@ describe("Firebase auth fingerprint evidence parity", function () {
       return originalRequire.apply(this, arguments);
     };
     try {
+      rename = reload("../routes/user").stack.find((layer) => layer.route?.path === "/name" && layer.route.methods.post).route.stack[0].handle;
       const router = reload("../routes/auth");
       handler = router.stack.find((layer) => layer.route && layer.route.path === "/" && layer.route.methods.post).route.stack[0].handle;
     } finally { Module.prototype.require = originalRequire; }
@@ -79,8 +86,8 @@ describe("Firebase auth fingerprint evidence parity", function () {
   async function account(extra = {}) {
     return models.User.create({ id: "login-user", name: "login", email: [identity.email], fbUid: "stored-uid", deleted: false, ...extra });
   }
-  async function login({ token = "valid", fingerprint = fp, complete = true } = {}) {
-    const req = { body: { idToken: token, fingerprint }, session: {}, headers: { "x-forwarded-for": "198.51.100.20" }, connection: {} };
+  async function login({ token = "valid", fingerprint = fp, complete = true, ip = "198.51.100.20" } = {}) {
+    const req = { body: { idToken: token, fingerprint }, session: {}, headers: { "x-forwarded-for": ip }, connection: {} };
     const res = { statusCode: 200, body: null, status(code) { this.statusCode = code; return this; }, send(value) { this.body = value; return this; }, sendStatus(code) { this.statusCode = code; return this; } };
     await handler(req, res);
     if (res.body?.signupToken && complete) {
@@ -89,6 +96,149 @@ describe("Firebase auth fingerprint evidence parity", function () {
     }
     return { req, res };
   }
+
+  async function finish({ req, res }, name, ip) {
+    // Concurrent requests have independent snapshots of the session store.
+    req = { ...req, session: structuredClone(req.session), body: { signupToken: res.body.signupToken, name } };
+    if (ip) req.connection = { remoteAddress: ip };
+    res = { ...res, body: null };
+    await handler(req, res);
+    return { req, res };
+  }
+
+  // Complete a competing write after all the first request's checks but before
+  // its insert. No scheduling assumptions or sleeps.
+  async function raceSignup(first, competingWrite) {
+    const save = models.User.prototype.save;
+    let winner;
+    models.User.prototype.save = async function (...args) {
+      models.User.prototype.save = save;
+      winner = await competingWrite();
+      return save.apply(this, args);
+    };
+    try {
+      const loser = await finish(first, "NightOwl");
+      assert.equal(winner.res.statusCode, 200);
+      assert.equal(await models.User.countDocuments(), 1);
+      assert.equal(loser.req.session.user, undefined);
+      return loser;
+    } finally {
+      models.User.prototype.save = save;
+    }
+  }
+
+  for (const collision of ["same token", "same UID", "same email", "same username"]) {
+    it(`fences concurrent signups with the ${collision}`, async function () {
+      const first = await login({ complete: false });
+      if (collision !== "same UID") identity.uid = "second-uid";
+      if (collision !== "same email") identity.email = "second@example.test";
+      else identity.email = identity.email.toUpperCase();
+      const second = collision === "same token" ? first : await login({ complete: false });
+      const nameConflict = collision === "same username";
+      const loser = await raceSignup(first, () => finish(second, nameConflict ? "nightowl" : "OtherName"));
+      assert.equal(loser.res.statusCode, nameConflict ? 422 : 403);
+      if (nameConflict) {
+        assert.ok(loser.res.body.nameError);
+        assert.ok(loser.req.session.pendingSignup);
+      }
+    });
+  }
+
+  it("fences a concurrent paid rename against signup, including case variants", async function () {
+    const first = await login({ complete: false });
+    await account({ email: ["other@example.test"], fbUid: "other", itemsOwned: { nameChange: 1 } });
+    const loser = await raceSignup(first, async () => {
+      const res = { ...first.res, statusCode: null };
+      await rename({ session: { user: { id: "login-user" } }, body: { name: "nightowl" } }, res);
+      return { res };
+    });
+    assert.equal(loser.res.statusCode, 422);
+    assert.equal((await models.User.findOne({ id: "login-user" })).name, "nightowl");
+  });
+
+  it("does not spend a name change when signup wins the race", async function () {
+    const first = await login({ complete: false });
+    await account({ email: ["other@example.test"], fbUid: "other", itemsOwned: { nameChange: 1 } });
+    const collection = models.User.collection;
+    const update = collection.updateOne;
+    let signup;
+    collection.updateOne = async function (...args) {
+      collection.updateOne = update;
+      signup = await finish(first, "NightOwl");
+      return update.apply(this, args);
+    };
+    const res = { ...first.res, statusCode: null };
+    try {
+      await rename({ session: { user: { id: "login-user" } }, body: { name: "nightowl" } }, res);
+    } finally {
+      collection.updateOne = update;
+    }
+    assert.equal(signup.res.statusCode, 200);
+    assert.equal(res.statusCode, 409);
+    const user = await models.User.findOne({ id: "login-user" }).lean();
+    assert.equal(user.name, "login");
+    assert.equal(user.itemsOwned.nameChange, 1);
+  });
+
+  async function discord(email = identity.email) {
+    const req = { session: {}, headers: {}, connection: { remoteAddress: "198.51.100.20" } };
+    const profile = { id: "d-1", email, username: "discord", global_name: "DiscordName" };
+    const result = await new Promise((resolve, reject) => {
+      discordVerify(req, "fixture-access", "fixture-refresh", { ...profile, extra: "private-profile" }, (err, value) => err ? reject(err) : resolve(value));
+    });
+    const res = { body: result, statusCode: 200, status(code) { this.statusCode = code; return this; }, send(value) { this.body = value; } };
+    return { req, res, profile };
+  }
+
+  it("refuses a pending Discord identity linked under another email", async function () {
+    const first = await discord();
+    await account({ email: ["other@example.test"], discordId: first.profile.id });
+    const { req, res } = await finish(first, "NightOwl");
+    assert.equal(res.statusCode, 403);
+    assert.equal(req.session.user, undefined);
+    assert.equal(await models.User.countDocuments({ discordId: first.profile.id }), 1);
+  });
+
+  it("fences a Discord link after the last signup check", async function () {
+    const first = await discord();
+    await account({ email: ["other@example.test"] });
+    const loser = await raceSignup(first, () => discord("other@example.test"));
+    assert.equal(loser.res.statusCode, 403);
+    assert.equal((await models.User.findOne({ discordId: first.profile.id })).id, "login-user");
+  });
+
+  for (const [initial, completion] of [
+    ["172.56.104.1", "198.51.100.21"],
+    ["198.51.100.21", "172.56.104.1"],
+  ]) {
+    it(`keeps both addresses and restricts a blocked range across ${initial} to ${completion}`, async function () {
+      const first = await login({ ip: initial, complete: false });
+      const { req, res } = await finish(first, "NightOwl", completion);
+      assert.equal(res.statusCode, 200);
+      const user = await models.User.findOne({ id: req.session.user.id }).lean();
+      assert.equal(user.flagged, true);
+      assert.deepEqual(user.ip, [initial, completion]);
+      assert.equal(await models.Ban.countDocuments({ userId: user.id, type: "ipFlag" }), 1);
+    });
+  }
+
+  for (const ip of ["198.51.100.20", "198.51.100.21"]) {
+    it(`rechecks banned IP ${ip} after the form opens`, async function () {
+      const first = await login({ complete: false });
+      await account({ fbUid: "other", email: ["other@example.test"], ip: [ip], banned: true });
+      const { req, res } = await finish(first, "NightOwl", "198.51.100.21");
+      assert.equal(res.statusCode, 403);
+      assert.equal(req.session.user, undefined);
+      assert.equal(await models.User.countDocuments(), 1);
+    });
+  }
+
+  it("restricts a signup sharing only its initial IP with a flagged account", async function () {
+    const first = await login({ complete: false });
+    await account({ fbUid: "other", email: ["other@example.test"], ip: ["198.51.100.20"], flagged: true });
+    const { req } = await finish(first, "NightOwl", "198.51.100.21");
+    assert.ok(await models.Ban.exists({ userId: req.session.user.id, type: "ipFlag" }));
+  });
 
   it("requires a chosen name before creating an account or signing in", async function () {
     const { req, res } = await login({ complete: false });
@@ -105,19 +255,14 @@ describe("Firebase auth fingerprint evidence parity", function () {
   });
 
   it("requires a chosen name even when Discord supplies a display name", async function () {
-    const req = { session: {}, headers: {}, connection: { remoteAddress: "198.51.100.20" } };
-    const res = { send() {} };
-    const profile = { id: "d-1", email: identity.email, username: "discord", global_name: "DiscordName" };
-    const result = await new Promise((resolve, reject) => {
-      discordVerify(req, "access", "refresh", profile, (err, value) => err ? reject(err) : resolve(value));
-    });
-    assert.ok(result.signupToken);
+    const first = await discord();
+    assert.ok(first.res.body.signupToken);
+    assert.doesNotMatch(JSON.stringify(first.req.session), /fixture-access|fixture-refresh|private-profile/);
     assert.equal(await models.User.countDocuments(), 0);
-    req.body = { signupToken: result.signupToken, name: "ChosenName" };
-    await handler(req, res);
-    const user = await models.User.findOne({ discordId: profile.id });
+    await finish(first, "ChosenName");
+    const user = await models.User.findOne({ discordId: first.profile.id });
     assert.equal(user.name, "ChosenName");
-    assert.equal(user.discordName, profile.global_name);
+    assert.equal(user.discordName, first.profile.global_name);
   });
 
   it("does not complete a stale signup against an existing account", async function () {
@@ -249,6 +394,44 @@ describe("Firebase auth fingerprint evidence parity", function () {
     const { req, res } = await login();
     assert.equal(res.statusCode, 200);
     assert.equal(req.session.user.id, "login-user");
+  });
+
+  it("carries verified diagnostics through signup without retaining raw components", async function () {
+    const canvas = "data:image/png;base64,AA==";
+    const stable = JSON.stringify({ platform: "test", hardwareConcurrency: 4, fonts: ["Arial"], canvas, webgl: null, screenSize: [1024, 768], navigatorKeyCount: 50 });
+    const unstable = JSON.stringify({ userAgent: "test", timeZone: "UTC", timezoneOffset: 0, language: "en", languages: ["en"] });
+    const digest = (s) => createHash("sha256").update(s).digest("hex");
+    const keys = { platform: "web", stable: `v2:${digest(stable)}`, unstable: `v2:${digest(unstable)}` };
+    const fingerprint = { ...keys, components: { version: "web-v2", stable, unstable }, extra: "not-for-storage" };
+    const first = await login({ fingerprint, complete: false });
+    assert.doesNotMatch(JSON.stringify(first.req.session), /data:image|not-for-storage/);
+    const { req } = await finish(first, "NightOwl");
+    const row = await models.FingerprintDiagnostic.findOne({ userId: req.session.user.id })
+      .select("+components +fingerprint").lean();
+    assert.equal(row.componentStatus, "verified");
+    assert.equal(row.signal, "present");
+    assert.equal(row.components.stable.canvasDigest, digest(canvas));
+    assert.equal(row.components.stable.canvas, undefined);
+    assert.deepEqual(row.fingerprint, keys);
+  });
+
+  it("distinguishes an invalid fingerprint from absent evidence", async function () {
+    const first = await login({ fingerprint: { stable: { $gt: "invalid-input" } }, complete: false });
+    assert.doesNotMatch(JSON.stringify(first.req.session), /invalid-input/);
+    const { req } = await finish(first, "NightOwl");
+    const row = await models.FingerprintDiagnostic.findOne({ userId: req.session.user.id }).lean();
+    assert.equal(row.signal, "invalid");
+    assert.equal(row.componentStatus, "absent");
+  });
+
+  it("retains invalid component status without retaining malformed input", async function () {
+    const fingerprint = { ...fp, components: { version: "web-v2", stable: "invalid-input", unstable: "{}" } };
+    const first = await login({ fingerprint, complete: false });
+    assert.doesNotMatch(JSON.stringify(first.req.session), /invalid-input/);
+    const { req } = await finish(first, "NightOwl");
+    const row = await models.FingerprintDiagnostic.findOne({ userId: req.session.user.id }).lean();
+    assert.equal(row.signal, "present");
+    assert.equal(row.componentStatus, "invalid");
   });
 
   it("distinguishes absent signup evidence from a fingerprint seen at later sign-in", async function () {

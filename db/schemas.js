@@ -45,6 +45,7 @@ var schemas = {
   User: new mongoose.Schema({
     id: { type: String, index: true },
     name: { type: String, index: true },
+    accountClaims: { type: [String], default: undefined, select: false },
     previousNames: [
       {
         name: { type: String },
@@ -1368,6 +1369,29 @@ var schemas = {
     // Created by the backfill for a block that existed before requests did.
     legacy: { type: Boolean, default: false },
   }),
+};
+
+// Only index fields claimed by a new signup or explicitly changed since rollout.
+// Legacy duplicates stay out of the indexes; routes still check legacy users.
+const accountIndexes = ["name", "email", "fbUid", "discordId"].map((field) => ({
+  key: { [field]: 1 },
+  name: `claimed_${field}`,
+  unique: true,
+  partialFilterExpression: { accountClaims: field },
+  ...(["name", "email"].includes(field) && { collation: { locale: "en", strength: 2 } }),
+}));
+for (const { key, ...options } of accountIndexes) schemas.User.index(key, options);
+
+// Don't race index initialization or assume autoIndex is enabled. MongoDB
+// checks existing definitions and rejects conflicting ones before any claim.
+schemas.User.statics.ensureAccountIndexes = function () {
+  if (!this.accountIndexesReady) {
+    this.accountIndexesReady = this.collection.createIndexes(accountIndexes).catch((err) => {
+      delete this.accountIndexesReady;
+      throw err;
+    });
+  }
+  return this.accountIndexesReady;
 };
 
 schemas.BlockRequest.index({ blockerId: 1, blockedId: 1 }, { unique: true });
