@@ -285,55 +285,20 @@ export default function Profile() {
     if (bustCache) setBustCache(false);
   }, [bustCache]);
 
-  // Apply profile background to site-wrapper when viewing a profile with custom background
-  // This replaces the default diamond pattern background ONLY on the Profile page
   useEffect(() => {
     const siteWrapper = document.querySelector(".site-wrapper");
-    if (!siteWrapper) return;
+    if (!siteWrapper || !profileBackground || !settings?.backgroundRepeatMode)
+      return;
 
-    if (profileBackground && settings?.backgroundRepeatMode) {
-      const backgroundUrl = `/uploads/${profileUserId}_profileBackground.webp?t=${
-        siteInfo?.cacheVal || Date.now()
-      }`;
-      const repeatMode = settings.backgroundRepeatMode || "checker";
+    const backgroundUrl = `/uploads/${profileUserId}_profileBackground.webp?t=${
+      siteInfo?.cacheVal || Date.now()
+    }`;
+    siteWrapper.style.setProperty("--profile-background", `url(${backgroundUrl})`);
+    siteWrapper.dataset.profileBackground = settings.backgroundRepeatMode;
 
-      let backgroundSize, backgroundRepeat, backgroundPosition;
-
-      if (repeatMode === "stretch") {
-        backgroundSize = "cover";
-        backgroundRepeat = "no-repeat";
-        backgroundPosition = "center";
-      } else {
-        // Default: checker (tiled pattern)
-        backgroundSize = "auto";
-        backgroundRepeat = "repeat";
-      }
-
-      // Apply custom background to site-wrapper, replacing the default diamond pattern
-      siteWrapper.style.backgroundImage = `url(${backgroundUrl})`;
-      siteWrapper.style.backgroundSize = backgroundSize;
-      siteWrapper.style.backgroundRepeat = backgroundRepeat;
-      siteWrapper.style.backgroundPosition = backgroundPosition || "top left";
-      siteWrapper.style.backgroundAttachment = "fixed";
-    } else {
-      // Remove inline styles to restore CSS default (white-diamond-dark.png)
-      siteWrapper.style.backgroundImage = "";
-      siteWrapper.style.backgroundSize = "";
-      siteWrapper.style.backgroundRepeat = "";
-      siteWrapper.style.backgroundPosition = "";
-      siteWrapper.style.backgroundAttachment = "";
-    }
-
-    // Cleanup: restore original background when component unmounts
     return () => {
-      if (siteWrapper) {
-        // Remove inline styles to restore CSS default (white-diamond-dark.png)
-        siteWrapper.style.backgroundImage = "";
-        siteWrapper.style.backgroundSize = "";
-        siteWrapper.style.backgroundRepeat = "";
-        siteWrapper.style.backgroundPosition = "";
-        siteWrapper.style.backgroundAttachment = "";
-      }
+      delete siteWrapper.dataset.profileBackground;
+      siteWrapper.style.removeProperty("--profile-background");
     };
   }, [
     profileBackground,
