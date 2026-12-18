@@ -4331,7 +4331,7 @@ router.post("/account/email/sync", async function (req, res) {
       await models.User.ensureAccountIndexes();
       await models.User.updateOne(
         { id: userId },
-        { $set: { email: plan.emails }, $addToSet: { accountClaims: "email" } }
+        { $set: { email: plan.emails, primaryEmailClaim: plan.email } }
       );
     }
     res.send({ email: plan.email, changed: plan.changed });

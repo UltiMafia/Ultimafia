@@ -6,7 +6,7 @@ const { createFingerprintMongo } = require("./helpers/fingerprintMongo");
 
 describe("Firebase auth fingerprint evidence parity", function () {
   this.timeout(20000);
-  let database, models, handler, identity, discordVerify, rename;
+  let database, models, handler, identity, discordVerify, rename, syncEmail;
   const previous = new Map();
   const environment = new Map();
   const fp = { platform: "web", stable: "auth-device", unstable: "exact" };
@@ -63,7 +63,10 @@ describe("Firebase auth fingerprint evidence parity", function () {
       return originalRequire.apply(this, arguments);
     };
     try {
-      rename = reload("../routes/user").stack.find((layer) => layer.route?.path === "/name" && layer.route.methods.post).route.stack[0].handle;
+      const userRouter = reload("../routes/user");
+      const post = (path) => userRouter.stack.find((layer) => layer.route?.path === path && layer.route.methods.post).route.stack[0].handle;
+      rename = post("/name");
+      syncEmail = post("/account/email/sync");
       const router = reload("../routes/auth");
       handler = router.stack.find((layer) => layer.route && layer.route.path === "/" && layer.route.methods.post).route.stack[0].handle;
     } finally { Module.prototype.require = originalRequire; }
@@ -140,6 +143,70 @@ describe("Firebase auth fingerprint evidence parity", function () {
       if (nameConflict) {
         assert.ok(loser.res.body.nameError);
         assert.ok(loser.req.session.pendingSignup);
+      }
+    });
+  }
+
+  for (const stage of ["stale lookup", "duplicate insert"]) {
+    it(`preserves the shared cookie's winning session after a ${stage}`, async function () {
+      const session = require("express-session");
+      const MongoStore = require("connect-mongo")(session);
+      const app = require("express")();
+      app.use(require("express").json(), session({
+        secret: "signup-test", resave: false, saveUninitialized: false,
+        store: new MongoStore({ mongooseConnection: models.User.db, collection: models.Session.collection.name,
+          ttl: 14 * 86400, touchAfter: 86400, stringify: false }),
+      }));
+      app.post("/", handler);
+      app.get("/", (req, res) => res.json({ id: req.session.user?.id }));
+      const server = app.listen(0, "127.0.0.1");
+      await require("node:events").once(server, "listening");
+      const url = `http://127.0.0.1:${server.address().port}/`;
+      const post = (body, cookie = "") => fetch(url, {
+        method: "POST", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify(body),
+      });
+      const [target, key] = stage === "stale lookup" ? [models.User.collection, "findOne"] : [models.User.prototype, "save"];
+      const original = target[key];
+      try {
+        const start = await post({ idToken: "valid" });
+        const cookie = start.headers.get("set-cookie").split(";")[0];
+        const { signupToken } = await start.json();
+        let winner;
+        // Finish the other request, including the session store write, first.
+        target[key] = async function (...args) {
+          target[key] = original;
+          winner = await post({ signupToken, name: "Winner" }, cookie);
+          return original.apply(this, args);
+        };
+        const loser = await post({ signupToken, name: "Loser" }, cookie);
+        assert.equal(winner.status, 200);
+        assert.equal(loser.status, 403);
+        const saved = await fetch(url, { headers: { cookie } });
+        assert.equal((await saved.json()).id, (await models.User.findOne({ name: "Winner" })).id);
+      } finally {
+        target[key] = original;
+        await new Promise((resolve) => server.close(resolve));
+      }
+    });
+  }
+
+  for (const mode of ["automatic", "explicit"]) {
+    it(`allows ${mode} primary email updates with a shared legacy secondary address`, async function () {
+      for (const id of ["one", "two"]) {
+        const old = `${id}-old@example.test`;
+        await account({ id, fbUid: id, email: [old, "shared@example.test"] });
+        identity = { uid: id, email: `${id}@example.test` };
+        if (mode === "automatic") {
+          assert.equal((await login()).res.statusCode, 200);
+        } else {
+          const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, send() {} };
+          await syncEmail({ session: { user: { id } }, body: { idToken: "valid", oldEmail: old } }, res);
+          assert.equal(res.statusCode, 200);
+        }
+        const user = await models.User.findOne({ id }).select("+primaryEmailClaim").lean();
+        assert.equal(user.primaryEmailClaim, identity.email);
+        assert.equal(user.email[0], identity.email);
+        assert.ok(user.email.includes("shared@example.test"));
       }
     });
   }
@@ -257,7 +324,8 @@ describe("Firebase auth fingerprint evidence parity", function () {
   it("requires a chosen name even when Discord supplies a display name", async function () {
     const first = await discord();
     assert.ok(first.res.body.signupToken);
-    assert.doesNotMatch(JSON.stringify(first.req.session), /fixture-access|fixture-refresh|private-profile/);
+    assert.doesNotMatch(JSON.stringify(first.req.session), /discord|fixture-access|fixture-refresh|private-profile/);
+    assert.doesNotMatch(JSON.stringify(await models.PendingSignup.findOne()), /fixture-access|fixture-refresh|private-profile/);
     assert.equal(await models.User.countDocuments(), 0);
     await finish(first, "ChosenName");
     const user = await models.User.findOne({ discordId: first.profile.id });
@@ -272,6 +340,7 @@ describe("Firebase auth fingerprint evidence parity", function () {
     await handler(req, res);
     assert.equal(res.statusCode, 403);
     assert.equal(req.session.user, undefined);
+    assert.equal(await models.PendingSignup.countDocuments(), 0);
   });
 
   it("keeps invalid and taken names pending and rejects stale signup tokens", async function () {
@@ -287,10 +356,11 @@ describe("Firebase auth fingerprint evidence parity", function () {
     req.body = { signupToken: "wrong", name: "NightOwl" };
     await handler(req, res);
     assert.equal(res.statusCode, 403);
-    req.session.pendingSignup.expires = Date.now() - 1;
+    await models.PendingSignup.updateOne({}, { $set: { expiresAt: new Date(Date.now() - 1) } });
     req.body.signupToken = signupToken;
     await handler(req, res);
     assert.equal(res.statusCode, 403);
+    assert.equal(await models.PendingSignup.countDocuments(), 0);
     assert.equal(req.session.user, undefined);
     assert.equal(await models.User.countDocuments(), 1);
   });
@@ -396,6 +466,35 @@ describe("Firebase auth fingerprint evidence parity", function () {
     assert.equal(req.session.user.id, "login-user");
   });
 
+  it("expires abandoned signup evidence independently of the long-lived session", async function () {
+    const before = Date.now();
+    const first = await login({ complete: false });
+    assert.doesNotMatch(JSON.stringify(first.req.session), /auth-device|login@example|diagnostic/);
+    const pending = await models.PendingSignup.findOne().lean();
+    const ttl = (await models.PendingSignup.collection.indexes()).find((index) => index.key.expiresAt);
+    assert.equal(ttl.expireAfterSeconds, 0);
+    assert.ok(pending.expiresAt.getTime() >= before + 15 * 60000);
+    assert.ok(pending.expiresAt.getTime() <= Date.now() + 15 * 60000);
+    const foreign = { ...first, req: { ...first.req, session: {} } };
+    assert.equal((await finish(foreign, "NightOwl")).res.statusCode, 403);
+    assert.equal((await finish(first, "abc")).res.statusCode, 422);
+    assert.equal((await models.PendingSignup.findOne()).expiresAt.getTime(), pending.expiresAt.getTime());
+    assert.equal((await finish(first, "NightOwl")).res.statusCode, 200);
+    assert.equal(await models.PendingSignup.countDocuments(), 0);
+  });
+
+  it("discards pending evidence on a terminal device denial without saving a stale session", async function () {
+    const first = await login({ complete: false });
+    await gameBannedDevice();
+    const { req, res } = await finish(first, "NightOwl");
+    assert.equal(res.statusCode, 403);
+    assert.deepEqual(req.session, first.req.session);
+    assert.doesNotMatch(JSON.stringify(req.session), /auth-device|login@example|diagnostic/);
+    assert.equal(await models.PendingSignup.countDocuments(), 0);
+    await models.Ban.deleteMany({});
+    assert.equal((await finish(first, "NightOwl")).res.statusCode, 403);
+  });
+
   it("carries verified diagnostics through signup without retaining raw components", async function () {
     const canvas = "data:image/png;base64,AA==";
     const stable = JSON.stringify({ platform: "test", hardwareConcurrency: 4, fonts: ["Arial"], canvas, webgl: null, screenSize: [1024, 768], navigatorKeyCount: 50 });
@@ -404,7 +503,8 @@ describe("Firebase auth fingerprint evidence parity", function () {
     const keys = { platform: "web", stable: `v2:${digest(stable)}`, unstable: `v2:${digest(unstable)}` };
     const fingerprint = { ...keys, components: { version: "web-v2", stable, unstable }, extra: "not-for-storage" };
     const first = await login({ fingerprint, complete: false });
-    assert.doesNotMatch(JSON.stringify(first.req.session), /data:image|not-for-storage/);
+    assert.doesNotMatch(JSON.stringify(first.req.session), /canvasDigest|userAgent|diagnostic/);
+    assert.doesNotMatch(JSON.stringify(await models.PendingSignup.findOne()), /data:image|not-for-storage/);
     const { req } = await finish(first, "NightOwl");
     const row = await models.FingerprintDiagnostic.findOne({ userId: req.session.user.id })
       .select("+components +fingerprint").lean();
@@ -418,6 +518,7 @@ describe("Firebase auth fingerprint evidence parity", function () {
   it("distinguishes an invalid fingerprint from absent evidence", async function () {
     const first = await login({ fingerprint: { stable: { $gt: "invalid-input" } }, complete: false });
     assert.doesNotMatch(JSON.stringify(first.req.session), /invalid-input/);
+    assert.doesNotMatch(JSON.stringify(await models.PendingSignup.findOne()), /invalid-input/);
     const { req } = await finish(first, "NightOwl");
     const row = await models.FingerprintDiagnostic.findOne({ userId: req.session.user.id }).lean();
     assert.equal(row.signal, "invalid");
@@ -428,6 +529,7 @@ describe("Firebase auth fingerprint evidence parity", function () {
     const fingerprint = { ...fp, components: { version: "web-v2", stable: "invalid-input", unstable: "{}" } };
     const first = await login({ fingerprint, complete: false });
     assert.doesNotMatch(JSON.stringify(first.req.session), /invalid-input/);
+    assert.doesNotMatch(JSON.stringify(await models.PendingSignup.findOne()), /invalid-input/);
     const { req } = await finish(first, "NightOwl");
     const row = await models.FingerprintDiagnostic.findOne({ userId: req.session.user.id }).lean();
     assert.equal(row.signal, "present");

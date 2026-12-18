@@ -94,18 +94,33 @@ fbAdmin.initializeApp({
   credential: fbAdmin.credential.cert(fbServiceAccount),
 });
 
+function signupKey(token) {
+  return crypto.createHash("sha256").update(token).digest("hex");
+}
+
 router.post("/", async function (req, res) {
   try {
     if (req.body.signupToken) {
-      const pending = req.session.pendingSignup;
-      if (!pending || req.session.user || pending.token !== req.body.signupToken ||
-          pending.expires <= Date.now()) {
+      const key = req.session.pendingSignup;
+      if (!key || req.session.user || typeof req.body.signupToken !== "string" ||
+          key !== signupKey(req.body.signupToken)) {
         return res.status(403).send("Sign in again to finish creating your account.");
       }
-      const result = await authSuccess(
-        req, pending.uid, pending.email, pending.discord, pending.fingerprint,
-        pending.provider, req.body.name ?? ""
-      );
+      // TTL cleanup is asynchronous; never accept an expired record.
+      const pending = await models.PendingSignup.findById(key).lean();
+      if (!pending || pending.expiresAt <= Date.now()) {
+        if (pending) await models.PendingSignup.deleteOne({ _id: key });
+        return res.status(403).send("Sign in again to finish creating your account.");
+      }
+      let result;
+      try {
+        result = await authSuccess(
+          req, pending.uid, pending.email, pending.discord, pending.fingerprint,
+          pending.provider, req.body.name ?? "", pending
+        );
+      } finally {
+        if (!result?.nameError) await models.PendingSignup.deleteOne({ _id: key });
+      }
       if (result?.nameError) return res.status(422).send(result);
       if (!req.session.user) return res.status(403).send("Authentication failed.");
       return res.send({ csrf: req.session.user.csrf });
@@ -401,7 +416,7 @@ async function restrictAccountForBlockedIP(userId) {
   return true;
 }
 
-async function authSuccess(req, uid, email, discordProfile, fingerprint, provider, chosenName) {
+async function authSuccess(req, uid, email, discordProfile, fingerprint, provider, chosenName, pending) {
   try {
     /* *** Scenarios ***
             - Signed in
@@ -430,7 +445,6 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       deleted: true,
     }).select("id discordId");
     const fingerprintMatch = normalizeFingerprint(fingerprint);
-    const pending = chosenName === undefined ? null : req.session.pendingSignup;
     const ips = [...new Set([pending?.ip, ip].filter(Boolean))];
     const ipBlocked = ips.some(isBlockedIP);
 
@@ -438,7 +452,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
     if (chosenName !== undefined && (user || bannedUser || deletedUser ||
         (uid && await models.User.exists({ fbUid: uid, deleted: false })) ||
         (discordProfile?.id && await models.User.exists({ discordId: discordProfile.id })))) {
-      delete req.session.pendingSignup;
+      // A stale session write could overwrite the winning request's login.
       return;
     }
 
@@ -463,7 +477,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
           await models.User.ensureAccountIndexes();
           await models.User.updateOne(
             { id: uidUser.id },
-            { $set: { email: emailPlan.emails }, $addToSet: { accountClaims: "email" } }
+            { $set: { email: emailPlan.emails, primaryEmailClaim: emailPlan.email } }
           );
         }
         user = uidUser;
@@ -581,9 +595,11 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       // signup checks on submission before granting a session or writing a user.
       if (chosenName === undefined) {
         const token = crypto.randomBytes(24).toString("hex");
-        req.session.pendingSignup = {
-          token, expires: Date.now() + 15 * 60 * 1000, uid, email, provider,
-          ip,
+        const key = signupKey(token);
+        await models.PendingSignup.init(); // Ensure the TTL index exists before storing evidence.
+        await models.PendingSignup.create({
+          _id: key, expiresAt: new Date(Date.now() + 15 * 60 * 1000),
+          uid, email, provider, ip,
           fingerprint: fingerprintMatch,
           diagnostic: prepareFingerprintDiagnostic(fingerprint, fingerprintMatch),
           discord: discordProfile && {
@@ -591,7 +607,8 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
             username: discordProfile.username,
             global_name: discordProfile.global_name,
           },
-        };
+        });
+        req.session.pendingSignup = key;
         return { signupToken: token };
       }
 
@@ -609,7 +626,8 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
         id: id,
         name,
         nameChanged: true,
-        accountClaims: ["name", "email", uid ? "fbUid" : "discordId"],
+        accountClaims: ["name", uid ? "fbUid" : "discordId"],
+        primaryEmailClaim: email,
         email: email,
         fbUid: uid,
         joined: Date.now(),
@@ -633,7 +651,6 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
         if (err.code !== 11000) throw err;
         if (err.keyPattern?.name) return taken;
         // Another request claimed the verified identity. Don't sign in to it.
-        delete req.session.pendingSignup;
         return;
       }
 
