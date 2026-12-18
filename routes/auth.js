@@ -33,7 +33,7 @@ const {
   signInProvider,
   isAllowedSignupEmail,
 } = require("../modules/authProviders");
-const { planEmailSync } = require("../modules/accountEmail");
+const { emailTakenByOther, planEmailSync } = require("../modules/accountEmail");
 const { resolveDiscordCallbackUrl } = require("../modules/discordCallback");
 
 const callbackUrl = resolveDiscordCallbackUrl();
@@ -98,6 +98,15 @@ function signupKey(token) {
   return crypto.createHash("sha256").update(token).digest("hex");
 }
 
+async function removePendingSignup(key) {
+  try {
+    await models.PendingSignup.deleteOne({ _id: key });
+  } catch {
+    // The TTL index is the fallback. Cleanup must not change the auth result.
+    logger.warn("Pending signup cleanup failed; leaving removal to the TTL index.");
+  }
+}
+
 router.post("/", async function (req, res) {
   try {
     if (req.body.signupToken) {
@@ -109,7 +118,7 @@ router.post("/", async function (req, res) {
       // TTL cleanup is asynchronous; never accept an expired record.
       const pending = await models.PendingSignup.findById(key).lean();
       if (!pending || pending.expiresAt <= Date.now()) {
-        if (pending) await models.PendingSignup.deleteOne({ _id: key });
+        if (pending) await removePendingSignup(key);
         return res.status(403).send("Sign in again to finish creating your account.");
       }
       let result;
@@ -119,7 +128,7 @@ router.post("/", async function (req, res) {
           pending.provider, req.body.name ?? "", pending
         );
       } finally {
-        if (!result?.nameError) await models.PendingSignup.deleteOne({ _id: key });
+        if (!result?.nameError) await removePendingSignup(key);
       }
       if (result?.nameError) return res.status(422).send(result);
       if (!req.session.user) return res.status(403).send("Authentication failed.");
@@ -467,7 +476,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
           user: uidUser,
           claims: { uid, email, email_verified: true },
           allowedDomains: allowedEmailDomans,
-          takenByOther: !!(bannedUser || deletedUser),
+          takenByOther: await emailTakenByOther(models.User, uidUser, email),
         });
         if (!emailPlan.ok) {
           logger.warn(`Email change for user ${uidUser.id} not stored: ${emailPlan.error}`);

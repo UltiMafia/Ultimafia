@@ -190,7 +190,45 @@ describe("Firebase auth fingerprint evidence parity", function () {
     });
   }
 
+  it("returns the authenticated session and CSRF when pending cleanup fails", async function () {
+    const start = await login({ complete: false });
+    const remove = models.PendingSignup.deleteOne;
+    let attempted = false;
+    try {
+      models.PendingSignup.deleteOne = async () => {
+        attempted = true;
+        throw new Error("Temporary cleanup failure");
+      };
+      const { req, res } = await finish(start, "NightOwl");
+      assert.ok(attempted);
+      assert.equal(res.statusCode, 200);
+      assert.ok(res.body.csrf);
+      assert.equal(res.body.csrf, req.session.user.csrf);
+      assert.equal(req.session.pendingSignup, undefined);
+      assert.equal(await models.User.countDocuments(), 1);
+    } finally {
+      models.PendingSignup.deleteOne = remove;
+    }
+  });
+
   for (const mode of ["automatic", "explicit"]) {
+    it(`rejects ${mode} sync to a case variant of another user's retained email`, async function () {
+      await account({ id: "owner", email: ["new@example.test", "CaseOld@example.test"] });
+      await account({ id: "other", fbUid: "other-uid", email: ["other@example.test"] });
+      identity = { uid: "other-uid", email: "caseold@example.test" };
+      if (mode === "automatic") {
+        const { req, res } = await login();
+        assert.equal(res.statusCode, 403);
+        assert.equal(req.session.user, undefined);
+      } else {
+        const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, send() {} };
+        await syncEmail({ session: { user: { id: "other" } }, body: { idToken: "valid" } }, res);
+        assert.equal(res.statusCode, 422);
+      }
+      const other = await models.User.findOne({ id: "other" }).lean();
+      assert.deepEqual(other.email, ["other@example.test"]);
+    });
+
     it(`allows ${mode} primary email updates with a shared legacy secondary address`, async function () {
       for (const id of ["one", "two"]) {
         const old = `${id}-old@example.test`;
