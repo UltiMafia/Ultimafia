@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   Alert,
-  Avatar,
   Box,
   Button,
   Paper,
@@ -9,6 +8,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import { Avatar } from "../pages/User/UserWidgets";
 import axios from "axios";
 import banner from "../images/welcome_page/banner.webp";
 
@@ -141,29 +141,20 @@ export default function SignupProfile({ signupToken }) {
           }
         />
         <Stack direction="row" spacing={2} alignItems="center">
-          <Avatar
-            src={picture?.url}
-            alt="Profile picture preview"
-            imgProps={{
-              onError: () => {
+          {picture ? (
+            <Box
+              component="img"
+              src={picture.url}
+              alt="Profile picture preview"
+              onError={() => {
                 setPicture(null);
-                setError(
-                  "That image couldn’t be opened. Choose another picture.",
-                );
-              },
-            }}
-            sx={{
-              width: 72,
-              height: 72,
-              bgcolor: "primary.main",
-              color: "primary.contrastText",
-              fontSize: 30,
-            }}
-          >
-            {playerName[0]?.toUpperCase() || (
-              <i className="fas fa-user" aria-hidden="true" />
-            )}
-          </Avatar>
+                setError("That image couldn’t be opened. Choose another picture.");
+              }}
+              sx={{ width: 60, height: 60, borderRadius: "50%", objectFit: "cover" }}
+            />
+          ) : (
+            <Avatar name={playerName} mediumlarge />
+          )}
           <Box>
             <Typography variant="body2" fontWeight={600}>
               Profile picture{" "}
