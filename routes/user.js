@@ -20,7 +20,7 @@ const dbStats = require("../db/stats");
 const { colorHasGoodContrastForBothThemes } = require("../shared/colors");
 const logger = require("../modules/logging")(".");
 const errors = require("../lib/errors");
-const { planEmailSync, normalizeEmail } = require("../modules/accountEmail");
+const { emailTakenByOther, planEmailSync } = require("../modules/accountEmail");
 const stockMarket = require("../lib/StockMarket");
 const skillRatingModule = require("../modules/skillRating");
 const blocks = require("../modules/blocks");
@@ -3780,6 +3780,7 @@ router.post("/name", async function (req, res) {
     // Update name and record previous name
     const updateQuery = {
       $set: { name: name, nameChanged: true },
+      $addToSet: { accountClaims: "name" },
       $inc: { "itemsOwned.nameChange": -1 },
     };
 
@@ -3793,6 +3794,7 @@ router.post("/name", async function (req, res) {
       };
     }
 
+    await models.User.ensureAccountIndexes();
     await models.User.updateOne({ id: userId }, updateQuery).exec();
 
     await redis.cacheUserInfo(userId, true);
@@ -3807,6 +3809,8 @@ router.post("/name", async function (req, res) {
 
     res.sendStatus(200);
   } catch (e) {
+    if (e.code === 11000 && e.keyPattern?.name)
+      return errors.conflict(res, "There is already a user with this name.");
     logger.error(e);
     errors.serverError(res, "Could not change username. Please try again.");
   }
@@ -4307,24 +4311,24 @@ router.post("/account/email/sync", async function (req, res) {
     const user = await models.User.findOne({ id: userId, deleted: false }).select(
       "id fbUid email"
     );
-    const newEmail = normalizeEmail(claims.email);
-    const takenByOther = !!(
-      newEmail &&
-      (await models.User.exists({ email: newEmail, id: { $ne: userId } }))
-    );
     const plan = planEmailSync({
       user,
       claims,
       allowedDomains: JSON.parse(process.env.EMAIL_DOMAINS || "[]"),
-      takenByOther,
+      takenByOther: await emailTakenByOther(models.User, user, claims.email),
       oldEmail: req.body.oldEmail,
     });
     if (!plan.ok) {
       errors.unprocessable(res, plan.error);
       return;
     }
-    if (plan.changed)
-      await models.User.updateOne({ id: userId }, { $set: { email: plan.emails } });
+    if (plan.changed) {
+      await models.User.ensureAccountIndexes();
+      await models.User.updateOne(
+        { id: userId },
+        { $set: { email: plan.emails, primaryEmailClaim: plan.email } }
+      );
+    }
     res.send({ email: plan.email, changed: plan.changed });
   } catch (e) {
     logger.error(e);

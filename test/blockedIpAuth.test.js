@@ -90,6 +90,10 @@ describe("Blocked IP range restrictions", function () {
     };
     const res = { statusCode: 200, body: null, status(code) { this.statusCode = code; return this; }, send(value) { this.body = value; return this; }, sendStatus(code) { this.statusCode = code; return this; } };
     await handler(req, res);
+    if (res.body?.signupToken) {
+      req.body = { signupToken: res.body.signupToken, name: "NewPlayer" };
+      await handler(req, res);
+    }
     return { req, res };
   }
 

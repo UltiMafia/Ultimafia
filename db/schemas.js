@@ -45,6 +45,8 @@ var schemas = {
   User: new mongoose.Schema({
     id: { type: String, index: true },
     name: { type: String, index: true },
+    accountClaims: { type: [String], default: undefined, select: false },
+    primaryEmailClaim: { type: String, select: false },
     previousNames: [
       {
         name: { type: String },
@@ -286,6 +288,17 @@ var schemas = {
     banned: { type: Boolean, default: false },
     flagged: { type: Boolean, default: false },
   }),
+  PendingSignup: new mongoose.Schema({
+    _id: String, // SHA-256 of the one-time token, also bound to the browser session
+    expiresAt: { type: Date, required: true, expires: 0 },
+    uid: String,
+    email: String,
+    provider: String,
+    ip: String,
+    fingerprint: mongoose.Schema.Types.Mixed,
+    diagnostic: mongoose.Schema.Types.Mixed,
+    discord: { id: String, username: String, global_name: String },
+  }, { autoIndex: true }),
   Session: new mongoose.Schema({
     expires: Date,
     lastModified: Date,
@@ -1368,6 +1381,34 @@ var schemas = {
     // Created by the backfill for a block that existed before requests did.
     legacy: { type: Boolean, default: false },
   }),
+};
+
+// Only index fields claimed by a new signup or explicitly changed since rollout.
+// Legacy duplicates stay out of the indexes; routes still check legacy users.
+const accountIndexes = ["name", "fbUid", "discordId"].map((field) => ({
+  key: { [field]: 1 },
+  name: `claimed_${field}`,
+  unique: true,
+  partialFilterExpression: { accountClaims: field },
+  ...(field === "name" && { collation: { locale: "en", strength: 2 } }),
+}));
+// A multikey index on email would also claim untouched legacy secondary addresses.
+accountIndexes.push({
+  key: { primaryEmailClaim: 1 }, name: "claimed_primaryEmail", unique: true,
+  sparse: true, collation: { locale: "en", strength: 2 },
+});
+for (const { key, ...options } of accountIndexes) schemas.User.index(key, options);
+
+// Don't race index initialization or assume autoIndex is enabled. MongoDB
+// checks existing definitions and rejects conflicting ones before any claim.
+schemas.User.statics.ensureAccountIndexes = function () {
+  if (!this.accountIndexesReady) {
+    this.accountIndexesReady = this.collection.createIndexes(accountIndexes).catch((err) => {
+      delete this.accountIndexesReady;
+      throw err;
+    });
+  }
+  return this.accountIndexesReady;
 };
 
 schemas.BlockRequest.index({ blockerId: 1, blockedId: 1 }, { unique: true });
