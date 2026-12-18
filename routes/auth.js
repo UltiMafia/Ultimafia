@@ -48,7 +48,9 @@ passport.use(
       try {
         if (profile) {
           if (profile.email) {
-            await authSuccess(req, null, profile.email, profile, null);
+            delete req.session.pendingSignup;
+            const result = await authSuccess(req, null, profile.email, profile, null);
+            if (result?.signupToken) return done(null, result);
             // Verify that authSuccess actually created a session
             if (req.session.user) {
               done(null, profile);
@@ -91,6 +93,21 @@ fbAdmin.initializeApp({
 
 router.post("/", async function (req, res) {
   try {
+    if (req.body.signupToken) {
+      const pending = req.session.pendingSignup;
+      if (!pending || req.session.user || pending.token !== req.body.signupToken ||
+          pending.expires <= Date.now()) {
+        return res.status(403).send("Sign in again to finish creating your account.");
+      }
+      const result = await authSuccess(
+        req, pending.uid, pending.email, pending.discord, pending.fingerprint,
+        pending.provider, req.body.name ?? ""
+      );
+      if (result?.nameError) return res.status(422).send(result);
+      if (!req.session.user) return res.status(403).send("Authentication failed.");
+      return res.send({ csrf: req.session.user.csrf });
+    }
+
     // Validate idToken is present and not empty
     var idToken = req.body.idToken;
     if (!idToken || typeof idToken !== 'string' || idToken.trim().length === 0) {
@@ -107,7 +124,8 @@ router.post("/", async function (req, res) {
     var verified = userData.email_verified;
 
     if (verified && userData.email) {
-      await authSuccess(
+      delete req.session.pendingSignup;
+      const result = await authSuccess(
         req,
         userData.uid,
         userData.email,
@@ -115,6 +133,7 @@ router.post("/", async function (req, res) {
         req.body.fingerprint,
         signInProvider(userData)
       );
+      if (result?.signupToken) return res.send(result);
       // Check if authSuccess actually created a session
       if (req.session.user) {
         res.sendStatus(200);
@@ -172,6 +191,9 @@ router.get("/discord/redirect", (req, res, next) => {
       res.status(403);
       res.send("Authentication failed.");
       return;
+    }
+    if (user?.signupToken) {
+      return res.redirect(`/welcome?signup=1#${user.signupToken}`);
     }
     if (!req.session.user) {
       // authSuccess failed silently - session was not created
@@ -376,7 +398,7 @@ async function restrictAccountForBlockedIP(userId) {
   return true;
 }
 
-async function authSuccess(req, uid, email, discordProfile, fingerprint, provider) {
+async function authSuccess(req, uid, email, discordProfile, fingerprint, provider, chosenName) {
   try {
     /* *** Scenarios ***
             - Signed in
@@ -406,6 +428,13 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
     }).select("id discordId");
     const fingerprintMatch = normalizeFingerprint(fingerprint);
     const ipBlocked = isBlockedIP(ip);
+
+    // Another tab may have finished while this profile form was open.
+    if (chosenName !== undefined && (user || bannedUser || deletedUser ||
+        (uid && await models.User.exists({ fbUid: uid, deleted: false })))) {
+      delete req.session.pendingSignup;
+      return;
+    }
 
     // The Firebase account changed its email (verified): sign in to the same
     // site account and store the new address instead of making a new account.
@@ -552,21 +581,36 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       if (!isAllowedSignupEmail(email, provider || "", allowedEmailDomans))
         return;
 
-      var name = null;
-      if (discordProfile) {
-        name = discordProfile.global_name;
-        doesItExist = await models.User.findOne({ name: name }).select("id");
-        if (doesItExist.id) {
-          name = routeUtils.nameGen().slice(0, constants.maxUserNameLength);
-        }
-      } else {
-        name = routeUtils.nameGen().slice(0, constants.maxUserNameLength);
+      // Keep only verified identity fields, never provider tokens. Re-run the
+      // signup checks on submission before granting a session or writing a user.
+      if (chosenName === undefined) {
+        const token = crypto.randomBytes(24).toString("hex");
+        req.session.pendingSignup = {
+          token, expires: Date.now() + 15 * 60 * 1000, uid, email, provider,
+          fingerprint: fingerprintMatch,
+          discord: discordProfile && {
+            id: discordProfile.id,
+            username: discordProfile.username,
+            global_name: discordProfile.global_name,
+          },
+        };
+        return { signupToken: token };
+      }
+
+      const name = typeof chosenName === "string" ? chosenName.trim() : "";
+      if (name.length < 4 || name.length > constants.maxUserNameLength ||
+          !routeUtils.usernameRegex.test(name)) {
+        return { nameError: "Choose a valid username." };
+      }
+      if (await models.User.exists({ name: new RegExp(`^${name}$`, "i") })) {
+        return { nameError: "That username is taken. Try another one." };
       }
 
       id = shortid.generate();
       user = new models.User({
         id: id,
-        name: name,
+        name,
+        nameChanged: true,
         email: email,
         fbUid: uid,
         joined: Date.now(),
@@ -757,6 +801,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       await syncRankedCompetitiveAccess(id);
     }
 
+    delete req.session.pendingSignup;
     delete req.session.siteBan;
     req.session.user = {
       id,

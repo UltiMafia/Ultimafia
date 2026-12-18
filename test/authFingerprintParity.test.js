@@ -5,7 +5,7 @@ const { createFingerprintMongo } = require("./helpers/fingerprintMongo");
 
 describe("Firebase auth fingerprint evidence parity", function () {
   this.timeout(20000);
-  let database, models, handler, identity;
+  let database, models, handler, identity, discordVerify;
   const previous = new Map();
   const environment = new Map();
   const fp = { platform: "web", stable: "auth-device", unstable: "exact" };
@@ -43,7 +43,9 @@ describe("Firebase auth fingerprint evidence parity", function () {
       } }; },
     });
     replace("passport", { use() {}, serializeUser() {}, deserializeUser() {}, authenticate() { return () => {}; } });
-    replace("passport-discord", { Strategy: class {} });
+    replace("passport-discord", { Strategy: class {
+      constructor(options, verify) { discordVerify = verify; }
+    } });
     reload("../modules/fingerprintBan");
     reload("../modules/fingerprintDiagnostics");
     reload("../modules/fingerprintLogin");
@@ -77,12 +79,76 @@ describe("Firebase auth fingerprint evidence parity", function () {
   async function account(extra = {}) {
     return models.User.create({ id: "login-user", name: "login", email: [identity.email], fbUid: "stored-uid", deleted: false, ...extra });
   }
-  async function login({ token = "valid", fingerprint = fp } = {}) {
+  async function login({ token = "valid", fingerprint = fp, complete = true } = {}) {
     const req = { body: { idToken: token, fingerprint }, session: {}, headers: { "x-forwarded-for": "198.51.100.20" }, connection: {} };
     const res = { statusCode: 200, body: null, status(code) { this.statusCode = code; return this; }, send(value) { this.body = value; return this; }, sendStatus(code) { this.statusCode = code; return this; } };
     await handler(req, res);
+    if (res.body?.signupToken && complete) {
+      req.body = { signupToken: res.body.signupToken, name: "NewPlayer" };
+      await handler(req, res);
+    }
     return { req, res };
   }
+
+  it("requires a chosen name before creating an account or signing in", async function () {
+    const { req, res } = await login({ complete: false });
+    assert.equal(await models.User.countDocuments(), 0);
+    assert.equal(req.session.user, undefined);
+    assert.ok(res.body.signupToken);
+    req.body = { signupToken: res.body.signupToken, name: " NightOwl " };
+    await handler(req, res);
+    assert.equal(res.statusCode, 200);
+    const user = await models.User.findOne({ id: req.session.user.id });
+    assert.equal(user.name, "NightOwl");
+    assert.equal(user.nameChanged, true);
+    assert.equal(req.session.pendingSignup, undefined);
+  });
+
+  it("requires a chosen name even when Discord supplies a display name", async function () {
+    const req = { session: {}, headers: {}, connection: { remoteAddress: "198.51.100.20" } };
+    const res = { send() {} };
+    const profile = { id: "d-1", email: identity.email, username: "discord", global_name: "DiscordName" };
+    const result = await new Promise((resolve, reject) => {
+      discordVerify(req, "access", "refresh", profile, (err, value) => err ? reject(err) : resolve(value));
+    });
+    assert.ok(result.signupToken);
+    assert.equal(await models.User.countDocuments(), 0);
+    req.body = { signupToken: result.signupToken, name: "ChosenName" };
+    await handler(req, res);
+    const user = await models.User.findOne({ discordId: profile.id });
+    assert.equal(user.name, "ChosenName");
+    assert.equal(user.discordName, profile.global_name);
+  });
+
+  it("does not complete a stale signup against an existing account", async function () {
+    const { req, res } = await login({ complete: false });
+    await account();
+    req.body = { signupToken: res.body.signupToken, name: "NotAnUpdate" };
+    await handler(req, res);
+    assert.equal(res.statusCode, 403);
+    assert.equal(req.session.user, undefined);
+  });
+
+  it("keeps invalid and taken names pending and rejects stale signup tokens", async function () {
+    await models.User.create({ id: "other", name: "Taken", email: ["other@example.test"] });
+    const { req, res } = await login({ complete: false });
+    const { signupToken } = res.body;
+    for (const name of ["   ", "abc", "a".repeat(21), "bad_-name", "bad name", "TAKEN", {}]) {
+      req.body = { signupToken, name };
+      await handler(req, res);
+      assert.equal(res.statusCode, 422);
+      assert.ok(res.body.nameError);
+    }
+    req.body = { signupToken: "wrong", name: "NightOwl" };
+    await handler(req, res);
+    assert.equal(res.statusCode, 403);
+    req.session.pendingSignup.expires = Date.now() - 1;
+    req.body.signupToken = signupToken;
+    await handler(req, res);
+    assert.equal(res.statusCode, 403);
+    assert.equal(req.session.user, undefined);
+    assert.equal(await models.User.countDocuments(), 1);
+  });
 
   [false, true].forEach((deleted) => {
     it(`records normalized device evidence for a denied ${deleted ? "deleted banned" : "banned"} login without creating a session`, async function () {
