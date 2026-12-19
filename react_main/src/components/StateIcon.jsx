@@ -98,7 +98,7 @@ export default function StateIcon({
         alt={stateType}
         width={size}
         height={size}
-        style={{ display: "block" }}
+        style={{ display: "block", imageRendering: "pixelated" }}
       />
 
       {digits.length > 0 && (
