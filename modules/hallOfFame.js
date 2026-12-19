@@ -53,6 +53,9 @@ const TROPHY_TYPE_WEIGHTS = {
   bronze: 5,
   silver: 8,
   gold: 12,
+  umlivebronze: 5,
+  umlivesilver: 8,
+  umlivegold: 12,
 };
 
 const CATEGORY_DEFINITIONS = {

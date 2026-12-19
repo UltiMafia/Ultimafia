@@ -156,12 +156,11 @@ export function UserProvider({
       // A later request starting is not a reason to drop this accepted snapshot.
       // Updaters apply in order; only an account/session change invalidates it.
       if (sessionRequest !== sessionRequestRef.current || current.id !== userId) return current;
+      // An unchanged balance shouldn't re-render every user context consumer.
+      if (current.goldHearts === data.goldHearts) return current;
       return {
         ...current,
-        redHearts: data.redHearts,
         goldHearts: data.goldHearts,
-        redHeartRefreshTimestamp: data.redHeartRefreshTimestamp,
-        goldHeartRefreshTimestamp: data.goldHeartRefreshTimestamp,
       };
     });
   }, []);
@@ -247,10 +246,7 @@ export function UserProvider({
               // started later and may have failed. Its updater is already queued.
               return {
                 ...res.data,
-                redHearts: current.redHearts,
                 goldHearts: current.goldHearts,
-                redHeartRefreshTimestamp: current.redHeartRefreshTimestamp,
-                goldHeartRefreshTimestamp: current.goldHeartRefreshTimestamp,
               };
             }
             return res.data;

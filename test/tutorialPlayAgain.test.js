@@ -144,17 +144,17 @@ describe("Tutorial Play again", function () {
     expect(await redis.inGame(userId)).to.equal(second.body);
   });
 
-  it("starts a new tutorial when the old one is already gone but the player still looks in it", async function () {
+  it("does not clear membership when the worker cannot confirm cancellation", async function () {
     const first = await startTutorial();
     const old = games[first.body];
-    // The game server dropped the game, but the in-game flag is still set
-    // (its leave had not finished when Play again was clicked).
+    // The worker is unreachable; the live Redis record still exists.
+    old.stopTutorialLifecycle();
     stop(old);
     delete games[first.body];
 
     const second = await startTutorial();
-    expect(second.statusCode, JSON.stringify(second.body)).to.equal(200);
-    expect(await redis.inGame(userId)).to.equal(second.body);
+    expect(second.statusCode, JSON.stringify(second.body)).to.equal(409);
+    expect(await redis.inGame(userId)).to.equal(first.body);
     await redis.deleteGame(first.body);
   });
 

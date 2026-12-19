@@ -11,6 +11,7 @@ import React, {
 } from "react";
 import { useParams, Navigate, Link, useLocation, useNavigate } from "react-router-dom";
 import update from "immutability-helper";
+import { unstable_batchedUpdates } from "react-dom";
 import axios from "axios";
 import { RosterRow, RosterTypingProvider } from "./RosterTyping";
 
@@ -135,9 +136,7 @@ import {
   resolveDisplayTextColor,
 } from "../../utils/accessibleNameColors";
 
-import lore from "images/emotes/lore.webp";
-import poison from "images/emotes/poison.webp";
-import exit from "images/emotes/exit.png";
+import UiIcon from "components/ui/UiIcon";
 import { usePopover, InfoPopover, SetupInfo } from "components/Popover";
 
 import dice1 from "images/emotes/dice1.webp";
@@ -288,6 +287,7 @@ export default function Game(props) {
   const [reviewSignInOpen, setReviewSignInOpen] = useState(false);
   const initialIdentity = useRef(user.id || null);
   const [leave, setLeave] = useState(false);
+  const leaveCauseRef = useRef(null);
   const [finished, setFinished] = useState(false);
   const [port, setPort] = useState();
   const [gameType, setGameType] = useState();
@@ -324,6 +324,13 @@ export default function Game(props) {
     contains: "",
   });
   const [speechFilterOpen, setSpeechFilterOpen] = useState(false);
+  // The transcript reports how many messages match the Message Search and
+  // which one the reader is on; the panel's arrows call back into it.
+  const [speechSearchStatus, setSpeechSearchStatus] = useState({
+    count: 0,
+    position: -1,
+  });
+  const speechSearchStepRef = useRef(null);
   const [isolationEnabled, setIsolationEnabled] = useState(false);
   const [isolatedPlayers, setIsolatedPlayers] = useState(new Set());
   const [dev, setDev] = useState(false);
@@ -335,6 +342,7 @@ export default function Game(props) {
   const [changeSetupDialogOpen, setChangeSetupDialogOpen] = useState(false);
   const [kudos, setKudos] = useState(null);
   const tutorialGameRef = useRef(false);
+  const [tutorialGameId, setTutorialGameId] = useState(null);
   // The tutorial's storyline, so Rehost can start it again (like Play again).
   const tutorialStorylineRef = useRef(null);
   // Set when a participant rehosts this finished game:
@@ -414,17 +422,17 @@ export default function Game(props) {
   const gameId = props.gameId || routeGameId;
   // False while the session is retained but the user is on another page.
   const active = props.active !== false;
+  const reopeningReview =
+    review &&
+    !loaded &&
+    !leave &&
+    active &&
+    reviewProblem === "sign-in" &&
+    initialIdentity.current === null &&
+    Boolean(user.id) &&
+    gameIdAt(window.location.pathname) === gameId;
   const sessionIdentityValid = useGameSessionIdentity(() => {
-    if (
-      review &&
-      !loaded &&
-      !leave &&
-      active &&
-      reviewProblem === "sign-in" &&
-      initialIdentity.current === null &&
-      user.id &&
-      gameIdAt(window.location.pathname) === gameId
-    ) {
+    if (reopeningReview) {
       // Open a fresh Review as the signed-in user. Never reuse the guest
       // session across identities or reload another view or a live game.
       window.location.reload();
@@ -655,7 +663,19 @@ export default function Game(props) {
     }
   }
 
+  function endSessionFromServer() {
+    if (noLeaveRef.current || leaveCauseRef.current) return false;
+    leaveCauseRef.current = "server";
+    // A late connection lookup must not reopen a session the server closed.
+    connectionRequests.current.invalidate();
+    setLeave(true);
+    user.setInGame((current) => (current === gameId ? null : current));
+    return true;
+  }
+
   function leaveGame() {
+    // A matching socket acknowledgement should not change manual Leave.
+    if (!leaveCauseRef.current) leaveCauseRef.current = "manual";
     stopReadyBellRepeat();
     if (finished) siteInfo.hideAllAlerts();
 
@@ -725,7 +745,9 @@ export default function Game(props) {
   // game only reports that it left, whether by the player's action or because
   // the server ended the game.
   useEffect(() => {
-    if (leave && props.onLeave) props.onLeave();
+    if (leave && props.onLeave) {
+      props.onLeave({ returnToLobby: leaveCauseRef.current === "server" });
+    }
   }, [leave, props.onLeave]);
 
   // Warn before a reload or tab close while a game is in progress. In-app
@@ -1003,6 +1025,9 @@ export default function Game(props) {
           updateHistory({
             type: "set",
             history: JSON.parse(data.history),
+            spectatorHistory: data.spectatorHistory
+              ? JSON.parse(data.spectatorHistory)
+              : undefined,
           });
 
           var players = {};
@@ -1168,12 +1193,17 @@ export default function Game(props) {
       setOptions(options);
     });
 
+    socket.on("hostId", (id) => {
+      setHostId(id);
+    });
+
     socket.on("emojis", (emojis) => {
       setEmojis(emojis);
     });
 
     socket.on("finished", () => {
       setFinished(true);
+      endSessionFromServer();
     });
 
     // Tutorial games have no kudos at all (the server never starts a vote).
@@ -1182,6 +1212,7 @@ export default function Game(props) {
     });
     socket.on("tutorial", (data) => {
       tutorialGameRef.current = true;
+      setTutorialGameId(gameId);
       if (data && data.storyline) tutorialStorylineRef.current = data.storyline;
       setKudos(null);
     });
@@ -1215,6 +1246,10 @@ export default function Game(props) {
         type: "set",
         players,
       });
+    });
+
+    socket.on("hostId", (newHostId) => {
+      setHostId(newHostId);
     });
 
     socket.on("playerJoin", (player) => {
@@ -1459,8 +1494,7 @@ export default function Game(props) {
     socket.on("left", (data) => {
       isSpectatorRef.current = false;
       stopReadyBellRepeatRef.current();
-      if (!noLeaveRef.current) {
-        setLeave(true);
+      if (endSessionFromServer()) {
         siteInfo.hideAllAlerts();
         // The server says why it removed us (e.g. a missed ready check).
         if (data && typeof data.reason === "string") {
@@ -1545,14 +1579,20 @@ export default function Game(props) {
       isSpectating ? "?spectate=true" : ""
     }`;
 
-    axios
-      .get(url, { signal: request.signal })
+    const started = isSpectating &&
+      props.takeSpectatorEntry?.(gameId, user.id, request.signal);
+    const response = started || axios.get(url, { signal: request.signal });
+    response
       .then((res) => {
         if (!request.isCurrent()) return;
-        setGameType(res.data.type);
-        setPort(res.data.port);
-        setToken(res.data.token || false);
-        setHostId(res.data.hostId);
+        // React 17 doesn't batch promise callbacks. Publish the complete
+        // connection together so the socket effect sees one consistent set.
+        unstable_batchedUpdates(() => {
+          setGameType(res.data.type);
+          setPort(res.data.port);
+          setToken(res.data.token || false);
+          setHostId(res.data.hostId);
+        });
       })
       .catch((e) => {
         if (!request.isCurrent()) return;
@@ -1579,6 +1619,12 @@ export default function Game(props) {
       .then((res) => {
         if (!request.isCurrent()) return;
         const game = res.data;
+        // /info returns a saved record (endTime, no live status) when the
+        // worker has retired the game. Live postgame still needs its socket.
+        if (game.endTime && !game.status) {
+          setReview(true);
+          return;
+        }
         const ranked = !!game.settings?.ranked;
         const competitive = !!game.settings?.competitive;
         const alreadyInGame = user.inGame === gameId;
@@ -1674,6 +1720,8 @@ export default function Game(props) {
     return null;
   }
 
+  // Stay on the review URL until the reload above; redirecting would lose it.
+  if (!sessionIdentityValid && reopeningReview) return null;
   if (leave || !sessionIdentityValid) return props.onLeave ? null : <Navigate to="/play" />;
   if (reviewProblem) {
     return (
@@ -1737,6 +1785,7 @@ export default function Game(props) {
       players: players,
       updatePlayers: updatePlayers,
       options: options,
+      isTutorial: tutorialGameId === gameId,
       spectatorCount: spectatorCount,
       lastWill: lastWill,
       emojis: emojis,
@@ -1752,6 +1801,9 @@ export default function Game(props) {
       setSpeechFilters: setSpeechFilters,
       speechFilterOpen,
       setSpeechFilterOpen,
+      speechSearchStatus,
+      setSpeechSearchStatus,
+      speechSearchStepRef,
       isolationEnabled,
       setIsolationEnabled,
       isolatedPlayers,
@@ -2089,16 +2141,22 @@ export function TopBar({ forceShow = false } = {}) {
     >
       {game.review && (
         <Tooltip title="Archive">
-          <IconButton size="large" onClick={onArchiveGameClick}>
-            <img src={lore} alt="Archive" />
+          <IconButton size="large" aria-label="Archive" onClick={onArchiveGameClick}>
+            <UiIcon
+              name="archive"
+              sx={{ color: theme.palette.getContrastText(theme.palette.secondary.main) }}
+            />
           </IconButton>
         </Tooltip>
       )}
 
       {game.dev && game.history.currentState == -1 && (
         <Tooltip title="Fill">
-          <IconButton size="large" onClick={onTestClick}>
-            <img src={poison} alt="Fill" />
+          <IconButton size="large" aria-label="Fill" onClick={onTestClick}>
+            <UiIcon
+              name="robot"
+              sx={{ color: theme.palette.getContrastText(theme.palette.secondary.main) }}
+            />
           </IconButton>
         </Tooltip>
       )}
@@ -2106,7 +2164,7 @@ export function TopBar({ forceShow = false } = {}) {
       {!isPhoneDevice && (
         <Button
           onClick={game.onLeaveGameClick}
-          startIcon={<img src={exit} alt="Leave" />}
+          startIcon={<UiIcon name="logout" size={20} />}
         >
           Leave
         </Button>
@@ -2483,6 +2541,7 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
     stateViewing,
     updateHistory,
     settings,
+    review,
     speechFilters: filters,
     spectators,
   } = game;
@@ -2498,6 +2557,35 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
   const winners = stateInfo ? stateInfo.winners : null;
   const selTab = stateInfo && stateInfo.selTab;
 
+  const reviewSpectatorHistory = review ? history.spectatorHistory : undefined;
+  const reviewSpectatorMessages = useMemo(() => {
+    if (!reviewSpectatorHistory) return [];
+    return Object.entries(reviewSpectatorHistory)
+      .flatMap(([state, meetings]) =>
+        Object.values(meetings).flatMap((meeting) =>
+          mergeSpectatorChat([], meeting).map((message) => ({
+            ...message,
+            transcriptState: state,
+          }))
+        )
+      )
+      .sort((a, b) => a.time - b.time);
+  }, [reviewSpectatorHistory]);
+  // Share lookup data with the existing quote/reply renderer, without adding
+  // spectator meetings to the phase tabs or the normal combined transcript.
+  const quoteHistory = useMemo(() => {
+    if (!reviewSpectatorHistory) return history;
+    const states = { ...history.states };
+    for (const [state, meetings] of Object.entries(reviewSpectatorHistory)) {
+      const original = states[state];
+      if (original) {
+        states[state] = { ...original, meetings: { ...original.meetings, ...meetings } };
+      }
+    }
+    return { ...history, states };
+  }, [history, reviewSpectatorHistory]);
+  const [viewSpectatorChat, setViewSpectatorChat] = useState(false);
+  const showingSpectatorChat = viewSpectatorChat && reviewSpectatorMessages.length > 0;
   const [speechInput, setSpeechInput] = useState("");
   const [autoScroll, setAutoScrollState] = useState(true);
   const [mouseMoved, setMouseMoved] = useState(false);
@@ -2509,7 +2597,7 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
   const [quoteJump, setQuoteJump] = useState(null);
   const quoteJumpRef = useRef(null);
   const onQuoteJump = useCallback((quote) => {
-    const sourceState = history.states[quote.fromState];
+    const sourceState = quoteHistory.states[quote.fromState];
     const sourceMeeting = sourceState?.meetings?.[quote.fromMeetingId];
     const sourceMessage = sourceMeeting?.messages?.find(
       (entry) => entry.id === quote.messageId
@@ -2523,10 +2611,15 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
     const sourceSpectatorChat = findSpectatorChatMeeting(sourceState.meetings, isSpectator);
     const sourceTab = sourceTabs.find((meeting) => meeting.id === quote.fromMeetingId);
     const spectatorSource = sourceSpectatorChat?.id === quote.fromMeetingId;
-    if (!singleState && !sourceTab && !spectatorSource) {
+    const reviewSpectatorSource = Boolean(
+      reviewSpectatorHistory?.[quote.fromState]?.[quote.fromMeetingId]
+    );
+    if (!singleState && !sourceTab && !spectatorSource && !reviewSpectatorSource) {
       return;
     }
+    setViewSpectatorChat(reviewSpectatorSource);
     const target = {
+      reviewSpectatorSource,
       state: String(quote.fromState),
       meeting: String(quote.fromMeetingId),
       message: String(quote.messageId),
@@ -2535,11 +2628,11 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
     quoteJumpRef.current = target;
     setQuoteJump(target);
     setAutoScroll(false);
-    if (!singleState) {
+    if (!singleState && !reviewSpectatorSource) {
       updateHistory({ type: "selTab", state: quote.fromState, meetingId: target.tab });
       game.updateStateViewing({ type: "set", stateNum: Number(quote.fromState) });
     }
-  }, [history, isSpectator, singleState, updateHistory, game.updateStateViewing]);
+  }, [quoteHistory, reviewSpectatorHistory, isSpectator, singleState, updateHistory, game.updateStateViewing]);
 
   const speechMeetings = getSpeechMeetings(meetings);
   const spectatorChatMeeting = findSpectatorChatMeeting(meetings, isSpectator);
@@ -2558,6 +2651,7 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
   }
 
   function onTabChange(event, newValue) {
+    setViewSpectatorChat(false);
     updateHistory({
       type: "selTab",
       state: stateViewing,
@@ -2691,20 +2785,24 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
     isPregame: history.currentState == -1,
   });
   const canSpeak =
-    !!speechTarget.meetingId && stateViewing === history.currentState;
+    !showingSpectatorChat && !!speechTarget.meetingId && stateViewing === history.currentState;
   const referenceDestination = stateViewing === history.currentState
     ? speechTarget.meetingId
     : getCurrentSpeechTarget(history, isSpectator).meetingId;
 
   const messages = useMemo(() => {
     var messageData;
-    if (singleState) {
+    if (showingSpectatorChat) {
+      messageData = filterTranscriptMessages(
+        reviewSpectatorMessages, players, spectators, filters, quoteHistory
+      );
+    } else if (singleState) {
       messageData = filterTranscriptMessages(
         getAllMessagesToDisplay(history),
         players,
         spectators,
         filters,
-        history
+        quoteHistory
       );
     } else {
       messageData = getMessagesToDisplay(
@@ -2713,7 +2811,7 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
         obituaries,
         winners,
         stateViewing,
-        history,
+        quoteHistory,
         selTab,
         players,
         settings,
@@ -2739,11 +2837,13 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
       );
       previousMessage = message;
 
+      const messageState = message.transcriptState ??
+        (singleState ? message.fromState : stateViewing);
       return (
         <Message
           message={message}
           review={game.review}
-          history={history}
+          history={quoteHistory}
           players={players}
           self={game.self}
           isSpectator={game.isSpectator}
@@ -2753,8 +2853,8 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
               ? rowStateClass(stateViewing)
               : stateViewing
           }
-          meetingState={singleState ? message.fromState : stateViewing}
-          sourceState={singleState ? message.fromState : stateViewing}
+          meetingState={messageState}
+          sourceState={messageState}
           onQuoteJump={onQuoteJump}
           key={message.id || message.messageId + message.time || i}
           onMessageQuote={referenceDestination && game.onMessageQuote
@@ -2774,6 +2874,9 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
     });
   }, [
     history,
+    quoteHistory,
+    reviewSpectatorMessages,
+    showingSpectatorChat,
     meetings,
     alerts,
     obituaries,
@@ -2800,8 +2903,8 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
   ]);
 
   useEffect(() => {
-    if (!quoteJump) return;
-    if (!singleState &&
+    if (!quoteJump || showingSpectatorChat !== quoteJump.reviewSpectatorSource) return;
+    if (!showingSpectatorChat && !singleState &&
         (String(stateViewing) !== quoteJump.state || selTab !== quoteJump.tab)) return;
     setAutoScroll(false);
     const container = speechDisplayRef.current;
@@ -2843,7 +2946,7 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
     };
     finish();
     return () => cancelAnimationFrame(frame);
-  }, [quoteJump, singleState, stateViewing, selTab, messages, windowed]);
+  }, [quoteJump, showingSpectatorChat, singleState, stateViewing, selTab, messages, windowed]);
 
   // Typing and unrelated game updates must not repeatedly measure the entire
   // transcript. Cancel pending work when the user scrolls away or changes tabs.
@@ -2897,7 +3000,7 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
   // Server rows (alerts, obituaries, winners) survive a speech filter, so the
   // transcript is not necessarily empty when no speech matches. Count only
   // speech rows to decide whether to explain the sparse chat.
-  const hasSpeechRows = messages.some((row) => {
+  const isSpeechRow = (row) => {
     const message = row?.props?.message;
     return (
       message &&
@@ -2905,7 +3008,69 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
       !message.winners &&
       !message.obituaries
     );
+  };
+  const hasSpeechRows = messages.some(isSpeechRow);
+
+  // Message Search: the speech rows left by the filters, in transcript order.
+  // The panel's arrows step through them and scroll each into view the same
+  // way a quote jump does.
+  const [searchCursor, setSearchCursor] = useState(null);
+  const searchMatches = useMemo(() => {
+    if (!filterActive) return [];
+    return messages
+      .filter((row) => isSpeechRow(row) && row.props.message.id != null)
+      .map((row) => ({
+        message: String(row.props.message.id),
+        meeting: String(row.props.message.meetingId),
+        state: String(row.props.sourceState ?? row.props.stateViewing),
+      }));
+  }, [messages, filterActive]);
+  const searchPosition =
+    searchCursor == null
+      ? -1
+      : searchMatches.findIndex((match) => match.message === searchCursor);
+
+  function stepSearch(direction) {
+    const count = searchMatches.length;
+    if (!count) return;
+    const next =
+      searchPosition < 0
+        ? direction > 0
+          ? 0
+          : count - 1
+        : (searchPosition + direction + count) % count;
+    const match = searchMatches[next];
+    const target = { ...match, tab: selTab };
+    setSearchCursor(match.message);
+    quoteJumpRef.current = target;
+    setQuoteJump(target);
+    setAutoScroll(false);
+  }
+
+  useEffect(() => {
+    setSearchCursor(null);
+  }, [filterFrom, filterContains]);
+
+  const { setSpeechSearchStatus, speechSearchStepRef } = game;
+  useEffect(() => {
+    if (!speechSearchStepRef) return undefined;
+    speechSearchStepRef.current = stepSearch;
+    return () => {
+      speechSearchStepRef.current = null;
+    };
   });
+  useEffect(() => {
+    const count = searchMatches.length;
+    setSpeechSearchStatus?.((prev) =>
+      prev.count === count && prev.position === searchPosition
+        ? prev
+        : { count, position: searchPosition }
+    );
+  }, [searchMatches.length, searchPosition, setSpeechSearchStatus]);
+  useEffect(
+    () => () => setSpeechSearchStatus?.({ count: 0, position: -1 }),
+    [setSpeechSearchStatus]
+  );
   const filterEmpty = filterActive && !hasSpeechRows;
   const filterEmptyText =
     filterFrom && filterContains
@@ -2926,7 +3091,7 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
         }}
       >
         <Tabs
-          value={selTab || false}
+          value={showingSpectatorChat ? false : selTab || false}
           onChange={onTabChange}
           sx={{
             flexGrow: 1,
@@ -2957,6 +3122,22 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
           )}
         </Tabs>
 
+        {reviewSpectatorMessages.length > 0 && (
+          <Button
+            size="small"
+            aria-pressed={showingSpectatorChat}
+            variant={showingSpectatorChat ? "outlined" : "text"}
+            onClick={() => {
+              setQuoteJump(null);
+              quoteJumpRef.current = null;
+              setAutoScroll(false);
+              setViewSpectatorChat(!showingSpectatorChat);
+            }}
+            sx={{ flexShrink: 0, textTransform: "none" }}
+          >
+            Spectator Chat
+          </Button>
+        )}
         <Box sx={{ flexShrink: 0, ml: 1 }}>
           <Timer />
         </Box>
@@ -2977,7 +3158,9 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
           </div>
         )}
         {windowed ? <WindowedTranscript
-          key={JSON.stringify([singleState, stateViewing, selTab, settings.messageLayout])}
+          key={JSON.stringify(showingSpectatorChat
+            ? ["spectator", settings.messageLayout]
+            : [singleState, stateViewing, selTab, settings.messageLayout])}
           rows={messages}
           speechDisplayRef={speechDisplayRef}
           onScroll={onSpeechScroll}
@@ -2985,6 +3168,7 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
           startAtEnd={!game.review && (singleState || stateViewing === history.currentState)}
           paddingStart={isPhoneDevice && !singleState ? 60 : 0}
         /> : <div
+          key={showingSpectatorChat ? "spectator" : "game"}
           className="speech-display"
           data-name-animation-viewport
           style={{ paddingTop: isPhoneDevice && !singleState ? 60 : undefined }}
@@ -3711,7 +3895,7 @@ const MessageRow = React.memo(function MessageRow(props) {
       contentClass += "party ";
     } else if (
       player.anonId == undefined &&
-      player.isBirthday === true
+      (player.isBirthday === true || player.name === "Rainbow")
     ) {
       contentClass += " party ";
     } else if (playerFiddled) {
@@ -3957,7 +4141,7 @@ const MessageRow = React.memo(function MessageRow(props) {
               {message.spectatorChat && (
                 <span
                   className="spectator-chat-tag"
-                  title="Spectator chat: only spectators can see this"
+                  title={props.review ? "Spectator chat" : "Spectator chat: only spectators can see this"}
                 >
                   <i className="fas fa-eye" /> Spectator
                 </span>
@@ -4003,7 +4187,7 @@ const MessageRow = React.memo(function MessageRow(props) {
               {message.spectatorChat && (
                 <span
                   className="spectator-chat-tag"
-                  title="Spectator chat: only spectators can see this"
+                  title={props.review ? "Spectator chat" : "Spectator chat: only spectators can see this"}
                 >
                   <i className="fas fa-eye" /> Spectator
                 </span>
@@ -4042,6 +4226,7 @@ const MessageRow = React.memo(function MessageRow(props) {
           )}
         </div>
       </div>
+      {swipeToReply && <span className="reply-swipe-cue fas fa-reply" aria-hidden="true" />}
       {!isPhoneDevice && !isRightAligned && (
         <div
           className="pin-button-wrapper"
@@ -4719,6 +4904,7 @@ export function SideMenu({
   expanded,
   onChange,
   isAccordionMenu = false,
+  mountOnEnter = false,
   defaultExpanded = false,
   disabled = false,
   contentPadding = "8px 16px",
@@ -4759,6 +4945,7 @@ export function SideMenu({
       className={`side-menu ${scrollable ? "scrollable" : ""}`}
       defaultExpanded={defaultExpanded}
       expanded={expanded}
+      slotProps={{ transition: { mountOnEnter } }}
       disableGutters
       onChange={handleToggle}
       disabled={disabled}
@@ -4805,6 +4992,7 @@ export function PlayerRows({ players, className = "", renderMarker, renderRowEnd
     isolatedPlayers,
     readyCheckInfo,
     kudos,
+    hostId,
   } = game;
   const kudosIds = kudosAwardedIds(kudos);
 
@@ -4907,6 +5095,15 @@ export function PlayerRows({ players, className = "", renderMarker, renderRowEnd
             </Box>
           );
         })()}
+        {hostId && player.userId === hostId && (
+          <Tooltip title="Host" arrow>
+            <i
+              className="fas fa-crown"
+              aria-label="Host"
+              style={{ color: "#FFD700", fontSize: "16px", marginLeft: "6px", flexShrink: 0 }}
+            />
+          </Tooltip>
+        )}
         {readyCheck && (
           <Box sx={{ marginLeft: "auto", display: "flex", alignItems: "center" }}>
             {isReady ?
@@ -5712,6 +5909,24 @@ function ActionSelect(props) {
     onVote(sel);
   }
 
+  // A hidden target is still a vote. Unvoting a single-target meeting does
+  // not require revealing or reselecting that target in the dropdown.
+  // This per-player flag is computed before anonymous vote IDs are serialized.
+  const hasOwnVote = meeting.playerHasVoted;
+  const showUnvote = !meeting.multi && hasOwnVote;
+  const canUnvote =
+    showUnvote &&
+    !notClickable &&
+    meeting.canUnvote &&
+    !meeting.noUnvote &&
+    !(meeting.instant && !meeting.instantButChangeable) &&
+    !game.isTutorial;
+
+  function onUnvote() {
+    if (!canUnvote) return;
+    props.socket.send("unvote", { meetingId: meeting.id });
+  }
+
   useEffect(() => {
     if (notClickable && meeting.hideAfterVote) {
       setSelectVisible(false);
@@ -5886,6 +6101,18 @@ function ActionSelect(props) {
           anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
           transformOrigin={{ vertical: "top", horizontal: "left" }}
         />
+        {showUnvote && (
+          <Button
+            type="button"
+            size="small"
+            disabled={!canUnvote}
+            onClick={onUnvote}
+            aria-label={`Unvote ${meeting.actionName}`}
+            sx={{ ml: 1, flexShrink: 0 }}
+          >
+            Unvote
+          </Button>
+        )}
       </Box>
 
       <Box className="votes" sx={{ width: "100%" }}>
@@ -6942,7 +7169,7 @@ function SettingsForm({ handleClose = null, onLeave = null }) {
       {onLeave && (
         <Button
           onClick={onLeave}
-          startIcon={<img src={exit} alt="Leave" />}
+          startIcon={<UiIcon name="logout" size={20} />}
           sx={{
             flex: "1",
           }}
@@ -6976,6 +7203,7 @@ export function SettingsMenu() {
     <SideMenu
       title="Settings"
       isAccordionMenu
+      mountOnEnter
       scrollable
       content={<SettingsForm handleClose={handleClose} />}
       expanded={expanded}
@@ -7100,9 +7328,14 @@ export function SpeechFilter() {
     setSpeechFilters: setFilters,
     speechFilterOpen,
     setSpeechFilterOpen,
+    speechSearchStatus,
+    speechSearchStepRef,
     players,
     spectators,
   } = game;
+  const searchCount = speechSearchStatus?.count || 0;
+  const searchPosition = speechSearchStatus?.position ?? -1;
+  const stepSearch = (direction) => speechSearchStepRef?.current?.(direction);
 
   const containsRef = useRef(null);
   const focusOnOpen = useRef(false);
@@ -7179,26 +7412,57 @@ export function SpeechFilter() {
     <SideMenu
       title={
         <span>
-          Speech Filters
+          Message Search
           {filterActive && (
             <span className="speech-filter-status">Filtered</span>
           )}
         </span>
       }
       isAccordionMenu
+      mountOnEnter
       expanded={Boolean(speechFilterOpen)}
       onChange={() => setSpeechFilterOpen(!speechFilterOpen)}
       content={
         <div className="speech-filters">
-          <div className="speech-filter-isolate">
+          <div className="speech-search-row">
             <input
-              id="isolateMessagesCheckbox"
-              type="checkbox"
-              checked={Boolean(isolationEnabled)}
-              onChange={toggleIsolationEnabled}
+              ref={containsRef}
+              type="text"
+              placeholder="Contains"
+              value={filters?.contains || ""}
+              onChange={(e) => onFilter("contains", e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter") return;
+                e.preventDefault();
+                stepSearch(e.shiftKey ? -1 : 1);
+              }}
             />
-            <label htmlFor="isolateMessagesCheckbox"> Isolate messages</label>
+            <IconButton
+              size="small"
+              aria-label="Previous match"
+              title="Previous match (Shift+Enter)"
+              disabled={!searchCount}
+              onClick={() => stepSearch(-1)}
+            >
+              <i className="fas fa-chevron-up" />
+            </IconButton>
+            <IconButton
+              size="small"
+              aria-label="Next match"
+              title="Next match (Enter)"
+              disabled={!searchCount}
+              onClick={() => stepSearch(1)}
+            >
+              <i className="fas fa-chevron-down" />
+            </IconButton>
           </div>
+          {searchCount > 0 && (
+            <div className="speech-search-count" role="status">
+              {searchPosition < 0
+                ? `${searchCount} ${searchCount === 1 ? "match" : "matches"}`
+                : `${searchPosition + 1} of ${searchCount}`}
+            </div>
+          )}
           <Autocomplete
             size="small"
             options={fromOptions}
@@ -7227,13 +7491,15 @@ export function SpeechFilter() {
               />
             )}
           />
-          <input
-            ref={containsRef}
-            type="text"
-            placeholder="Contains"
-            value={filters?.contains || ""}
-            onChange={(e) => onFilter("contains", e.target.value)}
-          />
+          <div className="speech-filter-isolate">
+            <input
+              id="isolateMessagesCheckbox"
+              type="checkbox"
+              checked={Boolean(isolationEnabled)}
+              onChange={toggleIsolationEnabled}
+            />
+            <label htmlFor="isolateMessagesCheckbox"> Isolate messages</label>
+          </div>
           {filterActive && (
             <Button
               variant="text"
@@ -7380,7 +7646,11 @@ export function useHistoryReducer() {
           var stateIds = Object.keys(action.history)
             .map((a) => parseInt(a))
             .sort((a, b) => a - b);
-          const newHistory = { states: action.history, pausedActions: [] };
+          const newHistory = {
+            states: action.history,
+            pausedActions: [],
+            spectatorHistory: action.spectatorHistory,
+          };
 
           if (stateIds[0] == -2) newHistory.currentState = -2;
           else newHistory.currentState = stateIds[stateIds.length - 1];

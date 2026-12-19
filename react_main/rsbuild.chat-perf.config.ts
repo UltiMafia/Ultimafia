@@ -11,7 +11,6 @@ export default defineConfig({
   },
   html: {
     title: "Ultimafia chat performance test",
-    tags: [{ tag: "link", attrs: { rel: "stylesheet", href: "/css/fontawesome.min.css" } }],
   },
   output: {
     distPath: { root: process.env.CHAT_PERF_DIST || "build-chat-perf" },

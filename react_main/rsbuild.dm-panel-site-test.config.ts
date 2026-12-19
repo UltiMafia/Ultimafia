@@ -3,8 +3,7 @@ import { pluginReact } from "@rsbuild/plugin-react";
 
 // Browser regression for the "Ban Appeals" conversation in the DM window
 // (test/dmPanelSite.browser.jsx). Production build of a test-only entry; it
-// never ships with the application. Font Awesome is linked first, as in
-// public/index.html.
+// never ships with the application. Icons are rendered by the shared pixel-icon styles.
 export default defineConfig({
   plugins: [pluginReact()],
   source: {
@@ -13,14 +12,6 @@ export default defineConfig({
   },
   html: {
     title: "DM panel site conversation regression",
-    tags: [
-      {
-        tag: "link",
-        attrs: { rel: "stylesheet", href: "/css/fontawesome.min.css" },
-        head: true,
-        append: false,
-      },
-    ],
   },
   output: {
     distPath: { root: "/tmp/ultimafia-dm-panel-site-browser" },

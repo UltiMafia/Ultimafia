@@ -1,3 +1,4 @@
+import UiIcon from "components/ui/UiIcon";
 import React, { useState, useEffect, useContext } from "react";
 import {
   Link as RouterLink,
@@ -452,12 +453,21 @@ export function SetupPage() {
   const mergedGranular = getGranularForFilter(statsGameFilter);
 
   let closedRoleInfo = [];
+  if (setup.gameType === "Mafia") {
+    closedRoleInfo.push(
+      <Typography key="separateConversionPhases">
+        Separate Conversion Phases: {setup.separateConversionPhases === true ? "On" : "Off"}
+      </Typography>
+    );
+  }
   // Roles
   if (setup.closed) {
     closedRoleInfo.push(
       <Typography key="uniqueRoles">
         {"Unique roles/modifiers: "}
-        {setup.unique ? "✅" : "❌"}
+        <span role="img" aria-label={setup.unique ? "Yes" : "No"}>
+          <UiIcon name={setup.unique ? "check-circle" : "times-circle"} size="1em" />
+        </span>
       </Typography>
     );
 
@@ -466,7 +476,9 @@ export function SetupPage() {
       closedRoleInfo.push(
         <Typography key="uniqueRolesWithoutModifier">
           {"Unique roles: "}
-          {setup.uniqueWithoutModifier ? "✅" : "❌"}
+          <span role="img" aria-label={setup.uniqueWithoutModifier ? "Yes" : "No"}>
+            <UiIcon name={setup.uniqueWithoutModifier ? "check-circle" : "times-circle"} size="1em" />
+          </span>
         </Typography>
       );
     }
@@ -850,7 +862,9 @@ export function SetupPage() {
             <>
               {closedRoleInfo.length > 0 && (
                 <div className="box-panel">
-                  <div className="heading">Closed Setup Info</div>
+                  <div className="heading">
+                    {setup.gameType === "Mafia" ? "Setup Info" : "Closed Setup Info"}
+                  </div>
                   <div className="content">{closedRoleInfo}</div>
                 </div>
               )}

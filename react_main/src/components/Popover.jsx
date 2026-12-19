@@ -5,6 +5,7 @@ import { Link as RouterLink } from "react-router-dom";
 import { GameStates } from "Constants";
 import { SiteInfoContext } from "Contexts";
 import { Time } from "components/Basic";
+import { ScheduledCountdown } from "components/ScheduledCountdown";
 import {
   SmallRoleList,
   GameStateIcon,
@@ -648,6 +649,10 @@ export function parseSetupPopover(setup, siteInfo, gameTypeOptions = {}) {
     result.push(
       <InfoSection title={sectionName} key="roles">
         <InfoRow title="Closed roles" content={setup.closed} />
+        <InfoRow
+          title="Separate Conversion Phases"
+          content={setup.separateConversionPhases === true}
+        />
         {rolesetSettings}
       </InfoSection>
     );
@@ -747,7 +752,13 @@ export function parseGamePopover(game) {
     result.push(
       <InfoRow
         title="Scheduled For"
-        content={new Date(game.settings.scheduled).toLocaleString()}
+        content={
+          <>
+            {new Date(game.settings.scheduled).toLocaleString()} (
+            <ScheduledCountdown scheduled={game.settings.scheduled} prefix="in " />
+            )
+          </>
+        }
         key="scheduledFor"
       />
     );

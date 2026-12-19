@@ -1,3 +1,4 @@
+import UiIcon from "components/ui/UiIcon";
 import React, { useState } from "react";
 
 /**
@@ -42,7 +43,7 @@ export default function DrawGuessedList({
         onClick={() => setCollapsed(!collapsed)}
       >
         <span className="draw-guessed-list-caret">
-          {collapsed ? "▶" : "▼"}
+          <UiIcon name={collapsed ? "angle-right" : "angle-down"} size="1em" />
         </span>{" "}
         Already Guessed ({guessers.length})
       </button>

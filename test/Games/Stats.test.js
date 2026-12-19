@@ -28,7 +28,7 @@ function makeUsers(amt) {
 }
 
 // checkGameStart() fires start() without awaiting, so ranked/competitive
-// games (which do async heart charges inside start() before assignRoles)
+// games (which do async stock snapshots inside start() before assignRoles)
 // may not have reached the "started" state by the time the last userJoin
 // resolves. Poll until roles are assigned on every player.
 async function waitForRolesAssigned(game) {
@@ -165,11 +165,10 @@ function mafiaSetup({ id, total = 3 } = {}) {
   return setup;
 }
 
-async function seedUserDoc(user, { redHearts = 0, goldHearts = 0 } = {}) {
+async function seedUserDoc(user, { goldHearts = 0 } = {}) {
   return models.User.create({
     id: user.id,
     name: user.name,
-    redHearts,
     goldHearts,
     stats: {},
   });
@@ -467,7 +466,7 @@ describe("Stats recording", function () {
   });
 
   describe("Abandoned games — heart refund and DB non-inflation", function () {
-    // These tests seed real User docs so we can observe redHearts/goldHearts
+    // These tests seed real User docs so we can observe goldHearts
     // changes from Game.start() charging and vegPlayer → refundHeartsForIntegrityBreak.
 
     async function makeRankedishGameSeeded(gameOpts) {
@@ -489,7 +488,7 @@ describe("Stats recording", function () {
       // Seed User docs BEFORE userJoin so start()'s heart charge actually
       // finds rows to $inc.
       for (const u of users) {
-        await seedUserDoc(u, { redHearts: 3, goldHearts: 3 });
+        await seedUserDoc(u, { goldHearts: 3 });
       }
 
       for (const u of users) await game.userJoin(u);
@@ -497,37 +496,20 @@ describe("Stats recording", function () {
       return { game, users };
     }
 
-    it("ranked vegged: non-veggers get redHearts refunded, vegger does not", async function () {
-      const { game, users } = await makeRankedishGameSeeded({ ranked: true });
+    it("ranked vegged: no charge, refund or stats inflation", async function () {
+      const { game } = await makeRankedishGameSeeded({ ranked: true });
 
       game.started.should.equal(true);
-      game.heartsChargedAtStart.should.equal(true);
-
-      // start() charged 1 redHeart from every player
-      for (const u of users) {
-        const doc = await getUserDoc(u);
-        doc.redHearts.should.equal(2);
-      }
+      game.heartsChargedAtStart.should.equal(false);
 
       const vegger = game.players.at(0);
       await game.vegPlayer(vegger);
       game.processActionQueue();
-      // Paid once the batch that broke the game is closed, not inside vegPlayer.
       await game.endIntegrityBreakBatch();
 
       game.hadVegKill.should.equal(true);
       game.ranked.should.equal(false);
-      game.heartsRefundedOnIntegrityBreak.should.equal(true);
-
-      // vegger keeps the 1-heart loss; every non-vegger is made whole
-      for (const player of game.players) {
-        const doc = await getUserDoc(player.user);
-        if (player.id === vegger.id) {
-          doc.redHearts.should.equal(2);
-        } else {
-          doc.redHearts.should.equal(3);
-        }
-      }
+      game.heartsRefundedOnIntegrityBreak.should.equal(false);
 
       // totalGames is NOT inflated in the DB — endPostgame is gated on
       // skipStatsSave, which is true for any Mafia game with hadVegKill.
@@ -535,6 +517,7 @@ describe("Stats recording", function () {
       (game.type === "Mafia" && game.hadVegKill).should.equal(true);
       for (const player of game.players) {
         const doc = await getUserDoc(player.user);
+        doc.goldHearts.should.equal(3);
         expect(doc.stats?.Mafia).to.equal(undefined);
       }
     });
@@ -653,7 +636,6 @@ describe("Stats recording", function () {
       // hearts untouched for everyone
       for (const u of users) {
         const doc = await getUserDoc(u);
-        doc.redHearts.should.equal(3);
         doc.goldHearts.should.equal(3);
       }
     });

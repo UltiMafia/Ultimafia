@@ -9,7 +9,6 @@ export default defineConfig({
   },
   html: {
     title: "Mobile state switcher experiment — fixture",
-    tags: [{ tag: "link", attrs: { rel: "stylesheet", href: "/css/fontawesome.min.css" } }],
   },
   output: { distPath: { root: "build-chat-perf" }, dataUriLimit: { image: 0 } },
 });

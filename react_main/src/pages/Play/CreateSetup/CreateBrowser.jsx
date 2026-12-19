@@ -933,6 +933,7 @@ export default function CreateSetup(props) {
     }
     const incompatibles = temp;
     const modifierOptions = gameModifiers
+      .filter((modifier) => !modifier.legacy)
       .filter((e) => !e.hidden)
       .filter((e) => e.allowDuplicate || !selectedModifiers.includes(e.name))
       .filter((e) => !incompatibles.includes(e.name))

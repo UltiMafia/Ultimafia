@@ -1,8 +1,9 @@
+import UiIcon from "components/ui/UiIcon";
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { Box, IconButton } from "@mui/material";
 import { alpha } from "@mui/material/styles";
-import { Icon } from "@iconify/react";
+
 
 import {
   IOS_BETA_URL,
@@ -156,7 +157,7 @@ export default function IosBetaTicker() {
         onClick={dismiss}
         sx={{ color: "text.secondary", backgroundColor: "inherit" }}
       >
-        <Icon icon="mdi:close" width={16} height={16} />
+        <UiIcon name="times" size={16} />
       </IconButton>
     </Box>
   );

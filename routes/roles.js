@@ -29,7 +29,8 @@ for (let gameType in roleData) {
 }
 
 for (let game in constants.modifiers) {
-  condensedRoleData["Modifiers"][game] = Object.keys(constants.modifiers[game]);
+  condensedRoleData["Modifiers"][game] = Object.keys(constants.modifiers[game])
+    .filter((name) => !modifierData[game][name].legacy);
   delete condensedRoleData["Modifiers"]["Mafia"]["Lizard"];
 }
 

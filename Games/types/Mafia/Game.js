@@ -14,6 +14,7 @@ const {
   CONVERSION_PHASES,
   isConversionNightPhase: nameIsConversionPhase,
   resolveMigoOldDemons,
+  usesSeparateConversionPhases,
   setupUsesPhase,
 } = require("./const/ConversionPhases");
 const modifierData = require("../../../data/modifiers");
@@ -101,6 +102,7 @@ module.exports = class MafiaGame extends Game {
     this.safehouseVillageHoused = 0;
     this.spectatorMeetFilter = {
       Village: true,
+      "Village Dusk": true,
       Pregame: true,
       Postgame: true,
       Epilogue: true,
@@ -196,6 +198,9 @@ module.exports = class MafiaGame extends Game {
   }
 
   noteMigoNewDemon(actor, player, wasDemon) {
+    // In regular Night, resolve the conversion normally without queuing a
+    // cross-phase Demon replacement for the next night.
+    if (!usesSeparateConversionPhases(this)) return;
     if (!this.isDemonPlayer(player)) return;
     if (wasDemon) {
       // Demon into Demon: the new Demon's kill does not land tonight.
@@ -269,7 +274,9 @@ module.exports = class MafiaGame extends Game {
   async playerLeave(player) {
     await super.playerLeave(player);
 
-    if (this.started && !this.finished) {
+    // A tutorial's human leaving has already cancelled the game above: do not
+    // queue a leave action into a closed game.
+    if (this.started && !this.finished && !this._tutorialClosing) {
       let toRecord =
         player.alive ||
         this.graveyardParticipation ||
@@ -960,6 +967,7 @@ module.exports = class MafiaGame extends Game {
   }
 
   createNextStateTimer(stateInfo) {
+    if (this.tutorialSettings) return;
     let length = stateInfo.length;
     const isSpeedRounds = Boolean(this.getGameSetting("Speed Rounds"));
 

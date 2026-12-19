@@ -92,7 +92,7 @@
 }
 
 .game .title-box {
-  min-height: calc(1em + 4 * var(--mui-spacing));
+  min-height: calc(1.5em + 4 * var(--mui-spacing));
   height: auto;
   padding: var(--mui-spacing);
   line-height: normal;
@@ -111,6 +111,11 @@
   gap: var(--mui-spacing);
 
   background-color: var(--scheme-color-background);
+}
+
+.game .meeting-tabs .MuiTab-root {
+  padding-top: 10px;
+  padding-bottom: 10px;
 }
 
 /* While the on-screen keyboard is open, hide the meeting-tabs + timer bar so
@@ -1157,7 +1162,8 @@ html[data-keyboard="open"] .game .meeting-tabs {
   padding: 10px 15px;
 }
 
-.game .speech-filters > input {
+.game .speech-filters > input,
+.game .speech-search-row > input {
   padding: 7px 8px;
   border: none;
   border-radius: 4px;
@@ -1166,7 +1172,8 @@ html[data-keyboard="open"] .game .meeting-tabs {
   color: var(--scheme-color-text);
 }
 
-.game .speech-filters > input::placeholder {
+.game .speech-filters > input::placeholder,
+.game .speech-search-row > input::placeholder {
   color: var(--scheme-color-text);
   opacity: 0.55;
 }
@@ -1178,6 +1185,33 @@ html[data-keyboard="open"] .game .meeting-tabs {
 .game .speech-filters .MuiInputBase-input::placeholder {
   color: var(--scheme-color-text);
   opacity: 0.55;
+}
+
+.game .speech-search-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.game .speech-search-row > input {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-right: 4px;
+}
+
+.game .speech-search-row .MuiIconButton-root {
+  color: var(--scheme-color-text);
+}
+
+.game .speech-search-row .MuiIconButton-root.Mui-disabled {
+  opacity: 0.35;
+}
+
+.game .speech-search-count {
+  margin-top: -6px;
+
+  font-size: 0.75rem;
+  opacity: 0.7;
 }
 
 /* Active state on the accordion header, so a collapsed panel still says a
@@ -1217,6 +1251,7 @@ html[data-keyboard="open"] .game .meeting-tabs {
   }
 
   .game .title-box {
+    min-height: calc(1em + 4 * var(--mui-spacing));
     border-top-left-radius: unset !important;
     border-top-right-radius: unset !important;
   }
@@ -1290,10 +1325,11 @@ html[data-keyboard="open"] .game .meeting-tabs {
   pointer-events: none;
 }
 
-.game .message.swipe-to-reply.reply-swiping::after {
-  content: "\f3e5";
-  font-family: "Font Awesome 5 Free";
-  font-weight: 900;
+.game .reply-swipe-cue {
+  display: none;
+}
+
+.game .message.reply-swiping > .reply-swipe-cue {
   position: absolute;
   right: calc(-36px - 16px * var(--reply-cue-scale, 1));
   top: 50%;
@@ -1310,7 +1346,7 @@ html[data-keyboard="open"] .game .meeting-tabs {
   pointer-events: none;
 }
 
-.game .message.reply-swiping.reply-swipe-ready::after {
+.game .message.reply-swiping.reply-swipe-ready > .reply-swipe-cue {
   opacity: 1;
   color: var(--scheme-color-text);
   background: var(--scheme-color-sec);
@@ -1326,7 +1362,7 @@ html[data-keyboard="open"] .game .meeting-tabs {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .game .message.reply-swiping.reply-swipe-ready::after {
+  .game .message.reply-swiping.reply-swipe-ready > .reply-swipe-cue {
     animation: none;
   }
 }

@@ -113,7 +113,7 @@ export default function ForumSearch({ open, onClose }) {
           alt="detective"
           width="60"
           height="60"
-          style={{ flexShrink: 0 }}
+          style={{ flexShrink: 0, imageRendering: "pixelated" }}
         />
         <DialogTitle
           sx={{

@@ -1,0 +1,4 @@
+Fingerprint pixel silhouette adapted from Font Awesome Free 5.12.0
+https://fontawesome.com/
+Icon artwork licensed CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
+Adapted to a 24px pixel grid for UltiMafia.

@@ -10,6 +10,49 @@ const routeUtils = require("./utils");
 const logger = require("../modules/logging")("(competitive)");
 const errors = require("../lib/errors");
 const { getRoundNextEvent } = require("../modules/competitiveTiming");
+const competitiveFortune = require("../modules/competitiveFortune");
+
+// Public read: the same threshold is shown to players and in the mod panel.
+router.get("/fortuneRequirement", async function (req, res) {
+  try {
+    res.set("Cache-Control", "no-store");
+    res.json({
+      requirement: await competitiveFortune.getRequirement(),
+      maxRequirement: competitiveFortune.MAX_REQUIREMENT,
+    });
+  } catch (e) {
+    logger.error(e);
+    errors.serverError(res, "Could not load the competitive fortune requirement.");
+  }
+});
+
+router.post("/fortuneRequirement", async function (req, res) {
+  try {
+    const userId = await routeUtils.verifyLoggedIn(req, true);
+    if (!userId) return errors.unauthorized(res, "Not logged in");
+    if (!(await routeUtils.verifyPermission(res, userId, "manageCompetitive")))
+      return;
+
+    const { requirement } = req.body || {};
+    if (!(await competitiveFortune.setRequirement(requirement))) {
+      return errors.badRequest(
+        res,
+        `Enter a whole number from 0 to ${competitiveFortune.MAX_REQUIREMENT} (0 disables the requirement).`
+      );
+    }
+
+    // Deliberately not listed in the public mod log allowlist.
+    await routeUtils
+      .createModAction(userId, "Set Competitive Fortune Requirement", [
+        String(requirement),
+      ])
+      .catch((e) => logger.error(e));
+    res.json({ requirement });
+  } catch (e) {
+    logger.error(e);
+    errors.serverError(res, "Could not save the competitive fortune requirement.");
+  }
+});
 
 const iso8601DateRegex = /^\d{4}-\d{2}-\d{2}$/;
 

@@ -1,3 +1,4 @@
+import UiIcon from "components/ui/UiIcon";
 import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   Box,
@@ -13,7 +14,6 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
-import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import { alpha, useTheme } from "@mui/material/styles";
 
 import { Avatar, StatusIcon } from "../../pages/User/UserWidgets";
@@ -620,7 +620,7 @@ function Bubble({ message, mine, first, last, socket }) {
           sx={{ color: "error.main" }}
         >
           <ListItemIcon sx={{ color: "inherit", minWidth: 32 }}>
-            <DeleteOutlineIcon fontSize="small" />
+            <UiIcon name="trash" size={20} />
           </ListItemIcon>
           <ListItemText primary="Delete message" />
         </MenuItem>

@@ -38,7 +38,7 @@ const modifierData = {
     Bomb: {
       internal: ["Bomb"],
       tags: ["Night Killer", "Common"],
-      description: `If a Bomb's holder is killed, their killer is killed.`,
+      description: `If a Bomb's holder is killed, their killer is killed. When the Mafia attacks, the Bomb targets the kill leader even if the holder is saved.`,
     },
     TNT: {
       internal: ["TNT"],
