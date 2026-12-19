@@ -14,6 +14,7 @@ import {
 import { UserContext, SiteInfoContext } from "Contexts";
 import { useErrorAlert } from "components/Alerts";
 import { StampItem } from "components/Scrapbook";
+import LobbySidebarPanel from "pages/Play/LobbyBrowser/LobbySidebarPanel";
 import { NameWithAvatar } from "pages/User/UserWidgets";
 import { useViewActive } from "../hooks/useViewActivity";
 
@@ -137,15 +138,11 @@ export default function RecentTradesFeed() {
   }
 
   return (
-    <div className="box-panel">
-      <Typography variant="h3" sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-        <i className="fas fa-stamp" style={{ fontSize: "0.9em", opacity: 0.8 }} />
-        Stamp Exchange
-      </Typography>
-      <div className="content" style={{ padding: "8px" }}>
+    <>
+      <LobbySidebarPanel title="Stamp Exchange">
         {openTrades.length > 0 && (
           <>
-            <Typography variant="subtitle2" sx={{ mb: 0.5, opacity: 0.7 }}>
+            <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 0.5 }}>
               Open Trades
             </Typography>
             <Stack spacing={0.75} sx={{ mb: 1.5 }}>
@@ -205,7 +202,7 @@ export default function RecentTradesFeed() {
         ) : trades.length > 0 && (
           <>
             {openTrades.length > 0 && (
-              <Typography variant="subtitle2" sx={{ mb: 0.5, opacity: 0.7 }}>
+              <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 0.5 }}>
                 Recent
               </Typography>
             )}
@@ -276,7 +273,7 @@ export default function RecentTradesFeed() {
             </Stack>
           </>
         )}
-      </div>
+      </LobbySidebarPanel>
 
       <Dialog open={!!respondingTo} onClose={closeDialog} maxWidth="xs" fullWidth>
         <DialogTitle>
@@ -374,6 +371,6 @@ export default function RecentTradesFeed() {
           </Button>
         </DialogActions>
       </Dialog>
-    </div>
+    </>
   );
 }
