@@ -1,3 +1,4 @@
+import UiIcon from "components/ui/UiIcon";
 import React, { useState } from "react";
 import {
   Box,
@@ -16,8 +17,6 @@ import {
   TableHead,
   TableRow,
 } from "@mui/material";
-import AddIcon from "@mui/icons-material/Add";
-import CloseIcon from "@mui/icons-material/Close";
 import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
 import { getAlignmentColor } from "components/Setup";
 import {
@@ -232,7 +231,7 @@ export function FortuneCalculatorContent() {
           {availableMajors.map((name) => (
             <Button
               key={name}
-              startIcon={<AddIcon />}
+              startIcon={<UiIcon name="plus" />}
               variant="outlined"
               size="small"
               onClick={() => addMajor(name)}
@@ -249,7 +248,7 @@ export function FortuneCalculatorContent() {
             </Button>
           ))}
           <Button
-            startIcon={<AddIcon />}
+            startIcon={<UiIcon name="plus" />}
             variant="outlined"
             size="small"
             onClick={addIndependent}
@@ -349,7 +348,7 @@ export function FortuneCalculatorContent() {
                         onClick={() => removeFaction(f.id)}
                         aria-label={`remove ${f.name}`}
                       >
-                        <CloseIcon fontSize="small" />
+                        <UiIcon name="times" size={20} />
                       </IconButton>
                     </TableCell>
                   </TableRow>

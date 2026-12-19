@@ -18,7 +18,7 @@ import { UserContext, InGameContext } from "Contexts";
 import { useErrorAlert } from "components/Alerts";
 
 import { ModCommands, COMMAND_COLOR } from "pages/Policy/Moderation";
-import hammer from "images/emotes/hammer.webp";
+import UiIcon from "components/ui/UiIcon";
 
 export default function ModerationSideDrawer({
   open,
@@ -43,8 +43,7 @@ export default function ModerationSideDrawer({
     <>
       <IconButton
         edge="start"
-        color={COMMAND_COLOR}
-        aria-label="menu"
+        aria-label="Moderation commands"
         onClick={() => setOpen(true)}
         sx={{
           display: commandsAvailable ? undefined : "none",
@@ -59,7 +58,7 @@ export default function ModerationSideDrawer({
           boxShadow: "0px 2px 4px rgba(0, 0, 0, 0.2)",
         }}
       >
-        <img src={hammer} />
+        <UiIcon name="px-scale" sx={{ color: "white" }} />
       </IconButton>
       <Paper
         onClick={() => setOpen(true)}

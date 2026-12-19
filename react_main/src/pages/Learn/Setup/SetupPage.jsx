@@ -1,3 +1,4 @@
+import UiIcon from "components/ui/UiIcon";
 import React, { useState, useEffect, useContext } from "react";
 import {
   Link as RouterLink,
@@ -464,7 +465,9 @@ export function SetupPage() {
     closedRoleInfo.push(
       <Typography key="uniqueRoles">
         {"Unique roles/modifiers: "}
-        {setup.unique ? "✅" : "❌"}
+        <span role="img" aria-label={setup.unique ? "Yes" : "No"}>
+          <UiIcon name={setup.unique ? "check-circle" : "times-circle"} size="1em" />
+        </span>
       </Typography>
     );
 
@@ -473,7 +476,9 @@ export function SetupPage() {
       closedRoleInfo.push(
         <Typography key="uniqueRolesWithoutModifier">
           {"Unique roles: "}
-          {setup.uniqueWithoutModifier ? "✅" : "❌"}
+          <span role="img" aria-label={setup.uniqueWithoutModifier ? "Yes" : "No"}>
+            <UiIcon name={setup.uniqueWithoutModifier ? "check-circle" : "times-circle"} size="1em" />
+          </span>
         </Typography>
       );
     }

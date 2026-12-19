@@ -1,0 +1,263 @@
+/* Keep the original controls and event targets, including icons supplied by
+   the server. Only mapped utility glyphs change. Brands and unknown badges
+   continue to use their own font. */
+@import "./hackernoon/icons.css";
+@import "./utilityArtwork.css";
+
+:is(.fas, .far, .fa):is(
+  .fa-angle-double-left,
+  .fa-angle-double-right,
+  .fa-angle-down,
+  .fa-angle-left,
+  .fa-angle-right,
+  .fa-angle-up,
+  .fa-arrow-circle-down,
+  .fa-arrow-circle-up,
+  .fa-arrow-down,
+  .fa-arrow-left,
+  .fa-arrow-up,
+  .fa-at,
+  .fa-ban,
+  .fa-bars,
+  .fa-bell,
+  .fa-bolt,
+  .fa-bookmark,
+  .fa-book-open,
+  .fa-bullhorn,
+  .fa-car-crash,
+  .fa-caret-down,
+  .fa-caret-left,
+  .fa-caret-right,
+  .fa-chart-line,
+  .fa-check,
+  .fa-check-circle,
+  .fa-chess-board,
+  .fa-chevron-circle-left,
+  .fa-chevron-down,
+  .fa-chevron-left,
+  .fa-chevron-right,
+  .fa-chevron-up,
+  .fa-circle,
+  .fa-clock,
+  .fa-code,
+  .fa-cog,
+  .fa-coins,
+  .fa-comment,
+  .fa-comment-dots,
+  .fa-comments,
+  .fa-comment-slash,
+  .fa-copy,
+  .fa-crown,
+  .fa-dice,
+  .fa-door-open,
+  .fa-dot-circle,
+  .fa-edit,
+  .fa-ellipsis-h,
+  .fa-ellipsis-v,
+  .fa-exchange-alt,
+  .fa-exclamation-circle,
+  .fa-exclamation-triangle,
+  .fa-expand-alt,
+  .fa-external-link-alt,
+  .fa-eye,
+  .fa-eye-slash,
+  .fa-file-image,
+  .fa-file-signature,
+  .fa-filter,
+  .fa-fingerprint,
+  .fa-flag,
+  .fa-flask,
+  .fa-gamepad,
+  .fa-gavel,
+  .fa-gift,
+  .fa-globe,
+  .fa-hand-pointer,
+  .fa-hand-point-up,
+  .fa-heart,
+  .fa-home,
+  .fa-image,
+  .fa-info,
+  .fa-info-circle,
+  .fa-landmark,
+  .fa-link,
+  .fa-list-alt,
+  .fa-lock,
+  .fa-lock-open,
+  .fa-minus-circle,
+  .fa-moon,
+  .fa-paint-brush,
+  .fa-palette,
+  .fa-paper-plane,
+  .fa-pencil-alt,
+  .fa-pen-square,
+  .fa-play-circle,
+  .fa-plus,
+  .fa-plus-circle,
+  .fa-question,
+  .fa-question-circle,
+  .fa-quote-left,
+  .fa-quote-right,
+  .fa-redo,
+  .fa-reply,
+  .fa-ring,
+  .fa-search,
+  .fa-sign-in-alt,
+  .fa-signature,
+  .fa-skull,
+  .fa-sliders-h,
+  .fa-spinner,
+  .fa-stamp,
+  .fa-star,
+  .fa-sun,
+  .fa-sync-alt,
+  .fa-th,
+  .fa-theater-masks,
+  .fa-thumbtack,
+  .fa-times,
+  .fa-times-circle,
+  .fa-trash,
+  .fa-trash-alt,
+  .fa-trash-restore,
+  .fa-trophy,
+  .fa-user,
+  .fa-user-clock,
+  .fa-user-edit,
+  .fa-user-lock,
+  .fa-user-plus,
+  .fa-users,
+  .fa-volume-mute
+)::before {
+  content: "";
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.125em;
+  background-color: currentColor;
+  -webkit-mask: var(--utility-icon) center / contain no-repeat;
+  mask: var(--utility-icon) center / contain no-repeat;
+  forced-color-adjust: none;
+}
+
+.fa-angle-double-left::before { --utility-icon: var(--um-icon-px-arrow-bar-left); }
+.fa-angle-double-right::before { --utility-icon: var(--um-icon-px-arrow-bar-right); }
+.fa-angle-down::before { --utility-icon: var(--um-icon-angle-down); }
+.fa-angle-left::before { --utility-icon: var(--um-icon-angle-left); }
+.fa-angle-right::before { --utility-icon: var(--um-icon-angle-right); }
+.fa-angle-up::before { --utility-icon: var(--um-icon-angle-up); }
+.fa-arrow-circle-down::before { --utility-icon: var(--um-icon-arrow-circle-down); }
+.fa-arrow-circle-up::before { --utility-icon: var(--um-icon-arrow-circle-up); }
+.fa-arrow-down::before { --utility-icon: var(--um-icon-arrow-down); }
+.fa-arrow-left::before { --utility-icon: var(--um-icon-arrow-left); }
+.fa-arrow-up::before { --utility-icon: var(--um-icon-arrow-up); }
+.fa-at::before { --utility-icon: var(--um-icon-at); }
+.fa-ban::before { --utility-icon: var(--um-icon-px-cancel); }
+.fa-bars::before { --utility-icon: var(--um-icon-bars); }
+.fa-bell::before { --utility-icon: var(--um-icon-bell); }
+.fa-bolt::before { --utility-icon: var(--um-icon-bolt); }
+.fa-bookmark::before { --utility-icon: var(--um-icon-bookmark); }
+.fa-book-open::before { --utility-icon: var(--um-icon-book); }
+.fa-bullhorn::before { --utility-icon: var(--um-icon-bullhorn); }
+.fa-car-crash::before { --utility-icon: var(--um-icon-px-bomb); }
+.fa-caret-down::before { --utility-icon: var(--um-icon-angle-down); }
+.fa-caret-left::before { --utility-icon: var(--um-icon-angle-left); }
+.fa-caret-right::before { --utility-icon: var(--um-icon-angle-right); }
+.fa-chart-line::before { --utility-icon: var(--um-icon-chart-line); }
+.fa-check::before { --utility-icon: var(--um-icon-check); }
+.fa-check-circle::before { --utility-icon: var(--um-icon-check-circle); }
+.fa-chess-board::before { --utility-icon: var(--um-icon-px-chess); }
+.fa-chevron-circle-left::before { --utility-icon: var(--um-icon-arrow-circle-left); }
+.fa-chevron-down::before { --utility-icon: var(--um-icon-chevron-down); }
+.fa-chevron-left::before { --utility-icon: var(--um-icon-angle-left); }
+.fa-chevron-right::before { --utility-icon: var(--um-icon-angle-right); }
+.fa-chevron-up::before { --utility-icon: var(--um-icon-chevron-up); }
+.fa-circle::before { --utility-icon: var(--um-icon-px-stop-solid); }
+.fa-clock::before { --utility-icon: var(--um-icon-clock); }
+.fa-code::before { --utility-icon: var(--um-icon-code); }
+.fa-cog::before { --utility-icon: var(--um-icon-cog); }
+.fa-coins::before { --utility-icon: var(--um-icon-coins); }
+.fa-comment::before { --utility-icon: var(--um-icon-comment); }
+.fa-comment-dots::before { --utility-icon: var(--um-icon-envelope); }
+.fa-comments::before { --utility-icon: var(--um-icon-comments); }
+.fa-comment-slash::before { --utility-icon: var(--um-icon-px-bell-off); }
+.fa-copy::before { --utility-icon: var(--um-icon-copy); }
+.fa-crown::before { --utility-icon: var(--um-icon-crown); }
+.fa-dice::before { --utility-icon: var(--um-icon-shapes); }
+.fa-door-open::before { --utility-icon: var(--um-icon-door-open); }
+.fa-dot-circle::before { --utility-icon: var(--um-icon-px-target); }
+.fa-edit::before { --utility-icon: var(--um-icon-edit); }
+.fa-ellipsis-h::before { --utility-icon: var(--um-icon-ellipses-horizontal); }
+.fa-ellipsis-v::before { --utility-icon: var(--um-icon-ellipses-vertical); }
+.fa-exchange-alt::before { --utility-icon: var(--um-icon-px-arrows-horizontal); }
+.fa-exclamation-circle::before { --utility-icon: var(--um-icon-exclaimation); }
+.fa-exclamation-triangle::before { --utility-icon: var(--um-icon-exclamation-triangle); }
+.fa-expand-alt::before { --utility-icon: var(--um-icon-expand); }
+.fa-external-link-alt::before { --utility-icon: var(--um-icon-external-link); }
+.fa-eye::before { --utility-icon: var(--um-icon-eye); }
+.fa-eye-slash::before { --utility-icon: var(--um-icon-eye-cross); }
+.fa-file-image::before { --utility-icon: var(--um-icon-image); }
+.fa-file-signature::before { --utility-icon: var(--um-icon-pen-nib); }
+.fa-filter::before { --utility-icon: var(--um-icon-filter); }
+.fa-fingerprint::before { --utility-icon: var(--um-icon-px-scan-barcode); }
+.fa-flag::before { --utility-icon: var(--um-icon-flag); }
+.fa-flask::before { --utility-icon: var(--um-icon-px-test-tube); }
+.fa-gamepad::before { --utility-icon: var(--um-icon-px-gamepad); }
+.fa-gavel::before { --utility-icon: var(--um-icon-px-scale); }
+.fa-gift::before { --utility-icon: var(--um-icon-px-gift); }
+.fa-globe::before { --utility-icon: var(--um-icon-globe-americas); }
+.fa-hand-pointer::before { --utility-icon: var(--um-icon-px-pointer); }
+.fa-hand-point-up::before { --utility-icon: var(--um-icon-vote-yeah); }
+.fa-heart::before { --utility-icon: var(--um-icon-heart); }
+.fa-home::before { --utility-icon: var(--um-icon-home); }
+.fa-image::before { --utility-icon: var(--um-icon-image); }
+.fa-info::before { --utility-icon: var(--um-icon-info-circle); }
+.fa-info-circle::before { --utility-icon: var(--um-icon-info-circle); }
+.fa-landmark::before { --utility-icon: var(--um-icon-bank); }
+.fa-link::before { --utility-icon: var(--um-icon-link); }
+.fa-list-alt::before { --utility-icon: var(--um-icon-bullet-list); }
+.fa-lock::before { --utility-icon: var(--um-icon-lock); }
+.fa-lock-open::before { --utility-icon: var(--um-icon-lock-open); }
+.fa-minus-circle::before { --utility-icon: var(--um-icon-px-minus-box); }
+.fa-moon::before { --utility-icon: var(--um-icon-moon); }
+.fa-paint-brush::before { --utility-icon: var(--um-icon-paint-brush); }
+.fa-palette::before { --utility-icon: var(--um-icon-px-colors-swatch); }
+.fa-paper-plane::before { --utility-icon: var(--um-icon-px-send); }
+.fa-pencil-alt::before { --utility-icon: var(--um-icon-pencil); }
+.fa-pen-square::before { --utility-icon: var(--um-icon-edit); }
+.fa-play-circle::before { --utility-icon: var(--um-icon-play); }
+.fa-plus::before { --utility-icon: var(--um-icon-plus); }
+.fa-plus-circle::before { --utility-icon: var(--um-icon-plus); }
+.fa-question::before { --utility-icon: var(--um-icon-question); }
+.fa-question-circle::before { --utility-icon: var(--um-icon-question-circle); }
+.fa-quote-left::before { --utility-icon: var(--um-icon-quote-left); }
+.fa-quote-right::before { --utility-icon: var(--um-icon-quote-right); }
+.fa-redo::before { --utility-icon: var(--um-icon-px-redo); }
+.fa-reply::before { --utility-icon: var(--um-icon-px-message-reply-solid); }
+.fa-ring::before { --utility-icon: var(--um-icon-px-diamond-gem); }
+.fa-search::before { --utility-icon: var(--um-icon-search); }
+.fa-sign-in-alt::before { --utility-icon: var(--um-icon-login); }
+.fa-signature::before { --utility-icon: var(--um-icon-pen-nib); }
+.fa-skull::before { --utility-icon: var(--um-icon-px-skull); }
+.fa-sliders-h::before { --utility-icon: var(--um-icon-px-sliders-horizontal); }
+.fa-spinner::before { --utility-icon: var(--um-icon-spinner); }
+.fa-stamp::before { --utility-icon: var(--um-icon-px-label); }
+.fa-star::before { --utility-icon: var(--um-icon-star); }
+.fa-sun::before { --utility-icon: var(--um-icon-sun); }
+.fa-sync-alt::before { --utility-icon: var(--um-icon-refresh); }
+.fa-th::before { --utility-icon: var(--um-icon-grid); }
+.fa-theater-masks::before { --utility-icon: var(--um-icon-hockey-mask); }
+.fa-thumbtack::before { --utility-icon: var(--um-icon-thumbtack); }
+.fa-times::before { --utility-icon: var(--um-icon-times); }
+.fa-times-circle::before { --utility-icon: var(--um-icon-times-circle); }
+.fa-trash::before { --utility-icon: var(--um-icon-trash); }
+.fa-trash-alt::before { --utility-icon: var(--um-icon-trash-alt); }
+.fa-trash-restore::before { --utility-icon: var(--um-icon-px-undo); }
+.fa-trophy::before { --utility-icon: var(--um-icon-trophy); }
+.fa-user::before { --utility-icon: var(--um-icon-user); }
+.fa-user-clock::before { --utility-icon: var(--um-icon-user-check); }
+.fa-user-edit::before { --utility-icon: var(--um-icon-pencil-ruler); }
+.fa-user-lock::before { --utility-icon: var(--um-icon-lock-alt); }
+.fa-user-plus::before { --utility-icon: var(--um-icon-user-plus); }
+.fa-users::before { --utility-icon: var(--um-icon-users); }
+.fa-volume-mute::before { --utility-icon: var(--um-icon-sound-mute); }
+.far.fa-star::before { --utility-icon: var(--um-icon-reg-star); }
+.far.fa-circle::before { --utility-icon: var(--um-icon-px-stop); }

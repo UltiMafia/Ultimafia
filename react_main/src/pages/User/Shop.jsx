@@ -30,7 +30,7 @@ import {
 
 import { PageSkeleton } from "../../components/Skeletons";
 
-import coin from "images/umcoin.png";
+import CoinIcon from "components/CoinIcon";
 import CryptoDonate from "./CryptoDonate";
 
 const SHOP_CATEGORIES = [
@@ -411,7 +411,7 @@ export default function Shop(props) {
                 sx={{ flexShrink: 0 }}
               >
                 <Typography>{item.price.toFixed(2)}</Typography>
-                <img src={coin} style={{ width: "20px", height: "20px" }} />
+                <CoinIcon size={20} />
               </Stack>
             </Stack>
           </CardActionArea>
@@ -437,12 +437,7 @@ export default function Shop(props) {
           <Typography variant="h3" className="balance">
             You have: {shopInfo.balance.toFixed(2)}
           </Typography>
-          <img
-            className="um-coin"
-            src={coin}
-            style={{ width: "20px", height: "20px" }}
-            alt="Coin Icon"
-          />
+          <CoinIcon size={20} />
         </Stack>
       </Paper>
 
