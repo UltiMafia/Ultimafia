@@ -1,3 +1,4 @@
+import UiIcon from "components/ui/UiIcon";
 import React, { useState, useMemo, useContext } from "react";
 import axios from "axios";
 import {
@@ -19,7 +20,7 @@ import { UserContext, SiteInfoContext } from "Contexts";
 import { useErrorAlert } from "components/Alerts";
 import { Avatar } from "pages/User/UserWidgets"; // Reuse existing custom Avatar component
 import { FamilyAvatarImage } from "utils/avatarUrl";
-import { Icon } from "@iconify/react";
+
 
 export default function TradeDialog({ open, onClose, stock, initialType = "buy", onSuccess }) {
   const user = useContext(UserContext);
@@ -141,7 +142,7 @@ export default function TradeDialog({ open, onClose, stock, initialType = "buy",
                 backgroundColor: "rgba(255, 255, 255, 0.05)",
               }}
             >
-              <Icon icon="lucide:users" style={{ fontSize: "20px" }} />
+              <UiIcon size="1em" name="users-crown" style={{ fontSize: "20px" }} />
             </Box>
             )
           )}

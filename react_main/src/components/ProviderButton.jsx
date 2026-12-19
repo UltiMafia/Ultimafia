@@ -1,4 +1,5 @@
 import React from "react";
+import { Icon } from "@iconify/react";
 import { Button } from "@mui/material";
 import { AppleLogo } from "./SignInWithAppleButton";
 import GoogleIcon from "../images/welcome_page/GoogleIcon.png";
@@ -27,8 +28,8 @@ function Logo({ provider }) {
     );
   if (provider === "discord")
     return (
-      <i
-        className="fab fa-discord"
+      <Icon
+        icon="simple-icons:discord"
         aria-hidden="true"
         style={{ marginRight: 8, fontSize: 18, flex: "none" }}
       />

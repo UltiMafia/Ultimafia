@@ -18,9 +18,9 @@ import NavDropdown from "../../components/NavDropdown";
 import CountBadge from "../../components/CountBadge";
 import { SiteInfoContext } from "../../Contexts";
 import DmButton from "../../components/dms/DmButton";
+import UiIcon from "../../components/ui/UiIcon";
 
 import "css/main.css";
-import exitIcon from "../../images/emotes/exit.png";
 
 export default function UserNavSection({
   openAnnouncements,
@@ -74,14 +74,14 @@ export default function UserNavSection({
     {
       text: "Profile",
       path: profilePath,
-      icon: (<i className="fas fa-user"/>),
+      icon: <UiIcon name="user" />,
     },
     ...(userFamily
       ? [
           {
             text: userFamily.name,
             path: `/user/family/${userFamily.id}`,
-            icon: familyIcon,
+            icon: familyIcon ?? <UiIcon name="home" />,
           },
         ]
       : []),
@@ -90,45 +90,39 @@ export default function UserNavSection({
       path: "/user/notifications",
       icon: (
         <Badge badgeContent={unreadCount} color="error" max={99}>
-          <i className="fas fa-bell"/>
+          <UiIcon name="bell" />
         </Badge>
       ),
     },
     {
       text: "Settings",
       path: "/user/settings",
-      icon: (<i className="fas fa-cog"/>),
+      icon: <UiIcon name="cog" />,
     },
     {
       text: "Shop",
       path: "/user/shop",
-      icon: (<i className="fas fa-coins"/>),
+      icon: <UiIcon name="shop" />,
     },
     ...(user.perms?.devApi
       ? [
           {
             text: "Developer API",
             path: "/user/developer",
-            icon: (<i className="fas fa-code"/>),
+            icon: <UiIcon name="laptop-code" />,
           },
         ]
       : []),
     {
       text: "Announcements",
       onClick: openAnnouncements,
-      icon: (<i className="fas fa-bullhorn"/>),
+      icon: <UiIcon name="bullhorn" />,
     },
     { divider: true },
     {
       text: "Log Out",
       onClick: handleLogout,
-      icon: (
-        <img
-          src={exitIcon}
-          alt="exit"
-          style={{ width: "16px", height: "16px" }}
-        />
-      ),
+      icon: <UiIcon name="logout" />,
     },
   ];
 

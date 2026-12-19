@@ -1325,10 +1325,11 @@ html[data-keyboard="open"] .game .meeting-tabs {
   pointer-events: none;
 }
 
-.game .message.swipe-to-reply.reply-swiping::after {
-  content: "\f3e5";
-  font-family: "Font Awesome 5 Free";
-  font-weight: 900;
+.game .reply-swipe-cue {
+  display: none;
+}
+
+.game .message.reply-swiping > .reply-swipe-cue {
   position: absolute;
   right: calc(-36px - 16px * var(--reply-cue-scale, 1));
   top: 50%;
@@ -1345,7 +1346,7 @@ html[data-keyboard="open"] .game .meeting-tabs {
   pointer-events: none;
 }
 
-.game .message.reply-swiping.reply-swipe-ready::after {
+.game .message.reply-swiping.reply-swipe-ready > .reply-swipe-cue {
   opacity: 1;
   color: var(--scheme-color-text);
   background: var(--scheme-color-sec);
@@ -1361,7 +1362,7 @@ html[data-keyboard="open"] .game .meeting-tabs {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .game .message.reply-swiping.reply-swipe-ready::after {
+  .game .message.reply-swiping.reply-swipe-ready > .reply-swipe-cue {
     animation: none;
   }
 }

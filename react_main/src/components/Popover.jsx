@@ -1,3 +1,4 @@
+import UiIcon from "components/ui/UiIcon";
 import React, { useState, useEffect, useLayoutEffect, useContext, useRef, useMemo } from "react";
 import axios from "axios";
 import { Link as RouterLink } from "react-router-dom";
@@ -286,7 +287,11 @@ export function InfoSection({ title, children }) {
 
 export function InfoRow({ title, content, multiRow = false }) {
   if (typeof content === "boolean") {
-    content = content ? "☑️" : "❌";
+    content = (
+      <span role="img" aria-label={content ? "Yes" : "No"}>
+        <UiIcon name={content ? "check-circle" : "times-circle"} size="1em" />
+      </span>
+    );
   }
 
   if (multiRow) {
