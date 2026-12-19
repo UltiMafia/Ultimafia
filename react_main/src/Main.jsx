@@ -81,15 +81,6 @@ function SnowstormController() {
 
 function ErrorBox({ error, resetErrorBoundary }) {
   const location = useLocation();
-
-  const navigationType = useNavigationType();
-
-  // New pages start at the top. Browser history keeps its saved position.
-  useEffect(() => {
-    if (navigationType === "POP" || location.hash) return;
-    window.scrollTo(0, 0);
-    document.querySelector(".app-shell .site-wrapper")?.scrollTo(0, 0);
-  }, [location.key, location.pathname, navigationType]);
   const [errorLocation, setErrorLocation] = useState(location.pathname);
 
   useEffect(() => {
@@ -199,6 +190,15 @@ function Main(props) {
   const isPhoneDevice = useIsPhoneDevice();
 
   const location = useLocation();
+
+  const navigationType = useNavigationType();
+
+  // New pages start at the top. Browser history keeps its saved position.
+  useEffect(() => {
+    if (navigationType === "POP" || location.hash) return;
+    window.scrollTo(0, 0);
+    document.querySelector(".app-shell .site-wrapper")?.scrollTo(0, 0);
+  }, [location.key, location.pathname, navigationType]);
   const narrowDesktop = useMediaQuery("(max-width: 1199px)");
   const [collapsed, setCollapsed] = useState(() => {
     const saved = localStorage.getItem("sidebarCollapsed");
