@@ -40,6 +40,7 @@ import { ProfileSheetProvider } from "./components/ProfileSheet";
 import { SheetProvider } from "./components/Sheet";
 import ThemeColorMeta from "./components/ThemeColorMeta";
 import RetainedSiteRoutes from "./components/RetainedSiteRoutes";
+import { useSiteScroll } from "./hooks/useSiteScroll";
 import { DmWindowProvider } from "./components/dms/DmWindowContext";
 import FloatingDmWindow from "./components/dms/FloatingDmWindow";
 import { StrategyWindowsProvider } from "./components/strategyWindows/StrategyWindowsContext";
@@ -190,6 +191,7 @@ function Main(props) {
   const isPhoneDevice = useIsPhoneDevice();
 
   const location = useLocation();
+
   const narrowDesktop = useMediaQuery("(max-width: 1199px)");
   const [collapsed, setCollapsed] = useState(() => {
     const saved = localStorage.getItem("sidebarCollapsed");
@@ -242,6 +244,7 @@ function Main(props) {
   }, [inGame]);
 
   const loading = isUserLoading || isSiteInfoLoading;
+  const siteWrapper = useSiteScroll(!loading && !inGame, isPhoneDevice);
   const firstPage = React.useRef(null);
 
   // Overlap route code with session and site metadata. A speculative import
@@ -285,7 +288,7 @@ function Main(props) {
         onToggle={toggleSidebar}
         setShowAnnouncementTemporarily={setShowAnnouncementTemporarily}
       />
-      <Stack direction="row" className="site-wrapper" sx={{
+      <Stack ref={siteWrapper} direction="row" className="site-wrapper" sx={{
         flex: "1",
         justifyContent: "center",
         // On phones, the content scrolls inside the frame instead of the page.
