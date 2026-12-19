@@ -321,7 +321,6 @@ describe("Rehost: original ranked/competitive and lobby names", function () {
         users[key] = await models.User.create({
           id: `rehost-orig-${key}`,
           name,
-          redHearts: 5,
           goldHearts: 5,
         });
     });

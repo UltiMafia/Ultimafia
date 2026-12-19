@@ -17,7 +17,6 @@ const user = {
   loggedIn: true,
   avatar: false,
   vanityUrl: null,
-  redHearts: 15,
   goldHearts: 0,
   groups: [],
   perms: {},
@@ -29,13 +28,18 @@ const user = {
 const siteInfo = { cacheVal: 1, showAlert() {} };
 
 function Fixture() {
+  const [collapsed, setCollapsed] = React.useState(false);
+  React.useLayoutEffect(() => {
+    document.documentElement.style.setProperty("--sidebar-width", collapsed ? "64px" : "240px");
+  }, [collapsed]);
   return (
     <ThemeProvider theme={theme} noSsr defaultMode="dark">
       <CssBaseline />
       <UserContext.Provider value={user}>
         <SiteInfoContext.Provider value={siteInfo}>
           <BrowserRouter>
-            <Header setShowAnnouncementTemporarily={() => {}} />
+            <Header collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)}
+              setShowAnnouncementTemporarily={() => {}} />
           </BrowserRouter>
         </SiteInfoContext.Provider>
       </UserContext.Provider>

@@ -2137,7 +2137,6 @@ router.post("/restoreDeletedUser", async (req, res) => {
       customEmotesExtra: 0,
       archivedGames: 0,
       archivedGamesMax: 0,
-      bonusRedHearts: 0,
       vanityUrl: 0,
     };
 
@@ -2753,7 +2752,6 @@ router.post("/refundGame", async (req, res) => {
     let refundedCount = 0;
     let skippedCount = 0;
     let lastPlayerCount = 0;
-    let heartLabel = "red";
     const goldHeartsRefundedUsers = new Set();
 
     for (const game of games) {
@@ -2962,15 +2960,6 @@ router.post("/refundGame", async (req, res) => {
             incOps.coins = -coinsToRevert;
           }
 
-          // Revert hearts
-          if (game.ranked) {
-            var itemsOwned = await redis.getUserItemsOwned(userIdToRefund);
-            const redHeartCapacity =
-              constants.initialRedHeartCapacity +
-              (itemsOwned?.bonusRedHearts || 0);
-            updateOps.$set.redHearts = redHeartCapacity;
-          }
-
           // Restore the 1 gold heart charged at start, without wiping leftovers.
           if (game.competitive && !goldHeartsRefundedUsers.has(userIdToRefund)) {
             incOps.goldHearts = 1;
@@ -3025,7 +3014,6 @@ router.post("/refundGame", async (req, res) => {
 
       refundedCount++;
       lastPlayerCount = userIds.length;
-      heartLabel = game.ranked ? "red" : "gold";
     }
 
     if (refundedCount === 0) {
@@ -3048,7 +3036,7 @@ router.post("/refundGame", async (req, res) => {
         (games.length > 1 ? ` (${games.length} matches found)` : "") +
         ` covering ${lastPlayerCount} player(s)` +
         (skippedCount ? `; skipped ${skippedCount}` : "") +
-        `. Reverted: win/loss/abandonment statistics, kudos, coins from wins, ${heartLabel} hearts, skill ratings, and fortune/misfortune points.`
+        `. Reverted: win/loss/abandonment statistics, kudos, coins from wins,${goldHeartsRefundedUsers.size ? " gold hearts," : ""} skill ratings, and fortune/misfortune points.`
     );
   } catch (e) {
     logger.error(e);
@@ -4722,12 +4710,8 @@ router.post("/awardHearts", async (req, res) => {
       return;
     }
 
-    const validHeartTypes = ["red", "gold"];
-    if (!validHeartTypes.includes(heartType)) {
-      errors.badRequest(
-        res,
-        `Invalid heart type. Valid types: ${validHeartTypes.join(", ")}`
-      );
+    if (heartType !== "gold") {
+      errors.badRequest(res, "Only gold hearts can be adjusted.");
       return;
     }
 
@@ -4741,11 +4725,9 @@ router.post("/awardHearts", async (req, res) => {
       return;
     }
 
-    const updateField =
-      heartType === "red" ? "redHearts" : "goldHearts";
     await models.User.updateOne(
       { id: userIdToAward },
-      { $inc: { [updateField]: quantity } }
+      { $inc: { goldHearts: quantity } }
     ).exec();
 
     await redis.cacheUserInfo(userIdToAward, true);
@@ -4782,12 +4764,8 @@ router.post("/revokeHearts", async (req, res) => {
       return;
     }
 
-    const validHeartTypes = ["red", "gold"];
-    if (!validHeartTypes.includes(heartType)) {
-      errors.badRequest(
-        res,
-        `Invalid heart type. Valid types: ${validHeartTypes.join(", ")}`
-      );
+    if (heartType !== "gold") {
+      errors.badRequest(res, "Only gold hearts can be adjusted.");
       return;
     }
 
@@ -4801,20 +4779,17 @@ router.post("/revokeHearts", async (req, res) => {
       return;
     }
 
-    const updateField =
-      heartType === "red" ? "redHearts" : "goldHearts";
-    
     // Get current heart count to prevent negative values
     const currentHearts = await models.User.findOne({
       id: userIdToRevoke,
-    }).select(updateField);
+    }).select("goldHearts");
     
-    const currentValue = currentHearts[updateField] || 0;
+    const currentValue = currentHearts.goldHearts || 0;
     const newValue = Math.max(0, currentValue - quantity);
     
     await models.User.updateOne(
       { id: userIdToRevoke },
-      { $set: { [updateField]: newValue } }
+      { $set: { goldHearts: newValue } }
     ).exec();
 
     await redis.cacheUserInfo(userIdToRevoke, true);

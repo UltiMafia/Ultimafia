@@ -79,8 +79,8 @@ describe("Birthday privacy", function () {
       const full = {
         id: "u1", name: "A", avatar: true, pronouns: "", joined: 1, vanityUrl: "a", isBirthday: true,
         birthday: "1990-10-13", bdayChanged: true, blockedUsers: ["x"], settings: { a: 1 },
-        dailyChallenges: [1], itemsOwned: { a: 1 }, redHearts: "5", goldHearts: "1", points: "9",
-        redHeartRefreshTimestamp: "1", goldHeartRefreshTimestamp: "1", nameChanged: false,
+        dailyChallenges: [1], itemsOwned: { a: 1 }, goldHearts: "1", points: "9",
+        nameChanged: false,
         gamesPlayed: "3", achievements: "[]", groups: [], perms: {}, rank: "0", inGame: "g", csrf: "c",
       };
       const out = publicUserInfo(full, { status: "online", lastActive: 5 });

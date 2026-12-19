@@ -75,7 +75,7 @@ async function main() {
         ? { executablePath: process.env.CHROMIUM_PATH }
         : {}),
     });
-    for (const width of [414, 390, 375, 360, 320]) {
+    for (const width of [1440, 414, 390, 375, 360, 320]) {
       const page = await browser.newPage({ viewport: { width, height: 844 } });
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
@@ -91,6 +91,27 @@ async function main() {
       await page.goto(url);
       await page.waitForFunction(() => window.__ready);
 
+      if (width === 1440) {
+        const sidebar = page.locator("aside");
+        for (const size of [240, 64]) {
+          if (size === 64) await page.getByLabel("Collapse sidebar").click();
+          await page.waitForFunction((w) => document.querySelector("aside")?.offsetWidth === w, size);
+          const heart = sidebar.locator('a[href="/fame/competitive"] [data-icon="heart"]');
+          check(await sidebar.locator('[data-icon="heart"], .fa-heart').count() === 1 && await heart.isVisible(),
+            `${size}px sidebar: only the competitive balance is shown`);
+          const bounds = await heart.boundingBox();
+          check(bounds && bounds.x >= 0 && bounds.x + bounds.width <= size, `${size}px sidebar: heart fits`);
+          check(await sidebar.getByLabel("Notifications").first().isVisible(), `${size}px sidebar: notifications visible`);
+          if (shots) {
+            fs.mkdirSync(shots, { recursive: true });
+            await sidebar.screenshot({ path: path.join(shots, `sidebar-${size}.png`) });
+          }
+        }
+        check(errors.length === 0, "sidebar: no page errors", errors.join("; "));
+        await page.close();
+        continue;
+      }
+
       const layout = await page.evaluate(() => {
         const header = document.querySelector("header");
         const row = header.firstElementChild;
@@ -102,16 +123,30 @@ async function main() {
           const r = el.getBoundingClientRect();
           return { left: r.left, right: r.right, width: r.width };
         };
+        const heart = header.querySelector('a[href="/fame/competitive"] [data-icon="heart"]');
+        const count = heart.closest("a").previousElementSibling;
+        const range = document.createRange();
+        range.selectNodeContents(count);
+        const dividers = [...header.querySelectorAll('[role="separator"], hr')].map(rect);
+        const left = Math.max(...dividers.map(d => d.right).filter(x => x <= rect(heart).left));
+        const right = Math.min(...dividers.map(d => d.left).filter(x => x >= rect(heart).right));
         return {
+          leftGap: rect(range).left - left,
+          rightGap: right - rect(heart).right,
           viewport: document.documentElement.clientWidth,
           row: rect(row),
           logo: rect(logo),
           dm: rect(dm),
           avatar: rect(avatar),
+          hearts: header.querySelectorAll('[data-icon="heart"], .fa-heart').length,
+          competitive: !!heart,
         };
       });
 
       const label = `${width}px`;
+      check(layout.hearts === 1 && layout.competitive, `${label}: only the competitive heart is shown`);
+      check(Math.abs(layout.leftGap - layout.rightGap) < 2, `${label}: gold balance centered`,
+        `${layout.leftGap}px left, ${layout.rightGap}px right`);
       check(layout.row.width <= layout.viewport + 0.5, `${label}: row fits viewport`, `${layout.row.width} <= ${layout.viewport}`);
       check(layout.avatar !== null, `${label}: avatar is rendered`);
       if (layout.avatar) {

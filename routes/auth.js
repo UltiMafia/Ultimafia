@@ -646,7 +646,6 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
         discordId: discordProfile?.id,
         discordUsername: discordProfile?.username,
         discordName: discordProfile?.global_name,
-        redHearts: constants.initialRedHeartCapacity,
         goldHearts: constants.initialGoldHeartCapacity,
       });
 

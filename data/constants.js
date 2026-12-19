@@ -400,7 +400,6 @@ module.exports = {
   maxDeckSize: 50, // maxPlayers
   maxNameLengthInDeck: 20, // maxUserNameLength
   maxTrophyNameLength: 40,
-  maxBonusRedHearts: 5,
 
   maxGameMessageLength: 240,
   maxGameTextInputLength: 100,
@@ -479,7 +478,6 @@ module.exports = {
   minMafiaSetupTotal: process.env.NODE_ENV.includes("development") ? 3 : 5,
   captchaThreshold: 0.25,
 
-  initialRedHeartCapacity: 15,
   initialGoldHeartCapacity: 0,
 
   reviewDaysPerCompetitiveRound: 4,
@@ -492,8 +490,6 @@ module.exports = {
   goldHeartsPerCompetitiveDay: 4,
 
   // Refresh every 23 hours
-  redHeartRefreshIntervalMillis: 82800000,
-  goldHeartRefreshIntervalMillis: 82800000,
   dailyChallengesRefreshIntervalMillis: 82800000,
 
   // Poke feature

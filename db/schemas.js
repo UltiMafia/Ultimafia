@@ -244,7 +244,6 @@ var schemas = {
       customStickers: { type: Number, default: 0 },
       archivedGames: { type: Number, default: 0 },
       archivedGamesMax: { type: Number, default: 0 },
-      bonusRedHearts: { type: Number, default: 0 },
       vanityUrl: { type: Number, default: 0 },
       profileBackground: { type: Number, default: 0 },
       forumBanner: { type: Number, default: 0 },
@@ -259,7 +258,6 @@ var schemas = {
     achievementCount: { type: Number, default: 0 },
     favoriteRoles: { type: [String], default: [] },
     roleIconCredits: { type: [String], default: [] },
-    redHearts: { type: Number, default: 0 },
     goldHearts: { type: Number, default: 0 },
     competitiveHeartGrantAt: Number,
     kudos: { type: Number, default: 0 },
@@ -998,11 +996,6 @@ var schemas = {
   }),
   Restart: new mongoose.Schema({
     when: Number,
-  }),
-  HeartRefresh: new mongoose.Schema({
-    userId: { type: String, index: true },
-    when: { type: Number, index: true },
-    type: { type: String, index: true },
   }),
   DailyChallengeRefresh: new mongoose.Schema({
     when: { type: Number, index: true },

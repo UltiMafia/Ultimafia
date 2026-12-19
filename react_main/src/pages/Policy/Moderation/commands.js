@@ -1344,8 +1344,8 @@ export function useModCommands(argValues, commandRan, setResults) {
           label: "Heart Type",
           name: "heartType",
           type: "select",
+          default: "gold",
           options: [
-            { value: "red", label: "Red" },
             { value: "gold", label: "Gold" },
           ],
         },
@@ -1379,8 +1379,8 @@ export function useModCommands(argValues, commandRan, setResults) {
           label: "Heart Type",
           name: "heartType",
           type: "select",
+          default: "gold",
           options: [
-            { value: "red", label: "Red" },
             { value: "gold", label: "Gold" },
           ],
         },
