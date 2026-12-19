@@ -74,7 +74,7 @@ module.exports = class KillVillagePlayerOnDeath extends Card {
           run: function () {
             if (!this.role.SelectedPlayer) return;
             if (this.role.SelectedPlayer.getFaction() != "Village") return;
-            if (this.dominates(this.target)) {
+            if (this.dominates(this.role.SelectedPlayer)) {
               this.role.SelectedPlayer.kill("basic", this.actor);
             }
           },
