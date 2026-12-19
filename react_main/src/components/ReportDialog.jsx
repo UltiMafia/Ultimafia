@@ -129,7 +129,7 @@ export default function ReportDialog({
           alt="janitor"
           width="60"
           height="60"
-          style={{ flexShrink: 0 }}
+          style={{ flexShrink: 0, imageRendering: "pixelated" }}
         />
         <DialogTitle
           sx={{

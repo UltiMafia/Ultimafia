@@ -104,7 +104,6 @@ describe("Bot games don't affect rankings", function () {
       userUpdates: [],
       ratings: 0,
       dividends: 0,
-      heartRefreshes: 0,
     };
     function query(v) {
       return {
@@ -136,14 +135,6 @@ describe("Bot games don't affect rankings", function () {
       async save() {
         rec.games.push(this);
         return this;
-      }
-    };
-    models.HeartRefresh = class {
-      static findOne() {
-        return chain(null); // no refill timer running yet
-      }
-      async save() {
-        rec.heartRefreshes++;
       }
     };
     models.DailyChallengeRefresh = class {
@@ -260,25 +251,26 @@ describe("Bot games don't affect rankings", function () {
     });
   });
 
-  const hearts = (id) =>
-    rec.userUpdates
-      .filter((u) => u.id === id && u.$inc && "redHearts" in u.$inc)
-      .reduce(
-        (sum, u) => ({
-          red: sum.red + u.$inc.redHearts,
-          gold: sum.gold + u.$inc.goldHearts,
-        }),
-        { red: 0, gold: 0 }
-      );
+  it("allows repeated ranked starts without charging players", async function () {
+    for (let i = 0; i < 20; i++) {
+      await stubGame().game.chargeHeartsAtStart();
+    }
+    rec.userUpdates.should.have.length(0);
+  });
 
-  it("charges a red heart at start, but not in a bot game", async function () {
-    const clean = stubGame().game;
-    await clean.chargeHeartsAtStart();
-    hearts("u-t1").should.deep.equal({ red: -1, gold: 0 });
-    hearts("u-m1").should.deep.equal({ red: -1, gold: 0 });
+  const goldHearts = (id) =>
+    rec.userUpdates
+      .filter((u) => u.id === id && u.$inc)
+      .reduce((sum, u) => sum + (u.$inc.goldHearts || 0), 0);
+
+  it("charges a gold heart only in competitive games without bots", async function () {
+    const options = { ranked: false, competitive: true };
+    await stubGame(options).game.chargeHeartsAtStart();
+    goldHearts("u-t1").should.equal(-1);
+    goldHearts("u-m1").should.equal(-1);
 
     rec.userUpdates = [];
-    const botGame = stubGame({ bot: true }).game;
+    const botGame = stubGame({ ...options, bot: true }).game;
     await botGame.chargeHeartsAtStart();
     rec.userUpdates.should.have.length(0);
     botGame.heartsChargedAtStart.should.equal(false);
@@ -298,18 +290,9 @@ describe("Bot games don't affect rankings", function () {
     game.hadBots = true;
     await game.refundHeartsForBotGame();
     await game.refundHeartsForBotGame(); // only once
-    hearts("u-t1").should.deep.equal({ red: 1, gold: 1 });
-    hearts("u-m1").should.deep.equal({ red: 1, gold: 1 }); // leaver too
-    hearts("u-t2").should.deep.equal({ red: 0, gold: 0 }); // already back
-  });
-
-  it("a ranked game starts the heart refill timer, a bot game doesn't", async function () {
-    await stubGame().game._doEndPostgame();
-    rec.heartRefreshes.should.equal(3);
-
-    rec.heartRefreshes = 0;
-    await stubGame({ bot: true }).game._doEndPostgame();
-    rec.heartRefreshes.should.equal(0);
+    goldHearts("u-t1").should.equal(1);
+    goldHearts("u-m1").should.equal(1); // leaver too
+    goldHearts("u-t2").should.equal(0); // already back
   });
 
   it("pays and saves daily challenges, but not in a bot game", async function () {

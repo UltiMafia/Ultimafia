@@ -465,7 +465,7 @@ function SymbolIcon({ symbol, onClick, size }) {
       src={imageSrc} 
       alt={roleKey} 
       onClick={onClick}
-      style={{ width: `${size}px`, height: `${size}px`, borderRadius: "8px" }} 
+      style={{ width: `${size}px`, height: `${size}px`, borderRadius: "8px", imageRendering: "pixelated" }}
     />
   );
 }

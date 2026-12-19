@@ -1,3 +1,4 @@
+import UiIcon from "components/ui/UiIcon";
 import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -407,7 +408,7 @@ export default function DrawItGame() {
                 type="button"
                 onClick={() => startReplayAnimation(totalPoints)}
               >
-                ▶ Replay
+                <UiIcon name="play" size="1em" /> Replay
               </button>
               <input
                 type="range"

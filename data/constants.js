@@ -400,7 +400,6 @@ module.exports = {
   maxDeckSize: 50, // maxPlayers
   maxNameLengthInDeck: 20, // maxUserNameLength
   maxTrophyNameLength: 40,
-  maxBonusRedHearts: 5,
 
   maxGameMessageLength: 240,
   maxGameTextInputLength: 100,
@@ -479,21 +478,18 @@ module.exports = {
   minMafiaSetupTotal: process.env.NODE_ENV.includes("development") ? 3 : 5,
   captchaThreshold: 0.25,
 
-  initialRedHeartCapacity: 15,
   initialGoldHeartCapacity: 0,
 
-  // X days of open play -> Y days of review -> (14 - X - Y) days of nothing
-  openDaysPerCompetitiveRound: 8,
   reviewDaysPerCompetitiveRound: 4,
-  /** Round open phase ends when any player reaches this many fortune points in the round. */
+  /** Reaching this much round Fortune schedules grace for the next UTC midnight. */
   competitiveRoundFortuneHammer: 1500,
+  /** Default account fortune needed to play competitive games, unless changed by staff. */
+  competitiveFortuneRequirement: 500,
   /** After open phase ends, players have this long to spend remaining gold hearts before they reset. */
   competitiveHeartGracePeriodMillis: 24 * 60 * 60 * 1000,
   goldHeartsPerCompetitiveDay: 4,
 
   // Refresh every 23 hours
-  redHeartRefreshIntervalMillis: 82800000,
-  goldHeartRefreshIntervalMillis: 82800000,
   dailyChallengesRefreshIntervalMillis: 82800000,
 
   // Poke feature
@@ -546,6 +542,7 @@ module.exports = {
     "changeUsersName",
     "restoreDeletedUser",
     "deleteViolation",
+    "lockLobbyWall",
   ],
   // The list of all enabled perms
   allPerms: {
@@ -632,6 +629,7 @@ module.exports = {
     devApi: true,
     devTestPublic: true,
     approveGithubLinks: true,
+    lockLobbyWall: true,
   },
   defaultGroups: {
     Owner: {

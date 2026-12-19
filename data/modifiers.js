@@ -469,6 +469,14 @@ const modifierData = {
         "You do not attend the mafia or cult meetings.",
       eventDescription: "This modifier does nothing when on an Event.",
     },
+    Oblivious: {
+      category: "Other",
+      internal: ["Oblivious"],
+      legacy: true,
+      tags: [],
+      description:
+        "You do not know your faction partners or attend your faction's meetings.",
+    },
 
     //Voting
     Trustworthy: {
@@ -1367,7 +1375,7 @@ const modifierData = {
       internal: ["LiteralAppearance"],
       tags: ["Information"],
       description:
-        "Your appearance to information roles will also affect non-information abilites.",
+        "Your appearance to information roles will also affect non-information abilities.",
       eventDescription: "This modifier does nothing when on an Event.",
     },
     //Speaking

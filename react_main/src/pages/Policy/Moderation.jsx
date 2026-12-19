@@ -14,6 +14,7 @@ import { UserContext } from "Contexts";
 import { ModCommands } from "./Moderation/ModCommands";
 import { ModActions } from "./Moderation/ModActions";
 import { GroupPanels } from "./Moderation/GroupPanels";
+import { moderationSections } from "./Moderation/moderationSections";
 
 import "css/main.css";
 import "css/moderation.css";
@@ -139,16 +140,11 @@ export default function Moderation() {
     navigate,
   ]);
 
+  const sections = moderationSections(user?.perms, banAppealsAccess);
+
   const handleTabChange = (_, newValue) => {
-    const base = "/policy/moderation";
-    if (newValue === "log") navigate(base);
-    else if (newValue === "reports") navigate(`${base}/reports`);
-    else if (newValue === "competitive") navigate(`${base}/competitive`);
-    else if (newValue === "handbook") navigate(`${base}/handbook`);
-    else if (newValue === "flagged-intake") navigate(`${base}/flagged-intake`);
-    else if (newValue === "volunteer") navigate(`${base}/volunteer`);
-    else if (newValue === "github-links") navigate(`${base}/github-links`);
-    else if (newValue === "ban-appeals") navigate(`${base}/ban-appeals`);
+    const destination = sections.find((section) => section.value === newValue);
+    if (destination) navigate(destination.to);
   };
 
   return (
@@ -165,22 +161,9 @@ export default function Moderation() {
           mb: 2,
         }}
       >
-        <Tab label="Moderation Log" value="log" />
-        <Tab label="Staff Handbook" value="handbook" />
-        <Tab label="Volunteer" value="volunteer" />
-        {user?.perms?.viewModActions && (
-          <Tab label="Reports" value="reports" />
-        )}
-        {user?.perms?.manageCompetitive && (
-          <Tab label="Competitive Management" value="competitive" />
-        )}
-        {user?.perms?.whitelist && (
-          <Tab label="Flagged Intake" value="flagged-intake" />
-        )}
-        {user?.perms?.approveGithubLinks && (
-          <Tab label="GitHub Links" value="github-links" />
-        )}
-        {banAppealsAccess && <Tab label="Ban Appeals" value="ban-appeals" />}
+        {sections.map(({ label, value }) => (
+          <Tab key={value} label={label} value={value} />
+        ))}
       </Tabs>
 
       <Outlet

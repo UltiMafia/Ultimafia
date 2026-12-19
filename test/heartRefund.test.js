@@ -2,7 +2,7 @@ const { expect } = require("chai");
 const { refundTargets, accountIdOf } = require("../modules/heartRefund");
 
 describe("refundTargets", function () {
-  const charged = { userIds: ["a", "b", "c"], red: 0, gold: 1 };
+  const charged = { userIds: ["a", "b", "c"] };
 
   it("pays back everyone who was charged", function () {
     expect(refundTargets({ charged })).to.deep.equal(["a", "b", "c"]);

@@ -82,6 +82,16 @@ export const REPLY_CLICK_IGNORE_SELECTOR = [
   ".reply-reference",
 ].join(", ");
 
+// Only controls inside this row own the right-click. Ancestors outside it
+// can wrap the transcript, and React portals can bubble events from outside.
+export function isMessageMenuTarget(target, row) {
+  if (!row.contains(target)) return false;
+  for (let el = target; el && el !== row; el = el.parentElement) {
+    if (el.matches?.(REPLY_CLICK_IGNORE_SELECTOR)) return false;
+  }
+  return true;
+}
+
 // Whether some text inside `row` is selected (a drag or a word picked out
 // to copy), so the click that ended it is not a reply.
 export function hasSelectionIn(row, selection) {

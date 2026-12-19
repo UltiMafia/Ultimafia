@@ -21,9 +21,29 @@ function classifyFingerprintMatch(records, fp) {
 }
 
 async function checkFingerprintBan(fp) {
-  const users = await models.User.find({ banned: true, "fingerprints.stable": fp.stable }).select("fingerprints").lean();
-  const records = users.flatMap((user) => user.fingerprints || []);
-  return classifyFingerprintMatch(records, fp);
+  const users = await models.User.find({
+    fingerprints: { $elemMatch: { platform: fp.platform, stable: fp.stable } },
+  }).select("id banned fingerprints").lean();
+  const siteRecords = users.filter((user) => user.banned).flatMap((user) => user.fingerprints);
+  const siteMatch = classifyFingerprintMatch(siteRecords, fp);
+  if (siteMatch === "block") return siteMatch;
+
+  const gameCandidates = users.filter((user) => !user.banned);
+  if (!gameCandidates.length) return siteMatch;
+
+  const gameBans = await models.Ban.distinct("userId", {
+    userId: { $in: gameCandidates.map((user) => user.id) },
+    type: "game",
+    permissions: "playGame",
+    $or: [{ expires: 0 }, { expires: { $gt: Date.now() } }],
+  });
+  const gameBannedIds = new Set(gameBans);
+  const gameRecords = gameCandidates.filter((user) => gameBannedIds.has(user.id)).flatMap((user) => user.fingerprints);
+  const gameMatch = classifyFingerprintMatch(gameRecords, fp);
+
+  // Without an unstable component, a game-ban match is only a partial match.
+  if (gameMatch === "block") return fp.unstable ? "block" : "restrict";
+  return siteMatch || gameMatch;
 }
 
 module.exports = { normalizeFingerprint, classifyFingerprintMatch, checkFingerprintBan };

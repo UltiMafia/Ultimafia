@@ -287,7 +287,7 @@ export default function BannerUpload(props) {
             alt="photographer"
             width="60"
             height="60"
-            style={{ flexShrink: 0 }}
+            style={{ flexShrink: 0, imageRendering: "pixelated" }}
           />
           <DialogTitle
             sx={{
@@ -353,7 +353,7 @@ export default function BannerUpload(props) {
             alt="photographer"
             width="60"
             height="60"
-            style={{ flexShrink: 0 }}
+            style={{ flexShrink: 0, imageRendering: "pixelated" }}
           />
           <DialogTitle
             sx={{

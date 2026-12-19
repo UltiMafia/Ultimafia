@@ -27,7 +27,6 @@ import {
   Typography,
   useTheme,
 } from "@mui/material";
-import { useLoading } from "../../../hooks/useLoading";
 import { GameRow } from "./GameRow";
 import { useIsPhoneDevice } from "../../../hooks/useIsPhoneDevice";
 import { RecentlyPlayedSetups } from "./RecentlyPlayedSetups";
@@ -41,12 +40,16 @@ import { CompetitiveRounds } from "./CompetitiveRounds";
 import { getRowStubColor } from "./gameRowColors.js";
 
 import { lobbiesFor } from "../../../constants/lobbies";
+import UiIcon from "components/ui/UiIcon";
 import { useViewActive } from "../../../hooks/useViewActivity";
 import { LatestRequest } from "../../../lib/latestRequest.js";
 
 // How often the lobby refreshes its open-game list on its own. A tick is
 // skipped while the tab is hidden or a game has the screen.
 const LOBBY_POLL_MS = 10000;
+
+// Count, loading and sidebar updates don't change the game snapshot.
+const LobbyGameRow = React.memo(GameRow);
 
 // The list endpoint can return two documents for one game id -- a finished game
 // recorded twice, which was live on dev.ultimafia.gg (7Ufg1CxTF appeared twice
@@ -63,7 +66,7 @@ function oneRowPerGame(games) {
   });
 }
 
-export default function LobbyBrowser() {
+export default function LobbyBrowser({ firstPage }) {
   const isPhoneDevice = useIsPhoneDevice();
   const theme = useTheme();
   const defaultLobbyName = "All";
@@ -76,7 +79,21 @@ export default function LobbyBrowser() {
   const [games, setGames] = useState([]);
   const listRequests = useRef(new LatestRequest());
   const countRequests = useRef(new LatestRequest());
-  const { loading, setLoading } = useLoading();
+  const [loading, setLoading] = useState(true);
+  const active = useViewActive();
+  const [showExtras, setShowExtras] = useState(false);
+  // Let the first page of games paint before mounting the feeds. Once shown,
+  // keep them mounted across refreshes, lobby switches and retained views.
+  useEffect(() => {
+    if (loading || showExtras || !active) return;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        setShowExtras(true);
+        if (games.length) import("pages/Game/Game").catch(() => {});
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [active, loading, showExtras, games.length]);
   const location = useLocation();
   const navigate = useNavigate();
   const isMountedRef = useRef(true);
@@ -84,7 +101,6 @@ export default function LobbyBrowser() {
   const user = useContext(UserContext);
   const lobbies = lobbiesFor(user);
   const inGame = useContext(InGameContext);
-  const active = useViewActive();
   const errorAlert = useErrorAlert();
   const params = new URLSearchParams(location.search);
   const [lobbyName, setLobbyName] = useState(
@@ -185,12 +201,16 @@ export default function LobbyBrowser() {
     const request = listRequests.current.begin();
     const query = `${filterArg}&page=${_page}`;
     try {
-      const res = await axios.get(
-        `/api/game/list?list=${camelCase(
-          _listType
-        )}&lobby=${requestedLobby}&${query}`,
-        { signal: request.signal }
-      );
+      const url = `/api/game/list?list=${camelCase(_listType)}&lobby=${encodeURIComponent(requestedLobby)}&${query}`;
+      // Consume the landing request once, never on a later poll or account.
+      const pending = firstPage?.current;
+      if (firstPage) firstPage.current = null;
+      let res;
+      if (pending?.url === url && pending.userId === user.id &&
+          performance.now() - pending.started < 5000) {
+        res = await pending.response;
+      }
+      if (!res && request.isCurrent()) res = await axios.get(url, { signal: request.signal });
       if (!isMountedRef.current || !request.isCurrent() ||
           !currentViewRef.current.active || currentViewRef.current.lobbyName !== requestedLobby) return;
 
@@ -361,11 +381,9 @@ export default function LobbyBrowser() {
                 minWidth: "16px",
               }}
             />
-            <GameRow
+            <LobbyGameRow
               game={game}
               lobby={lobbyName}
-              refresh={() => getGameList(listType, page, null, { reload: true })}
-              odd={games.indexOf(game) % 2 === 1}
               key={game.id}
               showLobbyName
               showGameTypeIcon
@@ -398,7 +416,7 @@ export default function LobbyBrowser() {
         <Stack direction="row" spacing={1} alignItems="center">
           {!user.settings?.hideTutorialButton && (
             <Button component={Link} to="/play/tutorial" size="small" variant="outlined" data-testid="tutorial-link">
-              📘 Tutorial
+              <UiIcon name="graduation-cap" size={16} sx={{ mr: 0.5 }} /> Tutorial
             </Button>
           )}
           <div onClick={refreshGames}>
@@ -420,7 +438,7 @@ export default function LobbyBrowser() {
               {buttons}
               {gameList}
             </Stack>
-            <Comments
+            {showExtras && <Comments
               fullWidth
               location={
                 lobbyName === "All"
@@ -434,7 +452,7 @@ export default function LobbyBrowser() {
                   : `lobby-${lobbyName}`
               }
               postLocation={lobbyName === "All" ? "lobby" : undefined}
-            />
+            />}
           </Stack>
         </Grid2>
         <Grid2 size={{ xs: 12, md: 4 }}>
@@ -443,13 +461,17 @@ export default function LobbyBrowser() {
               lobby={lobbyName}
               glowingHostButton={glowingHostButton}
             />
-            <CompetitiveRounds />
-            <DailyChallenges />
-            <RecentlyPlayedSetups lobby={lobbyName} />
-            <RecentForumReplies />
-            <Chat />
-            <Poll lobby={lobbyName} />
-            <RecentTradesFeed />
+            {showExtras && (
+              <>
+                <CompetitiveRounds />
+                <DailyChallenges />
+                <RecentlyPlayedSetups lobby={lobbyName} />
+                <RecentForumReplies />
+                <Chat />
+                <Poll lobby={lobbyName} />
+                <RecentTradesFeed />
+              </>
+            )}
           </Stack>
         </Grid2>
       </Grid2>

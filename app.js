@@ -57,6 +57,10 @@ const passport = require("passport");
 const app = express();
 
 app.use(morgan("combined", { stream: logger.stream }));
+// Sign-in may carry an optional device-snapshot payload for fingerprint diagnostics
+// (the canvas data URL alone is tens of kilobytes). Scope the larger limit to auth so
+// every other endpoint keeps the default 100 kb body cap.
+app.use("/api/auth", express.json({ limit: "256kb" }));
 app.use(express.json());
 app.use(cookieParser());
 app.use(bodyParser.urlencoded({ extended: true }));

@@ -1,3 +1,4 @@
+import UiIcon from "components/ui/UiIcon";
 import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, Link } from "react-router-dom";
 import { useViewNavigate as useNavigate } from "hooks/useViewActivity";
@@ -419,7 +420,7 @@ export default function CreateWordDeck() {
                 >
                   {parsed.errors.slice(0, 50).map((err, i) => (
                     <li key={i}>
-                      ❌ Line {err.line}: '{err.word}' ({err.reason})
+                      <UiIcon name="times-circle" size="1em" /> Line {err.line}: '{err.word}' ({err.reason})
                     </li>
                   ))}
                   {parsed.errors.length > 50 && (

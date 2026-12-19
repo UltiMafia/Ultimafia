@@ -1,3 +1,4 @@
+import UiIcon from "components/ui/UiIcon";
 import React, {
   useState,
   useEffect,
@@ -30,7 +31,6 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import { useTheme } from "@mui/material/styles";
 
 import { ClientSocket as Socket, subscribeSocketListeners } from "../../Socket";
@@ -1080,7 +1080,7 @@ function Message(props) {
       >
         <MenuItem onClick={onDeleteClick} sx={{ color: "error.main", py: 1.25 }}>
           <ListItemIcon sx={{ color: "inherit", minWidth: 36 }}>
-            <DeleteOutlineIcon fontSize="small" />
+            <UiIcon name="trash" size={20} />
           </ListItemIcon>
           <ListItemText primary="Delete message" />
         </MenuItem>

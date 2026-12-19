@@ -31,6 +31,7 @@ async function createFingerprintMongo() {
     User: connection.model("User", schemas.User, `users_${namespace}`),
     Ban: connection.model("Ban", schemas.Ban, `bans_${namespace}`),
     Session: connection.model("Session", schemas.Session, `sessions_${namespace}`),
+    PendingSignup: connection.model("PendingSignup", schemas.PendingSignup),
     Notification: connection.model("Notification", schemas.Notification, `notifications_${namespace}`),
     ModAction: connection.model("ModAction", schemas.ModAction, `modactions_${namespace}`),
     Report: connection.model("Report", schemas.Report, `reports_${namespace}`),

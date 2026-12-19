@@ -27,20 +27,6 @@
   margin-bottom: 0px;
 }
 
-.game-review .box-panel::-webkit-scrollbar {
-  width: 10px;
-}
-
-.game-review .box-panel::-webkit-scrollbar-track {
-  background: #1d1d1d;
-  border-radius: 3px;
-}
-
-.game-review .box-panel::-webkit-scrollbar-thumb {
-  background: #121212;
-  border-radius: 5px;
-}
-
 .game-review .box-panel.players {
   max-width: 250px;
   overflow-x: hidden;

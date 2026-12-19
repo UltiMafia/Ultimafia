@@ -17,7 +17,19 @@ const TrophyTypes = {
   crown: {
     name: "Crown",
     icon: "crown-trophy.png",
-  }
+  },
+  umlivebronze: {
+    name: "UM Live Bronze",
+    icon: "um-live-bronze-trophy.png",
+  },
+  umlivesilver: {
+    name: "UM Live Silver",
+    icon: "um-live-silver-trophy.png",
+  },
+  umlivegold: {
+    name: "UM Live Gold",
+    icon: "um-live-gold-trophy.png",
+  },
 };
 
 // Array of valid trophy type keys (for validation)

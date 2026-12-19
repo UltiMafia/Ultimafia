@@ -1,3 +1,4 @@
+import UiIcon from "components/ui/UiIcon";
 import React, { useContext, useMemo, useState } from "react";
 import { GameContext } from "../../Contexts";
 import { SiteInfoContext } from "Contexts";
@@ -120,7 +121,7 @@ export default function PokerHandHistory({ history }) {
           Hand History ({total})
         </span>
         <span className="poker-history-toggle-chevron" aria-hidden>
-          {open ? "▲" : "▼"}
+          <UiIcon name={open ? "angle-up" : "angle-down"} size="1em" />
         </span>
       </button>
       {open ? (

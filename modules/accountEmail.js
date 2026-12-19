@@ -6,6 +6,16 @@ function normalizeEmail(email) {
   return typeof email === "string" ? email.trim().toLowerCase() : "";
 }
 
+// The unique primary claim doesn't cover retained or legacy addresses.
+async function emailTakenByOther(User, user, address) {
+  const email = normalizeEmail(address);
+  if (!user || !email) return false;
+  // Exclude by ObjectId so the collation cannot fold distinct string IDs.
+  const owner = await User.exists({ email, _id: { $ne: user._id } })
+    .collation({ locale: "en", strength: 2 });
+  return !!owner;
+}
+
 // Decides how a user's stored emails change for a verified Firebase token.
 //   user           { fbUid, email: [String] }
 //   claims         verified ID token claims ({ uid, email, email_verified })
@@ -39,4 +49,4 @@ function planEmailSync({ user, claims, allowedDomains, takenByOther, oldEmail })
   return { ok: true, changed: true, email, emails };
 }
 
-module.exports = { normalizeEmail, planEmailSync };
+module.exports = { normalizeEmail, emailTakenByOther, planEmailSync };

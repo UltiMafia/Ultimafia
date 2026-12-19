@@ -912,6 +912,9 @@ export function useModCommands(argValues, commandRan, setResults) {
             { value: "gold", label: "Gold" },
             { value: "silver", label: "Silver" },
             { value: "bronze", label: "Bronze" },
+            { value: "umlivegold", label: "UM Live Gold" },
+            { value: "umlivesilver", label: "UM Live Silver" },
+            { value: "umlivebronze", label: "UM Live Bronze" },
           ],
           default: "silver",
         },
@@ -1183,6 +1186,25 @@ export function useModCommands(argValues, commandRan, setResults) {
           .catch(errorAlert);
       },
     },
+    "Lock Lobby Wall": {
+      perm: "lockLobbyWall",
+      category: "Site Management",
+      args: [],
+      run: function () {
+        axios
+          .post("/api/mod/lobbyWall/lock")
+          .then((res) => {
+            siteInfo.showAlert(
+              res.data && res.data.locked
+                ? "Lobby wall locked."
+                : "Lobby wall unlocked.",
+              "success"
+            );
+            commandRan();
+          })
+          .catch(errorAlert);
+      },
+    },
     "Make Announcement": {
       perm: "announce",
       category: "Site Management",
@@ -1322,8 +1344,8 @@ export function useModCommands(argValues, commandRan, setResults) {
           label: "Heart Type",
           name: "heartType",
           type: "select",
+          default: "gold",
           options: [
-            { value: "red", label: "Red" },
             { value: "gold", label: "Gold" },
           ],
         },
@@ -1357,8 +1379,8 @@ export function useModCommands(argValues, commandRan, setResults) {
           label: "Heart Type",
           name: "heartType",
           type: "select",
+          default: "gold",
           options: [
-            { value: "red", label: "Red" },
             { value: "gold", label: "Gold" },
           ],
         },
@@ -1582,37 +1604,6 @@ export function useModCommands(argValues, commandRan, setResults) {
           .catch(errorAlert);
       },
     },
-    "End Round Early": {
-      perm: "manageCompetitive",
-      category: "Competitive Management",
-      args: [
-        {
-          label: "Season",
-          name: "season",
-          type: "number",
-        },
-        {
-          label: "Round",
-          name: "round",
-          type: "number",
-        },
-      ],
-      run: function () {
-        axios
-          .post("/api/competitive/endRoundEarly", {
-            season: Number(argValues.season),
-            round: Number(argValues.round),
-          })
-          .then((res) => {
-            siteInfo.showAlert(
-              res.data?.message || "Round moved to first review day.",
-              "success"
-            );
-            commandRan();
-          })
-          .catch(errorAlert);
-      },
-    },
     "Manage Credits": {
       perm: "changeUsersName",
       category: "User Management",
@@ -1815,7 +1806,7 @@ export function useModCommands(argValues, commandRan, setResults) {
   });
 
   // Mod-action log entries written by /mod/banAppeal/rule.
-  ["Accept Ban Appeal", "Deny Ban Appeal", "Vote On Ban Appeal"].forEach(
+  ["Accept Ban Appeal", "Deny Ban Appeal"].forEach(
     (actionName) => {
       commands[actionName] = {
         perm: "unban",
@@ -1824,7 +1815,6 @@ export function useModCommands(argValues, commandRan, setResults) {
         args: [
           { label: "User", name: "userId", type: "user_search" },
           { label: "Appeal Id", name: "appealId", type: "text" },
-          { label: "Vote", name: "vote", type: "text", optional: true },
         ],
         run: () => {},
       };
