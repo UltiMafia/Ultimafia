@@ -156,8 +156,45 @@ async function main() {
             ).length,
           label,
         );
+      const headerAlignment = () =>
+        page.evaluate(() => {
+          const side = document
+            .querySelector(".left-panel .side-menu > .title-box")
+            .getBoundingClientRect();
+          const center = document
+            .querySelector(".meeting-tabs")
+            .getBoundingClientRect();
+          return {
+            sideTop: Math.round(side.top * 100) / 100,
+            centerTop: Math.round(center.top * 100) / 100,
+            sideBottom: Math.round(side.bottom * 100) / 100,
+            centerBottom: Math.round(center.bottom * 100) / 100,
+          };
+        });
 
       await open("case=seated");
+      if (name === "desktop") {
+        const aligned = await headerAlignment();
+        check(
+          Math.abs(aligned.sideTop - aligned.centerTop) < 0.5 &&
+            Math.abs(aligned.sideBottom - aligned.centerBottom) < 0.5,
+          `${name}: Players and Pregame headers align`,
+          aligned,
+        );
+        await page.evaluate(() => {
+          document.documentElement.style.fontSize = "24px";
+        });
+        const tallAligned = await headerAlignment();
+        check(
+          Math.abs(tallAligned.sideTop - tallAligned.centerTop) < 0.5 &&
+            Math.abs(tallAligned.sideBottom - tallAligned.centerBottom) < 0.5,
+          `${name}: game headers align at large text`,
+          tallAligned,
+        );
+        await page.evaluate(() => {
+          document.documentElement.style.fontSize = "";
+        });
+      }
       let r = await onScreen("Spectate");
       check(
         r.found && r.inside && r.topmost,
