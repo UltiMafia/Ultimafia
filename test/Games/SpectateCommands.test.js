@@ -1864,15 +1864,18 @@ describe("Games/SpectateCommands", function () {
       await game.userJoin(host);
       await game.userJoin(other);
 
-      let release;
-      const lookup = new Promise((resolve) => {
-        game.canSpectateOmnisciently = () =>
-          new Promise((done) => {
-            release = done;
-            resolve();
-          });
-      });
+      // The preflight checks the existing user. Hold only the new
+      // connection's view lookup, after that preflight has passed.
       const again = makeUser(game.hostId, "host");
+      let release;
+      const pending = new Promise((resolve) => { release = resolve; });
+      const lookup = new Promise((resolve) => {
+        game.canSpectateOmnisciently = async (user) => {
+          if (user !== again) return false;
+          resolve();
+          return pending;
+        };
+      });
       const joining = game.userJoin(again, { spectate: true });
       await lookup;
       await game.playerLeave(playerFor(game, other));
