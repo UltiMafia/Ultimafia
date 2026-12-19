@@ -37,6 +37,7 @@ function loadRouters(models, redis) {
     "../modules/banAppeals",
     "../routes/mod",
     "../routes/banPage",
+    "../routes/siteActivity",
   ];
   const paths = [...Object.keys(stubbed), ...reloaded].map(require.resolve);
   const previous = new Map(paths.map((path) => [path, require.cache[path]]));
@@ -48,10 +49,12 @@ function loadRouters(models, redis) {
     delete require.cache[require.resolve(request)];
   const modRouter = require("../routes/mod");
   const banPageRouter = require("../routes/banPage");
+  const siteActivityRouter = require("../routes/siteActivity");
   const banAppeals = require("../modules/banAppeals");
   return {
     modRouter,
     banPageRouter,
+    siteActivityRouter,
     banAppeals,
     restore() {
       for (const path of paths) {
@@ -77,6 +80,10 @@ function response() {
     headers: {},
     setHeader(name, value) {
       this.headers[name] = value;
+    },
+    set(name, value) {
+      this.headers[name] = value;
+      return this;
     },
     status(code) {
       this.statusCode = code;
@@ -189,6 +196,8 @@ describe("site ban page and appeals", function () {
       pageCase: findHandler(loaded.modRouter, "get", "/banAppeals/:appealId"),
       pageVote: findHandler(loaded.modRouter, "post", "/banAppeals/:appealId/vote"),
       modLog: findHandler(loaded.modRouter, "get", "/actions"),
+      feed: findHandler(loaded.siteActivityRouter, "get", "/feed"),
+      summary: findHandler(loaded.siteActivityRouter, "get", "/summary"),
     };
   });
 
@@ -978,12 +987,77 @@ describe("site ban page and appeals", function () {
       // The public mod log, signed out.
       const log = await call(handlers.modLog, null);
       log.statusCode.should.equal(200);
-      log.body.some((action) => action.name === "Vote On Ban Appeal").should.equal(true);
+      log.body.some((action) => action.name === "Vote On Ban Appeal").should.equal(false);
       JSON.stringify(log.body).should.not.contain(SECRET);
 
       // The admins still see both justifications on the case.
       const c = (await call(handlers.pageCase, "owner", { params: { appealId } })).body;
+      c.votes.map((v) => v.vote).sort().should.deep.equal(["accept", "deny"]);
       c.votes.map((v) => v.justification).sort().should.deep.equal([SECRET, `${SECRET}-cmd`]);
+    });
+
+    it("hides resolved appeal decisions from public responses while keeping the admin case outcome", async function () {
+      const appealId = await filed();
+      (await pageVote("otherAdmin", appealId, "accept", "first vote")).statusCode.should.equal(200);
+      (await pageVote("banningAdmin", appealId, "accept", "resolves the appeal")).statusCode.should.equal(200);
+
+      const decision = await models.ModAction.findOne({ name: "Accept Ban Appeal" }).lean();
+      should.exist(decision);
+      should.not.exist(decision.modId);
+
+      // Signed-out public moderation log hides every ban appeal action.
+      const log = await call(handlers.modLog, null);
+      log.statusCode.should.equal(200);
+      log.body.some((action) => /Ban Appeal/.test(String(action.name))).should.equal(false);
+
+      // Staff-name and action-type filters must not uncover hidden decisions.
+      const filtered = await call(handlers.modLog, null, {
+        query: { staffName: "BanningAdmin", actionType: "Accept Ban Appeal" },
+      });
+      filtered.statusCode.should.equal(200);
+      filtered.body.length.should.equal(0);
+
+      // Signed-in member activity feed hides it too.
+      const feed = await call(handlers.feed, "target", {
+        query: { window: "24h", categories: "mod" },
+      });
+      feed.statusCode.should.equal(200);
+      feed.body.items.some((item) => /Ban Appeal/.test(String(item.targetLabel))).should.equal(false);
+
+      // Historical decisive-voter rows are shown as System on the admin case.
+      await models.ModAction.create({
+        id: "legacyDecision", modId: "banningAdmin", name: "Deny Ban Appeal",
+        args: ["target", appealId], date: Date.now() - 1000,
+      });
+      const adminCase = (await call(handlers.pageCase, "owner", { params: { appealId } })).body;
+      const decisionRows = adminCase.modActions.filter((action) =>
+        ["Accept Ban Appeal", "Deny Ban Appeal"].includes(action.name)
+      );
+      decisionRows.length.should.equal(2);
+      decisionRows.every((action) => action.modName === "System").should.equal(true);
+    });
+
+    it("keeps member feed and summary ETags stable across private vote writes", async function () {
+      const appealId = await filed();
+      const beforeFeed = await call(handlers.feed, "target", {
+        query: { window: "24h", categories: "mod" },
+      });
+      const beforeSummary = await call(handlers.summary, "target", { query: { window: "24h" } });
+      beforeFeed.statusCode.should.equal(200);
+      beforeSummary.statusCode.should.equal(200);
+      const count = beforeSummary.body.modActionsTaken;
+
+      (await pageVote("otherAdmin", appealId, "accept", "private ballot")).statusCode.should.equal(200);
+
+      const afterFeed = await call(handlers.feed, "target", {
+        query: { window: "24h", categories: "mod" },
+      });
+      const afterSummary = await call(handlers.summary, "target", { query: { window: "24h" } });
+      afterFeed.statusCode.should.equal(200);
+      afterSummary.statusCode.should.equal(200);
+      afterFeed.headers.ETag.should.equal(beforeFeed.headers.ETag);
+      afterSummary.headers.ETag.should.equal(beforeSummary.headers.ETag);
+      afterSummary.body.modActionsTaken.should.equal(count);
     });
   });
 
@@ -1727,6 +1801,33 @@ describe("site ban page and appeals", function () {
       res.statusCode.should.equal(400);
       res.body.should.contain("Invalid unban scope");
       (await bannedIds()).length.should.equal(3);
+    });
+
+    it("reports audit failures on ban/unban without failing the applied change", async function () {
+      const utils = require("../routes/utils");
+      const original = utils.createModAction;
+      let fail = true;
+      utils.createModAction = async function () {
+        if (fail) {
+          fail = false;
+          throw new Error("audit failed");
+        }
+        return original.apply(this, arguments);
+      };
+      try {
+        const banResult = await ban({ scope: "single" });
+        banResult.statusCode.should.equal(200);
+        banResult.body.warning.should.contain("audit log");
+        (await bannedIds()).should.deep.equal(["target"]);
+        (await models.Notification.countDocuments({ user: "target" })).should.equal(1);
+        fail = true;
+        const unbanResult = await unban({ scope: "single" });
+        unbanResult.statusCode.should.equal(200);
+        unbanResult.body.warning.should.contain("audit log");
+        (await bannedIds()).should.deep.equal([]);
+      } finally {
+        utils.createModAction = original;
+      }
     });
   });
 

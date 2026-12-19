@@ -283,30 +283,6 @@
   color: var(--scheme-color-text);
 }
 
-/* Scrollbar */
-
-.chat-wrapper ::-webkit-scrollbar {
-  width: 10px;
-  height: 5px;
-  z-index: -1;
-}
-
-.chat-wrapper ::-webkit-scrollbar-track {
-  background: transparent;
-  z-index: -1;
-}
-
-.chat-wrapper ::-webkit-scrollbar-thumb {
-  background: var(--scroll-color);
-  z-index: -1;
-}
-
-.chat-wrapper ::-webkit-scrollbar-thumb:hover {
-  background: var(--scroll-color);
-  opacity: 0.8;
-  z-index: -1;
-}
-
 /*
  * Media Queries
  */

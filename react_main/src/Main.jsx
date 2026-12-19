@@ -2,6 +2,7 @@ import React, {
   useState,
   useContext,
   useEffect,
+  useLayoutEffect,
   Suspense,
 } from "react";
 import { lazyWithRetry } from "./lib/lazyWithRetry";
@@ -15,7 +16,7 @@ import {
 import { ErrorBoundary } from "react-error-boundary";
 import axios from "axios";
 import { Icon } from "@iconify/react";
-import { ThemeProvider, CssBaseline, AppBar, Link as MuiLink } from "@mui/material";
+import { ThemeProvider, CssBaseline, AppBar, Link as MuiLink, useMediaQuery } from "@mui/material";
 
 import {
   UserContext,
@@ -39,6 +40,7 @@ import { ProfileSheetProvider } from "./components/ProfileSheet";
 import { SheetProvider } from "./components/Sheet";
 import ThemeColorMeta from "./components/ThemeColorMeta";
 import RetainedSiteRoutes from "./components/RetainedSiteRoutes";
+import { useSiteScroll } from "./hooks/useSiteScroll";
 import { DmWindowProvider } from "./components/dms/DmWindowContext";
 import FloatingDmWindow from "./components/dms/FloatingDmWindow";
 import { StrategyWindowsProvider } from "./components/strategyWindows/StrategyWindowsContext";
@@ -47,11 +49,12 @@ import ViewOverlayBoundary from "./components/ViewOverlayBoundary";
 import { AppLocationContext, ViewActivityContext, ViewNavigate } from "./hooks/useViewActivity";
 import { useAppViewport } from "./hooks/useAppViewport";
 import { gameIdAt, useHostedGameSession } from "./hooks/useHostedGameSession";
+import { StartSpectating, useSpectatorEntry } from "./hooks/useSpectatorEntry";
 import { browserReservesBottomSafeArea } from "./utils/platform";
 import "css/main.css";
 import "css/accessibility.css";
 
-// Navigation icons removed - now using text-only navigation
+import SiteNavigation from "./components/SiteNavigation";
 import {
   Box,
   Stack,
@@ -141,8 +144,10 @@ function ErrorFallbackNoMain({ error, resetErrorBoundary }) {
 // any Main state change (e.g. crossing the md breakpoint on resize/rotation,
 // theme change) unmounted and remounted the whole page: its API calls re-ran
 // and the game page reconnected its socket.
-const Game = lazyWithRetry(() => import("pages/Game/Game"));
-const Play = lazyWithRetry(() => import("pages/Play/Play"));
+const loadGame = () => import("pages/Game/Game");
+const loadPlay = () => import("pages/Play/Play");
+const Game = lazyWithRetry(loadGame);
+const Play = lazyWithRetry(loadPlay);
 const Community = lazyWithRetry(() => import("pages/Community/Community"));
 const Fame = lazyWithRetry(() => import("pages/Fame/Fame"));
 const Learn = lazyWithRetry(() => import("pages/Learn/Learn"));
@@ -151,6 +156,26 @@ const SiteActivity = lazyWithRetry(() => import("pages/Activity/Activity"));
 const User = lazyWithRetry(() => import("pages/User/User"));
 const Welcome = lazyWithRetry(() => import("pages/Welcome/Welcome"));
 const Banned = lazyWithRetry(() => import("pages/Banned/Banned"));
+
+// Resolve the landing route while site metadata loads, before mounting the
+// shell. Signed-in visitors don't need the Firebase sign-in page or a second
+// navigation to restore their lobby filter.
+function LandingRedirect({ firstPage }) {
+  const user = useContext(UserContext);
+  const lobby = localStorage.getItem("lobby") || "All";
+  useEffect(() => {
+    if (!user.loggedIn) return;
+    const url = `/api/game/list?list=all&lobby=${encodeURIComponent(lobby)}&last=Infinity&page=1`;
+    firstPage.current = {
+      url,
+      userId: user.id,
+      started: performance.now(),
+      response: axios.get(url).catch(() => null),
+    };
+  }, [firstPage, user.loggedIn, user.id, lobby]);
+  if (!user.loggedIn) return <Navigate to="/welcome" replace />;
+  return <Navigate to={`/play?lobby=${encodeURIComponent(lobby)}`} replace />;
+}
 
 // The game session is rendered outside the route table, so the route table must
 // not treat a game URL as an unknown site path and redirect away from it.
@@ -166,6 +191,27 @@ function Main(props) {
   const isPhoneDevice = useIsPhoneDevice();
 
   const location = useLocation();
+
+  const narrowDesktop = useMediaQuery("(max-width: 1199px)");
+  const [collapsed, setCollapsed] = useState(() => {
+    const saved = localStorage.getItem("sidebarCollapsed");
+    return saved === null ? null : saved === "true";
+  });
+  const sidebarCollapsed = collapsed ?? narrowDesktop;
+  const toggleSidebar = () => {
+    setCollapsed(!sidebarCollapsed);
+    localStorage.setItem("sidebarCollapsed", String(!sidebarCollapsed));
+  };
+  // Portaled UI such as Snackbar sits outside .app-shell, so expose the
+  // sidebar width on the root element.
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty(
+      "--sidebar-width",
+      sidebarCollapsed ? "64px" : "240px"
+    );
+    return () => root.style.removeProperty("--sidebar-width");
+  }, [sidebarCollapsed]);
   // Size the phone shell and game session to the visual viewport.
   useAppViewport();
 
@@ -180,6 +226,7 @@ function Main(props) {
     return () => root.removeAttribute("data-bottom-inset");
   }, []);
   const { inGame, hostedGameId, hostedGameSearch, leaveGameSession } = useHostedGameSession();
+  const spectatorEntry = useSpectatorEntry(hostedGameId);
   // A lobby Join/Spectate click carries the requested role in navigation
   // state. The mounted Game applies it over its existing socket.
   const membershipRequest = location.state?.requestedMembership
@@ -197,6 +244,17 @@ function Main(props) {
   }, [inGame]);
 
   const loading = isUserLoading || isSiteInfoLoading;
+  const siteWrapper = useSiteScroll(!loading && !inGame, isPhoneDevice);
+  const firstPage = React.useRef(null);
+
+  // Overlap route code with session and site metadata. A speculative import
+  // failure must not reload the current page; the route owns error recovery.
+  useEffect(() => {
+    if (inGame) loadGame().catch(() => {});
+    else if (location.pathname === "/play" || location.pathname === "/") {
+      loadPlay().catch(() => {});
+    }
+  }, [inGame, location.pathname]);
 
   const siteContent = (
     <Stack
@@ -217,15 +275,20 @@ function Main(props) {
               bottom: 0,
               overflow: "hidden",
             }
-          : { minHeight: "100dvh" }),
+          : {
+              minHeight: "100dvh",
+              paddingLeft: "var(--sidebar-width)",
+            }),
       }}
     >
       <CookieBanner />
       <IosBetaTicker />
       <Header
+        collapsed={sidebarCollapsed}
+        onToggle={toggleSidebar}
         setShowAnnouncementTemporarily={setShowAnnouncementTemporarily}
       />
-      <Stack direction="row" className="site-wrapper" sx={{
+      <Stack ref={siteWrapper} direction="row" className="site-wrapper" sx={{
         flex: "1",
         justifyContent: "center",
         // On phones, the content scrolls inside the frame instead of the page.
@@ -249,7 +312,7 @@ function Main(props) {
               <Suspense fallback={<Loading small />}>
                 <RetainedSiteRoutes active={!inGame}>
                   <Route path="welcome" element={<Welcome />} />
-                  <Route path="play/*" element={<Play />} />
+                  <Route path="play/*" element={<Play firstPage={firstPage} />} />
                   <Route path="community/*" element={<Community />} />
                   <Route path="fame/*" element={<Fame />} />
                   <Route path="learn/*" element={<Learn />} />
@@ -289,6 +352,7 @@ function Main(props) {
           key={hostedGameId}
           gameId={hostedGameId}
           joinSearch={hostedGameSearch}
+          takeSpectatorEntry={spectatorEntry.take}
           active={inGame}
           membershipRequest={membershipRequest}
           onLeave={leaveGameSession}
@@ -298,8 +362,9 @@ function Main(props) {
 
   const mainContent = (
     <SiteInfoProvider setSiteInfoLoading={setSiteInfoLoading}>
-      {loading && <Loading />}
-      {!loading && (
+      {location.pathname === "/" && !isUserLoading && <LandingRedirect firstPage={firstPage} />}
+      {(loading || location.pathname === "/") && <Loading />}
+      {!loading && location.pathname !== "/" && (
         <AppLocationContext.Provider value={location}>
         {/* Guide windows are hosted here rather than inside the game page, so a
             popped-out guide stays on screen while the user plays and while
@@ -311,7 +376,9 @@ function Main(props) {
             <DmWindowProvider>
             <InGameContext.Provider value={inGame}>
               <ViewOverlayBoundary active={!inGame}>
+                <StartSpectating.Provider value={spectatorEntry.start}>
                   {siteContent}
+                </StartSpectating.Provider>
               </ViewOverlayBoundary>
             </InGameContext.Provider>
             {/* Floating DMs follow the user across site pages and are
@@ -352,7 +419,6 @@ function Main(props) {
           >
             <SnowstormController />
             <Routes>
-              <Route path="/" element={<Navigate to="/welcome" />} />
               {/* Full page, outside the site shell: a site-banned user can
                   see why and appeal, and nothing else. */}
               <Route path="/banned" element={<Banned />} />
@@ -365,7 +431,7 @@ function Main(props) {
   );
 }
 
-export function Header({ setShowAnnouncementTemporarily }) {
+export function Header({ setShowAnnouncementTemporarily, collapsed, onToggle }) {
   const user = useContext(UserContext);
   const isPhoneDevice = useIsPhoneDevice();
   const location = useLocation();
@@ -374,6 +440,23 @@ export function Header({ setShowAnnouncementTemporarily }) {
   const openAnnouncements = () => {
     setShowAnnouncementTemporarily(true);
   };
+
+  if (!isPhoneDevice) {
+    return (
+      <SiteNavigation user={user} collapsed={collapsed} onToggle={onToggle}>
+        {user.loggedIn ? (
+          <UserNavSection
+            collapsed={collapsed}
+            openAnnouncements={openAnnouncements}
+            user={user}
+            useUnreadNotifications={useUnreadNotifications}
+          />
+        ) : (
+          !isOnWelcomePage && <GuestAuthButtons collapsed={collapsed} />
+        )}
+      </SiteNavigation>
+    );
+  }
 
   return (
     <AppBar position="sticky" sx={{
@@ -480,91 +563,6 @@ export function Header({ setShowAnnouncementTemporarily }) {
         </Stack>
       )}
 
-      {/* Desktop AppBar */}
-      {!isPhoneDevice && (
-        <Stack direction="row" spacing={2} sx={{
-          alignItems: "center",
-          px: 1,
-          py: 0.5,
-        }}>
-          <SiteLogo />
-          <Stack direction="row" spacing={2} className="nav" sx={{
-            flexGrow: "1",
-            alignItems: "center",
-            width: "100%",
-          }}>
-            <NavDropdown
-              label="Play"
-              items={[
-                { text: "Play", path: "/play" },
-                { text: "Tutorial", path: "/play/tutorial" },
-                { text: "Host", path: "/play/host", hide: !user.loggedIn },
-                {
-                  text: "Create Setup",
-                  path: "/play/create",
-                  hide: !user.loggedIn,
-                },
-                { text: "Character Decks", path: "/play/decks", hide: !user.loggedIn },
-                { text: "Word Decks", path: "/play/wordDecks", hide: !user.loggedIn },
-              ]}
-            />
-            <NavDropdown
-              label="Community"
-              items={[
-                { text: "Forums", path: "/community/forums" },
-                { text: "Users", path: "/community/users" },
-                { text: "Families", path: "/community/families" },
-                { text: "Feedback", path: "/community/feedback" },
-              ]}
-            />
-            <NavDropdown
-              label="Fame"
-              items={[
-                { text: "Hall of Fame", path: "/fame/hall-of-fame" },
-                { text: "Competitive", path: "/fame/competitive" },
-                { text: "Stock Market", path: "/fame/stocks" },
-                { text: "Contributors", path: "/fame/contributors" },
-                { text: "Donors", path: "/fame/donors" },
-              ]}
-            />
-            <NavDropdown
-              label="Learn"
-              items={[
-                { text: "Games", path: "/learn/games" },
-                { text: "Glossary", path: "/learn/glossary" },
-              ]}
-            />
-            <NavDropdown
-              label="Policy"
-              items={[
-                { text: "Rules", path: "/policy/rules" },
-                { text: "Moderation", path: "/policy/moderation" },
-                { text: "Invoices", path: "/policy/invoices", hide: !(user.groups || []).some((g) => g && g.name === "Owner") },
-              ]}
-            />
-              <NavDropdown
-                label="Activity"
-                items={[
-                  { text: "Metrics", path: "/activity/metrics" },
-                  { text: "Live Feed", path: "/activity/livefeed" },
-                ]}
-              />
-            <Box sx={{
-              marginLeft: "auto !important",
-            }}>
-              {user.loggedIn ? (
-                <UserNavSection
-                  openAnnouncements={openAnnouncements}
-                  user={user}
-                  useUnreadNotifications={useUnreadNotifications}
-                />
-              ) : (
-                !isOnWelcomePage && <GuestAuthButtons />
-              )}
-            </Box>
-          </Stack>
-        </Stack>
-      )}
     </AppBar>
   );
 }
@@ -647,7 +645,10 @@ function InGameWarning() {
         <Snackbar
           open={user.inGame !== null}
           anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
-          sx={{ maxWidth: "calc(100vw - 16px)" }}
+          sx={{
+            ml: "var(--sidebar-width) !important",
+            maxWidth: "calc(100vw - var(--sidebar-width) - 48px)",
+          }}
         >
           {warning}
         </Snackbar>
@@ -727,7 +728,7 @@ function Footer() {
             rel="noopener noreferrer nofollow"
             sx={{ display: "flex", }}
           >
-            <i className="fab fa-github" />
+            <Icon icon="simple-icons:github" />
           </MuiLink>
           <MuiLink
             href="https://ko-fi.com/ultimafia"
@@ -783,7 +784,7 @@ function Footer() {
             href="https://www.youtube.com/@fredthemontymole"
             rel="noopener noreferrer nofollow"
           >
-            <i className="fab fa-youtube"></i> Featuring music by FredTheMole
+            <Icon icon="simple-icons:youtube" style={{ marginRight: 4 }} /> Featuring music by FredTheMole
           </MuiLink>
           <MuiLink
             variant="body2"

@@ -153,7 +153,11 @@ export const Auth = ({ defaultTab = 0, open, onClose, asDialog = false }) => {
       const fingerprint = await collectFingerprint();
 
       try {
-        await axios.post("/api/auth", { idToken, fingerprint });
+        const { data } = await axios.post("/api/auth", { idToken, fingerprint });
+        if (data.signupToken) {
+          window.location.replace(`/welcome?signup=1#${data.signupToken}`);
+          return;
+        }
         // Refresh the session in place instead of reloading the document.
         await user.refreshUser();
         if (asDialog && onClose) {
@@ -243,7 +247,11 @@ export const Auth = ({ defaultTab = 0, open, onClose, asDialog = false }) => {
       const fingerprint = await collectFingerprint();
 
       try {
-        await axios.post("/api/auth", { idToken, fingerprint });
+        const { data } = await axios.post("/api/auth", { idToken, fingerprint });
+        if (data.signupToken) {
+          window.location.replace(`/welcome?signup=1#${data.signupToken}`);
+          return;
+        }
         // Refresh the session in place instead of reloading the document.
         await user.refreshUser();
         if (asDialog && onClose) {
@@ -304,7 +312,7 @@ export const Auth = ({ defaultTab = 0, open, onClose, asDialog = false }) => {
         await verifyRecaptcha("auth");
         hrefUrl = window.location.origin + "/auth/discord";
       } else {
-        hrefUrl = window.location.origin + ":3000/auth/discord";
+        hrefUrl = "/api/auth/discord";
       }
       window.location.href = hrefUrl;
     } catch (err) {
@@ -350,7 +358,7 @@ export const Auth = ({ defaultTab = 0, open, onClose, asDialog = false }) => {
       await sendEmailVerification(userCred.user);
 
       snackbarHook.popSnackbar(
-        "Account created! Please check your email for verification before logging in (check spam folder too).",
+        "Check your email to verify your address, then sign in to choose your username.",
         "success"
       );
 
@@ -410,7 +418,7 @@ export const Auth = ({ defaultTab = 0, open, onClose, asDialog = false }) => {
       let hrefUrl =
         import.meta.env.MODE !== "development"
           ? `${window.location.origin}/auth/discord`
-          : `${window.location.origin}:3000/auth/discord`;
+          : "/api/auth/discord";
       window.location.href = hrefUrl;
     } catch (err) {
       if (!err?.message) return;

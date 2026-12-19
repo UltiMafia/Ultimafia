@@ -33,6 +33,7 @@ module.exports = class Mutation extends Event {
             let modifiersToUse = Object.entries(modifiers.Mafia)
               .filter(
                 (modifierData) =>
+                  !modifierData[1].legacy &&
                   !modifierData[1].tags.includes("Starting Item") &&
                   !modBlacklist.includes(modifierData[0])
               )

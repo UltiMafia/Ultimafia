@@ -49,6 +49,13 @@ function settle() {
   return new Promise((resolve) => setTimeout(resolve, 50));
 }
 
+async function waitFor(predicate, timeout = 5000) {
+  const deadline = Date.now() + timeout;
+  while (!predicate() && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
 async function makeGame(extra) {
   extra = extra || {};
   const game = new Game({
@@ -154,7 +161,7 @@ describe("Games/SpectateDisabled", function () {
       const [host, other] = await seat(game, ["host", "other"]);
       other.socket.flushMessages();
       other.socket.sendToServer("spectate");
-      await settle();
+      await waitFor(() => events(other.socket, "spectateFailed").length === 1);
 
       should.exist(playerFor(game, other));
       game.players.should.have.lengthOf(2);
@@ -194,7 +201,9 @@ describe("Games/SpectateDisabled", function () {
       const [host, staff] = await seat(game, ["host", "staff"]);
       await asStaff(async () => {
         say(playerFor(game, staff), "/spectate", game.pregame.id);
-        await settle();
+        await waitFor(
+          () => game.spectators.filter((s) => s.user.id === staff.id).length === 1
+        );
       });
 
       should.not.exist(playerFor(game, staff));
@@ -206,7 +215,9 @@ describe("Games/SpectateDisabled", function () {
       const [, other] = await seat(game, ["host", "other"]);
       other.socket.flushMessages();
       say(playerFor(game, other), "/spectate", game.pregame.id);
-      await settle();
+      await waitFor(() =>
+        chatTexts(other.socket).includes(":system: Spectating is not enabled for this game.")
+      );
       should.exist(playerFor(game, other));
       game.spectators.should.have.lengthOf(0);
       chatTexts(other.socket).should.include(
@@ -234,7 +245,9 @@ describe("Games/SpectateDisabled", function () {
       const game = await openGame.call(this, { total: 3 });
       const [, other] = await seat(game, ["host", "other"]);
       other.socket.sendToServer("spectate");
-      await settle();
+      await waitFor(
+        () => game.spectators.filter((s) => s.user.id === other.id).length === 1
+      );
       should.not.exist(playerFor(game, other));
       game.spectators.filter((s) => s.user.id === other.id).should.have.lengthOf(1);
     });

@@ -40,8 +40,8 @@ module.exports = class Orange extends Item {
         var stateInfo = this.game.getStateInfo();
 
         if (stateInfo.name.match(/Night/) && this.holder.role.visitHotSprings) {
-          this.drop();
           this.holder.role.visitHotSprings = false;
+          this.drop();
         }
       },
     };

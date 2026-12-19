@@ -1,3 +1,4 @@
+import UiIcon from "components/ui/UiIcon";
 import React, { useContext } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
@@ -13,8 +14,8 @@ import { UserContext } from "../Contexts";
 // and stay in the header menu, so they are not worth a permanent tab.
 function buildTabs(user) {
   const tabs = [
-    { label: "Play", path: "/play", match: "/play", icon: "fa-dice" },
-    { label: "Community", path: "/community/forums", match: "/community", icon: "fa-comments" },
+    { label: "Play", path: "/play", match: "/play", icon: "shapes" },
+    { label: "Community", path: "/community/forums", match: "/community", icon: "comments" },
   ];
 
   if (user.loggedIn) {
@@ -22,14 +23,14 @@ function buildTabs(user) {
       label: "Host",
       path: "/play/host",
       match: "/play/host",
-      icon: "fa-plus-circle",
+      icon: "plus",
     });
   }
 
   tabs.push(
     user.loggedIn
-      ? { label: "Profile", path: "/user", match: "/user", icon: "fa-user" }
-      : { label: "Login", path: "/welcome", match: "/welcome", icon: "fa-sign-in-alt" }
+      ? { label: "Profile", path: "/user", match: "/user", icon: "user" }
+      : { label: "Login", path: "/welcome", match: "/welcome", icon: "login" }
   );
 
   return tabs;
@@ -83,7 +84,7 @@ export function MobileNav() {
           <BottomNavigationAction
             key={tab.path}
             label={tab.label}
-            icon={<i className={`fas ${tab.icon}`} />}
+            icon={<UiIcon name={tab.icon} />}
           />
         ))}
       </BottomNavigation>

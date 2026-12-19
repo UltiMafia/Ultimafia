@@ -60,7 +60,10 @@ module.exports = class Action {
         immune = true;
         if (player.docImmunity && player.docImmunity.length > 0) {
           for (let i = 0; i < player.docImmunity.length; i++) {
-            this.docSave(player.user.id, player.docImmunity[i].saver);
+            this.docSave(
+              player.connectionAccountId ?? player.user.id,
+              player.docImmunity[i].saver
+            );
           }
         }
       }

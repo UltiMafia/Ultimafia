@@ -11,6 +11,7 @@ export default function HostMafia() {
     {
       label: "Lobby",
       ref: "lobby",
+      controlled: true,
       type: "select",
       value: defaults.lobby,
       options: Lobbies.map((lobby) => ({ label: lobby, value: lobby })),
@@ -53,14 +54,14 @@ export default function HostMafia() {
       ref: "ranked",
       type: "boolean",
       value: defaults.ranked,
-      showIf: ["!private", "!guests", "!competitive", "!advancedHosting"],
+      showIf: ["!private", "!guests", "!advancedHosting"],
     },
     {
       label: "Competitive",
       ref: "competitive",
       type: "boolean",
       value: defaults.competitive,
-      showIf: ["!private", "!guests", "!ranked", "!advancedHosting"],
+      showIf: ["!private", "!guests", "!advancedHosting"],
     },
     {
       label: "Spectating",

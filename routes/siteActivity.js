@@ -3,6 +3,7 @@ const mongoose = require("mongoose");
 const crypto = require("crypto");
 const models = require("../db/models");
 const routeUtils = require("./utils");
+const publicModLog = require("../modules/publicModLog");
 const { getBasicUserInfo } = require("../modules/redis");
 const logger = require("../modules/logging")(".");
 const errors = require("../lib/errors");
@@ -19,8 +20,8 @@ const latestId = (Model) =>
     .select("_id")
     .lean()
     .then((d) => (d ? String(d._id) : null));
-const latestField = (Model, field) =>
-  Model.findOne({})
+const latestField = (Model, field, filter = {}) =>
+  Model.findOne(filter)
     .sort({ [field]: -1 })
     .select(field)
     .lean()
@@ -46,6 +47,10 @@ const WINDOWS = {
   "7d": 7 * 24 * 60 * 60 * 1000,
   "30d": 30 * 24 * 60 * 60 * 1000,
 };
+
+// Bump when what the public can see in moderation activity changes so clients
+// cannot revalidate a cached body from the previous visibility policy.
+const PUBLIC_ACTIVITY_POLICY_VERSION = 4;
 
 function parseWindow(req) {
   const w = String(req.query.window || "24h");
@@ -83,11 +88,12 @@ router.get("/summary", async function (req, res) {
       latestField(models.ForumThread, "postDate"),
       latestId(models.SetupVersion),
       latestField(models.Report, "createdAt"),
-      latestField(models.ModAction, "date"),
+      latestField(models.ModAction, "date", { name: { $in: publicModLog.publicStoredNames() } }),
       latestField(models.SiteActivity, "date"),
     ]);
     const etag = makeEtag({
       r: "summary",
+      v: PUBLIC_ACTIVITY_POLICY_VERSION,
       w: windowKey,
       fpGame,
       fpUserJoined,
@@ -128,7 +134,7 @@ router.get("/summary", async function (req, res) {
       }),
       models.SetupVersion.countDocuments({ timestamp: { $gte: cutoffDate } }),
       models.Report.countDocuments({ createdAt: { $gte: cutoff } }),
-      models.ModAction.countDocuments({ date: { $gte: cutoff } }),
+      models.ModAction.countDocuments({ date: { $gte: cutoff }, name: { $in: publicModLog.publicStoredNames() } }),
     ]);
 
     res.status(200).send({
@@ -473,7 +479,12 @@ async function fetchTrophies(cutoff, limit) {
 }
 
 async function fetchModActions(cutoff, limit) {
-  const rows = await models.ModAction.find({ date: { $gte: cutoff } })
+  // The activity feed is member-facing, so it reads the mod log through the
+  // same public policy as /api/mod/actions instead of showing everything.
+  const rows = await models.ModAction.find({
+    name: { $in: publicModLog.publicStoredNames() },
+    date: { $gte: cutoff },
+  })
     .sort({ date: -1 })
     .limit(limit)
     .lean();
@@ -481,12 +492,17 @@ async function fetchModActions(cutoff, limit) {
     id: `modaction:${r._id}`,
     type: "modAction",
     category: "mod",
-    actorId: r.modId,
+    actorId: publicModLog.isSystemAction(r.name) ? null : r.modId,
     timestamp: r.date,
     targetType: "modAction",
-    targetLabel: r.name,
+    targetLabel: publicModLog.displayName(r.name),
     contentPreview: truncate(
-      [(r.args || []).join(" "), r.reason].filter(Boolean).join(" · ")
+      [
+        (r.args || []).join(" "),
+        publicModLog.isReasonPrivate(r.name) ? "" : r.reason,
+      ]
+        .filter(Boolean)
+        .join(" · ")
     ),
     link: null,
   }));
@@ -777,7 +793,7 @@ router.get("/feed", async function (req, res) {
     }
     if (allowed("mod")) {
       sigTasks.trophy = latestField(models.Trophy, "createdAt");
-      sigTasks.modAction = latestField(models.ModAction, "date");
+      sigTasks.modAction = latestField(models.ModAction, "date", { name: { $in: publicModLog.publicStoredNames() } });
       sigTasks.report = latestField(models.Report, "createdAt");
     }
     if (allowed("upvotes")) sigTasks.forumVote = latestId(models.ForumVote);
@@ -786,6 +802,7 @@ router.get("/feed", async function (req, res) {
     const sig = Object.fromEntries(sigKeys.map((k, i) => [k, sigValues[i]]));
     const etag = makeEtag({
       r: "feed",
+      v: PUBLIC_ACTIVITY_POLICY_VERSION,
       w: windowKey,
       p: page,
       c: [...categories].sort(),

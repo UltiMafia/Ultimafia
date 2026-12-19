@@ -410,21 +410,6 @@ const shopItems = [
     onBuy: async function (userId) {},
   },
   {
-    name: "Bonus Red Heart Capacity",
-    desc: "Increases the amount of red hearts that you can hold.",
-    key: "bonusRedHearts",
-    category: "game",
-    price: 10,
-    limit: constants.maxBonusRedHearts,
-    onBuy: async function (userId) {
-      // Immediately give the user their red heart
-      await models.User.updateOne(
-        { id: userId },
-        { $inc: { redHearts: 1 } }
-      ).exec();
-    },
-  },
-  {
     name: "Square",
     desc: "Unlock the ability to become a square on your profile and in games",
     key: "avatarShape",
@@ -555,7 +540,6 @@ const shopItems = [
     },
   },
   {
-    // Appended last: purchases are by list index, so earlier items keep theirs.
     name: "Advanced Text Effects",
     desc: "Animate a game chat message once: /wave, /shake, /glow, /rainbow, /slide or /flash before your text (e.g. /wave hello). Players who prefer reduced motion see plain text.",
     key: "textEffects",
@@ -565,7 +549,6 @@ const shopItems = [
     onBuy: async function (userId) {},
   },
   {
-    // Appended last: purchases are by list index, so earlier items keep theirs.
     name: "Liar's Dice Colors",
     desc: "Pick any face color for your Liar's Dice dice in Settings. Other players see your hidden dice in your color, and everyone sees it when they are revealed. White stays free.",
     key: "diceColor",
@@ -614,12 +597,12 @@ router.post(
   async function (req, res) {
     try {
       var userId = await routeUtils.verifyLoggedIn(req);
-      var itemIndex = Number(req.body.item);
-      if (itemIndex < 0 || itemIndex >= shopItems.length) {
+      // A stale shop tab must never buy a different item after a catalog change.
+      const item = shopItems.find((entry) => entry.key === req.body.item);
+      if (!item) {
         errors.badRequest(res, "Invalid item purchased.");
         return;
       }
-      var item = shopItems[itemIndex];
 
       var user = await models.User.findOne({ id: userId }).select(
         "coins itemsOwned"

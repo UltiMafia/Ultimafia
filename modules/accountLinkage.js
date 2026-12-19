@@ -42,7 +42,7 @@ function fingerprintClause(fingerprint) {
 }
 
 async function getDirectLinkedAccountIds(userId) {
-  const user = await models.User.findOne({ id: userId }).select("ip fingerprints linkedAccounts").lean();
+  const user = await models.User.findOne({ id: userId }).select("ip fingerprints").lean();
   if (!user) return [userId];
 
   const clauses = [];
@@ -54,8 +54,10 @@ async function getDirectLinkedAccountIds(userId) {
     clauses.push(fingerprintClause(fingerprint));
   }
 
-  const ids = new Set(Array.isArray(user.linkedAccounts) ? user.linkedAccounts.filter(Boolean) : []);
-  ids.add(userId);
+  const manualLinks = await models.ManualAccountLink.find({ members: userId })
+    .select("members -_id")
+    .lean();
+  const ids = new Set([userId, ...manualLinks.flatMap((link) => link.members)]);
   if (clauses.length === 0) return [...ids];
   const linkedUsers = await models.User.find({ $or: clauses }).select("id ip fingerprints -_id").lean();
   const sourceFingerprints = new Set(normalizedFingerprints(user.fingerprints).map(fingerprintKey));
@@ -116,28 +118,24 @@ async function removeSharedLinkEvidence(userId1, userId2) {
   return { ips, fingerprintCount: fingerprints.length };
 }
 
+function manualLinkPair(userId1, userId2) {
+  const members = [userId1, userId2].sort();
+  return { _id: JSON.stringify(members), members };
+}
+
 async function addAccountLink(userId1, userId2) {
-  const results = await Promise.all([
-    models.User.updateOne({ id: userId1 }, { $addToSet: { linkedAccounts: userId2 } }),
-    models.User.updateOne({ id: userId2 }, { $addToSet: { linkedAccounts: userId1 } }),
-  ]);
-  return results.every((result) => result.matchedCount === 1);
+  const { _id, members } = manualLinkPair(userId1, userId2);
+  await models.ManualAccountLink.updateOne(
+    { _id },
+    { $setOnInsert: { members } },
+    { upsert: true }
+  );
 }
 
 async function removeAccountLink(userId1, userId2) {
-  const [user1, user2] = await Promise.all([
-    models.User.findOne({ id: userId1 }).select("linkedAccounts").lean(),
-    models.User.findOne({ id: userId2 }).select("linkedAccounts").lean(),
-  ]);
-  const linked =
-    (user1 && (user1.linkedAccounts || []).includes(userId2)) ||
-    (user2 && (user2.linkedAccounts || []).includes(userId1));
-  if (!linked) return false;
-  await Promise.all([
-    models.User.updateOne({ id: userId1 }, { $pull: { linkedAccounts: userId2 } }),
-    models.User.updateOne({ id: userId2 }, { $pull: { linkedAccounts: userId1 } }),
-  ]);
-  return true;
+  const { _id } = manualLinkPair(userId1, userId2);
+  const result = await models.ManualAccountLink.deleteOne({ _id });
+  return result.deletedCount === 1;
 }
 
 async function clearAllLinkEvidence() {

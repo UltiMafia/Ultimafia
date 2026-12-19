@@ -67,10 +67,6 @@ export const slangList = {
     definition: "Graveyard: is a place where you end up once you are dead.",
     emoji: "💀",
   },
-  // hearts: {
-  //   definition: "Hearts. The hearts represent the available number of ranked games that can be played per day.",
-  //   emoji: "💕",
-  // },
   inno: {
     definition:
       "Innocent: a report (eg: Cop / Detective / Tracker) that would indicate that someone is aligned with the village.",

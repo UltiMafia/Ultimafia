@@ -10,14 +10,6 @@ export default defineConfig({
   },
   html: {
     title: "Mobile header regression",
-    tags: [
-      {
-        tag: "link",
-        attrs: { rel: "stylesheet", href: "/css/fontawesome.min.css" },
-        head: true,
-        append: false,
-      },
-    ],
   },
   output: {
     distPath: { root: "/tmp/ultimafia-mobile-header-browser" },

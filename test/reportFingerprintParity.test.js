@@ -94,6 +94,25 @@ describe("report workflow fingerprint/IP parity", function () {
     return res;
   }
 
+  it("links the reported user's own ban and ticket even if a manual neighbor comes first", async function () {
+    await fixture();
+    await require("../modules/accountLinkage").addAccountLink("partial", "target");
+    const utils = require("../routes/utils");
+    const lookup = utils.getAltAccountIds;
+    try {
+      utils.getAltAccountIds = async (id) => (await lookup(id)).reverse();
+      await complete();
+    } finally {
+      utils.getAltAccountIds = lookup;
+    }
+    const report = await models.Report.findOne({ id: "case" }).lean();
+    const ticket = await models.ViolationTicket.findOne({ userId: "target" }).lean();
+    const ban = await models.Ban.findOne({ userId: "target" }).lean();
+    assert.equal(report.linkedViolationTicketId, ticket.id);
+    assert.equal(report.linkedBanId, ban.id);
+    assert.ok(await models.ViolationTicket.exists({ userId: "partial" }));
+  });
+
   it("completion records linked bans and tickets for direct IP and exact fingerprint accounts only", async function () {
     await fixture();
     await complete();

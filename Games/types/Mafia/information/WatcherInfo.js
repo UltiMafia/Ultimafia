@@ -62,13 +62,8 @@ module.exports = class WatcherInfo extends Information {
         continue;
       }
 
-      let toCheck = action.target;
-      if (!Array.isArray(action.target)) {
-        toCheck = [action.target];
-      }
-
       if (
-        toCheck.includes(target) &&
+        this.getVisitTargets(action).includes(target) &&
         !action.hasLabel("hidden") &&
         action.actors.length > 0
       ) {

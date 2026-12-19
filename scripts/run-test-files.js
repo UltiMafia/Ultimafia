@@ -39,10 +39,22 @@ function relative(file) {
 }
 
 const requested = process.argv.slice(2);
+// Start the files that dominate the run first so their long runtime overlaps
+// the rest of the queue instead of extending the end of the run. Keep this
+// ordered by measured CI duration, longest first.
+const slowFiles = [
+  "test/tutorial.test.js",
+  "test/tutorialPlaythrough.test.js",
+];
+const slowRank = new Map(slowFiles.map((file, index) => [file, index]));
 const files = (requested.length
   ? requested.map(relative)
   : collect(path.join(root, "test"))
-).sort();
+).sort((a, b) => {
+  const rankA = slowRank.has(a) ? slowRank.get(a) : slowFiles.length;
+  const rankB = slowRank.has(b) ? slowRank.get(b) : slowFiles.length;
+  return rankA - rankB || a.localeCompare(b);
+});
 
 if (files.length === 0) {
   console.error("No test files found");

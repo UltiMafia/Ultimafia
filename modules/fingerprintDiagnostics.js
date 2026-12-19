@@ -51,14 +51,23 @@ function inspectComponents(raw, fp) {
   return { componentStatus: "verified", components: { stable: { ...fields, canvasDigest: canvas ? digest(canvas) : null }, unstable } };
 }
 
-async function recordFingerprintDiagnostic({ userId, source, raw, fp, checks, outcome }) {
+// Pending signup sessions may carry this result, never the raw client snapshot.
+function prepareFingerprintDiagnostic(raw, fp) {
+  if (process.env.FINGERPRINT_DIAGNOSTICS !== "true") return;
+  return {
+    signal: !fp ? (raw == null ? "absent" : "invalid") : "present",
+    ...inspectComponents(raw?.components, fp),
+  };
+}
+
+async function recordFingerprintDiagnostic({ userId, source, raw, fp, checks, outcome, diagnostic }) {
   if (process.env.FINGERPRINT_DIAGNOSTICS !== "true" || !models.FingerprintDiagnostic) return;
   try {
     const at = new Date();
-    const inspected = inspectComponents(raw?.components, fp);
+    const inspected = diagnostic ?? prepareFingerprintDiagnostic(raw, fp);
     await models.FingerprintDiagnostic.create({
       userId, source, at, expiresAt: new Date(at.getTime() + retention), checks, outcome,
-      signal: !fp ? (raw == null ? "absent" : "invalid") : "present",
+      signal: inspected.signal,
       componentStatus: inspected.componentStatus,
       // Denied signups have no account; don't retain component values or hashes.
       ...(userId && fp ? { fingerprint: fp, components: inspected.components } : {}),
@@ -68,4 +77,4 @@ async function recordFingerprintDiagnostic({ userId, source, raw, fp, checks, ou
   }
 }
 
-module.exports = { inspectComponents, recordFingerprintDiagnostic };
+module.exports = { inspectComponents, prepareFingerprintDiagnostic, recordFingerprintDiagnostic };

@@ -20,6 +20,7 @@ export default function NavDropdown({
   groups,
   isMobileMenu = false,
   triggerAriaLabel,
+  openAbove = false,
 }) {
   const [anchorEl, setAnchorEl] = useState(null);
   const location = useLocation();
@@ -87,7 +88,7 @@ export default function NavDropdown({
     <IconButton
       {...menuTriggerProps}
       aria-label={triggerAriaLabel || "User menu"}
-      sx={{ p: 0 }}
+      sx={openAbove ? { p: 0.5, width: "100%", borderRadius: 1, gap: 1, color: "text.primary" } : { p: 0 }}
     >
       {customTrigger}
     </IconButton>
@@ -125,12 +126,12 @@ export default function NavDropdown({
         onClose={handleClose}
         disableScrollLock={true}
         anchorOrigin={{
-          vertical: "bottom",
-          horizontal: isMobile ? "left" : "center",
+          vertical: openAbove ? "top" : "bottom",
+          horizontal: isMobile || openAbove ? "left" : "center",
         }}
         transformOrigin={{
-          vertical: "top",
-          horizontal: isMobile ? "left" : "center",
+          vertical: openAbove ? "bottom" : "top",
+          horizontal: isMobile || openAbove ? "left" : "center",
         }}
         slotProps={{
           paper: {
