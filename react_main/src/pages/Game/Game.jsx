@@ -2073,7 +2073,10 @@ export function TopBar({ forceShow = false } = {}) {
       {game.review && (
         <Tooltip title="Archive">
           <IconButton size="large" aria-label="Archive" onClick={onArchiveGameClick}>
-            <UiIcon name="archive" />
+            <UiIcon
+              name="archive"
+              sx={{ color: theme.palette.getContrastText(theme.palette.secondary.main) }}
+            />
           </IconButton>
         </Tooltip>
       )}
@@ -2081,7 +2084,10 @@ export function TopBar({ forceShow = false } = {}) {
       {game.dev && game.history.currentState == -1 && (
         <Tooltip title="Fill">
           <IconButton size="large" aria-label="Fill" onClick={onTestClick}>
-            <UiIcon name="robot" />
+            <UiIcon
+              name="robot"
+              sx={{ color: theme.palette.getContrastText(theme.palette.secondary.main) }}
+            />
           </IconButton>
         </Tooltip>
       )}
