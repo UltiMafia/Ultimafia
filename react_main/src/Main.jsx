@@ -11,7 +11,7 @@ import {
   Link,
   Navigate,
   Routes,
-  useLocation,
+  useLocation, useNavigationType,
 } from "react-router-dom";
 import { ErrorBoundary } from "react-error-boundary";
 import axios from "axios";
@@ -81,6 +81,15 @@ function SnowstormController() {
 
 function ErrorBox({ error, resetErrorBoundary }) {
   const location = useLocation();
+
+  const navigationType = useNavigationType();
+
+  // New pages start at the top. Browser history keeps its saved position.
+  useEffect(() => {
+    if (navigationType === "POP" || location.hash) return;
+    window.scrollTo(0, 0);
+    document.querySelector(".app-shell .site-wrapper")?.scrollTo(0, 0);
+  }, [location.key, location.pathname, navigationType]);
   const [errorLocation, setErrorLocation] = useState(location.pathname);
 
   useEffect(() => {
