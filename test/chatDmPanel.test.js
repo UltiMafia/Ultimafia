@@ -124,6 +124,7 @@ describe("Chat server DM previews and group DMs", function () {
     for (const s of [b, c]) {
       const nd = await s.waitFor("newDirectChannel", (d) => d.channel.id === groupId);
       expect(nd.focus).to.equal(false);
+      expect(nd.channel.creatorId).to.equal("pvA");
       expect(nd.channel.lastMessage).to.include({ content: "hello group", senderId: "pvA" });
       for (const m of nd.channel.members)
         expect(Object.keys(m).sort()).to.deep.equal(["avatar", "id", "name"]);
@@ -155,7 +156,11 @@ describe("Chat server DM previews and group DMs", function () {
   });
 
   it("all members can send and receive in the group", async function () {
-    for (const s of [b, c]) { s.send("getChannel", groupId); await s.waitFor("channel"); }
+    for (const s of [b, c]) {
+      s.send("getChannel", groupId);
+      const channel = await s.waitFor("channel");
+      expect(channel.creatorId).to.equal("pvA");
+    }
     a.clear(); b.clear(); c.clear();
     await b.say("bob here");
     await c.say("carl here");

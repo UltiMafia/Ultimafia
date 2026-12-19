@@ -169,7 +169,7 @@ async function isAdmin(userId) {
               id: channelId,
               rank: { $lte: permInfo.rank },
             })
-              .select("name public memberIds members -_id")
+              .select("name public creatorId memberIds members -_id")
               .populate(
                 "members",
                 "id name avatar settings.nameColor settings.textColor -_id"
@@ -205,6 +205,7 @@ async function isAdmin(userId) {
               id: channelId,
               name: channel.name,
               public: channel.public,
+              creatorId: channel.creatorId,
               members: channel.members,
               messages: messages.reverse(),
             });
@@ -274,7 +275,7 @@ async function isAdmin(userId) {
               id: currentChannel,
               rank: { $lte: permInfo.rank },
             })
-              .select("id public memberIds members lastMessageDate -_id")
+              .select("id public creatorId memberIds members lastMessageDate -_id")
               .populate("members", "id name avatar blockedUsers settings -_id");
 
             if (!channel) return;
