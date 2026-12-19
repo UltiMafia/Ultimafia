@@ -9,11 +9,13 @@ import {
   DialogContent,
   DialogActions,
   Button,
+  ButtonBase,
 } from "@mui/material";
 
 import { UserContext, SiteInfoContext } from "Contexts";
 import { useErrorAlert } from "components/Alerts";
 import { StampItem } from "components/Scrapbook";
+import LobbySidebarPanel from "pages/Play/LobbyBrowser/LobbySidebarPanel";
 import { NameWithAvatar } from "pages/User/UserWidgets";
 import { useViewActive } from "../hooks/useViewActivity";
 
@@ -137,15 +139,11 @@ export default function RecentTradesFeed() {
   }
 
   return (
-    <div className="box-panel">
-      <Typography variant="h3" sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-        <i className="fas fa-stamp" style={{ fontSize: "0.9em", opacity: 0.8 }} />
-        Stamp Exchange
-      </Typography>
-      <div className="content" style={{ padding: "8px" }}>
+    <>
+      <LobbySidebarPanel title="Stamp Exchange">
         {openTrades.length > 0 && (
           <>
-            <Typography variant="subtitle2" sx={{ mb: 0.5, opacity: 0.7 }}>
+            <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 0.5 }}>
               Open Trades
             </Typography>
             <Stack spacing={0.75} sx={{ mb: 1.5 }}>
@@ -205,7 +203,7 @@ export default function RecentTradesFeed() {
         ) : trades.length > 0 && (
           <>
             {openTrades.length > 0 && (
-              <Typography variant="subtitle2" sx={{ mb: 0.5, opacity: 0.7 }}>
+              <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 0.5 }}>
                 Recent
               </Typography>
             )}
@@ -276,26 +274,13 @@ export default function RecentTradesFeed() {
             </Stack>
           </>
         )}
-      </div>
+      </LobbySidebarPanel>
 
       <Dialog open={!!respondingTo} onClose={closeDialog} maxWidth="xs" fullWidth>
         <DialogTitle>
-          <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap">
-            <Typography variant="body1">Offer a sticker for</Typography>
-            <NameWithAvatar
-              id={respondingTo?.initiator?.id}
-              name={respondingTo?.initiator?.name}
-              avatar={respondingTo?.initiator?.avatar}
-              small
-            />
-            <Typography variant="body1">'s</Typography>
-            <StampItem
-              role={respondingTo?.initiatorRole}
-              gameType={respondingTo?.initiatorGameType}
-              size="small"
-            />
-            <Typography variant="body1">{respondingTo?.initiatorRole}</Typography>
-          </Stack>
+          {respondingTo
+            ? `Offer a sticker for ${respondingTo.initiator?.name || "[deleted]"}'s ${respondingTo.initiatorRole || "sticker"}`
+            : "Offer a sticker"}
         </DialogTitle>
         <DialogContent dividers>
           {loadingStamps ? (
@@ -308,6 +293,9 @@ export default function RecentTradesFeed() {
             </Typography>
           ) : (
             <>
+              <Typography variant="body2" color="textSecondary" sx={{ mb: 1 }}>
+                Choose one of your duplicate stickers:
+              </Typography>
               <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
                 {userStamps
                   .slice(stampPage * STAMPS_PER_PAGE, (stampPage + 1) * STAMPS_PER_PAGE)
@@ -317,16 +305,19 @@ export default function RecentTradesFeed() {
                       selectedStamp?.role === s.role &&
                       selectedStamp?.gameType === s.gameType;
                     return (
-                      <Box
+                      <ButtonBase
                         key={key}
+                        aria-pressed={isPicked}
+                        aria-label={`${s.role} sticker, ${s.gameType}`}
                         onClick={() => setSelectedStamp(s)}
                         sx={{
                           p: 0.5,
                           borderRadius: 1,
-                          border: isPicked
-                            ? "2px solid var(--scheme-color)"
-                            : "2px solid transparent",
-                          cursor: "pointer",
+                          border: "2px solid",
+                          borderColor: isPicked ? "primary.main" : "transparent",
+                          "&:hover": {
+                            borderColor: isPicked ? "primary.main" : "divider",
+                          },
                         }}
                       >
                         <StampItem
@@ -334,7 +325,7 @@ export default function RecentTradesFeed() {
                           gameType={s.gameType}
                           count={s.count}
                         />
-                      </Box>
+                      </ButtonBase>
                     );
                   })}
               </Box>
@@ -363,17 +354,19 @@ export default function RecentTradesFeed() {
           )}
         </DialogContent>
         <DialogActions>
-          <Button onClick={closeDialog}>Cancel</Button>
+          <Button variant="outlined" color="inherit" onClick={closeDialog}>
+            Cancel
+          </Button>
           <Button
             variant="contained"
             color="primary"
             onClick={handleConfirm}
             disabled={!selectedStamp}
           >
-            OK
+            Send offer
           </Button>
         </DialogActions>
       </Dialog>
-    </div>
+    </>
   );
 }

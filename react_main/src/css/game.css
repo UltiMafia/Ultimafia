@@ -92,7 +92,7 @@
 }
 
 .game .title-box {
-  min-height: calc(1em + 4 * var(--mui-spacing));
+  min-height: calc(1.5em + 4 * var(--mui-spacing));
   height: auto;
   padding: var(--mui-spacing);
   line-height: normal;
@@ -111,6 +111,11 @@
   gap: var(--mui-spacing);
 
   background-color: var(--scheme-color-background);
+}
+
+.game .meeting-tabs .MuiTab-root {
+  padding-top: 10px;
+  padding-bottom: 10px;
 }
 
 /* While the on-screen keyboard is open, hide the meeting-tabs + timer bar so
@@ -1246,6 +1251,7 @@ html[data-keyboard="open"] .game .meeting-tabs {
   }
 
   .game .title-box {
+    min-height: calc(1em + 4 * var(--mui-spacing));
     border-top-left-radius: unset !important;
     border-top-right-radius: unset !important;
   }
