@@ -450,6 +450,7 @@ module.exports = {
   maxPronounsContentLength: 24,
 
   maxChatMessageLength: 240,
+  maxGroupChatMembers: 25,
   chatMessagesPerLoad: 20,
   maxChannelNameLength: 20,
 
