@@ -58,7 +58,7 @@ function fakeHistory(kb) {
       docs.push({
         _id, id, name: `user_${i}`, deleted: false, joined: now - Math.random() * 900 * DAY,
         lastActive: now - Math.random() * 60 * DAY, games: [], setups: [], globalNotifs: [],
-        settings: {}, permissions: [], blockedUsers: [], coins: 100, redHearts: 10, goldHearts: 0,
+        settings: {}, permissions: [], blockedUsers: [], coins: 100, goldHearts: 0,
         stats: {}, skillRating: { mu: 25 + Math.random() * 10, sigma: 5 }, kudos: 0, karma: 0,
         email: [`u${i}@gmail.com`], ip: [`10.0.${i % 255}.${i % 200}`],
       });

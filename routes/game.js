@@ -570,19 +570,6 @@ router.get("/:id/connect", async function (req, res) {
 
     // If the user is in this game, then ignore all checks so that they can finish out the game
     if (!userInThisGame) {
-      // Ranked checks
-      if (userId && game.settings.ranked && !isSpectating) {
-        const user = await redis.getUserInfo(userId);
-
-        if (!user || user.redHearts <= 0) {
-          res.status(400);
-          res.send(
-            "You cannot play ranked games because your Red Hearts are depleted."
-          );
-          return;
-        }
-      }
-
       // Competitive checks
       if (userId && game.settings.competitive && !isSpectating) {
         const failureReason = await userCanPlayCompetitive(userId);
@@ -1093,15 +1080,6 @@ router.post("/host", async function (req, res) {
     }
 
     const user = await redis.getUserInfo(userId);
-    if (req.body.ranked) {
-      if (user && user.redHearts <= 0) {
-        res.status(400);
-        res.send(
-          "You cannot play ranked games because your Red Hearts are depleted."
-        );
-        return;
-      }
-    }
 
     if (userId && req.body.competitive) {
       const failureReason = await userCanPlayCompetitive(userId);
