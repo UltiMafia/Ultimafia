@@ -5,7 +5,7 @@ import {
   useOutletContext,
 } from "react-router-dom";
 import { useViewNavigate as useNavigate } from "hooks/useViewActivity";
-import { Box, Grid, Stack, Typography } from "@mui/material";
+import { Box, Grid, Stack, Tab, Tabs, Typography } from "@mui/material";
 
 import axios from "axios";
 
@@ -15,7 +15,6 @@ import { ModCommands } from "./Moderation/ModCommands";
 import { ModActions } from "./Moderation/ModActions";
 import { GroupPanels } from "./Moderation/GroupPanels";
 import { moderationSections } from "./Moderation/moderationSections";
-import SectionSidebar from "components/SectionSidebar";
 
 import "css/main.css";
 import "css/moderation.css";
@@ -141,29 +140,39 @@ export default function Moderation() {
     navigate,
   ]);
 
-  const navItems = moderationSections(user?.perms, banAppealsAccess).map(
-    ({ to, label, value }) => ({ to, label, active: tabValue === value })
-  );
+  const sections = moderationSections(user?.perms, banAppealsAccess);
+
+  const handleTabChange = (_, newValue) => {
+    const destination = sections.find((section) => section.value === newValue);
+    if (destination) navigate(destination.to);
+  };
 
   return (
-    <Box
-      sx={{
-        display: "grid",
-        gridTemplateColumns: { xs: "minmax(0, 1fr)", md: "220px minmax(0, 1fr)" },
-        gap: { xs: 2, md: 4 },
-        alignItems: "start",
-      }}
-    >
-      <SectionSidebar label="Moderation sections" items={navItems} />
-      <Box sx={{ minWidth: 0 }}>
-        <Outlet
-          context={{
-            results,
-            setResults,
-            user,
-          }}
-        />
-      </Box>
+    <Box>
+      <Tabs
+        value={tabValue}
+        onChange={handleTabChange}
+        variant="scrollable"
+        scrollButtons="auto"
+        allowScrollButtonsMobile
+        sx={{
+          borderBottom: 1,
+          borderColor: "divider",
+          mb: 2,
+        }}
+      >
+        {sections.map(({ label, value }) => (
+          <Tab key={value} label={label} value={value} />
+        ))}
+      </Tabs>
+
+      <Outlet
+        context={{
+          results,
+          setResults,
+          user,
+        }}
+      />
     </Box>
   );
 }
