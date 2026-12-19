@@ -11,7 +11,7 @@ const publicDir = path.resolve(__dirname, "../public");
 const mime = { ".html": "text/html", ".js": "application/javascript", ".css": "text/css", ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".png": "image/png" };
 const server = http.createServer((req, res) => {
   const pathname = decodeURIComponent(new URL(req.url, "http://localhost").pathname);
-  const root = /^\/(css|webfonts|images)\//.test(pathname) ? publicDir : directory;
+  const root = /^\/(css|images)\//.test(pathname) ? publicDir : directory;
   let file = path.resolve(root, "." + pathname);
   if (file !== root && !file.startsWith(root + path.sep)) return res.writeHead(403).end();
   if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) {

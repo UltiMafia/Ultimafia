@@ -10,7 +10,7 @@ export default defineConfig({
   output: { distPath: { root: "/tmp/ultimafia-miniprofile-winrates" }, cleanDistPath: true },
   html: {
     title: "Miniprofile win rates fixture",
-    tags: ["main", "user", "fontawesome.min"].map((name) => ({
+    tags: ["main", "user"].map((name) => ({
       tag: "link",
       attrs: { rel: "stylesheet", href: `/css/${name}.css` },
     })),

@@ -1,6 +1,7 @@
 import React, { forwardRef } from "react";
 import { Box } from "@mui/material";
 import "./hackernoon/icons.css";
+import "./customPixelIcons.css";
 
 // Keep the native 24px grid for navigation. Inline controls can use 1em.
 const UiIcon = forwardRef(function UiIcon(

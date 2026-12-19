@@ -24,10 +24,7 @@ export default function DmButton() {
           sx={{ width: 34, height: 34 }}
         >
           <CountBadge count={disabled ? 0 : dm.unread} label="unread conversations" offset={-6}>
-            <i
-              className={disabled ? "fas fa-comment-slash" : "fas fa-comment-dots"}
-              style={{ fontSize: 18 }}
-            />
+            <i className="fas fa-comment-dots" style={{ fontSize: 18 }} />
           </CountBadge>
         </IconButton>
       </span>
