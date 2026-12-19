@@ -18,14 +18,15 @@ import NavDropdown from "../../components/NavDropdown";
 import CountBadge from "../../components/CountBadge";
 import { SiteInfoContext } from "../../Contexts";
 import DmButton from "../../components/dms/DmButton";
+import UiIcon from "../../components/ui/UiIcon";
 
 import "css/main.css";
-import exitIcon from "../../images/emotes/exit.png";
 
 export default function UserNavSection({
   openAnnouncements,
   user,
   useUnreadNotifications,
+  collapsed,
 }) {
   const navigate = useNavigate();
   const isMobile = useIsPhoneDevice();
@@ -74,63 +75,106 @@ export default function UserNavSection({
     {
       text: "Profile",
       path: profilePath,
-      icon: (<i className="fas fa-user"/>),
+      icon: <UiIcon name="user" />,
     },
     ...(userFamily
       ? [
           {
             text: userFamily.name,
             path: `/user/family/${userFamily.id}`,
-            icon: familyIcon,
+            icon: familyIcon ?? <UiIcon name="home" />,
           },
         ]
       : []),
     {
       text: "Notifications",
+      hide: !isMobile,
       path: "/user/notifications",
       icon: (
         <Badge badgeContent={unreadCount} color="error" max={99}>
-          <i className="fas fa-bell"/>
+          <UiIcon name="bell" />
         </Badge>
       ),
     },
     {
       text: "Settings",
       path: "/user/settings",
-      icon: (<i className="fas fa-cog"/>),
+      icon: <UiIcon name="cog" />,
     },
     {
       text: "Shop",
       path: "/user/shop",
-      icon: (<i className="fas fa-coins"/>),
+      icon: <UiIcon name="shop" />,
     },
     ...(user.perms?.devApi
       ? [
           {
             text: "Developer API",
             path: "/user/developer",
-            icon: (<i className="fas fa-code"/>),
+            icon: <UiIcon name="laptop-code" />,
           },
         ]
       : []),
     {
       text: "Announcements",
       onClick: openAnnouncements,
-      icon: (<i className="fas fa-bullhorn"/>),
+      icon: <UiIcon name="bullhorn" />,
     },
     { divider: true },
     {
       text: "Log Out",
       onClick: handleLogout,
-      icon: (
-        <img
-          src={exitIcon}
-          alt="exit"
-          style={{ width: "16px", height: "16px" }}
-        />
-      ),
+      icon: <UiIcon name="logout" />,
     },
   ];
+
+  if (!isMobile) {
+    return (
+      <Stack spacing={0.5} sx={{ width: "100%" }}>
+        <Stack direction={collapsed ? "column" : "row"} alignItems="center" spacing={0.5}>
+          <Stack direction={collapsed ? "column" : "row"} spacing={1} sx={{ flex: 1, pl: collapsed ? 0 : 1 }}>
+            <HeartRefreshTooltip user={user} type="red">
+              <Stack component="span" direction="row" alignItems="center" gap={0.5}>
+                {user.redHearts ?? 0}
+                <UiIcon name="heart" size={18} sx={{ color: "#e23b3b" }} />
+              </Stack>
+            </HeartRefreshTooltip>
+            <Stack component={Link} to="/fame/competitive" direction="row" alignItems="center"
+              gap={0.5} sx={{ color: "inherit" }} title="Gold hearts">
+              {user.goldHearts ?? 0}
+              <UiIcon name="heart" size={18} sx={{ color: "var(--gold-heart-color)" }} />
+            </Stack>
+          </Stack>
+          <DmButton><UiIcon name="envelope" /></DmButton>
+          <Tooltip title="Notifications">
+            <IconButton component={Link} to="/user/notifications" aria-label="Notifications">
+              <CountBadge count={unreadCount} label="unread notifications" offset={-6}>
+                <UiIcon name="bell" />
+              </CountBadge>
+            </IconButton>
+          </Tooltip>
+        </Stack>
+        <NavDropdown
+          items={userMenuItems}
+          openAbove
+          triggerAriaLabel="User menu"
+          customTrigger={
+            <>
+              <Avatar id={user.id} name={user.name} hasImage={user.avatar} />
+              {!collapsed && (
+                <>
+                  <Typography component="span" noWrap sx={{ flex: 1, textAlign: "left" }} title={user.name}>
+                    {user.name}
+                  </Typography>
+                  <UiIcon name="ellipses-horizontal" />
+                </>
+              )}
+            </>
+          }
+        />
+      </Stack>
+    );
+  }
 
   return (
     <Stack direction="row" spacing={0.5} divider={<Divider orientation="vertical" flexItem />} sx={{

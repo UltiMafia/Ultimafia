@@ -318,12 +318,16 @@
 
 /* Scrollbar customization */
 .moves-grid::-webkit-scrollbar {
-  width: 4px;
+  width: 6px;
 }
 
 .moves-grid::-webkit-scrollbar-thumb {
-  background: rgba(124, 77, 255, 0.2);
-  border-radius: 2px;
+  background: var(--scrollbar-thumb);
+  border-radius: 999px;
+}
+
+.moves-grid::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
 }
 
 .move-pair {
