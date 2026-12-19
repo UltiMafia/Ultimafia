@@ -14,6 +14,7 @@ import { UserContext } from "Contexts";
 import { ModCommands } from "./Moderation/ModCommands";
 import { ModActions } from "./Moderation/ModActions";
 import { GroupPanels } from "./Moderation/GroupPanels";
+import { moderationSections } from "./Moderation/moderationSections";
 import SectionSidebar from "components/SectionSidebar";
 
 import "css/main.css";
@@ -140,24 +141,9 @@ export default function Moderation() {
     navigate,
   ]);
 
-  const destinations = [
-    { to: "/policy/moderation", label: "Moderation Log", value: "log" },
-    { to: "/policy/moderation/handbook", label: "Staff Handbook", value: "handbook" },
-    { to: "/policy/moderation/volunteer", label: "Volunteer", value: "volunteer" },
-    { to: "/policy/moderation/reports", label: "Reports", value: "reports", visible: user?.perms?.viewModActions },
-    { to: "/policy/moderation/competitive", label: "Competitive Management", value: "competitive", visible: user?.perms?.manageCompetitive },
-    { to: "/policy/moderation/flagged-intake", label: "Flagged Intake", value: "flagged-intake", visible: user?.perms?.whitelist },
-    { to: "/policy/moderation/github-links", label: "GitHub Links", value: "github-links", visible: user?.perms?.approveGithubLinks },
-    { to: "/policy/moderation/ban-appeals", label: "Ban Appeals", value: "ban-appeals", visible: banAppealsAccess },
-  ];
-
-  const navItems = destinations
-    .filter((destination) => destination.visible === undefined || destination.visible)
-    .map((destination) => ({
-      to: destination.to,
-      label: destination.label,
-      active: tabValue === destination.value,
-    }));
+  const navItems = moderationSections(user?.perms, banAppealsAccess).map(
+    ({ to, label, value }) => ({ to, label, active: tabValue === value })
+  );
 
   return (
     <Box
