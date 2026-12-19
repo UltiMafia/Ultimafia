@@ -136,9 +136,7 @@ import {
   resolveDisplayTextColor,
 } from "../../utils/accessibleNameColors";
 
-import lore from "images/emotes/lore.webp";
-import poison from "images/emotes/poison.webp";
-import exit from "images/emotes/exit.png";
+import UiIcon from "components/ui/UiIcon";
 import { usePopover, InfoPopover, SetupInfo } from "components/Popover";
 
 import dice1 from "images/emotes/dice1.webp";
@@ -2074,16 +2072,22 @@ export function TopBar({ forceShow = false } = {}) {
     >
       {game.review && (
         <Tooltip title="Archive">
-          <IconButton size="large" onClick={onArchiveGameClick}>
-            <img src={lore} alt="Archive" />
+          <IconButton size="large" aria-label="Archive" onClick={onArchiveGameClick}>
+            <UiIcon
+              name="archive"
+              sx={{ color: theme.palette.getContrastText(theme.palette.secondary.main) }}
+            />
           </IconButton>
         </Tooltip>
       )}
 
       {game.dev && game.history.currentState == -1 && (
         <Tooltip title="Fill">
-          <IconButton size="large" onClick={onTestClick}>
-            <img src={poison} alt="Fill" />
+          <IconButton size="large" aria-label="Fill" onClick={onTestClick}>
+            <UiIcon
+              name="robot"
+              sx={{ color: theme.palette.getContrastText(theme.palette.secondary.main) }}
+            />
           </IconButton>
         </Tooltip>
       )}
@@ -2091,7 +2095,7 @@ export function TopBar({ forceShow = false } = {}) {
       {!isPhoneDevice && (
         <Button
           onClick={game.onLeaveGameClick}
-          startIcon={<img src={exit} alt="Leave" />}
+          startIcon={<UiIcon name="logout" size={20} />}
         >
           Leave
         </Button>
@@ -4153,6 +4157,7 @@ const MessageRow = React.memo(function MessageRow(props) {
           )}
         </div>
       </div>
+      {swipeToReply && <span className="reply-swipe-cue fas fa-reply" aria-hidden="true" />}
       {!isPhoneDevice && !isRightAligned && (
         <div
           className="pin-button-wrapper"
@@ -7095,7 +7100,7 @@ function SettingsForm({ handleClose = null, onLeave = null }) {
       {onLeave && (
         <Button
           onClick={onLeave}
-          startIcon={<img src={exit} alt="Leave" />}
+          startIcon={<UiIcon name="logout" size={20} />}
           sx={{
             flex: "1",
           }}

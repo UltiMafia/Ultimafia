@@ -1,3 +1,4 @@
+import UiIcon from "components/ui/UiIcon";
 import React, { useContext, useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -35,7 +36,7 @@ export function TutorialLobbyBanner() {
   return (
     <Alert
       severity="info"
-      icon={<span>📘</span>}
+      icon={<UiIcon name="graduation-cap" />}
       data-testid="tutorial-banner"
       action={
         <Box

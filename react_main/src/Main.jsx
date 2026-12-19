@@ -725,7 +725,7 @@ function Footer() {
             rel="noopener noreferrer nofollow"
             sx={{ display: "flex", }}
           >
-            <i className="fab fa-github" />
+            <Icon icon="simple-icons:github" />
           </MuiLink>
           <MuiLink
             href="https://ko-fi.com/ultimafia"
@@ -781,7 +781,7 @@ function Footer() {
             href="https://www.youtube.com/@fredthemontymole"
             rel="noopener noreferrer nofollow"
           >
-            <i className="fab fa-youtube"></i> Featuring music by FredTheMole
+            <Icon icon="simple-icons:youtube" style={{ marginRight: 4 }} /> Featuring music by FredTheMole
           </MuiLink>
           <MuiLink
             variant="body2"

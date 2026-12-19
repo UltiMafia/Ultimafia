@@ -40,6 +40,7 @@ import { CompetitiveRounds } from "./CompetitiveRounds";
 import { getRowStubColor } from "./gameRowColors.js";
 
 import { lobbiesFor } from "../../../constants/lobbies";
+import UiIcon from "components/ui/UiIcon";
 import { useViewActive } from "../../../hooks/useViewActivity";
 import { LatestRequest } from "../../../lib/latestRequest.js";
 
@@ -415,7 +416,7 @@ export default function LobbyBrowser({ firstPage }) {
         <Stack direction="row" spacing={1} alignItems="center">
           {!user.settings?.hideTutorialButton && (
             <Button component={Link} to="/play/tutorial" size="small" variant="outlined" data-testid="tutorial-link">
-              📘 Tutorial
+              <UiIcon name="graduation-cap" size={16} sx={{ mr: 0.5 }} /> Tutorial
             </Button>
           )}
           <div onClick={refreshGames}>
