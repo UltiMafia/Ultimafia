@@ -239,7 +239,7 @@ export default function StockMarket() {
     if (user.loggedIn) {
       list.push({ label: "My Portfolio", icon: "briefcase" });
     }
-    list.push({ label: "Transactions", icon: "px-date-time" });
+    list.push({ label: "Transactions", icon: "clock" });
     if (user.loggedIn && (!hasIpoed || eligibleFamilies.length > 0)) {
       list.push({ label: "Launch IPO", icon: "badge-check" });
     }
