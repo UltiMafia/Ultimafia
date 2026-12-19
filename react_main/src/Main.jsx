@@ -15,7 +15,7 @@ import {
 import { ErrorBoundary } from "react-error-boundary";
 import axios from "axios";
 import { Icon } from "@iconify/react";
-import { ThemeProvider, CssBaseline, AppBar, Link as MuiLink } from "@mui/material";
+import { ThemeProvider, CssBaseline, AppBar, Link as MuiLink, useMediaQuery } from "@mui/material";
 
 import {
   UserContext,
@@ -52,7 +52,7 @@ import { browserReservesBottomSafeArea } from "./utils/platform";
 import "css/main.css";
 import "css/accessibility.css";
 
-// Navigation icons removed - now using text-only navigation
+import SiteNavigation from "./components/SiteNavigation";
 import {
   Box,
   Stack,
@@ -189,6 +189,16 @@ function Main(props) {
   const isPhoneDevice = useIsPhoneDevice();
 
   const location = useLocation();
+  const narrowDesktop = useMediaQuery("(max-width: 1199px)");
+  const [collapsed, setCollapsed] = useState(() => {
+    const saved = localStorage.getItem("sidebarCollapsed");
+    return saved === null ? null : saved === "true";
+  });
+  const sidebarCollapsed = collapsed ?? narrowDesktop;
+  const toggleSidebar = () => {
+    setCollapsed(!sidebarCollapsed);
+    localStorage.setItem("sidebarCollapsed", String(!sidebarCollapsed));
+  };
   // Size the phone shell and game session to the visual viewport.
   useAppViewport();
 
@@ -251,12 +261,18 @@ function Main(props) {
               bottom: 0,
               overflow: "hidden",
             }
-          : { minHeight: "100dvh" }),
+          : {
+              minHeight: "100dvh",
+              "--sidebar-width": sidebarCollapsed ? "64px" : "240px",
+              paddingLeft: "var(--sidebar-width)",
+            }),
       }}
     >
       <CookieBanner />
       <IosBetaTicker />
       <Header
+        collapsed={sidebarCollapsed}
+        onToggle={toggleSidebar}
         setShowAnnouncementTemporarily={setShowAnnouncementTemporarily}
       />
       <Stack direction="row" className="site-wrapper" sx={{
@@ -402,7 +418,7 @@ function Main(props) {
   );
 }
 
-export function Header({ setShowAnnouncementTemporarily }) {
+export function Header({ setShowAnnouncementTemporarily, collapsed, onToggle }) {
   const user = useContext(UserContext);
   const isPhoneDevice = useIsPhoneDevice();
   const location = useLocation();
@@ -411,6 +427,23 @@ export function Header({ setShowAnnouncementTemporarily }) {
   const openAnnouncements = () => {
     setShowAnnouncementTemporarily(true);
   };
+
+  if (!isPhoneDevice) {
+    return (
+      <SiteNavigation user={user} collapsed={collapsed} onToggle={onToggle}>
+        {user.loggedIn ? (
+          <UserNavSection
+            collapsed={collapsed}
+            openAnnouncements={openAnnouncements}
+            user={user}
+            useUnreadNotifications={useUnreadNotifications}
+          />
+        ) : (
+          !isOnWelcomePage && <GuestAuthButtons collapsed={collapsed} />
+        )}
+      </SiteNavigation>
+    );
+  }
 
   return (
     <AppBar position="sticky" sx={{
@@ -517,91 +550,6 @@ export function Header({ setShowAnnouncementTemporarily }) {
         </Stack>
       )}
 
-      {/* Desktop AppBar */}
-      {!isPhoneDevice && (
-        <Stack direction="row" spacing={2} sx={{
-          alignItems: "center",
-          px: 1,
-          py: 0.5,
-        }}>
-          <SiteLogo />
-          <Stack direction="row" spacing={2} className="nav" sx={{
-            flexGrow: "1",
-            alignItems: "center",
-            width: "100%",
-          }}>
-            <NavDropdown
-              label="Play"
-              items={[
-                { text: "Play", path: "/play" },
-                { text: "Tutorial", path: "/play/tutorial" },
-                { text: "Host", path: "/play/host", hide: !user.loggedIn },
-                {
-                  text: "Create Setup",
-                  path: "/play/create",
-                  hide: !user.loggedIn,
-                },
-                { text: "Character Decks", path: "/play/decks", hide: !user.loggedIn },
-                { text: "Word Decks", path: "/play/wordDecks", hide: !user.loggedIn },
-              ]}
-            />
-            <NavDropdown
-              label="Community"
-              items={[
-                { text: "Forums", path: "/community/forums" },
-                { text: "Users", path: "/community/users" },
-                { text: "Families", path: "/community/families" },
-                { text: "Feedback", path: "/community/feedback" },
-              ]}
-            />
-            <NavDropdown
-              label="Fame"
-              items={[
-                { text: "Hall of Fame", path: "/fame/hall-of-fame" },
-                { text: "Competitive", path: "/fame/competitive" },
-                { text: "Stock Market", path: "/fame/stocks" },
-                { text: "Contributors", path: "/fame/contributors" },
-                { text: "Donors", path: "/fame/donors" },
-              ]}
-            />
-            <NavDropdown
-              label="Learn"
-              items={[
-                { text: "Games", path: "/learn/games" },
-                { text: "Glossary", path: "/learn/glossary" },
-              ]}
-            />
-            <NavDropdown
-              label="Policy"
-              items={[
-                { text: "Rules", path: "/policy/rules" },
-                { text: "Moderation", path: "/policy/moderation" },
-                { text: "Invoices", path: "/policy/invoices", hide: !(user.groups || []).some((g) => g && g.name === "Owner") },
-              ]}
-            />
-              <NavDropdown
-                label="Activity"
-                items={[
-                  { text: "Metrics", path: "/activity/metrics" },
-                  { text: "Live Feed", path: "/activity/livefeed" },
-                ]}
-              />
-            <Box sx={{
-              marginLeft: "auto !important",
-            }}>
-              {user.loggedIn ? (
-                <UserNavSection
-                  openAnnouncements={openAnnouncements}
-                  user={user}
-                  useUnreadNotifications={useUnreadNotifications}
-                />
-              ) : (
-                !isOnWelcomePage && <GuestAuthButtons />
-              )}
-            </Box>
-          </Stack>
-        </Stack>
-      )}
     </AppBar>
   );
 }
@@ -684,7 +632,7 @@ function InGameWarning() {
         <Snackbar
           open={user.inGame !== null}
           anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
-          sx={{ maxWidth: "calc(100vw - 16px)" }}
+          sx={{ ml: "var(--sidebar-width)", maxWidth: "calc(100vw - var(--sidebar-width) - 48px)" }}
         >
           {warning}
         </Snackbar>
