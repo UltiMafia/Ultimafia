@@ -4157,6 +4157,7 @@ const MessageRow = React.memo(function MessageRow(props) {
           )}
         </div>
       </div>
+      {swipeToReply && <span className="reply-swipe-cue fas fa-reply" aria-hidden="true" />}
       {!isPhoneDevice && !isRightAligned && (
         <div
           className="pin-button-wrapper"

@@ -3,6 +3,7 @@
 @import "./hackernoon/icons.css";
 @import "./customPixelIcons.css";
 @import "./utilityArtwork.css";
+@import "./badgeFallback.css";
 
 :is(.fas, .far, .fa):is(
   .fa-angle-double-left,

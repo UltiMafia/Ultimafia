@@ -105,15 +105,24 @@ async function run(engine, url) {
         return backdrop.content !== "none" && backdrop.backgroundColor === getComputedStyle(document.querySelector(".meeting-tabs")).backgroundColor && parseFloat(backdrop.width) > 64 && backdrop.pointerEvents === "none";
       }), `${engine}/${layout}: a theme-matched non-interactive backdrop fills the revealed strip`);
       if (layout === "default") {
-        check(await page.locator(row()).evaluate((el) => getComputedStyle(el, "::after").content.includes("\uf3e5") && getComputedStyle(el, "::after").opacity === "1"), `${engine}: visible reply glyph at the threshold`);
-        const scales = await page.locator(row()).evaluate((el) => {
+        const cue = page.locator(row()).locator(".reply-swipe-cue");
+        check(await cue.evaluate(async (el) => {
+          const glyph = getComputedStyle(el, "::before");
+          const url = glyph.maskImage.match(/^url\("(.*)"\)$/);
+          if (!url || !parseFloat(glyph.width) || getComputedStyle(el).opacity !== "1") return false;
+          const image = new Image();
+          image.src = url[1];
+          await image.decode();
+          return image.naturalWidth > 0;
+        }), `${engine}: visible reply glyph at the threshold`);
+        const scales = await cue.evaluate((el) => {
           const pop = el.getAnimations({ subtree: true }).find((a) => a.animationName === "reply-cue-pop");
           if (!pop) return null;
           pop.pause();
           const duration = pop.effect.getTiming().duration;
           const values = [0, 0.5, 1].map((progress) => {
             pop.currentTime = duration * progress;
-            const m = new DOMMatrixReadOnly(getComputedStyle(el, "::after").transform);
+            const m = new DOMMatrixReadOnly(getComputedStyle(el).transform);
             return Math.hypot(m.a, m.b);
           });
           pop.finish();
@@ -154,7 +163,7 @@ async function run(engine, url) {
       const p = await start(); await move(p, -90);
       const colors = await page.locator(row()).evaluate((el) => ({
         backdrop: getComputedStyle(el, "::before").backgroundColor,
-        icon: getComputedStyle(el, "::after").color,
+        icon: getComputedStyle(el.querySelector(".reply-swipe-cue"), "::before").backgroundColor,
       }));
       check(colors.backdrop === background, `${engine}/${theme}/${os}: revealed background matches the active theme`);
       check(colors.icon === foreground, `${engine}/${theme}/${os}: armed icon retains theme-appropriate contrast`);
@@ -179,13 +188,16 @@ async function run(engine, url) {
     await open();
     {
       const p = await start(); await move(p, -90);
-      check(await page.locator(row()).evaluate((el) => getComputedStyle(el, "::after").animationName === "none" && new DOMMatrixReadOnly(getComputedStyle(el, "::after").transform).a > 1.1), `${engine}: reduced motion keeps the larger ready cue without a pop`);
+      check(await page.locator(row()).locator(".reply-swipe-cue").evaluate((el) => {
+        const style = getComputedStyle(el);
+        return style.animationName === "none" && new DOMMatrixReadOnly(style.transform).a > 1.1;
+      }), `${engine}: reduced motion keeps the larger ready cue without a pop`);
       await end(p, -90);
     }
     await page.emulateMedia({ reducedMotion: null });
     for (const [name, dx, dy, cancel] of [["short", -25, 0, false], ["right", 65, 0, false], ["vertical", -12, -90, false], ["cancelled", -90, 0, true]]) {
       await open(); const p = await start(); await move(p, dx, dy);
-      if (name === "short") check(await page.locator(row()).evaluate((el) => getComputedStyle(el, "::after").backgroundColor !== "rgba(0, 0, 0, 0)"), `${engine}: unarmed reply cue has a theme background`);
+      if (name === "short") check(await page.locator(row()).locator(".reply-swipe-cue").evaluate((el) => getComputedStyle(el).backgroundColor !== "rgba(0, 0, 0, 0)"), `${engine}: unarmed reply cue has a theme background`);
       await end(p, dx, dy, cancel);
       await page.waitForTimeout(650);
       check((await calls()).length === 0, `${engine}: ${name} gesture does not reply`);
