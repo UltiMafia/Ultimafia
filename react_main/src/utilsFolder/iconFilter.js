@@ -1,8 +1,10 @@
 import { keyframes } from "@emotion/react";
 
-const ICON_FILTER_CLASS_LIST_NO_FAS =
-  '.role, .collapsIconWrapper, .expandIconWrapper, .game-icon, .gamesetting, .closed-role-count, .game-state-icon, .um-coin, img[alt=Kudos], img[alt=Karma], img[alt=Achievements], img[alt=Achievements], img[alt="Daily Challenges"], img[alt=Fortune], img[alt=Misfortune], .avatar, .banner, img, .video-responsive-content';
-const ICON_FILTER_CLASS_LIST_ALL = `${ICON_FILTER_CLASS_LIST_NO_FAS}, .fas`;
+// Pixel utility icons render as CSS masks on .fas elements. Filters on .fas
+// or on wrappers containing mapped pixel icons would alter the artwork, so
+// icon filters only target the remaining image and legacy artwork surfaces.
+const ICON_FILTER_CLASS_LIST =
+  ".role, .collapsIconWrapper, .expandIconWrapper, .game-icon, .gamesetting, .game-state-icon, .um-coin, img[alt=Kudos], img[alt=Karma], img[alt=Achievements], img[alt=Achievements], img[alt=\"Daily Challenges\"], img[alt=Fortune], img[alt=Misfortune], .avatar, .banner, img, .video-responsive-content";
 
 export function getIconFilter(iconFilter) {
   switch (iconFilter) {
@@ -11,39 +13,39 @@ export function getIconFilter(iconFilter) {
     }
     case "highContrast": {
       return {
-        [ICON_FILTER_CLASS_LIST_ALL]: { filter: "contrast(200%)" },
+        [ICON_FILTER_CLASS_LIST]: { filter: "contrast(200%)" },
       };
     }
     case "sepia": {
       return {
-        [ICON_FILTER_CLASS_LIST_ALL]: { filter: "sepia(60%)" },
+        [ICON_FILTER_CLASS_LIST]: { filter: "sepia(60%)" },
       };
     }
     case "inverted": {
       return {
-        [ICON_FILTER_CLASS_LIST_ALL]: { filter: "invert(100%)" },
+        [ICON_FILTER_CLASS_LIST]: { filter: "invert(100%)" },
       };
     }
     case "grayscale": {
       return {
-        [ICON_FILTER_CLASS_LIST_ALL]: { filter: "grayscale(100%)" },
+        [ICON_FILTER_CLASS_LIST]: { filter: "grayscale(100%)" },
       };
     }
     case "colorful": {
       return {
-        [ICON_FILTER_CLASS_LIST_ALL]: { filter: "saturate(200%)" },
+        [ICON_FILTER_CLASS_LIST]: { filter: "saturate(200%)" },
       };
     }
     case "elevated": {
       return {
-        [ICON_FILTER_CLASS_LIST_ALL]: {
+        [ICON_FILTER_CLASS_LIST]: {
           filter: "drop-shadow(.04rem .04rem 0 #000)",
         },
       };
     }
     case "upsideDown": {
       return {
-        [ICON_FILTER_CLASS_LIST_ALL]: { transform: "scaleY(-1)" },
+        [ICON_FILTER_CLASS_LIST]: { transform: "scaleY(-1)" },
       };
     }
     case "hallucination": {
@@ -80,7 +82,7 @@ export function getIconFilter(iconFilter) {
       `;
 
       return {
-        [ICON_FILTER_CLASS_LIST_NO_FAS]: {
+        [ICON_FILTER_CLASS_LIST]: {
           position: "relative",
           opacity: "0.75",
           animation: `${swirl1} 5s linear infinite`,
@@ -115,14 +117,14 @@ export function getIconFilter(iconFilter) {
     }
     case "green": {
       return {
-        [ICON_FILTER_CLASS_LIST_ALL]: {
+        [ICON_FILTER_CLASS_LIST]: {
           filter: "sepia(1) contrast(200%) saturate(400%) hue-rotate(80deg)",
         },
       };
     }
     case "chromaticAberration": {
       return {
-        [ICON_FILTER_CLASS_LIST_ALL]: {
+        [ICON_FILTER_CLASS_LIST]: {
           filter:
             "drop-shadow(3px 0px 0px rgba(255, 0, 0, 0.7)) drop-shadow(-3px 0px 0px rgba(0, 255, 0, 0.7)) drop-shadow(0px 3px 0px rgba(0, 0, 255, 0.7))",
         },
@@ -130,7 +132,7 @@ export function getIconFilter(iconFilter) {
     }
     case "vaporwave": {
       return {
-        [ICON_FILTER_CLASS_LIST_ALL]: {
+        [ICON_FILTER_CLASS_LIST]: {
           filter:
             "drop-shadow(0px 0px .15em rgba(255, 0, 255, 0.7)) drop-shadow(0px 0px .2em rgba(0, 255, 255, 0.7))",
         },
