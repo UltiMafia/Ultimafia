@@ -169,6 +169,8 @@ async function main() {
             centerTop: Math.round(center.top * 100) / 100,
             sideBottom: Math.round(side.bottom * 100) / 100,
             centerBottom: Math.round(center.bottom * 100) / 100,
+            sideHeight: Math.round(side.height * 100) / 100,
+            centerHeight: Math.round(center.height * 100) / 100,
           };
         });
 
@@ -177,8 +179,10 @@ async function main() {
         const aligned = await headerAlignment();
         check(
           Math.abs(aligned.sideTop - aligned.centerTop) < 0.5 &&
-            Math.abs(aligned.sideBottom - aligned.centerBottom) < 0.5,
-          `${name}: Players and Pregame headers align`,
+            Math.abs(aligned.sideBottom - aligned.centerBottom) < 0.5 &&
+            aligned.sideHeight <= 56.5 &&
+            aligned.centerHeight <= 56.5,
+          `${name}: Players and Pregame headers align at the side header height`,
           aligned,
         );
         await page.evaluate(() => {
@@ -187,7 +191,9 @@ async function main() {
         const tallAligned = await headerAlignment();
         check(
           Math.abs(tallAligned.sideTop - tallAligned.centerTop) < 0.5 &&
-            Math.abs(tallAligned.sideBottom - tallAligned.centerBottom) < 0.5,
+            Math.abs(tallAligned.sideBottom - tallAligned.centerBottom) < 0.5 &&
+            tallAligned.sideHeight <= 68.5 &&
+            tallAligned.centerHeight <= 68.5,
           `${name}: game headers align at large text`,
           tallAligned,
         );
