@@ -2,6 +2,7 @@ import React, {
   useState,
   useContext,
   useEffect,
+  useLayoutEffect,
   Suspense,
 } from "react";
 import { lazyWithRetry } from "./lib/lazyWithRetry";
@@ -199,6 +200,16 @@ function Main(props) {
     setCollapsed(!sidebarCollapsed);
     localStorage.setItem("sidebarCollapsed", String(!sidebarCollapsed));
   };
+  // Portaled UI such as Snackbar sits outside .app-shell, so expose the
+  // sidebar width on the root element.
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty(
+      "--sidebar-width",
+      sidebarCollapsed ? "64px" : "240px"
+    );
+    return () => root.style.removeProperty("--sidebar-width");
+  }, [sidebarCollapsed]);
   // Size the phone shell and game session to the visual viewport.
   useAppViewport();
 
@@ -263,7 +274,6 @@ function Main(props) {
             }
           : {
               minHeight: "100dvh",
-              "--sidebar-width": sidebarCollapsed ? "64px" : "240px",
               paddingLeft: "var(--sidebar-width)",
             }),
       }}
@@ -632,7 +642,10 @@ function InGameWarning() {
         <Snackbar
           open={user.inGame !== null}
           anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
-          sx={{ ml: "var(--sidebar-width)", maxWidth: "calc(100vw - var(--sidebar-width) - 48px)" }}
+          sx={{
+            ml: "var(--sidebar-width) !important",
+            maxWidth: "calc(100vw - var(--sidebar-width) - 48px)",
+          }}
         >
           {warning}
         </Snackbar>
