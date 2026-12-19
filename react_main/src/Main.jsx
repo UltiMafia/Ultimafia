@@ -11,7 +11,7 @@ import {
   Link,
   Navigate,
   Routes,
-  useLocation, useNavigationType,
+  useLocation,
 } from "react-router-dom";
 import { ErrorBoundary } from "react-error-boundary";
 import axios from "axios";
@@ -40,6 +40,7 @@ import { ProfileSheetProvider } from "./components/ProfileSheet";
 import { SheetProvider } from "./components/Sheet";
 import ThemeColorMeta from "./components/ThemeColorMeta";
 import RetainedSiteRoutes from "./components/RetainedSiteRoutes";
+import { useSiteScroll } from "./hooks/useSiteScroll";
 import { DmWindowProvider } from "./components/dms/DmWindowContext";
 import FloatingDmWindow from "./components/dms/FloatingDmWindow";
 import { StrategyWindowsProvider } from "./components/strategyWindows/StrategyWindowsContext";
@@ -191,14 +192,6 @@ function Main(props) {
 
   const location = useLocation();
 
-  const navigationType = useNavigationType();
-
-  // New pages start at the top. Browser history keeps its saved position.
-  useEffect(() => {
-    if (navigationType === "POP" || location.hash) return;
-    window.scrollTo(0, 0);
-    document.querySelector(".app-shell .site-wrapper")?.scrollTo(0, 0);
-  }, [location.key, location.pathname, navigationType]);
   const narrowDesktop = useMediaQuery("(max-width: 1199px)");
   const [collapsed, setCollapsed] = useState(() => {
     const saved = localStorage.getItem("sidebarCollapsed");
@@ -251,6 +244,7 @@ function Main(props) {
   }, [inGame]);
 
   const loading = isUserLoading || isSiteInfoLoading;
+  const siteWrapper = useSiteScroll(!loading && !inGame, isPhoneDevice);
   const firstPage = React.useRef(null);
 
   // Overlap route code with session and site metadata. A speculative import
@@ -294,7 +288,7 @@ function Main(props) {
         onToggle={toggleSidebar}
         setShowAnnouncementTemporarily={setShowAnnouncementTemporarily}
       />
-      <Stack direction="row" className="site-wrapper" sx={{
+      <Stack ref={siteWrapper} direction="row" className="site-wrapper" sx={{
         flex: "1",
         justifyContent: "center",
         // On phones, the content scrolls inside the frame instead of the page.
