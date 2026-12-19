@@ -97,26 +97,6 @@
   padding-inline-start: 20px;
 }
 
-.popover-window ::-webkit-scrollbar {
-  width: 10px;
-  z-index: -1;
-}
-
-.popover-window ::-webkit-scrollbar-track {
-  background: transparent;
-  z-index: -1;
-}
-
-.popover-window ::-webkit-scrollbar-thumb {
-  background: var(--scroll-color);
-  z-index: -1;
-}
-
-.popover-window ::-webkit-scrollbar-thumb:hover {
-  background: var(--scroll-color);
-  z-index: -1;
-}
-
 .info-row a {
   color: var(--scheme-color-text);
 }

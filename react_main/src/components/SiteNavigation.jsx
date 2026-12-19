@@ -57,7 +57,7 @@ export default function SiteNavigation({ user, collapsed, onToggle, children }) 
       </Stack>
       <Box component="nav" aria-label="Site navigation" sx={{
         flex: 1, minHeight: 0, overflowY: "auto", overscrollBehavior: "contain",
-        scrollbarWidth: "thin", px: 1, pb: 1,
+        px: 1, pb: 1,
       }}>
         {sections.map(([heading, links], index) => (
           <Box key={heading} sx={index ? { mt: 1, pt: 1, borderTop: 1, borderColor: "divider" } : {}}>
