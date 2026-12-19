@@ -28,8 +28,9 @@ import { getKeyboardActivationProps } from "../utils/keyboard";
 import { getAlignmentColor, SmallRoleList } from "./Setup";
 import { CellSearch, Cell } from "./CellSearch";
 
-// Skill ratings say who a role suits, not how it plays.
-const SKILL_TAGS = ["Basic", "Advanced", "Expert"];
+// Skill ratings say who a role suits, not how it plays, and "None" means the
+// role has no tags.
+const NON_MECHANIC_TAGS = ["Basic", "Advanced", "Expert", "None"];
 
 // What a role's tags mean, from the tag definitions, with a button that copies
 // the role's description and these lines as one line of plain text for pasting
@@ -38,12 +39,11 @@ function RoleMechanics({ gameType, roleName, roleData, showCopy = false }) {
   const siteInfo = useContext(SiteInfoContext);
   const definitions = siteInfo.tags?.[gameType] || [];
   const mechanics = (roleData?.tags || [])
-    .filter((tag) => !SKILL_TAGS.includes(tag))
+    .filter((tag) => !NON_MECHANIC_TAGS.includes(tag))
     .map((tag) => ({
       name: tag,
       definition: definitions.find((t) => t.name === tag)?.definition,
-    }))
-    .filter((mechanic) => mechanic.definition);
+    }));
 
   if (!mechanics.length && !showCopy) return null;
 
@@ -51,7 +51,9 @@ function RoleMechanics({ gameType, roleName, roleData, showCopy = false }) {
     const text = [
       `${roleName}:`,
       ...(roleData?.description || []),
-      ...mechanics.map((m) => `${m.name}: ${m.definition}`),
+      ...mechanics.map((m) =>
+        m.definition ? `${m.name}: ${m.definition}` : `${m.name}.`
+      ),
     ].join(" ");
     navigator.clipboard
       .writeText(text)
@@ -68,8 +70,8 @@ function RoleMechanics({ gameType, roleName, roleData, showCopy = false }) {
       )}
       {mechanics.map((mechanic) => (
         <Typography key={mechanic.name}>
-          <span style={{ fontWeight: "bold" }}>{mechanic.name}</span>:{" "}
-          {mechanic.definition}
+          <span style={{ fontWeight: "bold" }}>{mechanic.name}</span>
+          {mechanic.definition && `: ${mechanic.definition}`}
         </Typography>
       ))}
       {showCopy && (
