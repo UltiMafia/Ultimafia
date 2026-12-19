@@ -292,7 +292,7 @@ export default function Shop(props) {
     if (!shouldBuy) return;
 
     axios
-      .post("/api/shop/spendCoins", { item: index })
+      .post("/api/shop/spendCoins", { item: item.key })
       .then(() => {
         siteInfo.showAlert("Item purchased.", "success");
 
@@ -752,8 +752,7 @@ export default function Shop(props) {
                 siteInfo.showAlert("Could not parse a game ID.", "error");
                 return;
               }
-              const stampIndex = shopInfo.shopItems.findIndex((si) => si.key === "stamp");
-              const stampItem = shopInfo.shopItems[stampIndex];
+              const stampItem = shopInfo.shopItems.find((si) => si.key === "stamp");
               axios
                 .post("/api/shop/checkStampEligibility", { gameId })
                 .then((eligibility) => {
@@ -762,7 +761,7 @@ export default function Shop(props) {
                   );
                   if (!shouldBuy) return;
                   return axios.post("/api/shop/spendCoins", {
-                    item: stampIndex,
+                    item: stampItem.key,
                     gameId: eligibility.data.gameId,
                   });
                 })

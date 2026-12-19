@@ -39,7 +39,7 @@ function fixture() {
     User: { findOne: () => query({ _id: "host-db", id: "host", name: "Fixture" }) },
   };
   const redis = {
-    getUserInfo: async () => ({ name: "Fixture", redHearts: 5, goldHearts: 5, points: 500 }),
+    getUserInfo: async () => ({ name: "Fixture", goldHearts: 5, points: 500 }),
     getCompRoundInfo: async () => ({
       seasonNumber: 12,
       round: { season: 12, number: 1, currentDay: 1, completed: false, openPhaseEndedAt: null },

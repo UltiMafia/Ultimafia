@@ -69,6 +69,7 @@
     "test:ready-check:browser": "rsbuild build --config rsbuild.ready-check-test.config.ts && node test/run-ready-check.cjs",
     "test:banned:browser": "rsbuild build --config rsbuild.banned-test.config.ts && node test/run-banned.cjs",
     "test:mod-commands:browser": "rsbuild build --config rsbuild.mod-commands-test.config.ts && node test/run-mod-commands.cjs",
+    "test:moderation-tabs:browser": "rsbuild build --config rsbuild.moderation-tabs-test.config.ts && node test/run-moderation-tabs.cjs",
     "test:ban-appeals:browser": "rsbuild build --config rsbuild.ban-appeals-test.config.ts && node test/run-ban-appeals.cjs",
     "perf:chat": "rsbuild build --config rsbuild.chat-perf.config.ts && rsbuild preview --config rsbuild.chat-perf.config.ts",
     "start": "rsbuild dev",

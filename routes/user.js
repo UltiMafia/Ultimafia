@@ -1480,7 +1480,7 @@ router.get("/:id/reports", async function (req, res) {
 
 // Fields of GET /api/user/:id/info that anyone logged in may see. Everything
 // else in the cached user record (birthday, bdayChanged, blockedUsers, settings,
-// dailyChallenges, itemsOwned, hearts, points, heart timers, nameChanged,
+// dailyChallenges, itemsOwned, gold hearts, points, nameChanged,
 // gamesPlayed, achievements, groups, perms, rank, inGame, csrf) is owner-only.
 const PUBLIC_USER_INFO_FIELDS = [
   "id",
