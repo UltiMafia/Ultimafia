@@ -1,4 +1,5 @@
 import React, { useContext, useLayoutEffect, useRef, useState } from "react";
+import { unstable_batchedUpdates } from "react-dom";
 
 import { UserContext, SiteInfoContext } from "Contexts";
 import { RoleCount } from "components/Roles";
@@ -28,6 +29,27 @@ import { usePopoverOpen } from "hooks/usePopoverOpen";
 import { PopoverContent } from "./Popover";
 import { useNavigate } from "react-router-dom";
 import { roleMatchesSearch } from "lib/roleMarkerSetup";
+
+// Every setup on the page measures its icon strip after commit. Reading layout
+// in each component's layout effect interleaves reads with the state updates
+// that prune oversize rows, so one full lobby does a layout pass per row.
+// Collect the reads from a commit into one microtask (still before paint) and
+// publish all the answers in a single React update.
+const pendingMeasurements = new Set();
+let measureScheduled = false;
+function scheduleMeasurement(measure) {
+  pendingMeasurements.add(measure);
+  if (measureScheduled) return;
+  measureScheduled = true;
+  Promise.resolve().then(() => {
+    measureScheduled = false;
+    const measurements = [...pendingMeasurements];
+    pendingMeasurements.clear();
+    unstable_batchedUpdates(() => {
+      for (const run of measurements) run();
+    });
+  });
+}
 
 export default function Setup(props) {
   const user = useContext(UserContext);
@@ -79,38 +101,44 @@ export default function Setup(props) {
 
   // Prevent overflow.
   //
-  // This measures synchronously before paint, and a profile renders one Setup
-  // per game in the history list, so it is worth keeping cheap. offsetLeft /
-  // offsetWidth read the same layout information as getBoundingClientRect()
-  // without allocating a DOMRect per call, and all reads below happen with no
-  // interleaved writes so they resolve against a single layout pass.
+  // The read happens in a microtask before paint, batched with every other
+  // Setup in the same commit. offsetLeft / offsetWidth read the same layout
+  // information as getBoundingClientRect() without allocating a DOMRect per
+  // call, and all reads run before any state is written.
   useLayoutEffect(() => {
     const container = iconContainerRef.current;
     if (!container || !container.lastChild) {
       return;
     }
 
-    // Offsets are relative to the same offsetParent, so they are directly
-    // comparable and no absolute positioning is needed.
-    const containerRightOffset = container.offsetLeft + container.offsetWidth;
-    const lastChild = container.lastChild;
-    const lastChildRightOffset = lastChild.offsetLeft + lastChild.offsetWidth;
+    const measure = () => {
+      if (!container.isConnected || !container.lastChild) return;
+      // Offsets are relative to the same offsetParent, so they are directly
+      // comparable and no absolute positioning is needed.
+      const containerRightOffset = container.offsetLeft + container.offsetWidth;
+      const lastChild = container.lastChild;
+      const lastChildRightOffset = lastChild.offsetLeft + lastChild.offsetWidth;
 
-    if (lastChildRightOffset <= containerRightOffset) {
-      return; // Not overflowing — nothing to prune.
-    }
+      if (lastChildRightOffset <= containerRightOffset) {
+        return; // Not overflowing — nothing to prune.
+      }
 
-    // Children are laid out left to right, so the first one that overflows ends
-    // the run; no need to measure the remainder.
-    let numFittingIcons = 0;
-    for (const child of container.children) {
-      if (child.offsetLeft + child.offsetWidth > containerRightOffset) break;
-      numFittingIcons++;
-    }
+      // Children are laid out left to right, so the first one that overflows ends
+      // the run; no need to measure the remainder.
+      let numFittingIcons = 0;
+      for (const child of container.children) {
+        if (child.offsetLeft + child.offsetWidth > containerRightOffset) break;
+        numFittingIcons++;
+      }
 
-    // Skip the state update (and the extra render plus layout pass it forces)
-    // when the answer has not changed.
-    setMaxIconsPerRow((prev) => (prev === numFittingIcons ? prev : numFittingIcons));
+      // Skip the state update when the answer has not changed.
+      setMaxIconsPerRow((prev) => (prev === numFittingIcons ? prev : numFittingIcons));
+    };
+    scheduleMeasurement(measure);
+
+    return () => {
+      pendingMeasurements.delete(measure);
+    };
   }, [iconContainerRef]);
 
   // Extract events from all setup types
@@ -681,32 +709,26 @@ function getRolesByAlignment(siteInfo, gameType, roles, multi = false) {
         continue;
       }
 
-      for (let roleObj of (siteInfo.roles?.[gameType] ?? [])) {
-        if (roleObj.name === roleName) {
-          const alignment = roleObj.alignment;
+      // /roles/all is a projection of /roles/raw. Use the name index rather
+      // than scanning the whole catalog for every role in every setup.
+      const catalog = siteInfo.rolesRaw?.[gameType];
+      const roleObj = catalog
+        ? catalog[roleName]
+        : siteInfo.roles?.[gameType]?.find((entry) => entry.name === roleName);
+      const alignment = roleObj?.alignment;
+      if (!alignment) continue;
 
-          if (alignment === "Event") {
-            // Track events per roleset
-            if (!eventsPerRoleset[i][role]) {
-              eventsPerRoleset[i][role] = 0;
-            }
-            eventsPerRoleset[i][role] += roles[i][role];
-
-            // Also aggregate events across all rolesets
-            if (!events[role]) {
-              events[role] = 0;
-            }
-            events[role] += roles[i][role];
-            continue;
-          }
-
-          if (!rolesDividedByAlignment[i][alignment])
-            rolesDividedByAlignment[i][alignment] = {};
-
-          rolesDividedByAlignment[i][alignment][role] = roles[i][role];
-          rolesDividedByRoleset[i][role] = roles[i][role];
-        }
+      if (alignment === "Event") {
+        eventsPerRoleset[i][role] = roles[i][role];
+        events[role] = (events[role] || 0) + roles[i][role];
+        continue;
       }
+
+      if (!rolesDividedByAlignment[i][alignment])
+        rolesDividedByAlignment[i][alignment] = {};
+
+      rolesDividedByAlignment[i][alignment][role] = roles[i][role];
+      rolesDividedByRoleset[i][role] = roles[i][role];
     }
   }
 

@@ -166,12 +166,20 @@ function LandingRedirect({ firstPage }) {
   useEffect(() => {
     if (!user.loggedIn) return;
     const url = `/api/game/list?list=all&lobby=${encodeURIComponent(lobby)}&last=Infinity&page=1`;
-    firstPage.current = {
-      url,
-      userId: user.id,
-      started: performance.now(),
-      response: axios.get(url).catch(() => null),
-    };
+    const preload = window.__lobbyLanding;
+    const usePreload = preload?.url === url && preload.lobby === lobby &&
+      performance.now() - preload.started < 5000;
+    if (usePreload) window.__lobbyLanding = null;
+    const entry = usePreload
+      ? { url, userId: user.id, started: preload.started }
+      : { url, userId: user.id, started: performance.now() };
+    entry.response = (usePreload ? preload.promise : axios.get(url).then(({ data }) => data))
+      .then((data) => {
+        if (Array.isArray(data)) entry.games = data;
+        return data;
+      })
+      .catch(() => null);
+    firstPage.current = entry;
   }, [firstPage, user.loggedIn, user.id, lobby]);
   if (!user.loggedIn) return <Navigate to="/welcome" replace />;
   return <Navigate to={`/play?lobby=${encodeURIComponent(lobby)}`} replace />;

@@ -369,7 +369,8 @@ export function UserProvider({
   }, [user.settings]);
 
   useEffect(() => {
-    if (!setSiteTheme) {
+    // Main already supplies the default theme while the session loads.
+    if (!setSiteTheme || !user.loaded) {
       return;
     }
     const custom =

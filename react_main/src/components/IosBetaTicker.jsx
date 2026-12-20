@@ -47,8 +47,8 @@ export default function IosBetaTicker() {
   const [dismissed, setDismissed] = useState(readDismissed);
   const viewportRef = useRef(null);
   const unitRef = useRef(null);
-  const [copies, setCopies] = useState(2);
-  const [durationSec, setDurationSec] = useState(40);
+  const [ticker, setTicker] = useState({ copies: 2, durationSec: 40 });
+  const { copies, durationSec } = ticker;
 
   const onGamePage = location.pathname.startsWith("/game/");
   const show = IOS_BETA_TICKER_ENABLED && !dismissed && !onGamePage;
@@ -69,17 +69,25 @@ export default function IosBetaTicker() {
       // viewport so the bar is full at rest and while scrolling. One extra
       // copy covers rounding and the dismiss button overlapping the edge.
       const needed = Math.max(2, Math.ceil(vw / unitWidth) + 1);
-      setCopies(needed);
-
       const runWidth = needed * unitWidth;
-      setDurationSec(Math.max(20, runWidth / TICKER_SPEED_PX_PER_SEC));
+      const durationSec = Math.max(20, runWidth / TICKER_SPEED_PX_PER_SEC);
+      setTicker((prev) =>
+        prev.copies === needed && prev.durationSec === durationSec
+          ? prev
+          : { copies: needed, durationSec }
+      );
     };
 
-    update();
-
+    // Measuring here directly forces a style and layout pass on the whole
+    // lobby while React is still committing. The observer's first callback
+    // runs in the same frame after layout with those sizes already known.
     if (typeof ResizeObserver === "undefined") {
+      const frame = requestAnimationFrame(update);
       window.addEventListener("resize", update);
-      return () => window.removeEventListener("resize", update);
+      return () => {
+        cancelAnimationFrame(frame);
+        window.removeEventListener("resize", update);
+      };
     }
 
     const ro = new ResizeObserver(update);

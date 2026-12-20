@@ -2,6 +2,40 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <!-- These same-origin XHRs gate the first render. Let the browser start
+         them alongside the JS, without storing a second copy in app state. -->
+    <link rel="preload" as="fetch" crossorigin href="/api/user/info" />
+    <link rel="preload" as="fetch" crossorigin href="/api/roles/raw" />
+    <link rel="preload" as="fetch" crossorigin href="/api/roles/all" />
+    <link rel="preload" as="fetch" crossorigin href="/api/roles/modifiers" />
+    <link rel="preload" as="fetch" crossorigin href="/api/roles/gamesettings" />
+    <link rel="preload" as="fetch" crossorigin href="/api/roles/roletags" />
+    <link rel="preload" as="fetch" crossorigin href="/api/roles/descriptions" />
+    <link rel="preload" as="fetch" crossorigin href="/api/achievements" />
+    <link rel="preload" as="fetch" crossorigin href="/api/items" />
+    <link rel="preload" as="fetch" crossorigin href="/api/stocks/config" />
+    <link rel="preload" as="fetch" crossorigin href="/api/game/openCounts" />
+    <script>
+      // The landing page redirects to the saved lobby as soon as the session
+      // loads. Start that public list request while the bundles are parsing.
+      window.__lobbyLanding = (() => {
+        try {
+          if (location.pathname !== "/") return null;
+          const lobby = localStorage.getItem("lobby") || "All";
+          const url = `/api/game/list?list=all&lobby=${encodeURIComponent(lobby)}&last=Infinity&page=1`;
+          return {
+            url,
+            lobby,
+            started: performance.now(),
+            promise: fetch(url, { credentials: "same-origin" })
+              .then((response) => (response.ok ? response.json() : null))
+              .catch(() => null),
+          };
+        } catch (error) {
+          return null;
+        }
+      })();
+    </script>
     <script>
       // Marks the document as scripted, so the crawlable copy in #root stays
       // hidden (see the rule in the style below). Runs as the head is parsed,

@@ -299,8 +299,6 @@ export function RoleCount({
   const roleRef = useRef();
   const siteInfo = useContext(SiteInfoContext);
 
-  const isPhoneDevice = useIsPhoneDevice();
-
   const {
     popoverOpen: canOpenPopover,
     openByClick,
@@ -329,12 +327,13 @@ export function RoleCount({
     const raw = siteInfo.rolesRaw?.[gameType]?.[roleName];
     const modList = siteInfo.modifiers?.[gameType] ?? [];
     if (!raw) return null;
+    const modifierNameList = modifiers ? modifiers.split("/") : [];
     return {
       ...raw,
-      modifiers: modList.filter((m) =>
-        modifiers?.split("/").includes(m.name)
-      ),
-      modifierNameList: modifiers?.split("/"),
+      modifiers: modifierNameList.length
+        ? modList.filter((m) => modifierNameList.includes(m.name))
+        : [],
+      modifierNameList,
     };
   }, [siteInfo.rolesRaw, siteInfo.modifiers, gameType, roleName, modifiers]);
 
