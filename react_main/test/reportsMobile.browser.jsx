@@ -32,6 +32,27 @@ const reports = [
     rule: "Cheating", assignees: [], createdAt: Date.now() - 7200000,
   },
 ];
+const completedReport = {
+  id: "report-complete-1",
+  status: "complete",
+  completedAt: Date.now() - 86400000,
+  reportedUserId: "reported1",
+  reportedUserName: "ReportedPlayerLongName",
+  reportedUserAvatar: true,
+  reporterId: "reporter1",
+  reporterName: "FirstReporterLongName",
+  reporterAvatar: true,
+  rule: "Insufficient Participation (ISP)",
+  finalRuling: {
+    violationName: "Insufficient Participation (ISP) (2nd Offense)",
+    violationCategory: "Game",
+    banType: "Game",
+    notes: "Confirmed.",
+  },
+  violationTicket: { status: "active", activeUntil: 0 },
+  linkedViolationTicketId: "ticket-1",
+  createdAt: Date.now() - 86400000,
+};
 window.__reportsFixture = { requests: [], alerts: [] };
 axios.get = async (url) => {
   window.__reportsFixture.requests.push(url);
@@ -40,7 +61,9 @@ axios.get = async (url) => {
     return { data: { reports: params.get("status") === "complete" ? [] : reports, totalPages: 1 } };
   }
   if (url.startsWith("/api/mod/reports/")) return { data: reports.find((report) => url.endsWith(report.id)) };
-  if (url.startsWith("/api/user/") && url.endsWith("/reports")) return { data: [] };
+  if (url.startsWith("/api/user/") && url.endsWith("/reports")) {
+    return { data: { reports: url.includes("/reported1/reports") ? [completedReport] : [] } };
+  }
   if (url.startsWith("/api/user/searchName")) return { data: [] };
   throw new Error(`Unexpected GET ${url}`);
 };

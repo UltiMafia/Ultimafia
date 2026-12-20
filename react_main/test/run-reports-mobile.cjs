@@ -9,7 +9,14 @@ const baseline = process.env.BASELINE === "1";
 
 (async () => {
   const server = http.createServer((req, res) => {
-    let file = path.resolve(root, "." + decodeURIComponent(new URL(req.url, "http://localhost").pathname));
+    const pathname = decodeURIComponent(new URL(req.url, "http://localhost").pathname);
+    if (pathname.startsWith("/uploads/")) {
+      // 1x1 PNG for fixture avatars.
+      res.setHeader("Content-Type", "image/png");
+      res.end(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64"));
+      return;
+    }
+    let file = path.resolve(root, "." + pathname);
     if (!file.startsWith(root + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory())
       file = path.join(root, "index.html");
     res.setHeader("Content-Type", ({ ".html": "text/html", ".js": "application/javascript", ".css": "text/css", ".woff2": "font/woff2", ".png": "image/png", ".webp": "image/webp" })[path.extname(file)] || "application/octet-stream");
@@ -51,6 +58,22 @@ const baseline = process.env.BASELINE === "1";
           await page.waitForURL("**/policy/moderation/reports/report-1234567890");
           assert.ok((await page.evaluate(() => window.__reportsFixture.requests)).includes("/api/mod/reports/report-1234567890"));
           await page.getByText("Report #report-1234567890", { exact: true }).waitFor();
+          await page.locator(".verdict-item").first().waitFor();
+          await page.locator(".verdict-item").first().click();
+          const dialog = page.getByRole("dialog");
+          await dialog.getByRole("heading", { name: "Insufficient Participation (ISP) (2nd Offense)" }).waitFor();
+          assert.equal(await dialog.getByText("Reported By", { exact: true }).isVisible(), true);
+          const reporterAvatar = dialog.locator('[href="/user/reporter1"] img.avatar-img');
+          await reporterAvatar.waitFor();
+          assert.match(await reporterAvatar.getAttribute("src"), /^\/uploads\/reporter1_avatar\.webp/);
+          const reportedAvatar = dialog.locator('[href="/user/reported1"] img.avatar-img');
+          await reportedAvatar.waitFor();
+          assert.match(await reportedAvatar.getAttribute("src"), /^\/uploads\/reported1_avatar\.webp/);
+          if (screenshots) {
+            await page.waitForTimeout(300);
+            await dialog.screenshot({ path: path.join(screenshots, `report-modal-${palette}-${width}.png`) });
+          }
+          await dialog.getByRole("button", { name: "Close" }).click();
           await page.getByRole("button", { name: /Back to Reports/ }).click();
           await page.getByRole("button", { name: /view report report-1234567890/i }).waitFor();
           await page.getByRole("combobox", { name: "Status" }).click();
