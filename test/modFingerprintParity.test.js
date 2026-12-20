@@ -118,6 +118,7 @@ describe("moderation fingerprint parity endpoints", function () {
       alts: findHandler(routerLoad.router, "get", "/alts"),
       ban: findHandler(routerLoad.router, "post", "/ban"),
       unban: findHandler(routerLoad.router, "post", "/unban"),
+      link: findHandler(routerLoad.router, "post", "/linkAccounts"),
       unlink: findHandler(routerLoad.router, "post", "/unlinkAccounts"),
       clear: findHandler(routerLoad.router, "post", "/clearAllIPs"),
     };
@@ -297,6 +298,22 @@ describe("moderation fingerprint parity endpoints", function () {
       await handlers.alts(request({ query: { userId: "one" } }), alts);
       alts.body.map((user) => user.id).should.deep.equal(["one"]);
     });
+  });
+
+  it("lets staff remove a manual pair after soft deletion and audits both actions", async function () {
+    await users([{ id: "one", name: "One" }, { id: "two", name: "Two" }]);
+    const body = { userId1: "one", userId2: "two" };
+    const linked = response();
+    await handlers.link(request({ body }), linked);
+    linked.statusCode.should.equal(200);
+    (await models.ManualAccountLink.countDocuments()).should.equal(1);
+    await models.User.updateOne({ id: "two" }, { $set: { deleted: true } });
+    const removed = response();
+    await handlers.unlink(request({ body }), removed);
+    removed.statusCode.should.equal(200);
+    (await models.ManualAccountLink.countDocuments()).should.equal(0);
+    const logs = await models.ModAction.find({ modId: "mod" }).lean();
+    logs.map((row) => row.name).sort().should.deep.equal(["Link Accounts", "Unlink Accounts"]);
   });
 
   it("/unlinkAccounts denies insufficient permissions and rejects missing or self arguments", async function () {

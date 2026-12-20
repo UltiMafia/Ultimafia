@@ -15,6 +15,8 @@ const models = require("../db/models");
 const routeUtils = require("./utils");
 const {
   clearAllLinkEvidence,
+  addAccountLink,
+  removeAccountLink,
   removeSharedLinkEvidence,
 } = require("../modules/accountLinkage");
 const redis = require("../modules/redis");
@@ -2611,23 +2613,20 @@ router.post("/unlinkAccounts", async (req, res) => {
       id: { $in: [userId1, userId2] },
       deleted: false,
     });
-    if (users !== 2) {
+    // Soft deletion must not strand a manual pair. Only clear login
+    // evidence when both accounts are still active.
+    const evidence = users === 2
+      ? await removeSharedLinkEvidence(userId1, userId2)
+      : null;
+    const unlinked = await removeAccountLink(userId1, userId2);
+    if (!evidence && !unlinked) {
       res.status(404);
       res.send("One or both users do not exist.");
       return;
     }
+    const removed = evidence || { ips: [], fingerprintCount: 0 };
 
-    const removed = await removeSharedLinkEvidence(userId1, userId2);
-
-    // A user may have been deleted after the existence check. Do not report a
-    // partial unlink as a successful moderation action.
-    if (!removed) {
-      res.status(404);
-      res.send("One or both users no longer exist.");
-      return;
-    }
-
-    if (removed.ips.length === 0 && removed.fingerprintCount === 0) {
+    if (removed.ips.length === 0 && removed.fingerprintCount === 0 && !unlinked) {
       res.send({
         removedIpCount: 0,
         removedFingerprintCount: 0,
@@ -2637,16 +2636,58 @@ router.post("/unlinkAccounts", async (req, res) => {
       return;
     }
 
-    routeUtils.createModAction(modId, "Unlink Accounts", [userId1, userId2]);
+    await routeUtils.createModAction(modId, "Unlink Accounts", [userId1, userId2]);
     res.send({
       removedIpCount: removed.ips.length,
       removedFingerprintCount: removed.fingerprintCount,
       // Cached clients can show the result without receiving login identifiers.
-      message: `Removed ${removed.ips.length} shared IP address(es) and ${removed.fingerprintCount} shared device-link record(s) from both users.`,
+      message: `Removed ${removed.ips.length} shared IP address(es) and ${removed.fingerprintCount} shared device-link record(s) from both users${unlinked ? ", and the manual account link" : ""}.`,
     });
   } catch (e) {
     logger.error(e);
     errors.serverError(res, "Could not unlink accounts. Please try again.");
+  }
+});
+
+router.post("/linkAccounts", async (req, res) => {
+  res.setHeader("Content-Type", "application/json");
+  try {
+    var modId = await routeUtils.verifyLoggedIn(req);
+    var perm = "viewAlts";
+
+    if (!(await routeUtils.verifyPermission(res, modId, perm))) return;
+
+    var userId1 = String(req.body.userId1 || "").trim();
+    var userId2 = String(req.body.userId2 || "").trim();
+
+    if (!userId1 || !userId2) {
+      res.status(400);
+      res.send("Both users are required.");
+      return;
+    }
+
+    if (userId1 === userId2) {
+      res.status(400);
+      res.send("Users must be different.");
+      return;
+    }
+
+    const users = await models.User.countDocuments({
+      id: { $in: [userId1, userId2] },
+      deleted: false,
+    });
+    if (users !== 2) {
+      res.status(404);
+      res.send("One or both users do not exist.");
+      return;
+    }
+
+    await addAccountLink(userId1, userId2);
+    await routeUtils.createModAction(modId, "Link Accounts", [userId1, userId2]);
+    res.send({ message: "Linked the accounts." });
+  } catch (e) {
+    logger.error(e);
+    errors.serverError(res, "Could not link accounts. Please try again.");
   }
 });
 
@@ -3916,6 +3957,8 @@ router.post("/reports/:id/complete", async (req, res) => {
         report.reportedUserId
       );
       const altAccountIds = rulingArmor.kept;
+      // Promise.all preserves account order, which need not start with the target.
+      const reportedIndex = altAccountIds.indexOf(report.reportedUserId);
 
       const offenseNumber = finalRuling.offenseNumber;
 
@@ -4045,7 +4088,7 @@ router.post("/reports/:id/complete", async (req, res) => {
           )
         );
         bans = await Promise.all(banPromises);
-        ban = bans[0]; // Use the first ban as the primary ban for linking
+        ban = bans[reportedIndex];
 
         // Create mod action for the ban (same as ban command)
         const modActionNames = {
@@ -4107,7 +4150,7 @@ router.post("/reports/:id/complete", async (req, res) => {
         });
       });
       const violationTickets = await Promise.all(violationTicketPromises);
-      violationTicket = violationTickets[0]; // Use the first violation ticket as the primary one
+      violationTicket = violationTickets[reportedIndex];
 
       // Send notification to all alt accounts
       if (banLengthMs >= 0) {

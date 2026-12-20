@@ -42,6 +42,11 @@ const factionRatings = [
 ];
 
 var schemas = {
+  // The sorted pair is the primary key, regardless of the order staff enter it.
+  ManualAccountLink: new mongoose.Schema({
+    _id: { type: String },
+    members: { type: [String], index: true, required: true },
+  }),
   User: new mongoose.Schema({
     id: { type: String, index: true },
     name: { type: String, index: true },

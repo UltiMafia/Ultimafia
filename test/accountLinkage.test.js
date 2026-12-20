@@ -17,6 +17,33 @@ describe("modules/accountLinkage", function () {
     if (database) await database.close();
   });
 
+  it("stores one symmetric manual pair through failures and concurrent edits", async function () {
+    const { addAccountLink, removeAccountLink } = loaded.loaded;
+    await models.User.create([{ id: "a", name: "A" }, { id: "b", name: "B" }]);
+    const check = async (linked) => {
+      const a = await getDirectLinkedAccountIds("a");
+      const b = await getDirectLinkedAccountIds("b");
+      a.includes("b").should.equal(linked);
+      b.includes("a").should.equal(linked);
+      (await models.ManualAccountLink.countDocuments()).should.equal(Number(linked));
+    };
+    const update = models.ManualAccountLink.updateOne;
+    try {
+      models.ManualAccountLink.updateOne = async () => { throw new Error("write failed"); };
+      await require("node:assert/strict").rejects(addAccountLink("a", "b"), /write failed/);
+    } finally {
+      models.ManualAccountLink.updateOne = update;
+    }
+    await check(false);
+    await addAccountLink("a", "b");
+    await addAccountLink("b", "a");
+    await check(true);
+    await Promise.all([removeAccountLink("b", "a"), addAccountLink("a", "b")]);
+    await check(Boolean(await models.ManualAccountLink.exists({ members: "a" })));
+    await removeAccountLink("a", "b");
+    await check(false);
+  });
+
   it("matches direct IP and exact same-record fingerprint links without stable-only or transitive expansion", async function () {
     await models.User.create([
       {
