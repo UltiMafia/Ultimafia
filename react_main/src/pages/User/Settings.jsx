@@ -1360,7 +1360,6 @@ export default function Settings() {
           {/* Manage Family Section - Leader */}
           {userFamily && userFamily.isLeader && (
             <Box>
-              <Divider sx={{ my: 2 }} />
               <Typography variant="h4" sx={{ mb: 2 }}>
                 Manage Family
               </Typography>
@@ -1656,7 +1655,6 @@ export default function Settings() {
           {/* Manage Family Section - Member */}
           {userFamily && !userFamily.isLeader && (
             <Box>
-              <Divider sx={{ my: 2 }} />
               <Typography variant="h4" sx={{ mb: 2 }}>
                 Manage Family
               </Typography>

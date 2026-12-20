@@ -63,6 +63,7 @@ const mime = { ".html": "text/html", ".js": "application/javascript", ".css": "t
         if (route === "/user/settings/family") {
           assert.equal(await page.getByText("0", { exact: true }).count(), 0);
           assert.equal(await page.getByRole("button", { name: "Leave Family" }).count(), 1);
+          assert.equal(await page.locator(".MuiDivider-root").count(), 0);
         }
         if (route === "/policy/moderation") {
           const entry = page.getByText("longmoderationentry".repeat(12), { exact: true });
