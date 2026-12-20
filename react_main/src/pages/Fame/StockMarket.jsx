@@ -49,7 +49,7 @@ import Sparkline from "../../components/Sparkline";
 
 const stockTableSx = {
   "& .MuiTableCell-root": {
-    px: 1.25,
+    px: 1,
     py: 0.75,
     verticalAlign: "middle",
   },
