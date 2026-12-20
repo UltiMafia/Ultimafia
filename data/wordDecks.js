@@ -174,14 +174,12 @@ module.exports = [
     id: "default",
     name: "Classics",
     description: `Categories: ${classicsCategories.join(", ")}`,
-    coverPhoto: "/wordDecks/cover-default-items.webp",
     words: classicsWords,
   },
   {
     id: "default-ultimafia",
     name: "Ultimafia",
     description: `Categories: ${ultimafiaCategories.join(", ")}`,
-    coverPhoto: "/wordDecks/cover-default-ultimafia.webp",
     words: ultimafiaWords,
   },
 ];

@@ -31,7 +31,7 @@ export default function AnonymousDeck({ deck }) {
         spacing={1.5}
         sx={{ alignItems: "center", minWidth: 0, flex: 1, cursor: "pointer" }}
       >
-        <DeckCover coverPhoto={deck.coverPhoto} />
+        <DeckCover coverPhoto={deck.coverPhoto} previews={previews} />
         <Box sx={{ minWidth: 0, flex: 1 }}>
           <Typography
             variant="subtitle1"

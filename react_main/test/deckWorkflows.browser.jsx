@@ -21,8 +21,8 @@ document.documentElement.classList.add(`${palette}-mode`);
 const profiles = Array.from({ length: 5 }, (_, i) => ({
   id: `profile${i}`, name: `Profile ${i + 1}`, color: "#ffffff", avatar: "",
 }));
-const character = { id: "character1", name: "Characters", profiles, profileCount: 5, vote: 0, voteCount: 0 };
-const word = { id: "word1", name: "Words", description: "A word deck", wordCount: 20, wordPreview: ["apple"], words: Array.from({length: 20}, (_, i) => `word${String.fromCharCode(97 + i)}`) };
+const character = { id: "character1", name: "Characters", profiles, profilePreviews: profiles, profileCount: 5, vote: 0, voteCount: 0 };
+const word = { id: "word1", name: "Words", description: "A word deck", coverPhoto: "/wordDecks/cover-default-items.webp", wordCount: 20, wordPreview: ["apple", "banana", "cherry", "dragon", "eagle"], words: Array.from({length: 20}, (_, i) => `word${String.fromCharCode(97 + i)}`) };
 window.__deckFixture = { posts: [], alerts: [] };
 axios.get = async (url, config = {}) => {
   if (url === "/api/user/settings/data" || url === "/api/user/accounts") return { data: {} };

@@ -65,6 +65,13 @@ const mime = { ".html": "text/html", ".js": "application/javascript", ".css": "t
           assert.equal(await page.getByRole("button", { name: "Leave Family" }).count(), 1);
           assert.equal(await page.locator(".MuiDivider-root").count(), 0);
         }
+        if (route === "/play/decks" || route === "/play/wordDecks") {
+          const cover = page.locator('[data-deck-cover="generated"]').first();
+          await cover.waitFor();
+          assert.equal(await cover.locator("> *").count(), 4);
+          const box = await cover.boundingBox();
+          assert.ok(Math.abs(box.width / box.height - 16 / 9) < 0.05, `cover aspect ratio at ${width}px: ${JSON.stringify(box)}`);
+        }
         if (route === "/policy/moderation") {
           const entry = page.getByText("longmoderationentry".repeat(12), { exact: true });
           await entry.waitFor();

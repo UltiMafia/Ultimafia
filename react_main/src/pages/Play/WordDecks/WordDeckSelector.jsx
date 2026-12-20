@@ -321,7 +321,11 @@ function WordDeckRow(props) {
           spacing={1.5}
           sx={{ alignItems: "center", minWidth: 0, flex: 1 }}
         >
-          <DeckCover coverPhoto={deck.coverPhoto} cacheVal={siteInfo.cacheVal} />
+          <DeckCover
+            coverPhoto={deck.coverPhoto}
+            cacheVal={siteInfo.cacheVal}
+            words={wordPreview}
+          />
           <Box sx={{ minWidth: 0, flex: 1 }}>
             <Typography
               variant="subtitle1"
