@@ -39,6 +39,10 @@ const { chromium } = require(playwrightPath);
   };
   try {
     browser = await chromium.launch({ headless: true, executablePath });
+    await test("forum text is not justified by the community wrapper", async p => {
+      const alignment = await p.locator(".thread-wrapper .md-content").first().evaluate(el => getComputedStyle(el).textAlign);
+      assert.equal(alignment, "start");
+    });
     for (const fail of [false, true]) for (const nav of [false, true]) {
       await test("delayed " + (fail ? "failure" : "success") + (nav ? " with pagination" : " control"), async p => {
         await open(p); await button(p, "Toggle 2-second delay").click();

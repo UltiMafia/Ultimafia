@@ -82,7 +82,7 @@ function Fixture() {
   function remount() { setGeneration((value) => value + 1); }
   return (
     <SiteInfoContext.Provider value={siteInfo}><UserContext.Provider value={user}>
-      <div style={{ padding: 20 }}>
+      <div style={{ padding: 20, textAlign: "justify" }}>
         <h1>Forum reply fixture — no live posts</h1>
         <div style={{ background: "#222" }}>
           <Button onClick={async () => {
