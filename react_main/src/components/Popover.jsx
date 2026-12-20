@@ -85,6 +85,8 @@ export const InfoPopover = function ({
   icon,
   subTitle,
   sheetRequestRef,
+  anchorOrigin = { vertical: "center", horizontal: "right" },
+  transformOrigin = { vertical: "center", horizontal: "left" },
 }) {
   // Every hook lives above the early returns.
   //
@@ -133,14 +135,8 @@ export const InfoPopover = function ({
         open={showPopover !== false && popoverOpen}
         sx={{ pointerEvents: openByClick ? "auto" : "none" }}
         anchorEl={anchorEl}
-        anchorOrigin={{
-          vertical: "center",
-          horizontal: "right",
-        }}
-        transformOrigin={{
-          vertical: "center",
-          horizontal: "left",
-        }}
+        anchorOrigin={anchorOrigin}
+        transformOrigin={transformOrigin}
         onClose={closePopover}
         disableScrollLock
         disableRestoreFocus
@@ -271,8 +267,6 @@ export function usePopover({ path, type, postprocessData, onData }) {
     role: "button",
     tabIndex: 0,
     onClick: clickWithSheet,
-    onMouseEnter: isPhone ? undefined : handleMouseEnter,
-    onMouseLeave: isPhone ? undefined : handleMouseLeave,
     onKeyDown: (event) => activateOnEnterOrSpace(event, clickWithSheet),
     "aria-haspopup": "true",
     "aria-expanded": popoverOpen,

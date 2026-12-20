@@ -74,27 +74,50 @@ export default function AnonymousDeck({ deck }) {
       spacing={1.5}
       sx={{ alignItems: "center", minWidth: 0, flex: 1 }}
     >
-      <InfoPopover {...popoverProps} title={displayName} />
+      <InfoPopover
+        {...popoverProps}
+        title={displayName}
+        anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
+        transformOrigin={{ vertical: "top", horizontal: "left" }}
+      />
       <Stack
-        {...popoverProps.interactiveProps}
-        aria-label={`View deck ${displayName}`}
         direction="row"
         spacing={1.5}
-        sx={{ alignItems: "center", minWidth: 0, flex: 1, cursor: "pointer" }}
+        sx={{ alignItems: "center", minWidth: 0, flex: 1 }}
       >
         <DeckCover coverPhoto={deck.coverPhoto} previews={previews} />
         <Box sx={{ minWidth: 0, flex: 1 }}>
-          <Typography
-            variant="subtitle1"
+          <Box
+            component="button"
+            type="button"
+            {...popoverProps.interactiveProps}
+            aria-label={`View deck ${displayName}`}
             sx={{
-              display: "block",
-              fontWeight: 700,
-              lineHeight: 1.35,
+              display: "inline",
+              m: 0,
+              p: 0,
+              border: 0,
+              bgcolor: "transparent",
+              color: "inherit",
+              font: "inherit",
+              textAlign: "left",
               overflowWrap: "anywhere",
+              cursor: "pointer",
+              "&:hover": { textDecoration: "underline" },
             }}
           >
-            {displayName}
-          </Typography>
+            <Typography
+              component="span"
+              variant="subtitle1"
+              sx={{
+                fontWeight: 700,
+                lineHeight: 1.35,
+                overflowWrap: "anywhere",
+              }}
+            >
+              {displayName}
+            </Typography>
+          </Box>
           <Stack
             direction="row"
             spacing={0.75}

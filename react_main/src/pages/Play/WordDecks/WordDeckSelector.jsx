@@ -338,13 +338,16 @@ function WordDeckRow(props) {
               setItemHolder={props.setDecks}
             />
           )}
-          <InfoPopover {...popoverProps} title={displayName} />
+          <InfoPopover
+            {...popoverProps}
+            title={displayName}
+            anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
+            transformOrigin={{ vertical: "top", horizontal: "left" }}
+          />
           <Stack
-            {...popoverProps.interactiveProps}
-            aria-label={`View deck ${displayName}`}
             direction="row"
             spacing={1.5}
-            sx={{ alignItems: "center", minWidth: 0, flex: 1, cursor: "pointer" }}
+            sx={{ alignItems: "center", minWidth: 0, flex: 1 }}
           >
             <DeckCover
               coverPhoto={deck.coverPhoto}
@@ -352,12 +355,37 @@ function WordDeckRow(props) {
               words={wordPreview}
             />
             <Box sx={{ minWidth: 0, flex: 1 }}>
-              <Typography
-                variant="subtitle1"
-                sx={{ fontWeight: 700, lineHeight: 1.35, overflowWrap: "anywhere" }}
+              <Box
+                component="button"
+                type="button"
+                {...popoverProps.interactiveProps}
+                aria-label={`View deck ${displayName}`}
+                sx={{
+                  display: "inline",
+                  m: 0,
+                  p: 0,
+                  border: 0,
+                  bgcolor: "transparent",
+                  color: "inherit",
+                  font: "inherit",
+                  textAlign: "left",
+                  overflowWrap: "anywhere",
+                  cursor: "pointer",
+                  "&:hover": { textDecoration: "underline" },
+                }}
               >
-                {displayName}
-              </Typography>
+                <Typography
+                  component="span"
+                  variant="subtitle1"
+                  sx={{
+                    fontWeight: 700,
+                    lineHeight: 1.35,
+                    overflowWrap: "anywhere",
+                  }}
+                >
+                  {displayName}
+                </Typography>
+              </Box>
               {deck.description && (
                 <Typography
                   variant="body2"

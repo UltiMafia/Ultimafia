@@ -82,8 +82,33 @@ const mime = { ".html": "text/html", ".js": "application/javascript", ".css": "t
           }
           const expectedPopover =
             route === "/play/decks" ? "Profiles (5)" : "Words (20)";
-          await page.getByRole("button", { name: /^View deck / }).first().click();
+          const trigger = page.getByRole("button", { name: /^View deck / }).first();
+          if (width >= 900) {
+            await trigger.hover();
+            await page.waitForTimeout(400);
+            assert.equal(await page.getByText(expectedPopover, { exact: true }).count(), 0);
+            await page.locator("[data-deck-cover]").first().click();
+            await page.waitForTimeout(300);
+            assert.equal(await page.getByText(expectedPopover, { exact: true }).count(), 0);
+          }
+          const triggerBox = await trigger.boundingBox();
+          await trigger.click();
           await page.getByText(expectedPopover, { exact: true }).last().waitFor();
+          if (width >= 900) {
+            const popoverBox = await page.locator(".MuiPopover-paper").last().boundingBox();
+            assert.ok(
+              popoverBox.x >= triggerBox.x - 16 &&
+                popoverBox.x <= triggerBox.x + triggerBox.width + 16,
+              `popover should align with the deck title at ${width}px: ` +
+                JSON.stringify({ triggerBox, popoverBox }),
+            );
+            assert.ok(
+              popoverBox.y >= triggerBox.y &&
+                popoverBox.y <= triggerBox.y + triggerBox.height + 40,
+              `popover should sit below the deck title at ${width}px: ` +
+                JSON.stringify({ triggerBox, popoverBox }),
+            );
+          }
           await page.mouse.click(2, 2);
           await page.getByText(expectedPopover, { exact: true }).last().waitFor({ state: "hidden" });
           if (route === "/play/wordDecks") {
