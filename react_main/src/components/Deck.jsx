@@ -1,75 +1,83 @@
-import React, { useContext, useEffect, useRef } from "react";
+import React, { useContext } from "react";
+import { Box, Stack, Typography } from "@mui/material";
 import { filterProfanity } from "./Basic";
 import { UserContext } from "../Contexts";
-import "css/deck.css";
 import { usePopover, InfoPopover } from "components/Popover";
-import { Typography } from "@mui/material";
+import DeckCover from "./DeckCover";
 
-export default function AnonymousDeck(props) {
+export default function AnonymousDeck({ deck }) {
   const user = useContext(UserContext);
   const popoverProps = usePopover({
-    path: `/api/deck/${props.deck.id}`,
+    path: `/api/deck/${deck.id}`,
     type: "deck",
   });
-  const { handleClick } = popoverProps;
-
-  const deck = props.deck;
   const previews = deck.profilePreviews || [];
   const profileCount =
     deck.profileCount != null
       ? deck.profileCount
       : (deck.profiles && deck.profiles.length) || 0;
+  const displayName = filterProfanity(deck.name || "", user.settings);
 
-  let displayName = deck.name;
   return (
-    <div className="deck deck-listing">
-      <InfoPopover
-        {...popoverProps}
-        title={filterProfanity(deck.name, user.settings)}
-      />
-      <div
-        className={`deck-cover ${deck.coverPhoto ? "" : "no-cover"}`}
-        onClick={handleClick}
-        style={
-          deck.coverPhoto
-            ? { backgroundImage: `url(/uploads${deck.coverPhoto})` }
-            : undefined
-        }
-      />
-      <div className="deck-listing-info">
-        <Typography
-          className="deck-name"
-          onClick={handleClick}
-          style={{ cursor: "pointer" }}
-        >
-          {displayName}
-        </Typography>
-        <div
-          className="deck-preview-row"
-          onClick={handleClick}
-          style={{ cursor: "pointer" }}
-        >
-          {previews.map((profile) => (
-            <div
-              key={profile.id}
-              className="deck-preview-avatar"
-              title={filterProfanity(profile.name || "", user.settings)}
-              style={
-                profile.avatar
-                  ? {
-                      backgroundImage: `url(/uploads${profile.avatar})`,
-                      borderColor: profile.color || "transparent",
-                    }
-                  : { borderColor: profile.color || "transparent" }
-              }
-            />
-          ))}
-          <span className="deck-profile-count">
-            {profileCount} {profileCount === 1 ? "profile" : "profiles"}
-          </span>
-        </div>
-      </div>
-    </div>
+    <Stack
+      direction="row"
+      spacing={1.5}
+      sx={{ alignItems: "center", minWidth: 0, flex: 1 }}
+    >
+      <InfoPopover {...popoverProps} title={displayName} />
+      <Stack
+        {...popoverProps.interactiveProps}
+        direction="row"
+        spacing={1.5}
+        sx={{ alignItems: "center", minWidth: 0, flex: 1, cursor: "pointer" }}
+      >
+        <DeckCover coverPhoto={deck.coverPhoto} />
+        <Box sx={{ minWidth: 0, flex: 1 }}>
+          <Typography
+            variant="subtitle1"
+            sx={{
+              display: "block",
+              fontWeight: 700,
+              lineHeight: 1.35,
+              overflowWrap: "anywhere",
+            }}
+          >
+            {displayName}
+          </Typography>
+          <Stack
+            direction="row"
+            spacing={0.75}
+            sx={{ alignItems: "center", mt: 0.75, flexWrap: "wrap" }}
+          >
+            {previews.map((profile) => (
+              <Box
+                key={profile.id}
+                title={filterProfanity(profile.name || "", user.settings)}
+                sx={{
+                  width: 28,
+                  height: 28,
+                  flexShrink: 0,
+                  borderRadius: "50%",
+                  border: "2px solid",
+                  borderColor: profile.avatar
+                    ? profile.color || "divider"
+                    : profile.color || "divider",
+                  bgcolor: "action.hover",
+                  backgroundImage: profile.avatar
+                    ? `url(/uploads${profile.avatar})`
+                    : undefined,
+                  backgroundSize: "cover",
+                  backgroundPosition: "center",
+                }}
+              />
+            ))}
+            <Typography variant="caption" color="text.secondary">
+              {profileCount} {profileCount === 1 ? "profile" : "profiles"}
+            </Typography>
+          </Stack>
+        </Box>
+      </Stack>
+    </Stack>
   );
 }
 

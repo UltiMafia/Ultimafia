@@ -107,11 +107,17 @@ function FamilyCard({ family }) {
           <FamilyAvatar family={family} />
           <Box sx={{ minWidth: 0, flex: 1 }}>
             <Typography
+              component={RouterLink}
+              to={`/user/family/${family.id}`}
               variant="h3"
               sx={{
+                display: "block",
+                color: "inherit",
+                textDecoration: "none",
                 overflow: "hidden",
                 textOverflow: "ellipsis",
                 whiteSpace: "nowrap",
+                "&:hover": { color: "primary.main", textDecoration: "underline" },
               }}
             >
               {family.name}
@@ -207,18 +213,6 @@ function FamilyCard({ family }) {
           </Grid>
         </Grid>
 
-        <Button
-          component={RouterLink}
-          to={`/user/family/${family.id}`}
-          variant="text"
-          size="small"
-          sx={{ alignSelf: "flex-start" }}
-          startIcon={
-            <Box component="i" className="fas fa-eye" aria-hidden="true" />
-          }
-        >
-          View Family
-        </Button>
       </Stack>
     </Paper>
   );

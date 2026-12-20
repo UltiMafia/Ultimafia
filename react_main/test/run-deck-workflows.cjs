@@ -26,8 +26,8 @@ const mime = { ".html": "text/html", ".js": "application/javascript", ".css": "t
       for (const [route, text] of [
         ["/play/decks", "Characters"],
         ["/play/wordDecks", "Words"],
-        ["/play/createDeck?edit=character1", "Edit character deck"],
-        ["/play/createWordDeck?edit=word1", "Edit word deck"],
+        ["/play/createDeck?edit=character1", "Cover photo"],
+        ["/play/createWordDeck?edit=word1", "Cover photo"],
         ["/community/families", "A populated family"],
         ["/learn/glossary", "Glossary"],
         ["/user/settings/family", "Manage Family"],
@@ -36,9 +36,12 @@ const mime = { ".html": "text/html", ".js": "application/javascript", ".css": "t
         await page.goto(origin + route + (route.includes("?") ? "&" : "?") + `palette=${palette}`);
         await page.getByText(text, { exact: true }).first().waitFor();
         if (route.startsWith("/play/createWordDeck")) {
-          await page.getByLabel("Deck Name").waitFor();
+          await page.getByLabel("Deck name").waitFor();
           await page.waitForFunction(() => document.getElementById("deck-name-input")?.value === "Words");
-          assert.equal(await page.getByRole("button", { name: "Save Changes" }).isEnabled(), true);
+          assert.equal(await page.getByRole("button", { name: "Save changes" }).isEnabled(), true);
+        }
+        if (route.startsWith("/play/createDeck")) {
+          await page.waitForFunction(() => document.getElementById("deck-name-input")?.value === "Characters");
         }
         const overflow = await page.evaluate(() => ({
           width: document.documentElement.scrollWidth,
@@ -47,10 +50,11 @@ const mime = { ".html": "text/html", ".js": "application/javascript", ".css": "t
         }));
         assert.ok(overflow.width <= overflow.viewport, `${route} overflows at ${width}px: ${JSON.stringify(overflow)}`);
         if (route === "/community/families") {
-          const view = page.getByRole("link", { name: /View Family/ });
-          assert.equal(await view.count(), 1);
-          assert.equal(await view.getAttribute("href"), "/user/family/family1");
-          assert.equal(await view.evaluate((el) => getComputedStyle(el).backgroundColor), "rgba(0, 0, 0, 0)");
+          assert.equal(await page.getByText("View Family").count(), 0);
+          const home = page.getByRole("link", { name: "A populated family", exact: true });
+          assert.equal(await home.count(), 1);
+          assert.equal(await home.getAttribute("href"), "/user/family/family1");
+          assert.equal(await home.evaluate((el) => getComputedStyle(el).textDecorationLine), "none");
         }
         if (route === "/learn/glossary") {
           assert.equal(await page.locator("table").count(), 1);
@@ -85,23 +89,23 @@ const mime = { ".html": "text/html", ".js": "application/javascript", ".css": "t
       assert.equal(posts[1].body["5"].deckId, "character1");
       await page.goto(origin + `/play/createWordDeck?edit=word1&palette=${palette}`);
       await page.waitForFunction(() => document.getElementById("deck-name-input")?.value === "Words");
-      await page.getByRole("button", { name: "Save Changes" }).click();
+      await page.getByRole("button", { name: "Save changes" }).click();
       await page.waitForFunction(() => window.__deckFixture.posts.some((p) => p.url === "/api/wordDeck/create"));
       const wordPost = await page.evaluate(() => window.__deckFixture.posts.find((p) => p.url === "/api/wordDeck/create"));
       assert.equal(wordPost.body.words.length, 20);
       await page.goto(origin + `/play/decks?deck=character1&palette=${palette}`);
       await page.getByText("Characters", { exact: true }).waitFor();
-      await page.getByRole("button", { name: "Yours" }).click();
-      await page.getByRole("button", { name: "Delete" }).waitFor();
+      await page.getByRole("tab", { name: "Yours" }).click();
+      await page.getByRole("button", { name: "Delete deck" }).waitFor();
       page.once("dialog", (dialog) => dialog.dismiss());
-      await page.getByRole("button", { name: "Delete" }).click();
+      await page.getByRole("button", { name: "Delete deck" }).click();
       assert.equal(await page.evaluate(() => window.__deckFixture.posts.length), 0);
       await page.goto(origin + `/play/wordDecks?deck=word1&palette=${palette}`);
       await page.getByText("Words", { exact: true }).waitFor();
-      await page.getByRole("button", { name: "Yours" }).click();
-      await page.getByRole("button", { name: "Delete" }).waitFor();
+      await page.getByRole("tab", { name: "Yours" }).click();
+      await page.getByRole("button", { name: "Delete deck" }).waitFor();
       page.once("dialog", (dialog) => dialog.dismiss());
-      await page.getByRole("button", { name: "Delete" }).click();
+      await page.getByRole("button", { name: "Delete deck" }).click();
       assert.equal(await page.evaluate(() => window.__deckFixture.posts.length), 0);
       assert.deepEqual(errors, []);
       await page.close();
