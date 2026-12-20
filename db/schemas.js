@@ -1342,19 +1342,6 @@ var schemas = {
       toJSON: { virtuals: true },
     }
   ),
-  SiteActivity: new mongoose.Schema(
-    {
-      id: { type: String, index: true },
-      type: { type: String, index: true },
-      actorId: { type: String, index: true },
-      meta: mongoose.Schema.Types.Mixed,
-      date: { type: Number, index: true },
-    },
-    {
-      toObject: { virtuals: true },
-      toJSON: { virtuals: true },
-    }
-  ),
   // One per user block (blocker -> blocked). The block itself (User.blockedUsers)
   // stops communication right away; game joins are only blocked once staff
   // approve the request. Deleted when the blocker unblocks.

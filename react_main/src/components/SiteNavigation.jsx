@@ -22,8 +22,7 @@ const sections = [
   ]],
   ["Community", [
     ["Families", "/community/families", "users-crown"],
-    ["Live feed", "/activity/livefeed", "clock"],
-    ["Metrics", "/activity/metrics", "analytics"],
+    ["Metrics", "/activity/metrics", "analytics", "member"],
     ["Feedback", "/community/feedback", "lightbulb"],
     ["Contributors", "/fame/contributors", "code"],
     ["Donors", "/fame/donors", "box-heart"],

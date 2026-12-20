@@ -31,7 +31,6 @@ describe("Signing in to a site-banned account", function () {
   before(async function () {
     database = await createFingerprintMongo();
     models = database.models;
-    models.SiteActivity = models.User.db.model("SiteActivity", schemas.SiteActivity);
     for (const [name, value] of Object.entries({ NODE_ENV: "test", EMAIL_DOMAINS: '["example.test"]', FIREBASE_JSON_FILE: "ban-signin-firebase-fixture.json", IP_API_IGNORE: "true" })) {
       environment.set(name, process.env[name]);
       process.env[name] = value;

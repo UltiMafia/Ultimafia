@@ -22,7 +22,6 @@ describe("Blocked IP range restrictions", function () {
   before(async function () {
     database = await createFingerprintMongo();
     models = database.models;
-    models.SiteActivity = models.User.db.model("SiteActivity", schemas.SiteActivity);
     models.FingerprintDiagnostic = models.User.db.model("FingerprintDiagnostic", schemas.FingerprintDiagnostic);
     for (const [name, value] of Object.entries({
       NODE_ENV: "test",
