@@ -10,6 +10,7 @@ const sections = [
     ["Forums", "/community/forums", "comments"],
     ["Users", "/community/users", "users"],
     ["Learn", "/learn/games", "book"],
+    ["Tutorial", "/play/tutorial", "graduation-cap"],
     ["Hall of Fame", "/fame/hall-of-fame", "crown"],
   ]],
   ["Play", [
@@ -28,7 +29,6 @@ const sections = [
     ["Donors", "/fame/donors", "box-heart"],
   ]],
   ["Help", [
-    ["Tutorial", "/play/tutorial", "graduation-cap"],
     ["Glossary", "/learn/glossary", "search"],
     ["Rules", "/policy/rules", "flag"],
     ["Moderation", "/policy/moderation", "badge-check"],
