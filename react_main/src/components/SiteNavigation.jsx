@@ -43,7 +43,7 @@ export default function SiteNavigation({ user, collapsed, onToggle, children }) 
   return (
     <Stack component="aside" sx={{
       position: "fixed", inset: "0 auto 0 0", width: "var(--sidebar-width, 240px)",
-      bgcolor: "background.paper", color: "text.primary", zIndex: "appBar",
+      bgcolor: "background.paper", color: "text.primary",
       borderRight: 1, borderColor: "divider",
     }}>
       <Stack direction="row" alignItems="center" justifyContent={collapsed ? "center" : "space-between"}

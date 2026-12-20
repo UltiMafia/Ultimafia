@@ -191,7 +191,8 @@ function Main(props) {
   const isPhoneDevice = useIsPhoneDevice();
 
   const location = useLocation();
-
+  const isFamePage =
+    location.pathname === "/fame" || location.pathname.startsWith("/fame/");
   const narrowDesktop = useMediaQuery("(max-width: 1199px)");
   const [collapsed, setCollapsed] = useState(() => {
     const saved = localStorage.getItem("sidebarCollapsed");
@@ -298,7 +299,7 @@ function Main(props) {
           margin: "0 auto",
           px: isPhoneDevice ? 1 : 3,
           py: 1,
-          width: "1080px",
+          width: isFamePage ? { xs: "100%", lg: "1328px" } : "1080px",
           maxWidth: "100%",
         }}>
           <Announcement

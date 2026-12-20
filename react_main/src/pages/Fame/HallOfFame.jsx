@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useMemo, useState } from "react";
+import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import {
   Box,
@@ -43,13 +43,14 @@ const CATEGORY_OPTIONS = [
 const TIME_RANGE_OPTIONS = [{ value: "all", label: "All Time" }];
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
 
-function getColumns(category, isPhoneDevice) {
-  const compactColumns = [
-    { label: "Rank", sortKey: null },
-    { label: "User", sortKey: "username" },
-    { label: "Metric", sortKey: null },
-  ];
-  if (isPhoneDevice) return compactColumns;
+function getColumns(category, compact) {
+  if (compact) {
+    return [
+      { label: "Rank", sortKey: null },
+      { label: "User", sortKey: "username" },
+      { label: "Metric", sortKey: null },
+    ];
+  }
 
   switch (category) {
     case "loot":
@@ -117,7 +118,7 @@ function renderMobileMetric(user, category) {
     case "skillRating":
     default:
       return (
-        <Stack direction="row" spacing={0.5} alignItems="center" justifyContent="flex-end">
+        <Stack component="span" direction="row" spacing={0.5} alignItems="center" justifyContent="flex-end">
           {TIER_ICONS[user.skillTier] && (
             <img src={TIER_ICONS[user.skillTier]} alt={user.skillTier} style={{ width: 16, height: 16 }} />
           )}
@@ -136,13 +137,34 @@ const StandingsTable = React.memo(function StandingsTable({
   sortDirection,
   onSort,
 }) {
-  const columns = getColumns(category, isPhoneDevice);
+  const tableRef = useRef(null);
+  const [tableWidth, setTableWidth] = useState(0);
+
+  useLayoutEffect(() => {
+    const element = tableRef.current;
+    if (!element) return;
+
+    const updateWidth = () => setTableWidth(element.clientWidth);
+    updateWidth();
+
+    const observer = new ResizeObserver(updateWidth);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  // The desktop table needs room for all seven columns. A narrow window with
+  // the sidebar expanded can fall well below that before the phone breakpoint.
+  const compact = isPhoneDevice || (tableWidth > 0 && tableWidth < 820);
+  const columns = getColumns(category, compact);
   const desktopMetricColumnCount = Math.max(columns.length - 3, 0);
   const desktopGridTemplate = `3em minmax(0, 1.6fr) minmax(0, 1.4fr)${
     desktopMetricColumnCount
       ? ` repeat(${desktopMetricColumnCount}, minmax(4.5em, 0.8fr))`
       : ""
   }`;
+  const rowGridTemplate = compact
+    ? "3em minmax(0, 1fr)"
+    : desktopGridTemplate;
   function renderColumnLabel(column) {
     const label = (
       <Typography variant="caption" sx={{ fontWeight: 700 }}>
@@ -158,20 +180,19 @@ const StandingsTable = React.memo(function StandingsTable({
   }
 
   return (
-    <Stack direction="column" spacing={1} divider={<Divider flexItem />}>
+    <Stack ref={tableRef} direction="column" spacing={1} divider={<Divider flexItem />} sx={{ minWidth: 0 }}>
       <Box
         sx={{
           display: "grid",
-          gridTemplateColumns: isPhoneDevice
-            ? "3em minmax(0, 1fr) minmax(0, 7em)"
-            : desktopGridTemplate,
+          gridTemplateColumns: rowGridTemplate,
           gap: 1,
           alignItems: "center",
           fontWeight: 700,
+          px: 1,
         }}
       >
-        {columns.map((column) =>
-          column.sortKey && !isPhoneDevice ? (
+        {columns.map((column, index) =>
+          compact && index === 2 ? null : column.sortKey && !compact ? (
             <TableSortLabel
               key={column.label}
               active={sortBy === column.sortKey}
@@ -182,8 +203,17 @@ const StandingsTable = React.memo(function StandingsTable({
               {renderColumnLabel(column)}
             </TableSortLabel>
           ) : (
-            <Box key={column.label} sx={{ justifySelf: "start" }}>
+            <Box
+              key={column.label}
+              sx={{
+                justifySelf: "start",
+                ...(compact && index === 1
+                  ? { display: "flex", width: "100%", justifyContent: "space-between" }
+                  : {}),
+              }}
+            >
               {renderColumnLabel(column)}
+              {compact && index === 1 && renderColumnLabel(columns[2])}
             </Box>
           )
         )}
@@ -196,35 +226,53 @@ const StandingsTable = React.memo(function StandingsTable({
             key={user.userId}
             sx={{
               display: "grid",
-              gridTemplateColumns: isPhoneDevice
-                ? "3em minmax(0, 1fr) minmax(0, 7em)"
-                : desktopGridTemplate,
+              gridTemplateColumns: rowGridTemplate,
               gap: 1,
-              alignItems: "center",
+              alignItems: compact ? "start" : "center",
               borderRadius: 1,
               px: 1,
               py: 0.5,
+              minWidth: 0,
               backgroundColor: isCurrentUser ? "action.selected" : "transparent",
             }}
           >
             <Typography variant="h4">{user.rank}.</Typography>
-            <Box sx={{ overflowX: "clip" }}>
-              <NameWithAvatar
-                id={user.userId}
-                name={user.username}
-                avatar={user.avatar}
-                vanityUrl={user.vanityUrl}
-              />
-            </Box>
-            {isPhoneDevice ? (
-              <Stack direction="column" spacing={0.25} sx={{ textAlign: "right" }}>
-                <Typography variant="body2">{renderMobileMetric(user, category)}</Typography>
-                <Typography variant="caption">
-                  {user.wins}W / {user.losses}L
-                </Typography>
+            {compact ? (
+              <Stack direction="column" spacing={0.25} sx={{ minWidth: 0 }}>
+                <Box sx={{ minWidth: 0, overflow: "hidden" }}>
+                  <NameWithAvatar
+                    id={user.userId}
+                    name={user.username}
+                    avatar={user.avatar}
+                    vanityUrl={user.vanityUrl}
+                    small
+                  />
+                </Box>
+                <Stack
+                  direction="row"
+                  spacing={1}
+                  sx={{ justifyContent: "space-between", flexWrap: "wrap", rowGap: 0 }}
+                >
+                  <Typography variant="body2" component="div" sx={{ minWidth: 0 }}>
+                    {renderMobileMetric(user, category)}
+                  </Typography>
+                  <Typography variant="caption" sx={{ whiteSpace: "nowrap", ml: "auto" }}>
+                    {user.wins}W / {user.losses}L
+                  </Typography>
+                </Stack>
               </Stack>
             ) : (
-              renderDesktopCells(user, category)
+              <>
+                <Box sx={{ overflowX: "clip", minWidth: 0 }}>
+                  <NameWithAvatar
+                    id={user.userId}
+                    name={user.username}
+                    avatar={user.avatar}
+                    vanityUrl={user.vanityUrl}
+                  />
+                </Box>
+                {renderDesktopCells(user, category)}
+              </>
             )}
           </Box>
         );
@@ -456,8 +504,16 @@ export default function HallOfFame() {
 
       <Paper elevation={2} sx={{ p: 2 }}>
         <Stack direction="column" spacing={1}>
-          <Grid2 container columns={isPhoneDevice ? 1 : 5} spacing={1}>
-            <Grid2 size={1}>
+          <Box
+            sx={{
+              display: "grid",
+              gridTemplateColumns: isPhoneDevice
+                ? "1fr"
+                : "repeat(auto-fit, minmax(140px, 1fr))",
+              gap: 1,
+            }}
+          >
+            <Box>
               <FormControl fullWidth size="small">
                 <InputLabel id="hof-time-range-label">Time Range</InputLabel>
                 <Select
@@ -478,8 +534,8 @@ export default function HallOfFame() {
                   ))}
                 </Select>
               </FormControl>
-            </Grid2>
-            <Grid2 size={1}>
+            </Box>
+            <Box>
               <TextField
                 fullWidth
                 size="small"
@@ -493,8 +549,8 @@ export default function HallOfFame() {
                   })
                 }
               />
-            </Grid2>
-            <Grid2 size={1}>
+            </Box>
+            <Box>
               <FormControl fullWidth size="small">
                 <InputLabel id="hof-page-size-label">Items per page</InputLabel>
                 <Select
@@ -515,24 +571,24 @@ export default function HallOfFame() {
                   ))}
                 </Select>
               </FormControl>
-            </Grid2>
-            <Grid2 size={1}>
+            </Box>
+            <Box>
               <FormControl fullWidth size="small" disabled>
                 <InputLabel id="hof-game-mode-label">Game Mode</InputLabel>
                 <Select labelId="hof-game-mode-label" value="all" label="Game Mode">
                   <MenuItem value="all">All</MenuItem>
                 </Select>
               </FormControl>
-            </Grid2>
-            <Grid2 size={1}>
+            </Box>
+            <Box>
               <FormControl fullWidth size="small" disabled>
                 <InputLabel id="hof-setup-label">Setup</InputLabel>
                 <Select labelId="hof-setup-label" value="all" label="Setup">
                   <MenuItem value="all">All</MenuItem>
                 </Select>
               </FormControl>
-            </Grid2>
-          </Grid2>
+            </Box>
+          </Box>
         </Stack>
       </Paper>
 
