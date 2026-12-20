@@ -47,6 +47,20 @@ import { Loading } from "../../components/Loading";
 import TradeDialog from "../../components/TradeDialog";
 import Sparkline from "../../components/Sparkline";
 
+const stockTableSx = {
+  "& .MuiTableCell-root": {
+    px: 1.25,
+    py: 0.75,
+    verticalAlign: "middle",
+  },
+};
+
+const compactActionButtonSx = {
+  minWidth: 0,
+  px: 1.25,
+  py: 0.5,
+};
+
 // Custom Avatar component that handles both Player and Family ETF avatars
 function StockAvatar({ targetType, id, name, avatar, siteInfo }) {
   if (targetType === "player") {
@@ -744,12 +758,12 @@ export default function StockMarket() {
               backgroundColor: "background.paper",
             }}
           >
-            <Table>
+            <Table sx={stockTableSx}>
               <TableHead>
                 <TableRow>
                   {renderSortableHeader(marketMode === "player" ? "Player" : "Family Name", "name")}
                   {renderSortableHeader("Supply", "supply", "right", { display: { xs: 'none', md: 'table-cell' } })}
-                  {marketMode === "family" && renderSortableHeader("Treasury Coins", "treasury", "right", { display: { xs: 'none', md: 'table-cell' } })}
+                  {marketMode === "family" && renderSortableHeader("Treasury", "treasury", "right", { display: { xs: 'none', md: 'table-cell' } })}
                   <TableCell align="center" sx={{ fontWeight: "bold", display: { xs: 'none', lg: 'table-cell' } }}>Trend</TableCell>
                   {renderSortableHeader("Market Cap", "marketCap", "right", { display: { xs: 'none', md: 'table-cell' } })}
                   {renderSortableHeader("Buy Price", "buyPrice", "right")}
@@ -848,6 +862,7 @@ export default function StockMarket() {
                               variant="contained"
                               color="success"
                               size="small"
+                              sx={compactActionButtonSx}
                               disabled={!user.loggedIn}
                               onClick={() => openTradeModal(stock, "buy", marketMode)}
                             >
@@ -857,6 +872,7 @@ export default function StockMarket() {
                               variant="contained"
                               color="error"
                               size="small"
+                              sx={compactActionButtonSx}
                               disabled={!user.loggedIn}
                               onClick={() => openTradeModal(stock, "sell", marketMode)}
                             >
@@ -1029,7 +1045,7 @@ export default function StockMarket() {
             backgroundColor: "background.paper",
           }}
         >
-          <Table>
+          <Table sx={stockTableSx}>
             <TableHead>
               <TableRow>
                 <TableCell>{marketMode === "player" ? "Player" : "Family Name"}</TableCell>
@@ -1108,6 +1124,7 @@ export default function StockMarket() {
                               variant="contained"
                               color="success"
                               size="small"
+                              sx={compactActionButtonSx}
                               disabled={!user.loggedIn}
                               onClick={() => openTradeModal(matchingStock, "buy", "player")}
                             >
@@ -1117,6 +1134,7 @@ export default function StockMarket() {
                               variant="contained"
                               color="error"
                               size="small"
+                              sx={compactActionButtonSx}
                               onClick={() => openTradeModal(matchingStock, "sell", "player")}
                             >
                               Sell
@@ -1189,6 +1207,7 @@ export default function StockMarket() {
                               variant="contained"
                               color="success"
                               size="small"
+                              sx={compactActionButtonSx}
                               onClick={() => openTradeModal(matchingStock, "buy", "family")}
                             >
                               Buy More
@@ -1197,6 +1216,7 @@ export default function StockMarket() {
                               variant="contained"
                               color="error"
                               size="small"
+                              sx={compactActionButtonSx}
                               onClick={() => openTradeModal(matchingStock, "sell", "family")}
                             >
                               Sell
@@ -1521,10 +1541,10 @@ export default function StockMarket() {
                 backgroundColor: "background.paper",
               }}
             >
-              <Table>
-                <TableHead>
-                  <TableRow>
-                    <TableCell sx={{ fontWeight: "bold" }}>Date/Time</TableCell>
+            <Table sx={stockTableSx}>
+              <TableHead>
+                <TableRow>
+                  <TableCell sx={{ fontWeight: "bold" }}>Date/Time</TableCell>
                     <TableCell sx={{ fontWeight: "bold" }}>Trader</TableCell>
                     <TableCell align="center" sx={{ fontWeight: "bold" }}>Type</TableCell>
                     <TableCell sx={{ fontWeight: "bold" }}>{marketMode === "player" ? "Player Stock" : "Family ETF"}</TableCell>
@@ -1552,7 +1572,12 @@ export default function StockMarket() {
                       return (
                         <TableRow key={tx.id} hover>
                           <TableCell sx={{ whiteSpace: "nowrap" }}>
-                            {new Date(tx.createdAt).toLocaleDateString()} {new Date(tx.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                            <Box component="span" sx={{ display: "block" }}>
+                              {new Date(tx.createdAt).toLocaleDateString()}
+                            </Box>
+                            <Box component="span" sx={{ display: "block" }}>
+                              {new Date(tx.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                            </Box>
                           </TableCell>
                           <TableCell sx={{ whiteSpace: "nowrap" }}>
                             <Stack direction="row" spacing={1} alignItems="center">
