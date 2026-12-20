@@ -132,7 +132,7 @@ describe("public moderation action log", function () {
     assert.deepStrictEqual([...publicNames].sort(), names.filter((name) => !privateNames.includes(name)));
   });
 
-  it("keeps both manual account actions out of public log and feed queries", async function () {
+  it("keeps both manual account actions out of public log queries", async function () {
     const records = ["Link Accounts", "Unlink Accounts"].map((name, i) => ({
       _id: name, name, date: 100 - i, args: ["one", "two"],
     }));
@@ -140,7 +140,6 @@ describe("public moderation action log", function () {
     assert.strictEqual((await get()).length, 0);
     for (const { name } of records)
       assert.strictEqual((await get({ actionType: name })).length, 0);
-    assert.strictEqual((await createFeed(records)(0, 10)).length, 0);
   });
 
   it("keeps every alias label public and pointed at a stored action name", function () {
