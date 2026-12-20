@@ -1,9 +1,59 @@
-import React, { useContext } from "react";
+import React, { useContext, useEffect, useState } from "react";
 import { Box, Stack, Typography } from "@mui/material";
 import { filterProfanity } from "./Basic";
 import { UserContext } from "../Contexts";
 import { usePopover, InfoPopover } from "components/Popover";
 import DeckCover from "./DeckCover";
+
+function ProfilePreview({ profile, name }) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [profile.avatar]);
+
+  const hasAvatar = Boolean(profile.avatar) && !failed;
+
+  return (
+    <Box
+      data-deck-preview={profile.id}
+      title={name}
+      sx={{
+        width: 28,
+        height: 28,
+        flexShrink: 0,
+        borderRadius: "50%",
+        border: "2px solid",
+        borderColor: profile.color || "divider",
+        bgcolor: "var(--scheme-color-sec)",
+        overflow: "hidden",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        color: "text.primary",
+        fontSize: 11,
+        fontWeight: 700,
+        lineHeight: 1,
+      }}
+    >
+      {hasAvatar ? (
+        <Box
+          component="img"
+          src={`/uploads${profile.avatar}`}
+          alt=""
+          draggable={false}
+          onError={() => setFailed(true)}
+          sx={{ width: "100%", height: "100%", display: "block", objectFit: "cover" }}
+        />
+      ) : (
+        String(name || profile.name || "?")
+          .trim()
+          .charAt(0)
+          .toUpperCase()
+      )}
+    </Box>
+  );
+}
 
 export default function AnonymousDeck({ deck }) {
   const user = useContext(UserContext);
@@ -27,6 +77,7 @@ export default function AnonymousDeck({ deck }) {
       <InfoPopover {...popoverProps} title={displayName} />
       <Stack
         {...popoverProps.interactiveProps}
+        aria-label={`View deck ${displayName}`}
         direction="row"
         spacing={1.5}
         sx={{ alignItems: "center", minWidth: 0, flex: 1, cursor: "pointer" }}
@@ -50,25 +101,10 @@ export default function AnonymousDeck({ deck }) {
             sx={{ alignItems: "center", mt: 0.75, flexWrap: "wrap" }}
           >
             {previews.map((profile) => (
-              <Box
+              <ProfilePreview
                 key={profile.id}
-                title={filterProfanity(profile.name || "", user.settings)}
-                sx={{
-                  width: 28,
-                  height: 28,
-                  flexShrink: 0,
-                  borderRadius: "50%",
-                  border: "2px solid",
-                  borderColor: profile.avatar
-                    ? profile.color || "divider"
-                    : profile.color || "divider",
-                  bgcolor: "action.hover",
-                  backgroundImage: profile.avatar
-                    ? `url(/uploads${profile.avatar})`
-                    : undefined,
-                  backgroundSize: "cover",
-                  backgroundPosition: "center",
-                }}
+                profile={profile}
+                name={filterProfanity(profile.name || "", user.settings)}
               />
             ))}
             <Typography variant="caption" color="text.secondary">

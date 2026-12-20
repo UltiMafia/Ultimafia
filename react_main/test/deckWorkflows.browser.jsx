@@ -13,6 +13,7 @@ import FamilyDiscovery from "../src/pages/Community/FamilyDiscovery";
 import LearnGlossary from "../src/pages/Learn/LearnGlossary";
 import Settings from "../src/pages/User/Settings";
 import { ModActions } from "../src/pages/Policy/Moderation/ModActions";
+import { SheetProvider } from "../src/components/Sheet";
 import "../src/css/main.css";
 import "../src/css/user.css";
 
@@ -22,9 +23,12 @@ const profiles = Array.from({ length: 5 }, (_, i) => ({
   id: `profile${i}`, name: `Profile ${i + 1}`, color: "#ffffff", avatar: "",
 }));
 const character = { id: "character1", name: "Characters", profiles, profilePreviews: profiles, profileCount: 5, vote: 0, voteCount: 0 };
-const word = { id: "word1", name: "Words", description: "A word deck", coverPhoto: "/wordDecks/cover-default-items.webp", wordCount: 20, wordPreview: ["apple", "banana", "cherry", "dragon", "eagle"], words: Array.from({length: 20}, (_, i) => `word${String.fromCharCode(97 + i)}`) };
-window.__deckFixture = { posts: [], alerts: [] };
+const word = { id: "word1", name: "Words", description: "A word deck", coverPhoto: "/wordDecks/cover-default-items.webp", wordCount: 20, vote: 0, voteCount: 0, wordPreview: ["apple", "banana", "cherry", "dragon", "eagle"], words: Array.from({length: 20}, (_, i) => `word${String.fromCharCode(97 + i)}`) };
+window.__deckFixture = { posts: [], alerts: [], gets: [] };
 axios.get = async (url, config = {}) => {
+  window.__deckFixture.gets.push(url);
+  if (url.endsWith("/api/deck/character1")) return { data: character };
+  if (url.endsWith("/api/wordDeck/word1")) return { data: word };
   if (url === "/api/user/settings/data" || url === "/api/user/accounts") return { data: {} };
   if (url === "/api/family/user/family") return { data: { family: { id: "family1", name: "A populated family", isLeader: false, avatar: false } } };
   if (url.startsWith("/api/mod/actions")) return { data: [{ id: "action1", name: "Create Group", args: ["longmoderationentry".repeat(12)], date: Date.now() }] };
@@ -42,18 +46,19 @@ axios.get = async (url, config = {}) => {
 };
 axios.post = async (url, body) => {
   window.__deckFixture.posts.push({ url, body });
+  if (url === "/api/votes") return { data: String(body.direction) };
   if (url === "/api/deck/create") return { data: { id: "character1" } };
   if (url === "/api/deck/profiles/create") return { data: true };
   if (url === "/api/wordDeck/create") return { data: { id: "word1" } };
   throw new Error(`Unexpected POST ${url}`);
 };
-const user = { id: "me", name: "Tester", loaded: true, loggedIn: true, settings: {}, perms: {}, itemsOwned: { createFamily: 0 }, autoContrastColor: (color) => color };
+const user = { id: "me", name: "Tester", loaded: true, loggedIn: true, settings: {}, perms: { vote: true, viewVotes: false }, itemsOwned: { createFamily: 0 }, autoContrastColor: (color) => color };
 const site = { emotes: {}, emojis: {}, roles: {}, cacheVal: 1, clearCache() {}, showAlert: (message) => window.__deckFixture.alerts.push(message) };
 ReactDOM.render(
   <ThemeProvider theme={getSiteTheme(null, palette)} defaultMode={palette}>
     <CssBaseline />
     <SiteInfoContext.Provider value={site}><UserContext.Provider value={user}>
-      <BrowserRouter><div className="inner-content play"><Routes>
+      <BrowserRouter><SheetProvider><div className="inner-content play"><Routes>
         <Route path="/play/decks" element={<DeckSelector />} />
         <Route path="/play/wordDecks" element={<WordDeckSelector />} />
         <Route path="/play/createDeck" element={<CreateDeck />} />
@@ -62,7 +67,7 @@ ReactDOM.render(
         <Route path="/learn/glossary" element={<LearnGlossary />} />
         <Route path="/user/settings/*" element={<Settings />} />
         <Route path="/policy/moderation" element={<ModActions setResults={() => {}} />} />
-      </Routes></div></BrowserRouter>
+      </Routes></div></SheetProvider></BrowserRouter>
     </UserContext.Provider></SiteInfoContext.Provider>
   </ThemeProvider>, document.getElementById("root")
 );

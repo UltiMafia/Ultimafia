@@ -36,6 +36,9 @@ router.post("/", async function (req, res) {
       case "deck":
         itemModel = models.AnonymousDeck;
         break;
+      case "wordDeck":
+        itemModel = models.WordDeck;
+        break;
       default:
         errors.badRequest(res, "Invalid item type.");
         return;
@@ -59,7 +62,11 @@ router.post("/", async function (req, res) {
 
     if (itemType === "strategy") {
       itemQuery = itemQuery.select("deleted");
-    } else if (itemType === "setup" || itemType === "deck") {
+    } else if (
+      itemType === "setup" ||
+      itemType === "deck" ||
+      itemType === "wordDeck"
+    ) {
       itemQuery = itemQuery.select("id");
     } else if (itemType !== "role") {
       let populates = [];
@@ -102,7 +109,8 @@ router.post("/", async function (req, res) {
       itemType !== "strategy" &&
       itemType !== "setup" &&
       itemType !== "role" &&
-      itemType !== "deck"
+      itemType !== "deck" &&
+      itemType !== "wordDeck"
     ) {
       requiredRank =
         (item.board && item.board.rank) ||

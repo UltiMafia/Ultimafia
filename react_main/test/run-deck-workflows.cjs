@@ -73,6 +73,32 @@ const mime = { ".html": "text/html", ".js": "application/javascript", ".css": "t
           assert.ok(Math.abs(box.width / box.height - 16 / 9) < 0.05, `cover aspect ratio at ${width}px: ${JSON.stringify(box)}`);
           if (route === "/play/wordDecks") {
             assert.deepEqual(await cover.locator("> *").allInnerTexts(), ["Apple", "Banana", "Cherry", "Dragon"]);
+          } else {
+            assert.deepEqual(await cover.locator("> *").allInnerTexts(), ["P", "P", "P", "P"]);
+            assert.equal(
+              await page.locator('[data-deck-preview="profile0"]').innerText(),
+              "P",
+            );
+          }
+          const expectedPopover =
+            route === "/play/decks" ? "Profiles (5)" : "Words (20)";
+          await page.getByRole("button", { name: /^View deck / }).first().click();
+          await page.getByText(expectedPopover, { exact: true }).last().waitFor();
+          await page.mouse.click(2, 2);
+          await page.getByText(expectedPopover, { exact: true }).last().waitFor({ state: "hidden" });
+          if (route === "/play/wordDecks") {
+            const wordRow = page.locator('[data-deck-id="word1"]').first();
+            await wordRow.getByRole("button", { name: "Upvote" }).click();
+            await page.waitForFunction(() =>
+              window.__deckFixture.posts.some(
+                (post) =>
+                  post.url === "/api/votes" &&
+                  post.body.itemType === "wordDeck" &&
+                  post.body.item === "word1" &&
+                  post.body.direction === 1,
+              ),
+            );
+            await wordRow.getByRole("button", { name: "Votes: 1" }).waitFor();
           }
         }
         if (route === "/policy/moderation") {

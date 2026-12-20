@@ -104,6 +104,7 @@ export function VoteWidget(props) {
     <Stack direction="column">
       <IconButton
         className={`fas fa-arrow-up`}
+        aria-label={item.vote === 1 ? "Remove upvote" : "Upvote"}
         sx={{
           fontSize: "1em",
           color: "inherit",
@@ -113,6 +114,7 @@ export function VoteWidget(props) {
       />
       <IconButton
         onClick={(e) => getVotes(e, item.id)}
+        aria-label={`Votes: ${item.voteCount ?? 0}`}
         sx={{
           position: "relative",
           fontSize: "1em",
@@ -133,6 +135,7 @@ export function VoteWidget(props) {
       </IconButton>
       <IconButton
         className={`fas fa-arrow-down`}
+        aria-label={item.vote === -1 ? "Remove downvote" : "Downvote"}
         sx={{
           fontSize: "1em",
           color: "inherit",

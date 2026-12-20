@@ -20,6 +20,8 @@ import {
 import { useViewNavigate as useNavigate, ViewNavigate as Navigate } from "hooks/useViewActivity";
 import { useErrorAlert } from "components/Alerts";
 import { Loading } from "components/Loading";
+import { InfoPopover, usePopover } from "components/Popover";
+import { VoteWidget } from "components/VoteWidget";
 import { PageNav } from "components/Nav";
 import UiIcon from "components/ui/UiIcon";
 import DeckCover from "components/DeckCover";
@@ -265,6 +267,8 @@ export default function WordDeckSelector() {
                 deck={deck}
                 own={listType === "yours"}
                 deleting={deletingId === deck.id}
+                decks={decks}
+                setDecks={setDecks}
                 onDel={onDelDeck}
               />
             ))}
@@ -287,11 +291,16 @@ function WordDeckRow(props) {
   const siteInfo = useContext(SiteInfoContext);
   const navigate = useNavigate();
   const [redirect, setRedirect] = useState(false);
+  const popoverProps = usePopover({
+    path: `/api/wordDeck/${deck.id}`,
+    type: "wordDeck",
+  });
 
   const wordPreview = deck.wordPreview || deck.words || [];
   const wordCount =
     deck.wordCount != null ? deck.wordCount : (deck.words || []).length;
   const previewText = wordPreview.slice(0, 5).join(", ");
+  const displayName = filterProfanity(deck.name || "", user.settings);
   const canEdit = own && !deck.isDefault;
 
   if (redirect) return <Navigate to={redirect} />;
@@ -318,65 +327,80 @@ function WordDeckRow(props) {
       >
         <Stack
           direction="row"
-          spacing={1.5}
+          spacing={1}
           sx={{ alignItems: "center", minWidth: 0, flex: 1 }}
         >
-          <DeckCover
-            coverPhoto={deck.coverPhoto}
-            cacheVal={siteInfo.cacheVal}
-            words={wordPreview}
-          />
-          <Box sx={{ minWidth: 0, flex: 1 }}>
-            <Typography
-              variant="subtitle1"
-              sx={{ fontWeight: 700, lineHeight: 1.35, overflowWrap: "anywhere" }}
-            >
-              {filterProfanity(deck.name || "", user.settings)}
-            </Typography>
-            {deck.description && (
+          {user.loggedIn && (
+            <VoteWidget
+              item={deck}
+              itemType="wordDeck"
+              itemHolder={props.decks}
+              setItemHolder={props.setDecks}
+            />
+          )}
+          <InfoPopover {...popoverProps} title={displayName} />
+          <Stack
+            {...popoverProps.interactiveProps}
+            aria-label={`View deck ${displayName}`}
+            direction="row"
+            spacing={1.5}
+            sx={{ alignItems: "center", minWidth: 0, flex: 1, cursor: "pointer" }}
+          >
+            <DeckCover
+              coverPhoto={deck.coverPhoto}
+              cacheVal={siteInfo.cacheVal}
+              words={wordPreview}
+            />
+            <Box sx={{ minWidth: 0, flex: 1 }}>
               <Typography
-                variant="body2"
-                color="text.secondary"
-                sx={{
-                  fontStyle: "italic",
-                  display: "-webkit-box",
-                  WebkitLineClamp: 2,
-                  WebkitBoxOrient: "vertical",
-                  overflow: "hidden",
-                }}
+                variant="subtitle1"
+                sx={{ fontWeight: 700, lineHeight: 1.35, overflowWrap: "anywhere" }}
               >
-                {filterProfanity(deck.description, user.settings)}
+                {displayName}
               </Typography>
-            )}
-            <Stack
-              direction="row"
-              spacing={1}
-              useFlexGap
-              sx={{ alignItems: "center", flexWrap: "wrap", mt: 0.5 }}
-            >
-              <Typography
-                variant="body2"
-                color="text.secondary"
-                sx={{
-                  minWidth: 0,
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  whiteSpace: "nowrap",
-                }}
-                title={previewText}
-              >
-                {previewText || "No word preview"}
-              </Typography>
-              <Chip
-                size="small"
-                variant="outlined"
-                label={`${wordCount} ${wordCount === 1 ? "word" : "words"}`}
-              />
-              {deck.isDefault && (
-                <Chip size="small" label="Built-in" />
+              {deck.description && (
+                <Typography
+                  variant="body2"
+                  color="text.secondary"
+                  sx={{
+                    fontStyle: "italic",
+                    display: "-webkit-box",
+                    WebkitLineClamp: 2,
+                    WebkitBoxOrient: "vertical",
+                    overflow: "hidden",
+                  }}
+                >
+                  {filterProfanity(deck.description, user.settings)}
+                </Typography>
               )}
-            </Stack>
-          </Box>
+              <Stack
+                direction="row"
+                spacing={1}
+                useFlexGap
+                sx={{ alignItems: "center", flexWrap: "wrap", mt: 0.5 }}
+              >
+                <Typography
+                  variant="body2"
+                  color="text.secondary"
+                  sx={{
+                    minWidth: 0,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                  title={previewText}
+                >
+                  {previewText || "No word preview"}
+                </Typography>
+                <Chip
+                  size="small"
+                  variant="outlined"
+                  label={`${wordCount} ${wordCount === 1 ? "word" : "words"}`}
+                />
+                {deck.isDefault && <Chip size="small" label="Built-in" />}
+              </Stack>
+            </Box>
+          </Stack>
         </Stack>
 
         {user.loggedIn && (
