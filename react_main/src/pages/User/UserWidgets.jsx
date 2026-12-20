@@ -854,6 +854,9 @@ export function NameWithAvatar(props) {
               }}
               onClose={handleMiniprofileClose}
               disableScrollLock
+              disableRestoreFocus
+              disableAutoFocus={!openByClick}
+              disableEnforceFocus={!openByClick}
             >
               {userProfile && profileId === id && (
                 <React.Suspense fallback={null}>

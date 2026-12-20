@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useContext } from "react";
+import React, { useState, useEffect, useRef, useContext, useMemo, useCallback } from "react";
 import axios from "axios";
 import { Link, useParams, useLocation } from "react-router-dom";
 import { ViewNavigate as Navigate } from "hooks/useViewActivity";
@@ -167,6 +167,49 @@ export default function Thread(props) {
   const errorAlert = useErrorAlert();
 
   const params = new URLSearchParams(location.search);
+
+  const mentionTagMap = useMemo(() => {
+    const map = {};
+    for (const p of (threadInfo.tagPresets || []))
+      map[p.text.toLowerCase()] = { text: p.text, color: p.color };
+    for (const entry of (threadInfo.rosterUsers || []))
+      for (const t of (entry.tags || []))
+        if (!map[t.text.toLowerCase()])
+          map[t.text.toLowerCase()] = { text: t.text, color: t.color };
+    return Object.values(map);
+  }, [threadInfo.tagPresets, threadInfo.rosterUsers]);
+
+  // Stable listener props let memoized Post rows skip parent re-renders, such
+  // as every keystroke in the reply composer.
+  const latestHandlersRef = useRef({});
+  const handleReplyClick = useCallback(
+    (reply) => latestHandlersRef.current.onReplyClick(reply),
+    []
+  );
+  const handlePageRefresh = useCallback(
+    () => latestHandlersRef.current.onThreadPageNav(latestHandlersRef.current.page),
+    []
+  );
+  const handleThreadDeleted = useCallback(
+    () => latestHandlersRef.current.onThreadDeleted(),
+    []
+  );
+  const handleNotifyToggled = useCallback(
+    () => latestHandlersRef.current.onNotifyToggled(),
+    []
+  );
+  const handlePinToggled = useCallback(
+    () => latestHandlersRef.current.onPinToggled(),
+    []
+  );
+  const handleLockToggled = useCallback(
+    () => latestHandlersRef.current.onLockToggled(),
+    []
+  );
+  const handleRestrictToggled = useCallback(
+    () => latestHandlersRef.current.onRestrictToggled(),
+    []
+  );
 
   useEffect(() => {
     document.title = "Forums | UltiMafia";
@@ -688,18 +731,6 @@ function onAddTag(targetUserId) {
 
   const isAuthor = user.id === threadInfo.author?.id;
   const isMuted = !!threadInfo.isMuted || false;
-
-  // Build tag color map from all applied tags across roster users + presets
-  const mentionTagMap = (() => {
-    const map = {};
-    for (const p of (threadInfo.tagPresets || []))
-      map[p.text.toLowerCase()] = { text: p.text, color: p.color };
-    for (const entry of (threadInfo.rosterUsers || []))
-      for (const t of (entry.tags || []))
-        if (!map[t.text.toLowerCase()])
-          map[t.text.toLowerCase()] = { text: t.text, color: t.color };
-    return Object.values(map);
-  })();
   const canReply =
     !isMuted &&
     (!threadInfo.restricted || isAuthor || threadInfo.isAllowedPoster);
@@ -757,15 +788,26 @@ function onAddTag(targetUserId) {
       locked={threadInfo.locked}
       canReply={canReply}
       permaLink={`/community/forums/thread/${threadId}?reply=${reply.id}`}
-      onReplyClick={() => onReplyClick(reply)}
-      onDelete={() => onThreadPageNav(page)}
-      onRestore={() => onThreadPageNav(page)}
-      onEdit={() => onThreadPageNav(page)}
+      onReplyClick={handleReplyClick}
+      onDelete={handlePageRefresh}
+      onRestore={handlePageRefresh}
+      onEdit={handlePageRefresh}
       mentionTags={mentionTagMap}
     />
     {replyTarget === `reply:${reply.id}` && replyForm}
     </React.Fragment>
   ));
+
+  latestHandlersRef.current = {
+    onReplyClick,
+    onThreadPageNav,
+    onThreadDeleted,
+    onNotifyToggled,
+    onPinToggled,
+    onLockToggled,
+    onRestrictToggled,
+    page,
+  };
 
   return (
     <div className="thread-wrapper">
@@ -778,14 +820,14 @@ function onAddTag(targetUserId) {
             setVoteItemHolder={setThreadInfo}
             locked={threadInfo.locked}
             canReply={canReply}
-            onReplyClick={() => onReplyClick()}
-            onDelete={onThreadDeleted}
-            onRestore={() => onThreadPageNav(page)}
-            onEdit={() => onThreadPageNav(page)}
-            onNotifyToggled={onNotifyToggled}
-            onPinToggled={onPinToggled}
-            onLockToggled={onLockToggled}
-            onRestrictToggled={onRestrictToggled}
+            onReplyClick={handleReplyClick}
+            onDelete={handleThreadDeleted}
+            onRestore={handlePageRefresh}
+            onEdit={handlePageRefresh}
+            onNotifyToggled={handleNotifyToggled}
+            onPinToggled={handlePinToggled}
+            onLockToggled={handleLockToggled}
+            onRestrictToggled={handleRestrictToggled}
             mentionTags={mentionTagMap}
             hasTitle
           />
@@ -1143,7 +1185,7 @@ function onAddTag(targetUserId) {
   );
 }
 
-function Post(props) {
+const Post = React.memo(function Post(props) {
   const id = props.id;
   const postInfo = props.postInfo;
   const itemType = props.itemType;
@@ -1340,7 +1382,12 @@ function Post(props) {
                   user.perms.postReply &&
                   (!locked || user.perms.postInLocked) &&
                   canReply && (
-                    <i className="fas fa-reply" onClick={onReplyClick} />
+                    <i
+                      className="fas fa-reply"
+                      onClick={() =>
+                        onReplyClick(itemType === "thread" ? undefined : postInfo)
+                      }
+                    />
                   )}
                 {itemType === "thread" && user.perms.pinThreads && (
                   <i
@@ -1497,4 +1544,4 @@ function Post(props) {
       </div>
     </div>
   );
-}
+});
