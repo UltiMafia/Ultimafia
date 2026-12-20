@@ -24,7 +24,6 @@ describe("Firebase auth fingerprint evidence parity", function () {
   before(async function () {
     database = await createFingerprintMongo();
     models = database.models;
-    models.SiteActivity = models.User.db.model("SiteActivity", schemas.SiteActivity);
     models.FingerprintDiagnostic = models.User.db.model("FingerprintDiagnostic", schemas.FingerprintDiagnostic);
     for (const [name, value] of Object.entries({ NODE_ENV: "test", EMAIL_DOMAINS: '["example.test"]', FIREBASE_JSON_FILE: "parity-firebase-fixture.json", IP_API_IGNORE: "true", FINGERPRINT_DIAGNOSTICS: "true" })) {
       environment.set(name, process.env[name]);

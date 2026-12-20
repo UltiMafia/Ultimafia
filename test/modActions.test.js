@@ -72,20 +72,6 @@ function createHandler(records, users = []) {
   };
 }
 
-// The member activity feed reads the same collection through its own helper.
-function createFeed(records) {
-  const file = fs.readFileSync(path.join(root, "routes/siteActivity.js"), "utf8");
-  const begin = file.indexOf("async function fetchModActions(");
-  const end = file.indexOf("async function fetchReports(", begin);
-  assert(begin >= 0 && end > begin, "feed fetcher not found");
-  const context = {
-    models: { ModAction: createModel(records) },
-    truncate: (text) => text,
-    publicModLog,
-  };
-  return vm.runInNewContext(`(${file.slice(begin, end).trim()})`, context);
-}
-
 describe("public moderation action log", function () {
   it("filters unrenderable actions before paginating, including direct actionType queries", async function () {
     const names = clientNames();
@@ -169,27 +155,5 @@ describe("public moderation action log", function () {
 
     const filtered = await get({ actionType: "Manage Credits" });
     assert.deepStrictEqual(Array.from(filtered, (r) => r.name), ["Manage Credits", "Manage Credits"]);
-  });
-
-  it("applies the same public policy to the member activity feed, before its limit", async function () {
-    const records = [];
-    for (let i = 0; i < 10; i++) records.push({ _id: `private${i}`, name: "Fingerprint Diagnostics View", date: 1000 - i, modId: "mod", args: ["userX"] });
-    for (const name of privateAppealNames)
-      records.push({ _id: name, name, date: 500, modId: "mod", args: ["bannedUser", "appeal1", "deny"], reason: "secret justification" });
-    records.push({ _id: "decision", name: "Deny Ban Appeal", date: 450, modId: "mod", args: ["bannedUser", "appeal1"] });
-    records.push({ _id: "credit", name: "Manage Contributor Credit", date: 400, modId: "mod", args: ["user9", "artist"] });
-    records.push({ _id: "ban", name: "Site Ban", date: 300, modId: "mod", args: ["user8", "1 day"] });
-
-    const feed = createFeed(records);
-    const page = await feed(0, 3);
-
-    assert.deepStrictEqual(Array.from(page, (r) => r.targetLabel), ["Manage Credits", "Site Ban"]);
-    assert(page.every((r) => !String(r.contentPreview).includes("secret justification")));
-    assert.strictEqual(page[0].contentPreview, "user9 artist");
-
-    const everything = await feed(0, 50);
-    assert.strictEqual(everything.length, 2);
-    assert(everything.every((r) => r.targetLabel !== "Fingerprint Diagnostics View"));
-    assert(everything.every((r) => !["Accept Ban Appeal", "Deny Ban Appeal", "Vote On Ban Appeal", "Ban Appeal Vote", "Ban Appeal Tally"].includes(r.targetLabel)));
   });
 });

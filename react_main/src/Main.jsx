@@ -152,7 +152,7 @@ const Community = lazyWithRetry(() => import("pages/Community/Community"));
 const Fame = lazyWithRetry(() => import("pages/Fame/Fame"));
 const Learn = lazyWithRetry(() => import("pages/Learn/Learn"));
 const Policy = lazyWithRetry(() => import("pages/Policy/Policy"));
-const SiteActivity = lazyWithRetry(() => import("pages/Activity/Activity"));
+const Metrics = lazyWithRetry(() => import("pages/Activity/Metrics"));
 const User = lazyWithRetry(() => import("pages/User/User"));
 const Welcome = lazyWithRetry(() => import("pages/Welcome/Welcome"));
 const Banned = lazyWithRetry(() => import("pages/Banned/Banned"));
@@ -318,7 +318,8 @@ function Main(props) {
                   <Route path="fame/*" element={<Fame />} />
                   <Route path="learn/*" element={<Learn />} />
                   <Route path="policy/*" element={<Policy />} />
-                  <Route path="activity/*" element={<SiteActivity />} />
+                  <Route path="activity/metrics" element={<Metrics />} />
+                  <Route path="activity/*" element={<ViewNavigate to="/activity/metrics" replace />} />
 
                   <Route path="user/*" element={<User />} />
                   <Route path="*" element={<ViewNavigate to="play" />} />
@@ -511,6 +512,7 @@ export function Header({ setShowAnnouncementTemporarily, collapsed, onToggle }) 
                   { text: "Forums", path: "/community/forums" },
                   { text: "Users", path: "/community/users" },
                   { text: "Families", path: "/community/families" },
+                  { text: "Metrics", path: "/activity/metrics", hide: !user.loggedIn },
                   { text: "Feedback", path: "/community/feedback" },
                 ],
               },
@@ -537,13 +539,6 @@ export function Header({ setShowAnnouncementTemporarily, collapsed, onToggle }) 
                   { text: "Rules", path: "/policy/rules" },
                   { text: "Moderation", path: "/policy/moderation" },
                   { text: "Invoices", path: "/policy/invoices", hide: !(user.groups || []).some((g) => g && g.name === "Owner") },
-                ],
-              },
-              {
-                label: "Activity",
-                items: [
-                  { text: "Metrics", path: "/activity/metrics" },
-                  { text: "Live Feed", path: "/activity/livefeed" },
                 ],
               },
             ]}
