@@ -1303,6 +1303,18 @@ module.exports = class Game {
     const userId = player.user && player.user.id;
     const wasHost = userId && userId === this.hostId;
 
+    // Look up the spectator's view before the seat is touched. Everything from
+    // removing the seat to adding the spectator entry below must run without
+    // an await, or a reconnect landing in the gap finds neither role, takes a
+    // fresh seat, and the user ends up seated and spectating at once.
+    // Deliberate moves already waited for permission before the last-seat check.
+    const omniscient = options.deliberate
+      ? options.omniscient
+      : await this.canSpectateOmnisciently(user);
+
+    if (this.started || this.starting) return null;
+    if (this.players[player.id] !== player) return null;
+
     // A seat opening breaks a running ready check or start countdown, the
     // same as leaving does. Without this the game could start one short.
     if (this.isReadyCheckActive || this.timers["pregameCountdown"]) {
@@ -1326,15 +1338,13 @@ module.exports = class Game {
       }
     }
 
+    // The spectator entry goes in before any await so a reconnect finds it.
+    const spectator = this.addSpectator(user, omniscient);
+
     // Spectators must not hold a seat or count as in a game.
     if (userId) await redis.leaveGame(userId);
 
     if (wasHost && this.players.length > 0) await this.reassignHost();
-
-    const spectator = this.addSpectator(
-      user,
-      await this.canSpectateOmnisciently(user)
-    );
 
     if (options.alert) {
       this.sendAlert(options.alert, undefined, undefined, ["info"]);
@@ -1462,11 +1472,6 @@ module.exports = class Game {
     const refusal = await this.spectatorJoinRefusal(player.user);
     if (refusal) return /[.!?]$/.test(refusal) ? refusal : `${refusal}.`;
 
-    // Moving the last seated player out would leave a lobby with no players.
-    if (this.players.length <= 1) {
-      return "You are the only player in this game, so you cannot move to spectators. Leave the game instead, or wait for another player to join.";
-    }
-
     return null;
   }
 
@@ -1484,12 +1489,19 @@ module.exports = class Game {
     if (!player || player.spectator) return null;
 
     let reason = await this.spectateFromSeatRefusal(player);
-    // The checks above wait on the database. The start may have begun, or
-    // the seat changed, in the meantime.
+    const omniscient =
+      !reason &&
+      (await this.canSpectateOmnisciently(options.user || player.user));
+
+    // Anyone may have left during the lookup. Do not await again before
+    // exchanging the seat for a spectator slot.
     if (!reason && (this.started || this.starting || this.currentState != -1))
       reason = "You can only move to spectators during pregame.";
-    else if (!reason && (!this.players[player.id] || player.left))
+    else if (!reason && (this.players[player.id] !== player || player.left))
       reason = "You are not seated in this game.";
+    else if (!reason && this.players.length <= 1)
+      reason =
+        "You are the only player in this game, so you cannot move to spectators. Leave the game instead, or wait for another player to join.";
     if (reason) {
       if (options.user) {
         player = player.setUser(options.user);
@@ -1511,6 +1523,7 @@ module.exports = class Game {
       user: options.user,
       alert: `${player.name} is now spectating.`,
       deliberate: true,
+      omniscient,
     });
   }
 
