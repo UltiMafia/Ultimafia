@@ -89,6 +89,10 @@ function strParseAlphaNum(string) {
   return String(string).replace(nonAlphaNumRegex, "");
 }
 
+function escapeRegExp(string) {
+  return String(string).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function timeDisplay(value, minSec, suffix) {
   var unit = "millisecond";
 
@@ -435,6 +439,7 @@ module.exports = {
   capitalize,
   capitalizeWords,
   strParseAlphaNum,
+  escapeRegExp,
   timeDisplay,
   parseTime,
   verifyGameType,

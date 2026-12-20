@@ -231,7 +231,7 @@ router.get("/leaderboard", async function (req, res) {
 router.get("/searchName", async function (req, res) {
   res.setHeader("Content-Type", "application/json");
   try {
-    var query = routeUtils.strParseAlphaNum(req.query.query);
+    var query = routeUtils.escapeRegExp(req.query.query || "");
     var candidates = await models.User.aggregate([
       {
         $match: {

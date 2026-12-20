@@ -428,7 +428,7 @@ async function onlyModsBesides(memberIds, userId) {
           try {
             if (!user) return;
 
-            query = utils.strParseAlphaNum(query);
+            query = utils.escapeRegExp(query == null ? "" : query);
 
             if (query == null || query.length == 0) {
               socket.send(
