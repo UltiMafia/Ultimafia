@@ -66,6 +66,7 @@
     "test:deck-workflows:browser": "rsbuild build --config rsbuild.deck-workflows-test.config.ts && node test/run-deck-workflows.cjs",
     "test:reports-mobile:browser": "rsbuild build --config rsbuild.reports-mobile-test.config.ts && node test/run-reports-mobile.cjs",
     "test:shine-overflow:browser": "rsbuild build --config rsbuild.shine-overflow-test.config.ts && node test/run-shine-overflow.cjs",
+    "test:role-popover-color:browser": "rsbuild build --config rsbuild.role-popover-color-test.config.ts && node test/run-role-popover-color.cjs",
     "test:lobby-count:browser": "rsbuild build --config rsbuild.lobby-count-test.config.ts && node test/run-lobby-count.cjs",
     "test:site-scroll:browser": "node test/run-site-scroll.cjs",
     "test:mobile-header:browser": "rsbuild build --config rsbuild.mobile-header-test.config.ts && node test/run-mobile-header.cjs",

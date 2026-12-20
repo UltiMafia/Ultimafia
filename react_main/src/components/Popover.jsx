@@ -52,7 +52,11 @@ export function PopoverContent({ title, content, page = null, icon = <></>, subT
 
   if (page) {
     wrappedTitle = (
-      <Link component={RouterLink} to={page}>
+      <Link
+        component={RouterLink}
+        to={page}
+        sx={{ opacity: 1, "&:hover": { opacity: 1 } }}
+      >
         {wrappedTitle}
       </Link>
     );
