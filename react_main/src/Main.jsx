@@ -482,25 +482,25 @@ export function Header({ setShowAnnouncementTemporarily, collapsed, onToggle }) 
               {
                 label: "Play",
                 items: [
-                  { text: "Play", path: "/play" },
+                  { text: "Games", path: "/play" },
                   { text: "Tutorial", path: "/play/tutorial" },
                   {
-                    text: "Host",
+                    text: "Host a game",
                     path: "/play/host",
                     hide: !user.loggedIn,
                   },
                   {
-                    text: "Create Setup",
+                    text: "Create setup",
                     path: "/play/create",
                     hide: !user.loggedIn,
                   },
                   {
-                    text: "Character Decks",
+                    text: "Character decks",
                     path: "/play/decks",
                     hide: !user.loggedIn,
                   },
                   {
-                    text: "Word Decks",
+                    text: "Word decks",
                     path: "/play/wordDecks",
                     hide: !user.loggedIn,
                   },
@@ -529,8 +529,8 @@ export function Header({ setShowAnnouncementTemporarily, collapsed, onToggle }) 
               {
                 label: "Learn",
                 items: [
-                  { text: "Games", path: "/learn/games" },
-                  { text: "Terminology", path: "/learn/terminology" },
+                  { text: "Learn", path: "/learn/games" },
+                  { text: "Glossary", path: "/learn/glossary" },
                 ],
               },
               {

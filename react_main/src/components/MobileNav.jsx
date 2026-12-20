@@ -10,12 +10,12 @@ import {
 import { UserContext } from "../Contexts";
 
 // Primary sections for the phone bottom bar. Play and Host are the everyday
-// actions; Community and Profile round it out. Fame and Learn are occasional
+// actions; Forums and Profile round it out. Fame and Learn are occasional
 // and stay in the header menu, so they are not worth a permanent tab.
 function buildTabs(user) {
   const tabs = [
     { label: "Play", path: "/play", match: "/play", icon: "shapes" },
-    { label: "Community", path: "/community/forums", match: "/community", icon: "comments" },
+    { label: "Forums", path: "/community/forums", match: "/community", icon: "comments" },
   ];
 
   if (user.loggedIn) {

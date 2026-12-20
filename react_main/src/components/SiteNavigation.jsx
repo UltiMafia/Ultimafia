@@ -8,7 +8,7 @@ const sections = [
   ["Main", [
     ["Games", "/play", "shapes"],
     ["Forums", "/community/forums", "comments"],
-    ["Players", "/community/users", "users"],
+    ["Users", "/community/users", "users"],
     ["Learn", "/learn/games", "book"],
     ["Hall of Fame", "/fame/hall-of-fame", "crown"],
   ]],
