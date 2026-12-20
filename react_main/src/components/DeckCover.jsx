@@ -81,8 +81,7 @@ export default function DeckCover({
       : words
           .map((word) => String(word || "").trim())
           .filter(Boolean)
-          .slice(0, 4)
-          .map((word) => word.slice(0, 2).toUpperCase());
+          .slice(0, 4);
   const tiles = previewTiles.length ? previewTiles : wordTiles;
   const layout = gridLayout(tiles.length);
   const cacheQuery = cacheVal ? `?t=${cacheVal}` : "";
@@ -141,21 +140,37 @@ export default function DeckCover({
           ) : (
             <Box
               key={`${tile}-${index}`}
+              title={tile}
               sx={{
                 width: "100%",
                 height: "100%",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
+                px: 0.5,
+                overflow: "hidden",
                 bgcolor: "var(--scheme-color-sec)",
                 color: "text.secondary",
-                fontSize: 11,
-                fontWeight: 700,
-                letterSpacing: "0.04em",
-                lineHeight: 1,
+                fontSize: tiles.length === 1 ? 12 : 9.5,
+                fontWeight: 600,
+                letterSpacing: "0.01em",
+                lineHeight: 1.1,
+                textAlign: "center",
+                textTransform: "capitalize",
               }}
             >
-              {tile}
+              <Box
+                component="span"
+                sx={{
+                  display: "block",
+                  maxWidth: "100%",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {tile}
+              </Box>
             </Box>
           ),
         )

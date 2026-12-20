@@ -71,6 +71,9 @@ const mime = { ".html": "text/html", ".js": "application/javascript", ".css": "t
           assert.equal(await cover.locator("> *").count(), 4);
           const box = await cover.boundingBox();
           assert.ok(Math.abs(box.width / box.height - 16 / 9) < 0.05, `cover aspect ratio at ${width}px: ${JSON.stringify(box)}`);
+          if (route === "/play/wordDecks") {
+            assert.deepEqual(await cover.locator("> *").allInnerTexts(), ["Apple", "Banana", "Cherry", "Dragon"]);
+          }
         }
         if (route === "/policy/moderation") {
           const entry = page.getByText("longmoderationentry".repeat(12), { exact: true });
