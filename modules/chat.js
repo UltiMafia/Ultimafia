@@ -351,7 +351,7 @@ async function isAdmin(userId) {
               channel: currentChannel,
               content,
             });
-            message.save();
+            await message.save();
 
             message = message.toJSON();
             message.sender = user;
