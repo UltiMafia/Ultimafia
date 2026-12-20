@@ -53,4 +53,55 @@ describe("modules/redisConfig buildRedisOptions", function () {
     client.end(true);
     done();
   });
+
+  it("does not override a password in the REDIS_URL query string", function () {
+    const options = buildRedisOptions({
+      REDIS_URL: "redis://127.0.0.1:6379?password=fromurl",
+      REDIS_PASSWORD: "other",
+    });
+    options.should.deep.equal({
+      url: "redis://127.0.0.1:6379?password=fromurl",
+    });
+  });
+
+  it("lets node_redis accept a query-string password when REDIS_PASSWORD is also set", function (done) {
+    const options = buildRedisOptions({
+      REDIS_URL: "redis://127.0.0.1:1?password=fromurl",
+      REDIS_PASSWORD: "other",
+    });
+    const client = redisLib.createClient(options);
+    client.on("error", () => {});
+    client.auth_pass.should.equal("fromurl");
+    client.end(true);
+    done();
+  });
+
+  it("treats an encoded query password and extra query params as URL-provided", function () {
+    buildRedisOptions({
+      REDIS_URL: "redis://127.0.0.1:6379?db=1&password=s3cret%21%23",
+      REDIS_PASSWORD: "other",
+    }).should.deep.equal({
+      url: "redis://127.0.0.1:6379?db=1&password=s3cret%21%23",
+    });
+
+    const client = redisLib.createClient(
+      buildRedisOptions({
+        REDIS_URL: "redis://127.0.0.1:1?db=1&password=s3cret%21%23",
+        REDIS_PASSWORD: "other",
+      })
+    );
+    client.on("error", () => {});
+    client.auth_pass.should.equal("s3cret!#");
+    client.end(true);
+  });
+
+  it("still adds REDIS_PASSWORD when the URL query has no password", function () {
+    buildRedisOptions({
+      REDIS_URL: "redis://127.0.0.1:6379?db=1",
+      REDIS_PASSWORD: "s3cret!#",
+    }).should.deep.equal({
+      url: "redis://127.0.0.1:6379?db=1",
+      password: "s3cret!#",
+    });
+  });
 });
