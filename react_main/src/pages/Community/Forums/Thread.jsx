@@ -136,7 +136,6 @@ export default function Thread(props) {
   const [threadInfo, setThreadInfo] = useState({});
   const [loaded, setLoaded] = useState(false);
   const [redirect, setRedirect] = useState();
-  const [showReplyForm, setShowReplyForm] = useState(false);
   const [replyContent, setReplyContent] = useState("");
   const [replyTarget, setReplyTarget] = useState(null);
   const [replyFocusRequest, setReplyFocusRequest] = useState(0);
@@ -284,13 +283,13 @@ export default function Thread(props) {
   }, [loaded, threadInfo]);
 
   useEffect(() => {
-    if (!showReplyForm) return;
+    if (!replyFocusRequest) return;
     const form = replyFormRef.current;
     form?.scrollIntoView({ block: "nearest" });
     const textarea = form?.querySelector("textarea");
     textarea?.focus({ preventScroll: true });
     textarea?.setSelectionRange(textarea.value.length, textarea.value.length);
-  }, [showReplyForm, replyTarget, replyFocusRequest]);
+  }, [replyFocusRequest]);
 
   useEffect(() => {
     if (!replyImage) {
@@ -321,7 +320,6 @@ export default function Thread(props) {
 
   function resetReplyForm() {
     draftGenerationRef.current += 1;
-    setShowReplyForm(false);
     setReplyTarget(null);
     setReplyContent("");
     setReplyImage(null);
@@ -333,7 +331,6 @@ export default function Thread(props) {
 
     setReplyTarget(reply ? `reply:${reply.id}` : placement);
     setReplyContent((content) => appendForumQuote(content, reply, threadId));
-    setShowReplyForm(true);
     setReplyFocusRequest((request) => request + 1);
   }
 
@@ -735,7 +732,7 @@ function onAddTag(targetUserId) {
     !isMuted &&
     (!threadInfo.restricted || isAuthor || threadInfo.isAllowedPoster);
 
-  const replyForm = showReplyForm && canComposeForumReply(threadInfo, user) && (
+  const replyForm = canComposeForumReply(threadInfo, user) && (
     <div className="reply-form-wrapper" ref={replyFormRef}
       role="group" aria-label="Forum reply composer" data-reply-target={replyTarget}>
       <fieldset className="reply-form span-panel" disabled={postingReply}
@@ -760,14 +757,14 @@ function onAddTag(targetUserId) {
           </div>
         )}
         <div className="post-btn-wrapper">
-          <button type="button" className="post-reply btn btn-theme"
+          <Button type="button" variant="contained" className="post-reply"
             disabled={postingReply} onClick={onPostReply}>
             {postingReply ? "Posting..." : "Post"}
-          </button>
-          <button type="button" className="btn btn-theme-sec"
+          </Button>
+          <Button type="button" variant="text"
             disabled={postingReply} onClick={onPostCancel}>
             Cancel
-          </button>
+          </Button>
         </div>
       </fieldset>
     </div>
@@ -794,7 +791,6 @@ function onAddTag(targetUserId) {
       onEdit={handlePageRefresh}
       mentionTags={mentionTagMap}
     />
-    {replyTarget === `reply:${reply.id}` && replyForm}
     </React.Fragment>
   ));
 
@@ -831,7 +827,6 @@ function onAddTag(targetUserId) {
             mentionTags={mentionTagMap}
             hasTitle
           />
-          {replyTarget === "thread" && replyForm}
         </div>
         {(((threadInfo.rosterUsers || []).length > 0 || threadInfo.restricted) ||
           threadInfo.petition) && (
@@ -1154,21 +1149,7 @@ function onAddTag(targetUserId) {
           maxPage={threadInfo.pageCount}
           onNav={onThreadPageNav}
         />
-        {user.perms.postReply &&
-          (!threadInfo.locked || user.perms.postInLocked) &&
-          canReply && (
-            <div style={{ marginTop: "16px" }}>
-              <Button
-                variant="contained"
-                color="primary"
-                onClick={() => onReplyClick(null, "bottom")}
-                sx={{ minWidth: "120px" }}
-              >
-                Reply
-              </Button>
-            </div>
-          )}
-        {replyTarget === "bottom" && replyForm}
+        {replyForm}
         {isMuted && (
           <div className="restricted-notice muted-notice">
             <i className="fas fa-volume-mute" /> You have been muted in this thread.

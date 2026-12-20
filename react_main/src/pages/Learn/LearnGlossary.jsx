@@ -40,7 +40,8 @@ export default function LearnGlossary(props) {
 
   const commandTable = (
     <TableContainer component={Paper}>
-      <Table aria-label="a dense table">
+      <Table aria-label="Chat commands" sx={{ tableLayout: "fixed", "& .MuiTableCell-root": { overflowWrap: "anywhere", px: { xs: 1, sm: 2 } } }}>
+        <colgroup><col style={{ width: "24%" }} /><col style={{ width: "26%" }} /><col style={{ width: "50%" }} /></colgroup>
         <TableHead>
           <TableRow>
             <TableCell>Command</TableCell>
@@ -84,7 +85,8 @@ export default function LearnGlossary(props) {
 
   const slangTable = (
     <TableContainer component={Paper}>
-      <Table aria-label="a dense table">
+      <Table aria-label="Slang terms" sx={{ tableLayout: "fixed", "& .MuiTableCell-root": { overflowWrap: "anywhere", px: { xs: 1, sm: 2 } } }}>
+        <colgroup><col style={{ width: "22%" }} /><col style={{ width: "58%" }} /><col style={{ width: "20%" }} /></colgroup>
         <TableHead>
           <TableRow>
             <TableCell>Term</TableCell>
@@ -128,7 +130,7 @@ export default function LearnGlossary(props) {
       </Tabs>
       <Box role="tabpanel" id="term-panel-0" aria-labelledby="term-tab-0" hidden={tab !== 0}>
         {tab === 0 && (
-          <Box sx={{ pt: 2 }} className="paragraph">
+          <Box sx={{ pt: 2 }}>
             <Typography paragraph>
               Below is a list of terms that are automatically detected during
               gameplay.
@@ -139,7 +141,7 @@ export default function LearnGlossary(props) {
       </Box>
       <Box role="tabpanel" id="term-panel-1" aria-labelledby="term-tab-1" hidden={tab !== 1}>
         {tab === 1 && (
-          <Box sx={{ pt: 2 }} className="paragraph">
+          <Box sx={{ pt: 2 }}>
             <Typography paragraph>
               Below is a list of chat commands able to be used in games.
             </Typography>

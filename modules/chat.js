@@ -87,7 +87,6 @@ async function lastMessagesFor(channelIds) {
 
 // DMs render the sender's own custom emotes and stickers (":name:" codes),
 // the same maps game chat uses (user settings, remapped by redis.cacheUserInfo).
-// Only for DMs, so public room messages stay small.
 async function addSenderEmotes(sender, cache) {
   if (!sender || !sender.id) return sender;
   let maps = cache && cache.get(sender.id);
@@ -196,7 +195,7 @@ async function isAdmin(userId) {
             for (let i in messages) {
               let message = messages[i].toJSON();
               message.sender = await messageSenderInfo(message);
-              if (!channel.public && !siteSender.isSiteSender(message.senderId))
+              if (!siteSender.isSiteSender(message.senderId))
                 await addSenderEmotes(message.sender, emoteCache);
               messages[i] = message;
             }
@@ -253,7 +252,7 @@ async function isAdmin(userId) {
             for (let i in messages) {
               let message = messages[i].toJSON();
               message.sender = await messageSenderInfo(message);
-              if (!channel.public && !siteSender.isSiteSender(message.senderId))
+              if (!siteSender.isSiteSender(message.senderId))
                 await addSenderEmotes(message.sender, emoteCache);
               messages[i] = message;
             }
@@ -356,11 +355,9 @@ async function isAdmin(userId) {
 
             message = message.toJSON();
             message.sender = user;
-            if (!channel.public) {
-              // A copy: `user` is this socket's own session info.
-              message.sender = { ...user };
-              await addSenderEmotes(message.sender);
-            }
+            // A copy: `user` is this socket's own session info.
+            message.sender = { ...user };
+            await addSenderEmotes(message.sender);
             delete message._id;
 
             await broadcastMessage(message, channel);

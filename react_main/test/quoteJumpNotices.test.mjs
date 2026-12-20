@@ -8,11 +8,11 @@ import test from "node:test";
 const source = readFileSync(new URL("../src/pages/Game/Game.jsx", import.meta.url), "utf8");
 const callbackStart = source.indexOf("const onQuoteJump = useCallback((quote) => {");
 assert.notEqual(callbackStart, -1);
-const callback = source.slice(callbackStart).split("}, [history, isSpectator, singleState, updateHistory, game.updateStateViewing]);")[0]
+const callback = source.slice(callbackStart).split("}, [quoteHistory, reviewSpectatorHistory, isSpectator, singleState, updateHistory, game.updateStateViewing]);")[0]
   .replace("const onQuoteJump = useCallback((quote) => {", "");
-const effectStart = source.indexOf("  useEffect(() => {\n    if (!quoteJump) return;");
+const effectStart = source.indexOf("  useEffect(() => {\n    if (!quoteJump || showingSpectatorChat !== quoteJump.reviewSpectatorSource) return;");
 assert.notEqual(effectStart, -1);
-const effect = source.slice(effectStart).split("}, [quoteJump, singleState, stateViewing, selTab, messages, windowed]);")[0]
+const effect = source.slice(effectStart).split("}, [quoteJump, showingSpectatorChat, singleState, stateViewing, selTab, messages, windowed]);")[0]
   .replace("  useEffect(() => {", "");
 function run(body, context) {
   return new Function(...Object.keys(context), body)(...Object.values(context));
@@ -22,13 +22,15 @@ function fixture() {
   const changes = [];
   const context = {
     quote: { fromState: 1, fromMeetingId: "town", messageId: "original" },
-    history: { states: { 1: { meetings: { town: { id: "town", messages: [{ id: "original" }] } } } } },
+    quoteHistory: { states: { 1: { meetings: { town: { id: "town", messages: [{ id: "original" }] } } } } },
+    reviewSpectatorHistory: {},
     isSpectator: false,
     singleState: false,
     getSpeechMeetings: (meetings) => Object.values(meetings),
     findSpectatorChatMeeting: () => null,
     getDefaultSpeechMeetingId: () => "town",
     quoteJumpRef: { current: null },
+    setViewSpectatorChat: (enabled) => changes.push(["spectatorChat", enabled]),
     setQuoteJump: (target) => changes.push(["target", target]),
     setQuoteJumpNotice: (text) => { if (text) notices.push(text); },
     setAutoScroll: (enabled) => changes.push(["autoScroll", enabled]),
@@ -41,12 +43,18 @@ function fixture() {
 test("quote navigation never announces success or unavailable targets", () => {
   for (const mode of ["present", "missing-history", "unavailable-view"]) {
     const { context, notices, changes } = fixture();
-    if (mode === "missing-history") context.history.states = {};
+    if (mode === "missing-history") context.quoteHistory.states = {};
     if (mode === "unavailable-view") context.getSpeechMeetings = () => [];
     run(callback, context);
     assert.deepEqual(notices, [], mode);
     if (mode === "present") {
-      assert.deepEqual(context.quoteJumpRef.current, { state: "1", meeting: "town", message: "original", tab: "town" });
+      assert.deepEqual(context.quoteJumpRef.current, {
+        reviewSpectatorSource: false,
+        state: "1",
+        meeting: "town",
+        message: "original",
+        tab: "town",
+      });
       assert.equal(changes.some(([kind]) => kind === "history"), true);
       assert.equal(changes.some(([kind]) => kind === "state"), true);
     } else {
@@ -64,9 +72,17 @@ test("quote navigation never announces success or unavailable targets", () => {
       offsetWidth: 100,
     };
     Object.assign(context, {
-      quoteJump: { message: "original", state: "1", meeting: "town", tab: "town" },
+      quoteJump: {
+        reviewSpectatorSource: false,
+        message: "original",
+        state: "1",
+        meeting: "town",
+        tab: "town",
+      },
+      showingSpectatorChat: false,
       windowed: false,
       cancelAnimationFrame: () => {},
+      requestAnimationFrame: () => {},
       stateViewing: 1,
       selTab: "town",
       speechDisplayRef: { current: { querySelectorAll: () => present ? [row] : [] } },

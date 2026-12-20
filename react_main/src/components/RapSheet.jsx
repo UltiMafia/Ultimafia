@@ -163,6 +163,8 @@ function VerdictDialog({
   // Extract offense number from violationName (format: "Rule Name (1st Offense)")
   const offenseNumber = extractOffenseNumber(report.finalRuling?.violationName);
   const degreeDigits = offenseNumber ? String(offenseNumber).split("") : [];
+  const isDecember = new Date().getMonth() + 1 === 12;
+  const avatarSpacing = isDecember ? { mt: 2 } : undefined;
 
   return (
     <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
@@ -191,8 +193,13 @@ function VerdictDialog({
               <Typography variant="caption" color="textSecondary">
                 Reported By
               </Typography>
-              <Box>
-                <NameWithAvatar id={report.reporterId} name={report.reporterName} />
+              <Box sx={avatarSpacing}>
+                <NameWithAvatar
+                  id={report.reporterId}
+                  name={report.reporterName}
+                  // Older profile-report responses omitted reporterAvatar.
+                  avatar={report.reporterAvatar ?? true}
+                />
               </Box>
             </Box>
           )}
@@ -202,7 +209,7 @@ function VerdictDialog({
               <Typography variant="caption" color="textSecondary">
                 Reported User
               </Typography>
-              <Box>
+              <Box sx={avatarSpacing}>
                 <NameWithAvatar
                   id={report.reportedUserId}
                   name={report.reportedUserName}
