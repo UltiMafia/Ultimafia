@@ -41,7 +41,6 @@ const completedReport = {
   reportedUserAvatar: true,
   reporterId: "reporter1",
   reporterName: "FirstReporterLongName",
-  reporterAvatar: true,
   rule: "Insufficient Participation (ISP)",
   finalRuling: {
     violationName: "Insufficient Participation (ISP) (2nd Offense)",

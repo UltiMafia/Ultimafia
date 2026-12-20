@@ -197,7 +197,8 @@ function VerdictDialog({
                 <NameWithAvatar
                   id={report.reporterId}
                   name={report.reporterName}
-                  avatar={report.reporterAvatar}
+                  // Older profile-report responses omitted reporterAvatar.
+                  avatar={report.reporterAvatar ?? true}
                 />
               </Box>
             </Box>
