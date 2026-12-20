@@ -16,11 +16,12 @@ import { ListSkeleton, PageSkeleton } from "components/Skeletons";
 import {
   Box,
   Button,
-  ButtonBase,
   Grid2,
   ListItem,
   Paper,
   Stack,
+  Tab,
+  Tabs,
   Typography,
   useTheme,
 } from "@mui/material";
@@ -375,43 +376,19 @@ export default function LobbyBrowser({ firstPage }) {
   if (!user.loaded) return <PageSkeleton />;
   // Allow logged-out users to access LobbyBrowser
 
-  // MUI Tabs measures its node, every tab and a hidden scrollbar node during
-  // commit. The lobby only needs a flat selection row, and clicks here also
-  // start the game request, so keep that work out of the switch.
   const lobbyTabs = (
-    <Stack
-      direction="row"
-      role="tablist"
-      sx={{
-        overflowX: "auto",
-        borderBottom: 1,
-        borderColor: "divider",
-        minHeight: 48,
+    <Tabs
+      value={lobbyName}
+      onChange={(_, newValue) => {
+        if (newValue !== lobbyName) selectLobby(newValue);
       }}
     >
       {lobbies
         .filter((lobby) => !lobby.hidden)
-        .map((lobby) => {
-          const selected = lobbyName === lobby.name;
-          return (
-            <ButtonBase
-              key={`lobby-tab-${lobby.name}`}
-              role="tab"
-              aria-selected={selected}
-              disabled={lobby?.disabled}
-              onClick={() => selectLobby(lobby.name)}
-              sx={{
-                position: "relative",
-                flexShrink: 0,
-                px: 2,
-                minHeight: 48,
-                color: selected ? "primary.main" : "text.secondary",
-                borderBottom: "2px solid",
-                borderBottomColor: selected ? "primary.main" : "transparent",
-                typography: "button",
-                "&.Mui-disabled": { opacity: 0.5 },
-              }}
-            >
+        .map((lobby) => (
+          <Tab
+            key={`lobby-tab-${lobby.name}`}
+            label={
               <div>
                 {lobby.displayName}
                 {openGamesCounts[lobby.name] && (
@@ -428,12 +405,13 @@ export default function LobbyBrowser({ firstPage }) {
                   </span>
                 )}
               </div>
-            </ButtonBase>
-          );
-        })}
-    </Stack>
+            }
+            value={lobby.name}
+            disabled={lobby?.disabled}
+          />
+        ))}
+    </Tabs>
   );
-
   // Keep the current list visible while the next one loads, so switching
   // lobbies does not blank the page or flash a spinner. The spinner is only
   // for the very first load, when there is nothing to show yet.
