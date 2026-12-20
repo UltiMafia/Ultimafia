@@ -1,3 +1,4 @@
+import UiIcon from "components/ui/UiIcon";
 import React, {
   useState,
   useEffect,
@@ -30,7 +31,6 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import { useTheme } from "@mui/material/styles";
 
 import { ClientSocket as Socket, subscribeSocketListeners } from "../../Socket";
@@ -140,15 +140,21 @@ export default function Chat({
     // tailnet, for example. Fall back to the page's own host so the same
     // build works from localhost, a LAN/tailnet address, or the real domain.
     const configuredSocketHost = import.meta.env.REACT_APP_SOCKET_URI;
-    const socketHost =
-      !configuredSocketHost || configuredSocketHost === "localhost"
-        ? window.location.hostname
-        : configuredSocketHost;
+    const usePageHost =
+      !configuredSocketHost || configuredSocketHost === "localhost";
+    const socketHost = usePageHost
+      ? window.location.hostname
+      : configuredSocketHost;
+    // Sockets routed by path share the page's port, which is not always the
+    // default one: the dev server runs on 3001.
+    const pathSocketHost = usePageHost
+      ? window.location.host
+      : configuredSocketHost;
 
     if (import.meta.env.REACT_APP_USE_PORT === "true")
       socketURL = `${import.meta.env.REACT_APP_SOCKET_PROTOCOL}://${socketHost}:${import.meta.env.REACT_APP_CHAT_PORT}`;
     else
-      socketURL = `${import.meta.env.REACT_APP_SOCKET_PROTOCOL}://${socketHost}/chatSocket`;
+      socketURL = `${import.meta.env.REACT_APP_SOCKET_PROTOCOL}://${pathSocketHost}/chatSocket`;
 
     var newSocket = new Socket(socketURL);
     newSocket.on("connected", () => setConnected((current) => current + 1));
@@ -1074,7 +1080,7 @@ function Message(props) {
       >
         <MenuItem onClick={onDeleteClick} sx={{ color: "error.main", py: 1.25 }}>
           <ListItemIcon sx={{ color: "inherit", minWidth: 36 }}>
-            <DeleteOutlineIcon fontSize="small" />
+            <UiIcon name="trash" size={20} />
           </ListItemIcon>
           <ListItemText primary="Delete message" />
         </MenuItem>

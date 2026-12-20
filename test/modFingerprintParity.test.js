@@ -96,6 +96,9 @@ describe("moderation fingerprint parity endpoints", function () {
   before(async function () {
     database = await createFingerprintMongo();
     models = database.models;
+    models.FingerprintDiagnostic = models.User.db.model(
+      "FingerprintDiagnostic", require("../db/schemas").FingerprintDiagnostic
+    );
     ranks = new Map();
     allowed = new Set();
     const redis = {
@@ -111,6 +114,7 @@ describe("moderation fingerprint parity endpoints", function () {
     };
     routerLoad = loadModerationRouter(models, redis);
     handlers = {
+      diagnostics: findHandler(routerLoad.router, "get", "/fingerprintDiagnostics"),
       alts: findHandler(routerLoad.router, "get", "/alts"),
       ban: findHandler(routerLoad.router, "post", "/ban"),
       unban: findHandler(routerLoad.router, "post", "/unban"),
@@ -130,6 +134,68 @@ describe("moderation fingerprint parity endpoints", function () {
     allowed.clear();
     ranks.set("mod", 10);
     ["ban", "unban", "viewAlts", "clearAllIPs"].forEach((permission) => allowed.add(`mod:${permission}`));
+  });
+
+  it("returns diagnostics with or without components without logging a mod action", async function () {
+    const components = { language: "en" };
+    await models.FingerprintDiagnostic.create({
+      userId: "target", expiresAt: new Date(Date.now() + 60000), components,
+    });
+    const routeUtils = require("../routes/utils");
+    const original = routeUtils.createModAction;
+    const calls = [];
+    routeUtils.createModAction = async (...args) => { calls.push(args); };
+    try {
+      for (const include of [false, true]) {
+        const query = { userId: "target" };
+        if (include) query.components = "true";
+        const res = response();
+        await handlers.diagnostics(request({ query }), res);
+        res.statusCode.should.equal(200);
+        res.headers["Cache-Control"].should.equal("no-store");
+        res.body.should.have.length(1);
+        res.body[0].userId.should.equal("target");
+        if (include) res.body[0].components.should.deep.equal(components);
+        else res.body[0].should.not.have.property("components");
+        calls.should.be.empty;
+      }
+    } finally {
+      routeUtils.createModAction = original;
+    }
+  });
+
+  it("requires clearAllIPs for diagnostic views and prevents caching denials", async function () {
+    allowed.delete("mod:clearAllIPs");
+    const res = response();
+    await handlers.diagnostics(request({ query: { userId: "target", components: "true" } }), res);
+    res.statusCode.should.equal(403);
+    res.headers["Cache-Control"].should.equal("no-store");
+  });
+
+  it("denies anonymous, token-authenticated and malformed diagnostic requests", async function () {
+    const anonymous = response();
+    await handlers.diagnostics(
+      { session: {}, query: { userId: "target" }, headers: {}, connection: {} },
+      anonymous
+    );
+    anonymous.statusCode.should.equal(401);
+
+    const malformed = response();
+    await handlers.diagnostics(request({ query: { userId: "../bad" } }), malformed);
+    malformed.statusCode.should.equal(400);
+
+    const routeUtils = require("../routes/utils");
+    const originalVerify = routeUtils.verifyLoggedIn;
+    routeUtils.verifyLoggedIn = async () => "mod";
+    try {
+      const tokenRequest = request({ query: { userId: "target" } });
+      tokenRequest.devApi = true;
+      const denied = response();
+      await handlers.diagnostics(tokenRequest, denied);
+      denied.statusCode.should.equal(403);
+    } finally {
+      routeUtils.verifyLoggedIn = originalVerify;
+    }
   });
 
   async function users(documents) {
@@ -223,8 +289,10 @@ describe("moderation fingerprint parity endpoints", function () {
       const res = response();
       await handlers.unlink(request({ body: { userId1: "one", userId2: "two" } }), res);
       res.statusCode.should.equal(200);
-      if (linkType === "ip") res.body.removed.should.deep.equal(["198.51.100.4"]);
+      if (linkType === "ip") res.body.removedIpCount.should.equal(1);
       else res.body.removedFingerprintCount.should.equal(1);
+      res.body.should.not.have.property("removed");
+      JSON.stringify(res.body).should.not.include("198.51.100.4");
       const alts = response();
       await handlers.alts(request({ query: { userId: "one" } }), alts);
       alts.body.map((user) => user.id).should.deep.equal(["one"]);

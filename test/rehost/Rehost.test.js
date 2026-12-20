@@ -18,7 +18,9 @@ describe("Rehost: carry lobby settings over", function () {
   describe("setupSummary", function () {
     it("keeps only what the client needs to draw the setup", function () {
       const summary = rehost.setupSummary({ id: "s", name: "N", gameType: "Mafia", roles: [{ "Villager:": 1 }], closed: false, count: { Village: 1 }, total: 1, creator: "x", hash: "y", _id: "z" });
-      expect(summary).to.deep.equal({ id: "s", name: "N", gameType: "Mafia", roles: [{ "Villager:": 1 }], closed: false, unique: undefined, uniqueWithoutModifier: undefined, count: { Village: 1 }, total: 1, useRoleGroups: undefined, roleGroupSizes: undefined });
+      expect(summary).to.deep.equal({ id: "s", name: "N", gameType: "Mafia", roles: [{ "Villager:": 1 }], closed: false, unique: undefined, uniqueWithoutModifier: undefined, separateConversionPhases: false, count: { Village: 1 }, total: 1, useRoleGroups: undefined, roleGroupSizes: undefined });
+      expect(rehost.setupSummary({ separateConversionPhases: true }))
+        .to.have.property("separateConversionPhases", true);
       expect(rehost.setupSummary(null)).to.equal(null);
     });
   });

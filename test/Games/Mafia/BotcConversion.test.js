@@ -35,7 +35,7 @@ async function makeGame(setup, onStart) {
     id: shortid.generate(),
     hostId: users[0].id,
     settings: {
-      setup: setup,
+      setup: { separateConversionPhases: true, ...setup },
       stateLengths: { Day: 0, Night: 0 },
       pregameCountdownLength: 0,
     },
@@ -577,6 +577,59 @@ describe("BotC conversion night", function () {
       snap(game, bystander).alive.should.equal(false);
     });
 
+    it("converts in regular Night without replacing or blocking the old Demon", async function () {
+      let miGo, imp, villager, victim, bystander;
+      const game = await runNight(
+        {
+          total: 5,
+          separateConversionPhases: false,
+          roles: [
+            {
+              "Mi-Go": 1,
+              Imp: 1,
+              Villager: 2,
+              Doctor: 1,
+              "Lamia:Banished": 1,
+            },
+          ],
+        },
+        (player, meeting) => {
+          if (player == miGo && meeting.name == "Select Player") {
+            return choose(meeting, villager.id);
+          }
+          if (player == miGo && meeting.name == "Convert To") {
+            return choose(meeting, "Lamia:Banished");
+          }
+          if (player == imp && meeting.name == "Kill") {
+            return choose(meeting, victim.id);
+          }
+          if (meeting.name == "Kill and Delirate") {
+            return choose(meeting, bystander.id);
+          }
+          if (player.role.name == "Doctor" && meeting.name == "Save") {
+            return choose(meeting, miGo.id);
+          }
+          return choose(meeting);
+        },
+        (current) => {
+          miGo = byRole(current, "Mi-Go")[0];
+          imp = byRole(current, "Imp")[0];
+          const villagers = byRole(current, "Villager");
+          villager = villagers[0];
+          victim = villagers[1];
+          bystander = byRole(current, "Doctor")[0];
+        }
+      );
+
+      snap(game, villager).role.should.equal("Lamia");
+      snap(game, villager).alive.should.equal(true);
+      snap(game, imp).alive.should.equal(true);
+      snap(game, victim).alive.should.equal(false);
+      snap(game, bystander).alive.should.equal(true);
+      game.migoNewDemons.should.have.length(0);
+      game.migoSuppressedDemons.should.have.length(0);
+    });
+
     it("checks protection after savers and before kills", async function () {
       let miGo, imp, villager, victim;
       const game = await runNight(
@@ -936,6 +989,29 @@ describe("BotC conversion night", function () {
   });
 
   describe("night phases", function () {
+    for (const mode of [false, undefined]) {
+      it(`runs conversion meetings in regular Night with ${mode === false ? "false" : "a missing flag"}`, async function () {
+        let philosopher;
+        const game = await runNight(
+          {
+            total: 6,
+            separateConversionPhases: mode,
+            roles: [{ Philosopher: 1, "Snake Charmer": 1, "Mi-Go": 1, Imp: 1, Cop: 1, Villager: 1 }],
+          },
+          (player, meeting) => {
+            if (meeting.name === "Become Role") return choose(meeting, "Cop");
+            return choose(meeting);
+          },
+          (current) => {
+            philosopher = byRole(current, "Philosopher")[0];
+          }
+        );
+
+        game.enteredStates.filter((name) => name.startsWith("Night")).should.deep.equal(["Night"]);
+        snap(game, philosopher).role.should.equal("Cop");
+      });
+    }
+
     it("lets a Philosopher investigate as Cop the same night", async function () {
       let philosopher, cop, mafioso;
       const game = await runNight(

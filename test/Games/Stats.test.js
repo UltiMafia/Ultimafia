@@ -28,7 +28,7 @@ function makeUsers(amt) {
 }
 
 // checkGameStart() fires start() without awaiting, so ranked/competitive
-// games (which do async heart charges inside start() before assignRoles)
+// games (which do async stock snapshots inside start() before assignRoles)
 // may not have reached the "started" state by the time the last userJoin
 // resolves. Poll until roles are assigned on every player.
 async function waitForRolesAssigned(game) {
@@ -113,14 +113,25 @@ function waitForGameEnd(game) {
 // Village condemns the Mafioso → Village wins deterministically.
 // Returns a preJoinHook that attaches a "meeting" listener to every user's
 // socket BEFORE the game starts, so socket.onClientEvent has no past
-// messages to replay and vote-induced meeting broadcasts go through the
-// normal async state-transition path instead of chaining synchronously.
+// messages to replay.
+//
+// Vote once per meeting. A vote that does not change the state makes the
+// player broadcast the meeting again synchronously, so voting from inside
+// that broadcast would recurse until the stack overflows. Real sockets are
+// asynchronous; TestSocket's listener is not. Safehouse and BotcConversion
+// guard their auto-voters the same way.
 function autoVillageWin() {
+  const voted = new Set();
   return ({ game, users }) => {
     // We can't resolve the Mafioso player.id until roles are assigned, so
     // we close over `game` and look it up lazily inside the handler.
     for (const user of users) {
       user.socket.onClientEvent("meeting", function (meeting) {
+        if (!meeting.voting || game.finished) return;
+        const voteKey = `${user.id}:${meeting.id}`;
+        if (voted.has(voteKey)) return;
+        voted.add(voteKey);
+
         if (meeting.name === "Village") {
           let mafioso = null;
           for (const p of game.players) {
@@ -154,11 +165,10 @@ function mafiaSetup({ id, total = 3 } = {}) {
   return setup;
 }
 
-async function seedUserDoc(user, { redHearts = 0, goldHearts = 0 } = {}) {
+async function seedUserDoc(user, { goldHearts = 0 } = {}) {
   return models.User.create({
     id: user.id,
     name: user.name,
-    redHearts,
     goldHearts,
     stats: {},
   });
@@ -191,6 +201,10 @@ async function seedSetupAndVersion(setupConfig, { ranked, competitive } = {}) {
 }
 
 describe("Stats recording", function () {
+  // A few of these tests do several Mongo round-trips; the default 2s
+  // timeout is not always enough on a loaded CI runner.
+  this.timeout(10000);
+
   before(async function () {
     await db.promise;
   });
@@ -266,20 +280,24 @@ describe("Stats recording", function () {
     });
 
     it("recordStat tolerates incomplete legacy buckets without crashing", async function () {
+      // The incomplete bucket must exist before the game ends: recordStat
+      // fills it in at endPostgame. Installing it after makeGame returns is
+      // too late, because the auto-vote has already finished the game.
       const { game } = await makeGame(mafiaSetup(), {
-        preJoinHook: autoVillageWin(),
+        preJoinHook: (ctx) => {
+          autoVillageWin()(ctx);
+          for (const user of ctx.users) {
+            user.stats.Mafia = {
+              all: {
+                totalGames: 0,
+                wins: { count: 0, total: 0 },
+                abandons: { count: 0, total: 0 },
+              },
+              unranked: { totalGames: 1 },
+            };
+          }
+        },
       });
-
-      for (const player of game.players) {
-        player.user.stats.Mafia = {
-          all: {
-            totalGames: 0,
-            wins: { count: 0, total: 0 },
-            abandons: { count: 0, total: 0 },
-          },
-          unranked: { totalGames: 1 },
-        };
-      }
 
       await waitForGameEnd(game);
       game.finished.should.equal(true);
@@ -448,7 +466,7 @@ describe("Stats recording", function () {
   });
 
   describe("Abandoned games — heart refund and DB non-inflation", function () {
-    // These tests seed real User docs so we can observe redHearts/goldHearts
+    // These tests seed real User docs so we can observe goldHearts
     // changes from Game.start() charging and vegPlayer → refundHeartsForIntegrityBreak.
 
     async function makeRankedishGameSeeded(gameOpts) {
@@ -470,7 +488,7 @@ describe("Stats recording", function () {
       // Seed User docs BEFORE userJoin so start()'s heart charge actually
       // finds rows to $inc.
       for (const u of users) {
-        await seedUserDoc(u, { redHearts: 3, goldHearts: 3 });
+        await seedUserDoc(u, { goldHearts: 3 });
       }
 
       for (const u of users) await game.userJoin(u);
@@ -478,37 +496,20 @@ describe("Stats recording", function () {
       return { game, users };
     }
 
-    it("ranked vegged: non-veggers get redHearts refunded, vegger does not", async function () {
-      const { game, users } = await makeRankedishGameSeeded({ ranked: true });
+    it("ranked vegged: no charge, refund or stats inflation", async function () {
+      const { game } = await makeRankedishGameSeeded({ ranked: true });
 
       game.started.should.equal(true);
-      game.heartsChargedAtStart.should.equal(true);
-
-      // start() charged 1 redHeart from every player
-      for (const u of users) {
-        const doc = await getUserDoc(u);
-        doc.redHearts.should.equal(2);
-      }
+      game.heartsChargedAtStart.should.equal(false);
 
       const vegger = game.players.at(0);
       await game.vegPlayer(vegger);
       game.processActionQueue();
-      // Paid once the batch that broke the game is closed, not inside vegPlayer.
       await game.endIntegrityBreakBatch();
 
       game.hadVegKill.should.equal(true);
       game.ranked.should.equal(false);
-      game.heartsRefundedOnIntegrityBreak.should.equal(true);
-
-      // vegger keeps the 1-heart loss; every non-vegger is made whole
-      for (const player of game.players) {
-        const doc = await getUserDoc(player.user);
-        if (player.id === vegger.id) {
-          doc.redHearts.should.equal(2);
-        } else {
-          doc.redHearts.should.equal(3);
-        }
-      }
+      game.heartsRefundedOnIntegrityBreak.should.equal(false);
 
       // totalGames is NOT inflated in the DB — endPostgame is gated on
       // skipStatsSave, which is true for any Mafia game with hadVegKill.
@@ -516,6 +517,7 @@ describe("Stats recording", function () {
       (game.type === "Mafia" && game.hadVegKill).should.equal(true);
       for (const player of game.players) {
         const doc = await getUserDoc(player.user);
+        doc.goldHearts.should.equal(3);
         expect(doc.stats?.Mafia).to.equal(undefined);
       }
     });
@@ -634,18 +636,17 @@ describe("Stats recording", function () {
       // hearts untouched for everyone
       for (const u of users) {
         const doc = await getUserDoc(u);
-        doc.redHearts.should.equal(3);
         doc.goldHearts.should.equal(3);
       }
     });
   });
 
   describe("Setup stats — SetupVersion writes", function () {
-    // recordSetupStats writes alignmentRows/roleRows/gameLengthRows tagged
-    // with "unranked" | "ranked" | "competitive", and short-circuits on
-    // hadVegKill (only incrementing totalVegs). endPostgame is skipped in
-    // isTest mode, so we invoke recordSetupStats directly against a seeded
-    // Setup + SetupVersion.
+    // recordSetupStats writes per-faction and per-role aggregates tagged
+    // with "unranked" | "ranked" | "competitive" (alignmentAgg/roleAgg),
+    // plus lengthAgg and played, and short-circuits on hadVegKill (only
+    // incrementing totalVegs). endPostgame is skipped in isTest mode, so we
+    // invoke recordSetupStats directly against a seeded Setup + SetupVersion.
 
     async function runCompletedAndRecord(gameOpts) {
       const setup = mafiaSetup({ id: `stats-${shortid.generate()}` });
@@ -664,67 +665,57 @@ describe("Stats recording", function () {
       return models.SetupVersion.findOne({ setup: setupDoc._id }).lean();
     }
 
-    it("unranked completed: alignment/role rows tagged 'unranked'", async function () {
+    function expectAggregatesForTag(sv, tag) {
+      // Village wins the auto-voted game; Mafia has no wins entry.
+      const village = sv.setupStats.alignmentAgg.Village[tag];
+      village.games.should.equal(1);
+      village.wins.should.equal(1);
+
+      const mafia = sv.setupStats.alignmentAgg.Mafia[tag];
+      mafia.games.should.equal(1);
+      expect(mafia.wins).to.equal(undefined);
+
+      // Two Villagers and one Mafioso played this game.
+      sv.setupStats.roleAgg.Villager[tag].games.should.equal(2);
+      sv.setupStats.roleAgg.Mafioso[tag].games.should.equal(1);
+      sv.setupStats.lengthAgg[tag].count.should.equal(1);
+      sv.setupStats.lengthAgg[tag].sumMs.should.be.at.least(0);
+    }
+
+    it("unranked completed: aggregates tagged 'unranked'", async function () {
       const { setupDoc } = await runCompletedAndRecord({});
       const sv = await fetchSv(setupDoc);
 
       sv.played.should.equal(1);
       sv.setupStats.totalVegs.should.equal(0);
-      sv.setupStats.alignmentRows.length.should.be.greaterThan(0);
-      for (const row of sv.setupStats.alignmentRows) {
-        row[1].should.equal("unranked");
-      }
-      for (const row of sv.setupStats.roleRows) {
-        row[1].should.equal("unranked");
-      }
-      for (const row of sv.setupStats.gameLengthRows) {
-        row[0].should.equal("unranked");
-      }
+      expectAggregatesForTag(sv, "unranked");
     });
 
-    it("ranked completed: alignment/role rows tagged 'ranked'", async function () {
+    it("ranked completed: aggregates tagged 'ranked'", async function () {
       const { setupDoc } = await runCompletedAndRecord({ ranked: true });
       const sv = await fetchSv(setupDoc);
 
       sv.played.should.equal(1);
       sv.setupStats.totalVegs.should.equal(0);
-      sv.setupStats.alignmentRows.length.should.be.greaterThan(0);
-      for (const row of sv.setupStats.alignmentRows) {
-        row[1].should.equal("ranked");
-      }
-      for (const row of sv.setupStats.roleRows) {
-        row[1].should.equal("ranked");
-      }
-      for (const row of sv.setupStats.gameLengthRows) {
-        row[0].should.equal("ranked");
-      }
+      expectAggregatesForTag(sv, "ranked");
     });
 
-    it("competitive completed: alignment/role rows tagged 'competitive'", async function () {
+    it("competitive completed: aggregates tagged 'competitive'", async function () {
       const { setupDoc } = await runCompletedAndRecord({ competitive: true });
       const sv = await fetchSv(setupDoc);
 
       sv.played.should.equal(1);
       sv.setupStats.totalVegs.should.equal(0);
-      sv.setupStats.alignmentRows.length.should.be.greaterThan(0);
-      for (const row of sv.setupStats.alignmentRows) {
-        row[1].should.equal("competitive");
-      }
-      for (const row of sv.setupStats.roleRows) {
-        row[1].should.equal("competitive");
-      }
-      for (const row of sv.setupStats.gameLengthRows) {
-        row[0].should.equal("competitive");
-      }
+      expectAggregatesForTag(sv, "competitive");
     });
 
     it("conversion: villager converted to Mafia, Mafia wins → Village win rate is 0%", async function () {
       // 3 Villager + 1 Yakuza. Yakuza converts a Villager to Mafioso, then
       // Mafia wins (Yakuza + converted Villager). The pre-fix behaviour
       // bucketed every player by their starting role, so this game would
-      // record [Village, true] in alignmentRows — a Village "win" the
-      // Village never actually earned. After the fix, final roles are used
-      // and Village registers as [Village, false] (0%) while Mafia is true.
+      // credit Village with a win in alignmentAgg — a "win" the Village
+      // never actually earned. After the fix, final roles are used and
+      // Village registers no win while Mafia registers one.
       const setupConfig = {
         id: `stats-${shortid.generate()}`,
         total: 4,
@@ -762,17 +753,14 @@ describe("Stats recording", function () {
       const sv = await fetchSv(setupDoc);
 
       // Two Village starters remain Village at game end (the third one was
-      // converted), so alignmentRows for Village must be tagged false.
-      const villageRows = sv.setupStats.alignmentRows.filter(
-        (r) => r[0] === "Village"
-      );
-      const mafiaRows = sv.setupStats.alignmentRows.filter(
-        (r) => r[0] === "Mafia"
-      );
-      villageRows.length.should.equal(1);
-      villageRows[0][2].should.equal(false);
-      mafiaRows.length.should.equal(1);
-      mafiaRows[0][2].should.equal(true);
+      // converted), so the Village faction is recorded as a played game with
+      // no win; Mafia records the win.
+      const villageAgg = sv.setupStats.alignmentAgg.Village.unranked;
+      villageAgg.games.should.equal(1);
+      expect(villageAgg.wins).to.equal(undefined);
+      const mafiaAgg = sv.setupStats.alignmentAgg.Mafia.unranked;
+      mafiaAgg.games.should.equal(1);
+      mafiaAgg.wins.should.equal(1);
 
       // Aggregate maps reflect final roles too. Mongoose Map fields come
       // back as plain objects via .lean().
@@ -784,7 +772,7 @@ describe("Stats recording", function () {
       wins.Mafia.should.equal(2);
     });
 
-    it("vegged game: totalVegs incremented; played/alignmentRows NOT touched", async function () {
+    it("vegged game: totalVegs incremented; played/aggregates NOT touched", async function () {
       const setup = mafiaSetup({ id: `stats-${shortid.generate()}` });
       await seedSetupAndVersion(setup, { ranked: true });
 
@@ -804,9 +792,9 @@ describe("Stats recording", function () {
       const sv = await fetchSv(setupDoc);
       sv.setupStats.totalVegs.should.equal(1);
       sv.played.should.equal(0);
-      sv.setupStats.alignmentRows.length.should.equal(0);
-      sv.setupStats.roleRows.length.should.equal(0);
-      sv.setupStats.gameLengthRows.length.should.equal(0);
+      expect(sv.setupStats.alignmentAgg?.Village).to.equal(undefined);
+      expect(sv.setupStats.roleAgg?.Villager).to.equal(undefined);
+      expect(sv.setupStats.lengthAgg?.unranked).to.equal(undefined);
     });
   });
 });

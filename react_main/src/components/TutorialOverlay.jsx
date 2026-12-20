@@ -1,3 +1,4 @@
+import UiIcon from "components/ui/UiIcon";
 import React, { useContext, useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { Box, Button, IconButton, Paper, Stack, Typography } from "@mui/material";
@@ -225,7 +226,7 @@ export default function TutorialOverlay({ socket }) {
         onPointerCancel={onPointerUp}
         sx={{ cursor: "move", touchAction: "none", userSelect: "none" }}
       >
-        <Typography sx={{ fontSize: 20, lineHeight: 1.2 }}>📘</Typography>
+        <UiIcon name="graduation-cap" size={20} />
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Typography variant="subtitle2" noWrap sx={{ color: "#7fb6ff" }}>
             Tutorial <span style={{ opacity: 0.6, fontWeight: 400 }}>· drag to move</span>

@@ -14,6 +14,7 @@ import {
   InputLabel,
   Select,
   MenuItem,
+  Pagination,
   Paper,
   IconButton,
   Button,
@@ -28,7 +29,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { UserContext, SiteInfoContext } from "Contexts";
 import { PageNav, SearchBar } from "components/Nav";
 import { useErrorAlert } from "components/Alerts";
-import { formatUTCDateOnly, formatUTCDateTime } from "utils";
+import { formatLocalDateTime, formatUTCDateOnly } from "utils";
 
 export const QUERY_PARAM_SEASON = "season";
 export const QUERY_PARAM_ROUND = "round";
@@ -37,6 +38,7 @@ const POINTS_ICON = require(`images/points.png`);
 const PRESTIGE_ICON = require(`images/prestige.png`);
 
 const ITEMS_PER_PAGE_OPTIONS = [10, 25, 50, 100];
+const HISTORY_GAMES_PER_PAGE = 10;
 
 function Overview({ roundInfo, seasonInfo }) {
   const isPhoneDevice = useIsPhoneDevice();
@@ -331,6 +333,7 @@ function Overview({ roundInfo, seasonInfo }) {
 function GameHistory({ roundInfo, canManageCompetitive, reloadRoundInfo }) {
   const isPhoneDevice = useIsPhoneDevice();
   const [playerFilter, setPlayerFilter] = useState("");
+  const [page, setPage] = useState(1);
 
   // Parse "player1, player2" and resolve to userIds from round participants
   const getFilterUserIds = () => {
@@ -365,14 +368,15 @@ function GameHistory({ roundInfo, canManageCompetitive, reloadRoundInfo }) {
     });
   }
 
-  let currentRoundGamesByDay = {};
-  if (roundInfo) {
-    for (let gameCompletion of gameCompletionsFiltered) {
-      if (currentRoundGamesByDay[gameCompletion.day] === undefined) {
-        currentRoundGamesByDay[gameCompletion.day] = [];
-      }
-      currentRoundGamesByDay[gameCompletion.day].push(gameCompletion);
-    }
+  const pageCount = Math.ceil(gameCompletionsFiltered.length / HISTORY_GAMES_PER_PAGE);
+  const currentPage = Math.min(page, Math.max(1, pageCount));
+  const firstGame = (currentPage - 1) * HISTORY_GAMES_PER_PAGE;
+  const pageGames = [...gameCompletionsFiltered]
+    .sort((a, b) => a.day - b.day)
+    .slice(firstGame, firstGame + HISTORY_GAMES_PER_PAGE);
+  const currentRoundGamesByDay = {};
+  for (const gameCompletion of pageGames) {
+    (currentRoundGamesByDay[gameCompletion.day] ??= []).push(gameCompletion);
   }
 
   return (
@@ -380,18 +384,32 @@ function GameHistory({ roundInfo, canManageCompetitive, reloadRoundInfo }) {
       <SearchBar
         value={playerFilter}
         placeholder="Search for games with 2 players"
-        onInput={setPlayerFilter}
+        onInput={(value) => {
+          setPlayerFilter(value);
+          setPage(1);
+        }}
       />
       {filterUserIds && (
         <Typography variant="body2" color="text.secondary">
           Showing {gameCompletionsFiltered.length} game(s) with both players
         </Typography>
       )}
+      {pageCount > 1 && (
+        <Pagination
+          aria-label="Round history pages"
+          count={pageCount}
+          page={currentPage}
+          showFirstButton
+          showLastButton
+          onChange={(_, value) => setPage(value)}
+        />
+      )}
       {Object.keys(currentRoundGamesByDay).map((day) => (
         <Stack direction="column" spacing={1} key={day}>
           <Typography variant="h3">Day {day}</Typography>
           {currentRoundGamesByDay[day].map((gameCompletion) => (
             <Paper
+              key={gameCompletion.game.id}
               elevation={2}
               sx={{
                 p: 2,
@@ -401,7 +419,6 @@ function GameHistory({ roundInfo, canManageCompetitive, reloadRoundInfo }) {
               <Grid2
                 container
                 columns={isPhoneDevice ? 1 : 2}
-                key={gameCompletion.game.id}
                 spacing={isPhoneDevice ? 1 : 4}
               >
                 <Grid2 size={1}>
@@ -555,6 +572,7 @@ function SeasonRoundSelect({ seasonNumber, roundNumber, setSearchParams }) {
 
 export default function Competitive() {
   const [tab, setTab] = useState("overview");
+  const [hasOpenedHistory, setHasOpenedHistory] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const [currentRoundInfo, setCurrentRoundInfo] = useState(null);
   const [currentSeasonInfo, setCurrentSeasonInfo] = useState(null);
@@ -628,25 +646,30 @@ export default function Competitive() {
       } else if (currentRoundInfo.nextEvent) {
         if (currentRoundInfo.nextEvent.type === "start") {
           displayTitle = `Season ${currentRoundInfo.seasonNumber} - Round ${currentRoundInfo.round.number}`;
-          caption = `Next round starts on ${formatUTCDateOnly(
-            currentRoundInfo.round.startDate
-          )} (UTC)`;
-        } else if (currentRoundInfo.nextEvent.type === "complete") {
-          displayTitle = `Season ${currentRoundInfo.seasonNumber} - Round ${currentRoundInfo.round.number} - Day ${currentRoundInfo.round.currentDay}`;
-          caption = `Current round closes on ${formatUTCDateOnly(
+          caption = `Next round starts on ${formatLocalDateTime(
             currentRoundInfo.nextEvent.date
-          )} (UTC)`;
+          )}`;
+        } else if (currentRoundInfo.nextEvent.type === "graceStart") {
+          displayTitle = `Season ${currentRoundInfo.seasonNumber} - Round ${currentRoundInfo.round.number} - Day ${currentRoundInfo.round.currentDay}`;
+          caption = `Grace period starts on ${formatLocalDateTime(
+            currentRoundInfo.nextEvent.date
+          )}`;
         } else if (currentRoundInfo.nextEvent.type === "account") {
           displayTitle = `Season ${currentRoundInfo.seasonNumber} - Round ${currentRoundInfo.round.number} - Closed`;
-          caption = `Round standings confirm on ${formatUTCDateOnly(
+          caption = `Round standings confirm on ${formatLocalDateTime(
             currentRoundInfo.nextEvent.date
-          )} (UTC)`;
+          )}`;
         } else if (currentRoundInfo.nextEvent.type === "graceEnd") {
           displayTitle = `Season ${currentRoundInfo.seasonNumber} - Round ${currentRoundInfo.round.number} - Day ${currentRoundInfo.round.currentDay}`;
-          caption = `Grace period ends on ${formatUTCDateTime(
+          caption = `Grace period ends on ${formatLocalDateTime(
             currentRoundInfo.nextEvent.date
           )}`;
         }
+      } else if (!currentRoundInfo.round.completed) {
+        displayTitle = `Season ${currentRoundInfo.seasonNumber} - Round ${currentRoundInfo.round.number} - Day ${currentRoundInfo.round.currentDay}`;
+        caption = `The round stays open until a player reaches ${(
+          currentRoundInfo.round.finishLinePoints ?? 1500
+        ).toLocaleString()} Fortune.`;
       } else {
         displayTitle = `Season ${currentRoundInfo.seasonNumber} - Round ${currentRoundInfo.round.number} - Closed`;
         caption = `Round completed on ${formatUTCDateOnly(
@@ -792,7 +815,10 @@ export default function Competitive() {
           <Tabs
             centered
             value={tab}
-            onChange={(_, newValue) => setTab(newValue)}
+            onChange={(_, newValue) => {
+              setTab(newValue);
+              if (newValue === "gameHistory") setHasOpenedHistory(true);
+            }}
             sx={{
               borderBottom: 1,
               borderColor: "divider",
@@ -809,13 +835,16 @@ export default function Competitive() {
               seasonInfo={currentSeasonInfo}
             />
           </Stack>
-          <Box sx={{ display: tab === "gameHistory" ? undefined : "none" }}>
-            <GameHistory
-              roundInfo={currentRoundInfo}
-              canManageCompetitive={canManageCompetitive}
-              reloadRoundInfo={reloadRoundInfo}
-            />
-          </Box>
+          {hasOpenedHistory && (
+            <Box sx={{ display: tab === "gameHistory" ? undefined : "none" }}>
+              <GameHistory
+                key={`${currentRoundInfo.seasonNumber}:${currentRoundInfo.round.number}`}
+                roundInfo={currentRoundInfo}
+                canManageCompetitive={canManageCompetitive}
+                reloadRoundInfo={reloadRoundInfo}
+              />
+            </Box>
+          )}
         </>
       )}
     </Stack>

@@ -310,6 +310,7 @@ class TutorialController {
   }
 
   destroy() {
+    this.destroyed = true;
     this.done = true;
     for (const t of this.timeouts) clearTimeout(t);
     this.timeouts.clear();
@@ -387,7 +388,7 @@ class TutorialController {
   }
 
   onNext(player) {
-    if (player !== this.human() || !this.canNext()) {
+    if (this.destroyed || player !== this.human() || !this.canNext()) {
       this.log.push("next rejected");
       return false;
     }

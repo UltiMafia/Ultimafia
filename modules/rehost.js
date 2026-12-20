@@ -147,7 +147,7 @@ async function getRehostSource(rehostId, userId) {
 function setupSummary(setup) {
   if (!setup) return null;
 
-  const pick = ({ id, name, gameType, roles, closed, unique, uniqueWithoutModifier, count, total, useRoleGroups, roleGroupSizes }) => ({
+  const pick = ({ id, name, gameType, roles, closed, unique, uniqueWithoutModifier, separateConversionPhases, count, total, useRoleGroups, roleGroupSizes }) => ({
     id,
     name,
     gameType,
@@ -155,6 +155,7 @@ function setupSummary(setup) {
     closed,
     unique,
     uniqueWithoutModifier,
+    separateConversionPhases: separateConversionPhases === true,
     count,
     total,
     useRoleGroups,

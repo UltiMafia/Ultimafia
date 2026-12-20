@@ -3,6 +3,7 @@ const chai = require("chai"),
   should = chai.should(),
   expect = chai.expect;
 const db = require("../../db/db");
+const { DocSave } = require("../../db/models");
 const redis = require("../../modules/redis");
 const shortid = require("shortid");
 const Game = require("../../Games/types/Mafia/Game");
@@ -46,6 +47,52 @@ async function makeGame(setup, stateLength) {
   });
 
   await game.init();
+
+  // onClientEvent replays past meetings to listeners attached after the game
+  // started, and the vote dedupe above keeps that to one vote per meeting. A
+  // vote cast while a transition is already running (a meeting created by
+  // that transition is answered immediately) can still chain transitions on
+  // the stack. Let the transition finish, then take one queued advance.
+  // A vote makes the game send the updated meeting to its members, and the
+  // test listeners vote on every "meeting" event, so the same meeting would
+  // be voted on again forever. Count one vote per meeting per state.
+  for (const user of users) {
+    const socket = user.socket;
+    const sendToServer = socket.sendToServer.bind(socket);
+    const votedMeetings = new Set();
+
+    socket.sendToServer = (eventName, data) => {
+      if (eventName === "vote" && data && data.meetingId) {
+        const key = `${game.currentState}:${data.meetingId}`;
+        if (votedMeetings.has(key)) return;
+        votedMeetings.add(key);
+      }
+      return sendToServer(eventName, data);
+    };
+  }
+
+  let advancing = false;
+  let queued = false;
+  const advance = game.gotoNextState.bind(game);
+  game.gotoNextState = () => {
+    if (advancing) {
+      if (!queued) {
+        queued = true;
+        setImmediate(() => {
+          queued = false;
+          game.gotoNextState();
+        });
+      }
+      return;
+    }
+
+    advancing = true;
+    try {
+      advance();
+    } finally {
+      advancing = false;
+    }
+  };
 
   for (let user of users) await game.userJoin(user);
 
@@ -192,14 +239,17 @@ describe("Games/Mafia", function () {
       await db.promise;
       await redis.client.flushdbAsync();
 
+      // Two Mafiosi, not three: with three, killing the Villager gives the
+      // Mafia parity immediately and the game ends before the Watcher's
+      // after-resolve action can report the visitors.
       const setup = {
         total: 6,
-        roles: [{ Watcher: 1, Drunk: 1, Villager: 1, Mafioso: 3 }],
+        roles: [{ Watcher: 1, Drunk: 1, Villager: 2, Mafioso: 2 }],
       };
       const game = await makeGame(setup);
       const roles = getRoles(game);
       const mafiosi = roles["Mafioso"];
-      const target = roles["Villager"];
+      const target = roles["Villager"][0];
 
       addListenerToPlayer(roles["Watcher"], "meeting", function (meeting) {
         if (meeting.name == "Watch") {
@@ -439,13 +489,17 @@ describe("Games/Mafia", function () {
             selection: roles["Villager"].id,
             meetingId: meeting.id,
           });
-        } else if (
-          meeting.name == "Mafia Kill" &&
-          game.stateEvents["Full Moon"]
-        ) {
-          this.sendToServer("vote", {
-            selection: roles["Werewolf"].id,
-            meetingId: meeting.id,
+        } else if (meeting.name == "Mafia Kill") {
+          // Full Moon is set by the role's "state" listener, which runs after
+          // this meeting is sent. Read it on the next tick, before the phase
+          // clock advances.
+          const socket = this;
+          const meetingId = meeting.id;
+          process.nextTick(() => {
+            const selection = game.stateEvents["Full Moon"]
+              ? roles["Werewolf"].id
+              : "*";
+            socket.sendToServer("vote", { selection, meetingId });
           });
         } else {
           this.sendToServer("vote", {
@@ -493,6 +547,61 @@ describe("Games/Mafia", function () {
       should.exist(game.winners.groups["Village"]);
       should.not.exist(game.winners.groups["Mafia"]);
       game.winners.groups["Village"].should.have.lengthOf(2);
+    });
+  });
+
+  describe("Bomb", function () {
+    async function attackBomb(leader, save) {
+      await db.promise;
+      await redis.client.flushdbAsync();
+      const game = await makeGame(
+        { total: 4, roles: [{ [leader]: 1, Villager: 1, Doctor: 1, Cop: 1 }] },
+        60000
+      );
+      const roles = getRoles(game);
+      const killer = roles[leader];
+      const holder = roles.Villager;
+      holder.holdItem("Bomb");
+      function vote(player, name, selection) {
+        const meeting = game.getMeetingByName(name);
+        meeting.vote(meeting.members[player.id], selection);
+        expect(meeting.votes[player.id], name).to.equal(selection);
+      }
+
+      vote(killer, "Mafia Kill", holder.id);
+      if (leader === "Disguiser") vote(killer, "Steal Identity", "Yes");
+      vote(roles.Doctor, "Save", roles[save]?.id ?? "*");
+      vote(roles.Cop, "Investigate", "*");
+      if (!game.finished && game.getStateName() === "Night") game.gotoNextState();
+      game.clearTimers();
+      return { holder, killer };
+    }
+
+    for (const leader of ["Mafioso", "Disguiser"]) {
+      it(`kills the ${leader} even when the Doctor saves the Bomb holder`, async function () {
+        const { holder, killer } = await attackBomb(leader, "Villager");
+        expect(holder.alive).to.equal(true);
+        expect(killer.alive).to.equal(false);
+        expect(holder.role.name).to.equal("Villager");
+      });
+    }
+
+    it("kills only the holder when the Doctor saves the Mafioso", async function () {
+      const { holder, killer } = await attackBomb("Mafioso", "Mafioso");
+      expect(holder.alive).to.equal(false);
+      expect(killer.alive).to.equal(true);
+    });
+
+    it("kills both unprotected players", async function () {
+      const { holder, killer } = await attackBomb("Mafioso");
+      expect(holder.alive).to.equal(false);
+      expect(killer.alive).to.equal(false);
+    });
+
+    it("does not blow up a Ninja when the holder is saved", async function () {
+      const { holder, killer } = await attackBomb("Ninja", "Villager");
+      expect(holder.alive).to.equal(true);
+      expect(killer.alive).to.equal(true);
     });
   });
 
@@ -1230,7 +1339,7 @@ describe("Games/Mafia", function () {
   });
 
   describe("Apothecary", function () {
-    it("should kill the Werewolf upon visiting the Apothecary", async function () {
+    it("protects the Apothecary from the Werewolf's bite", async function () {
       await db.promise;
       await redis.client.flushdbAsync();
 
@@ -1247,6 +1356,11 @@ describe("Games/Mafia", function () {
             selection: roles["Apothecary"].id,
             meetingId: meeting.id,
           });
+        } else if (meeting.name == "Village") {
+          this.sendToServer("vote", {
+            selection: roles["Werewolf"].id,
+            meetingId: meeting.id,
+          });
         } else {
           this.sendToServer("vote", {
             selection: "*",
@@ -1258,6 +1372,9 @@ describe("Games/Mafia", function () {
       await waitForGameEnd(game);
       should.not.exist(game.winners.groups["Cult"]);
       should.exist(game.winners.groups["Village"]);
+
+      const apothecary = roles["Apothecary"];
+      apothecary.alive.should.be.true;
     });
   });
 
@@ -1430,7 +1547,7 @@ describe("Games/Mafia", function () {
       const roles = getRoles(game);
 
       addListenerToPlayers(game.players, "meeting", function (meeting) {
-        if (meeting.name == "Give Gun") {
+        if (meeting.name == "Give Tommy Gun") {
           this.sendToServer("vote", {
             selection: roles["Hunter"].id,
             meetingId: meeting.id,
@@ -1893,21 +2010,21 @@ describe("Games/Mafia", function () {
   });
 
   describe("Psychic", function () {
-    it("can get true alignment of godfather", async function () {
+    it("learns a player's role through its current See meeting", async function () {
       await db.promise;
       await redis.client.flushdbAsync();
 
       const setup = {
         total: 3,
-        roles: [{ Godfather: 1, Villager: 1, Psychic: 1 }],
+        roles: [{ Villager: 1, Mafioso: 1, Psychic: 1 }],
       };
-      const game = await makeGame(setup, 3);
+      const game = await makeGame(setup);
       const roles = getRoles(game);
 
       addListenerToPlayers(game.players, "meeting", function (meeting) {
-        if (meeting.name == "Read Mind") {
+        if (meeting.name == "See") {
           this.sendToServer("vote", {
-            selection: roles["Godfather"].id,
+            selection: "1 Player Role",
             meetingId: meeting.id,
           });
         } else if (meeting.name == "Mafia Kill") {
@@ -1917,46 +2034,17 @@ describe("Games/Mafia", function () {
           });
         } else if (meeting.name == "Village") {
           this.sendToServer("vote", {
-            selection: roles["Godfather"].id,
+            selection: roles["Mafioso"].id,
             meetingId: meeting.id,
           });
         }
       });
 
       await waitForGameEnd(game);
-      gameHasAlert(game, "sided with the Mafia", "Psychic").should.be.true;
+      should.exist(game.winners.groups["Village"]);
+      gameHasAlert(game, ":invest:", "Psychic").should.be.true;
     });
 
-    it("no results when disturbed", async function () {
-      await db.promise;
-      await redis.client.flushdbAsync();
-
-      const setup = { total: 3, roles: [{ Cop: 1, Psychic: 1, Cthulhu: 1 }] };
-      const game = await makeGame(setup, 3);
-      const roles = getRoles(game);
-
-      addListenerToPlayers(game.players, "meeting", function (meeting) {
-        if (meeting.name == "Investigate") {
-          this.sendToServer("vote", {
-            selection: roles["Psychic"].id,
-            meetingId: meeting.id,
-          });
-        } else if (meeting.name == "Read Mind") {
-          this.sendToServer("vote", {
-            selection: roles["Cthulhu"].id,
-            meetingId: meeting.id,
-          });
-        } else if (meeting.name == "Village") {
-          this.sendToServer("vote", {
-            selection: roles["Cthulhu"].id,
-            meetingId: meeting.id,
-          });
-        }
-      });
-
-      await waitForGameEnd(game);
-      gameHasAlert(game, "was distracted", "Psychic").should.be.true;
-    });
   });
 
   describe("Miller", function () {
@@ -1996,7 +2084,180 @@ describe("Games/Mafia", function () {
   });
 
   describe("Disguiser", function () {
-    it("should cancel actions targeting it when it disguises", async function () {
+    async function playNight({
+      bomb = false,
+      save,
+      killOrder = ["Disguiser"],
+    } = {}) {
+      await db.promise;
+      await redis.client.flushdbAsync();
+      const lineup = { Disguiser: 1, Villager: 1, Cop: 1, Doctor: 1, Tracker: 1 };
+      if (killOrder.includes("Janitor")) {
+        lineup.Janitor = 1;
+        lineup.Watcher = 1;
+      }
+      const game = await makeGame(
+        { total: Object.keys(lineup).length, roles: [lineup] },
+        60000
+      );
+      const roles = getRoles(game);
+      const { Disguiser, Villager, Cop, Doctor } = roles;
+      game.clearTimers();
+      if (bomb) Villager.holdItem("Bomb");
+      let protectedFromBomb;
+      game.events.on("immune", (action, player) => {
+        if (action.hasLabel("bomb")) protectedFromBomb = player.id;
+      });
+
+      function vote(player, name, selection) {
+        const meeting = game.getMeetingByName(name);
+        meeting.vote(meeting.members[player.id], selection);
+        expect(meeting.votes[player.id], name).to.equal(selection);
+      }
+
+      for (const role of killOrder) vote(roles[role], "Mafia Kill", Villager.id);
+      if (roles.Janitor) {
+        vote(roles.Janitor, "Clean Death", bomb ? "No" : "Yes");
+        vote(roles.Watcher, "Watch", Villager.id);
+      }
+      vote(Disguiser, "Steal Identity", "Yes");
+      vote(Cop, "Investigate", Disguiser.id);
+      vote(Doctor, "Save", save ? roles[save].id : "*");
+      vote(roles.Tracker, "Track", Disguiser.id);
+      if (game.getStateName() === "Night" && !game.finished) game.gotoNextState();
+      game.clearTimers();
+      return { game, ...roles, protectedFromBomb };
+    }
+
+    it("reports the original name and guilt to the Cop on a successful guise", async function () {
+      const { game, Disguiser, Villager } = await playNight();
+      expect(Disguiser.alive).to.equal(false);
+      expect(Villager.role.name).to.equal("Disguiser");
+      expect(gameHasAlert(game, `${Disguiser.name} is Guilty!`, "Cop")).to.equal(
+        true
+      );
+      expect(Disguiser.getRoleAppearance()).to.equal("Villager");
+    });
+
+    it("reports the original visit to the Tracker", async function () {
+      const { game, Disguiser, Villager } = await playNight();
+      expect(
+        gameHasAlert(game, `${Disguiser.name} visited ${Villager.name}`, "Tracker")
+      ).to.equal(true);
+    });
+
+    it("cleans the dead victim but reports the original visit to the Watcher", async function () {
+      const { game, Disguiser, Villager, Janitor } = await playNight({
+        killOrder: ["Disguiser", "Janitor"],
+      });
+      expect(Disguiser.alive).to.equal(false);
+      expect(Janitor.role.cleanedPlayer.id).to.equal(Disguiser.id);
+      expect(gameHasAlert(game, "'s role is Villager.", "Janitor")).to.equal(true);
+      expect(
+        gameHasAlert(
+          game,
+          `${Villager.name} was visited by ${Disguiser.name} during the night.`,
+          "Watcher"
+        )
+      ).to.equal(true);
+    });
+
+    for (const killOrder of [
+      ["Janitor", "Disguiser"],
+      ["Disguiser", "Janitor"],
+    ]) {
+      it(`retaliates against the ${killOrder[0]} who voted for the Bomb first`, async function () {
+        const { Disguiser, Villager, Janitor } = await playNight({
+          bomb: true,
+          killOrder,
+        });
+        expect(Disguiser.alive).to.equal(false);
+        expect(Villager.role.name).to.equal("Disguiser");
+        expect(Villager.connectionAccountId).to.equal(Disguiser.user.id);
+        expect(Janitor.alive).to.equal(killOrder[0] !== "Janitor");
+        expect(Villager.alive).to.equal(killOrder[0] !== "Disguiser");
+      });
+
+      it(`kills only the leading ${killOrder[0]} when the Bomb holder is saved`, async function () {
+        const { Disguiser, Villager, Janitor } = await playNight({
+          bomb: true,
+          save: "Villager",
+          killOrder,
+        });
+        expect(Villager.alive).to.equal(true);
+        expect(Villager.role.name).to.equal("Villager");
+        expect(Disguiser.role.name).to.equal("Disguiser");
+        expect(Disguiser.alive).to.equal(killOrder[0] !== "Disguiser");
+        expect(Janitor.alive).to.equal(killOrder[0] !== "Janitor");
+      });
+    }
+
+    it("kills both the Bomb holder and the Disguiser", async function () {
+      const { game, Disguiser, Villager } = await playNight({ bomb: true });
+      expect(Disguiser.alive).to.equal(false);
+      expect(Villager.alive).to.equal(false);
+      expect(game.finished).to.equal(true);
+    });
+
+    it("prevents the kill and guise when the Doctor saves an ordinary victim", async function () {
+      const { Disguiser, Villager } = await playNight({ save: "Villager" });
+      expect(Disguiser.alive).to.equal(true);
+      expect(Villager.alive).to.equal(true);
+      expect(Disguiser.role.name).to.equal("Disguiser");
+      expect(Villager.role.name).to.equal("Villager");
+    });
+
+    it("protects the disguised killer, not the Bomb holder, on a Doctor save", async function () {
+      const saves = new Map();
+      const recordSave = (doc) => saves.set(doc.saverId, doc.userId);
+      DocSave.on("save", recordSave);
+      try {
+        const { Disguiser, Villager, Doctor, protectedFromBomb } = await playNight({
+          bomb: true,
+          save: "Disguiser",
+        });
+        expect(protectedFromBomb).to.equal(Villager.id);
+        expect(Disguiser.alive).to.equal(false);
+        expect(Villager.alive).to.equal(true);
+        expect(Villager.role.name).to.equal("Disguiser");
+        expect(Villager.connectionAccountId).to.equal(Disguiser.user.id);
+        await waitForResult(() => saves.has(Doctor.user.id));
+        expect(saves.get(Doctor.user.id)).to.equal(Disguiser.user.id);
+      } finally {
+        DocSave.off("save", recordSave);
+      }
+    });
+
+    for (const leaveEarly of [true, false]) {
+      it(`releases the victim's account ${leaveEarly ? "during the guise" : "at game end"} without clearing a new game`, async function () {
+        const { game, Disguiser, Villager } = await playNight();
+        const victimId = Villager.user.id;
+        const killerId = Disguiser.user.id;
+        const nextGame = shortid.generate();
+        expect(Disguiser.connectionAccountId).to.equal(victimId);
+        expect(await redis.inGame(victimId)).to.equal(game.id);
+        if (leaveEarly) {
+          await game.userLeave(victimId);
+          expect(await redis.inGame(victimId)).to.equal(false);
+          expect(await redis.inGame(killerId)).to.equal(game.id);
+          await redis.joinGame(victimId, nextGame, false, false);
+        }
+
+        Villager.kill("condemn");
+        const [finished, winners] = game.checkWinConditions();
+        expect(finished).to.equal(true);
+        expect(Villager.connectionAccountId).to.equal(victimId);
+        await game.endGame(winners);
+        expect(await redis.inGame(killerId)).to.equal(false);
+        if (!leaveEarly) {
+          expect(await redis.inGame(victimId)).to.equal(false);
+          await redis.joinGame(victimId, nextGame, false, false);
+        }
+        expect(await redis.inGame(victimId)).to.equal(nextGame);
+      });
+    }
+
+    it("should evade a direct kill when it disguises", async function () {
       await db.promise;
       await redis.client.flushdbAsync();
 

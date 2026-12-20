@@ -209,9 +209,14 @@ function GameSessionFixture({ delayed = false, loggedIn = true }) {
   const session = useHostedGameSession();
   const navigate = useNavigate();
   const [gameMounted, setGameMounted] = useState(!delayed);
+  const [inGame, setInGame] = useState(null);
   useEffect(() => { api = { ...session, navigate, setGameMounted }; });
   return <UserContext.Provider value={{ ...user, loggedIn, id: loggedIn ? "fixture-member" : null,
-    refreshGameMembership: ignore, setInGame: ignore }}><SiteInfoContext.Provider value={siteInfo}>
+    autoContrastColor: (color) => color,
+    refreshHearts: ignore, refreshGameMembership: () => setInGame("fixture-game"), inGame, setInGame }}><SiteInfoContext.Provider value={siteInfo}>
+    <span id="fixture-membership">{inGame || "none"}</span>
+    <Link id="fixture-profile" to="/user/fixture-player">Player profile</Link>
+    {!session.inGame && <Link id="fixture-return" to="/game/fixture-game">Return</Link>}
     {!session.inGame && <GameRow small game={{ ...publicGame }} />}
     {session.hostedGameId && gameMounted && <ViewActivityContext.Provider value={session.inGame}>
       <Game key={session.hostedGameId} gameId={session.hostedGameId}
@@ -241,9 +246,9 @@ async function nextGameRequest(spectating) {
     "connection changed join intent: " + request.url);
   return request;
 }
-async function authenticateGame(request, token = "fixture-token", beforeAuth = ignore) {
+async function authenticateGame(request, token = "fixture-token", beforeAuth = ignore, type = "Fixture") {
   const previousCount = FakeSocket.all.length;
-  request.resolve({ type: "Fixture", port: 3010, token, hostId: "host" });
+  request.resolve({ type, port: 3010, token, hostId: "host" });
   await until(() => FakeSocket.all.length > previousCount, "game socket");
   const native = FakeSocket.all[FakeSocket.all.length - 1];
   native.open(); native.message("connected");
@@ -350,7 +355,7 @@ function ObituaryFixture({ review = false, singleState = false }) {
     gameId: "obituary-fixture", gameType: "Mafia", review,
     history: { ...obituaryHistory, currentState: review ? 2 : 1 },
     stateViewing: 1, players: {}, spectators: {},
-    settings, updateSettings, filters: {}, options: {}, kudos: null,
+    settings, updateSettings, speechFilters: {}, options: {}, kudos: null,
     updateHistory: ignore, getSetupGameSetting: () => false,
     onMessageQuote: ignore, onPinMessage: ignore, isMessagePinned: () => false,
   };
@@ -367,7 +372,174 @@ function ObituaryFixture({ review = false, singleState = false }) {
   </UserContext.Provider></ThemeProvider>;
 }
 
+async function joinedEscapeGame(type = "Fixture") {
+  mountGameSession("/play");
+  await until(() => api, "initial Play route");
+  api.navigate("/game/fixture-game");
+  const { native } = await authenticateGame(await nextGameRequest(false), undefined, ignore, type);
+  native.message('options:object:' + JSON.stringify({ ranked: false, competitive: false, gameTypeOptions: {} }));
+  if (type === "Mafia") native.message("setup:object:" + JSON.stringify({ ...publicGame.setup, roles: [{}] }));
+  native.message('players:object:{}');
+  native.message('spectators:object:{}');
+  native.message('history:object:' + JSON.stringify({ '-1': { name: 'Pregame', meetings: {}, alerts: [], roles: {}, dead: {}, exorcised: {} } }));
+  native.message('loaded');
+  await until(() => document.querySelector('#fixture-membership').textContent === 'fixture-game'
+    && root.querySelector('.game.no-highlight'), "loaded game membership");
+  await wait();
+  return native;
+}
+const escapeGame = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+const leavePackets = native => native.sent.map(parseMessage).filter(([event]) => event === 'leave').length;
+const leaveDialog = () => document.querySelector('[role="dialog"]');
+async function expectLeaveConfirmation(native) {
+  escapeGame();
+  await until(() => leaveDialog() || !api.hostedGameId, "Escape response");
+  assert(leaveDialog()?.textContent.includes('Are you sure you want to leave?'), "Escape bypassed confirmation");
+  assert(leavePackets(native) === 0, "Escape sent leave before confirmation");
+  assert(window.location.pathname === '/game/fixture-game', "Escape navigated away");
+}
+async function cancelEscapeLeave(native) {
+  [...leaveDialog().querySelectorAll('button')].find(button => button.textContent === 'Stay').click();
+  await until(() => !leaveDialog(), "Stay closes dialog");
+  await wait(150); // let the dialog marker's actual browser Back land
+  assert(leavePackets(native) === 0 && native.readyState === 1, "Stay left or disconnected game");
+  assert(api.hostedGameId === 'fixture-game' && window.location.pathname === '/game/fixture-game', "Stay discarded session or route");
+  assert(document.querySelector('#fixture-membership').textContent === 'fixture-game', "Stay cleared client membership");
+}
+async function escapeLeaveTests() {
+  await run("Escape immediately after joining asks and Stay retains membership", async () => {
+    const native = await joinedEscapeGame();
+    await expectLeaveConfirmation(native);
+    await cancelEscapeLeave(native);
+  });
+  await run("profile Return then Escape always asks, repeated Stay keeps the same session", async () => {
+    const native = await joinedEscapeGame();
+    for (let cycle = 0; cycle < 2; cycle++) {
+      document.querySelector('#fixture-profile').click();
+      await until(() => window.location.pathname === "/user/fixture-player", "open player profile");
+      escapeGame(); await wait();
+      assert(!leaveDialog() && leavePackets(native) === 0, "hidden game handled profile Escape");
+      document.querySelector('#fixture-return').click();
+      await until(() => window.location.pathname === "/game/fixture-game", "Return to game");
+      await wait();
+      await expectLeaveConfirmation(native);
+      await cancelEscapeLeave(native);
+      assert(FakeSocket.all.length === 1, "profile round trip reconnected game");
+    }
+  });
+  await run("a game starting after Return cannot use a captured pregame leave shortcut", async () => {
+    const native = await joinedEscapeGame();
+    document.querySelector('#fixture-profile').click();
+    await until(() => !api.inGame, "profile before start");
+    document.querySelector('#fixture-return').click();
+    await until(() => api.inGame, "Return before start"); await wait();
+    native.message('state:object:' + JSON.stringify({ id: 0, name: 'Day 1' }));
+    await wait();
+    await expectLeaveConfirmation(native);
+    // MUI owns Escape while its modal is open; dispatch at that modal rather
+    // than directly at window, which would skip MUI's normal close handler.
+    leaveDialog().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await until(() => !leaveDialog(), "dialog Escape cancels");
+    await wait(150);
+    assert(leavePackets(native) === 0 && native.readyState === 1, "dialog Escape left game");
+    assert(api.inGame && api.hostedGameId === 'fixture-game', "dialog Escape discarded session");
+    assert(document.querySelector('#fixture-membership').textContent === 'fixture-game', "dialog Escape cleared membership");
+    await expectLeaveConfirmation(native);
+    window.history.back();
+    await until(() => !leaveDialog(), "browser Back cancels dialog");
+    await wait(150);
+    assert(leavePackets(native) === 0 && native.readyState === 1 && api.inGame,
+      "dialog Back left or disconnected game");
+  });
+  await run("returned game confirmation intentionally leaves once and restores profile", async () => {
+    const native = await joinedEscapeGame();
+    document.querySelector('#fixture-profile').click();
+    await until(() => !api.inGame, "profile");
+    document.querySelector('#fixture-return').click();
+    await until(() => api.inGame, "Return"); await wait();
+    await expectLeaveConfirmation(native);
+    [...leaveDialog().querySelectorAll('button')].find(button => button.textContent === 'Leave').click();
+    await until(() => !api.hostedGameId, "confirmed leave teardown");
+    await wait(150);
+    assert(leavePackets(native) === 1, "confirmation must send exactly one leave");
+    assert(native.readyState === 3, "confirmed leave did not close socket");
+    assert(document.querySelector('#fixture-membership').textContent === 'none', "confirmed leave kept client membership");
+    assert(window.location.pathname === '/user/fixture-player', "confirmed leave lost profile return destination");
+  });
+}
+
 async function tests() {
+  await run("replying to a visible earlier message returns to the current composer", async () => {
+    const native = await joinedEscapeGame("Mafia");
+    const self = { id: "reply-self", name: "ReplyUser" };
+    const speaker = { id: "reply-speaker", name: "EarlierSpeaker" };
+    const original = {
+      id: "earlier-message", meetingId: "earlier-room", senderId: speaker.id,
+      time: Date.now(), content: "Earlier visible chat", quotable: true,
+    };
+    const meeting = (id, name, messages) => ({
+      id, name, messages, amMember: true, canTalk: true, speech: true,
+      members: [{ id: self.id }, { id: speaker.id }], votes: {}, voteRecord: [],
+    });
+    const phase = (name, room) => ({
+      name, meetings: { [room.id]: room }, selTab: room.id, roles: {},
+      dead: {}, exorcised: {}, alerts: [], obituaries: {}, stateEvents: [],
+    });
+    native.message("self:string:" + self.id);
+    native.message("players:object:" + JSON.stringify({ [self.id]: self, [speaker.id]: speaker }));
+    native.message("history:object:" + JSON.stringify({
+      [-1]: phase("Pregame", meeting("earlier-room", "Pregame", [original])),
+      [-2]: phase("Postgame", meeting("current-room", "Postgame", [])),
+    }));
+    const previous = () => root.querySelector('button[aria-label="Previous phase"]:not(:disabled)');
+    await until(previous, "postgame can navigate to the earlier phase");
+    previous().click();
+    const source = () => root.querySelector(`[data-message-id="${original.id}"] .content`);
+    await until(source, "visible original in the earlier phase");
+    assert(!root.querySelector("#speechInput"), "earlier phase unexpectedly has a composer");
+
+    const gesture = (type, x) => {
+      const target = source();
+      const touch = new Touch({ identifier: 1, target, clientX: x, clientY: 60 });
+      target.dispatchEvent(new TouchEvent(type, {
+        bubbles: true, cancelable: true,
+        touches: type === "touchend" ? [] : [touch], changedTouches: [touch],
+      }));
+    };
+    gesture("touchstart", 200);
+    gesture("touchmove", 100);
+    gesture("touchend", 100);
+    await until(() => root.querySelector(".reply-preview") && root.querySelector("#speechInput"),
+      "postgame composer opens with the earlier reply target");
+    const input = root.querySelector("#speechInput");
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value").set.call(input, "Reply from postgame");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    const reply = () => native.sent.map(parseMessage).find(([event]) => event === "reply")?.[1];
+    await until(reply, "historical reply is sent");
+    assert(reply().quote.fromMeetingId === "earlier-room" && Number(reply().quote.fromState) === -1 &&
+      reply().message.meetingId === "current-room", "reply changed its source or destination");
+  });
+  await run("exorcisms move the existing roster row without a refresh", async () => {
+    const native = await joinedEscapeGame("Mafia");
+    const player = { id: "roster-player", name: "RosterFixture", userId: "roster-user" };
+    native.message("players:object:" + JSON.stringify({ [player.id]: player }));
+    native.message("state:object:" + JSON.stringify({ id: 0, name: "Day 1" }));
+    const rows = () => [...root.querySelectorAll('[data-player-name="RosterFixture"]')];
+    const inUnderworld = () => rows().some((row) =>
+      [...row.parentElement.children]
+        .slice(0, [...row.parentElement.children].indexOf(row))
+        .filter((element) => element.classList.contains("section-title"))
+        .at(-1)?.textContent.trim() === "Underworld"
+    );
+    await until(() => rows().length > 0, "player in the roster");
+    native.message("exorcised:object:" + JSON.stringify({ playerId: player.id, exorcised: true }));
+    await until(inUnderworld, "player moves to Underworld");
+    assert(rows().every((row) => row.classList.contains("dead")), "exorcised players also appeared in the living roster");
+    native.message("exorcised:object:" + JSON.stringify({ playerId: player.id, exorcised: false }));
+    await until(() => !inUnderworld() && rows().length > 0, "player returns to the roster");
+  });
+  await escapeLeaveTests();
   await run("compact obituaries use real chat rows and saved in-game settings", async () => {
     const saved = localStorage.getItem("gameSettings");
     localStorage.setItem("gameSettings", JSON.stringify({ timestamps: true }));
@@ -573,7 +745,7 @@ async function tests() {
     await until(() => api, "session fixture mount");
     document.querySelector('#site-increment').click();
     document.querySelector('#enter-game').click();
-    await until(() => api.inGame && document.querySelector('#session-value'), "game mount");
+    await until(() => api.inGame && document.querySelector('#session-value') && FakeSocket.all.length === 1, "game mount and socket effect");
     assert(document.querySelector('#site-value').textContent === '1', 'site state remounted');
     assert(document.querySelector('#view-route').textContent === '/play', 'saved matching changed');
     assert(document.querySelector('#actual-route').textContent === '/game/one', 'real navigation was hidden');
@@ -912,7 +1084,18 @@ async function tests() {
 // Manual visual check of the same real chat/settings fixture used above.
 if (new URLSearchParams(window.location.search).has("obituaries")) {
   mount(<MemoryRouter><ObituaryFixture /></MemoryRouter>);
-} else tests().catch(error => { failures.push({name:'runner',message:error.message}); }).finally(() => {
+} else if (new URLSearchParams(window.location.search).has("nativeEscape")) {
+  // Browser input is driven by run-browser.cjs; HTTP, sockets, membership
+  // and profile/Return links remain controlled fixtures, not a full app.
+  joinedEscapeGame().then(native => {
+    window.__escapeFixture = {
+      snapshot: () => ({ leavePackets: leavePackets(native), socketState: native.readyState,
+        hostedGameId: api.hostedGameId, inGame: api.inGame, socketCount: FakeSocket.all.length,
+        membership: document.querySelector('#fixture-membership').textContent }),
+      start: () => native.message('state:object:' + JSON.stringify({ id: 0, name: 'Day 1' })),
+    };
+  }).catch(error => { window.__escapeFixtureError = error.message; });
+} else (new URLSearchParams(window.location.search).has("escapeLeave") ? escapeLeaveTests() : tests()).catch(error => { failures.push({name:'runner',message:error.message}); }).finally(() => {
   window.WebSocket = originalWebSocket;
   axios.defaults.adapter = originalAdapter;
   window.__lifecycleResults = { failures, passed: results.textContent.split('\n').filter(s => s.startsWith('PASS')).length };

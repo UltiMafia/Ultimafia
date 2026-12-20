@@ -147,7 +147,7 @@ export default function ChangeSetupDialog({
           alt="changeling"
           width="60"
           height="60"
-          style={{ flexShrink: 0 }}
+          style={{ flexShrink: 0, imageRendering: "pixelated" }}
         />
         <DialogTitle
           sx={{

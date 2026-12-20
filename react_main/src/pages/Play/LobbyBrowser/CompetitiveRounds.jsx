@@ -5,35 +5,20 @@ import { Box, Divider, Stack, Typography } from "@mui/material";
 
 import LobbySidebarPanel from "./LobbySidebarPanel";
 
-function todayUTCDateString() {
-  const now = new Date();
-  const y = now.getUTCFullYear();
-  const m = String(now.getUTCMonth() + 1).padStart(2, "0");
-  const d = String(now.getUTCDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
+const formatLocalTime = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  timeZoneName: "short",
+});
 
-function parseUTCDate(dateStr) {
-  const [y, m, d] = dateStr.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, d));
-}
-
-function startsInParts(dateStr) {
-  const start = parseUTCDate(dateStr).getTime();
-  const diffMs = start - Date.now();
-  if (diffMs <= 0) return { value: "now", unit: "" };
-  const hours = diffMs / 3_600_000;
-  if (hours < 1) {
-    const mins = Math.max(1, Math.ceil(diffMs / 60_000));
-    return { value: String(mins), unit: mins === 1 ? "min" : "mins" };
-  }
-  if (hours < 24) {
-    const h = Math.ceil(hours);
-    return { value: String(h), unit: h === 1 ? "hr" : "hrs" };
-  }
-  const days = Math.ceil(hours / 24);
-  return { value: String(days), unit: days === 1 ? "day" : "days" };
-}
+const EVENT_LABEL = {
+  start: "Starts",
+  graceStart: "Grace starts",
+  graceEnd: "Play ends",
+  account: "Results confirmed",
+};
 
 const RAIL_COLOR = {
   ongoing: "error.main",
@@ -122,45 +107,9 @@ function StatusBadge({ kind }) {
   );
 }
 
-function DayProgress({ current, total }) {
-  const dots = [];
-  for (let i = 1; i <= total; i++) {
-    const isPast = i < current;
-    const isCurrent = i === current;
-    dots.push(
-      <Box
-        key={i}
-        sx={{
-          width: 7,
-          height: 7,
-          borderRadius: "50%",
-          flexShrink: 0,
-          bgcolor: isPast
-            ? "text.primary"
-            : isCurrent
-              ? "error.main"
-              : "transparent",
-          border: isPast ? "none" : "1px solid",
-          borderColor: isCurrent ? "error.main" : "divider",
-          boxShadow: isCurrent
-            ? "0 0 0 2px rgba(213, 0, 50, 0.18)"
-            : "none",
-        }}
-      />,
-    );
-  }
-  return (
-    <Stack direction="row" spacing={0.5} alignItems="center">
-      {dots}
-    </Stack>
-  );
-}
-
 function RoundRow({ round }) {
-  const { _status: status, _kind: kind } = round;
-  const total = (round.currentDay || 0) + (round.remainingOpenDays || 0);
-  const showPips =
-    kind === "ongoing" && total > 0 && total <= 10 && round.currentDay > 0;
+  const kind = round._kind;
+  const nextEvent = round.nextEvent;
 
   return (
     <Box
@@ -208,99 +157,18 @@ function RoundRow({ round }) {
         <StatusBadge kind={kind} />
       </Stack>
 
-      {kind === "ongoing" && showPips && (
-        <Stack
-          direction="row"
-          alignItems="center"
-          justifyContent="space-between"
-          spacing={1}
-        >
-          <DayProgress current={round.currentDay} total={total} />
-          <Typography
-            variant="caption"
-            sx={{ color: "text.secondary", lineHeight: 1 }}
-          >
-            Day {round.currentDay}
-            <Box component="span" sx={{ mx: 0.5, opacity: 0.5 }}>
-              /
-            </Box>
-            {total}
-          </Typography>
-        </Stack>
-      )}
-
-      {kind === "ongoing" && !showPips && (
-        <Typography variant="caption" sx={{ color: "text.secondary" }}>
-          Day {round.currentDay || "—"}
-        </Typography>
-      )}
-
-      {kind === "grace" &&
-        (() => {
-          const graceEnd =
-            round.openPhaseEndedAt + 24 * 60 * 60 * 1000;
-          const diffMs = graceEnd - Date.now();
-          const hours = Math.max(0, Math.ceil(diffMs / 3_600_000));
-          return (
-            <Typography variant="caption" sx={{ color: "text.secondary" }}>
-              Finish hearts ·{" "}
-              <Box
-                component="span"
-                sx={{ color: "text.primary", fontWeight: 600 }}
-              >
-                {hours}h
-              </Box>{" "}
-              left
-            </Typography>
-          );
-        })()}
-
-      {kind === "review" && (
-        <Typography variant="caption" sx={{ color: "text.secondary" }}>
-          Reviewing ·{" "}
-          <Box component="span" sx={{ color: "text.primary", fontWeight: 600 }}>
-            {round.remainingReviewDays}d
-          </Box>{" "}
-          left
-        </Typography>
-      )}
-
-      {kind === "upcoming" &&
-        (() => {
-          const { value, unit } = startsInParts(round.startDate);
-          return (
-            <Stack direction="row" alignItems="baseline" spacing={0.75}>
-              <Typography
-                variant="caption"
-                sx={{
-                  color: "text.secondary",
-                  textTransform: "uppercase",
-                  letterSpacing: "0.08em",
-                }}
-              >
-                Starts in
-              </Typography>
-              <Typography
-                sx={{
-                  fontFamily: "RobotoSlab",
-                  fontWeight: 700,
-                  fontSize: "0.95rem",
-                  lineHeight: 1,
-                  fontVariantNumeric: "tabular-nums",
-                  color: "primary.main",
-                }}
-              >
-                {value}
-              </Typography>
-              <Typography
-                variant="caption"
-                sx={{ color: "text.secondary" }}
-              >
-                {unit}
-              </Typography>
-            </Stack>
-          );
-        })()}
+      <Typography variant="caption" sx={{ color: "text.secondary" }}>
+        {nextEvent ? (
+          <>
+            {EVENT_LABEL[nextEvent.type]}{" "}
+            <time dateTime={nextEvent.date}>
+              {formatLocalTime.format(new Date(nextEvent.date))}
+            </time>
+          </>
+        ) : (
+          `Day ${round.currentDay} · No fixed end date`
+        )}
+      </Typography>
     </Box>
   );
 }
@@ -310,39 +178,19 @@ export function CompetitiveRounds() {
 
   useEffect(() => {
     let cancelled = false;
-    axios
+    const refresh = () => axios
       .get("/api/competitive/seasons")
       .then((response) => {
         if (cancelled) return;
-        const todayStr = todayUTCDateString();
         const collected = [];
         for (const season of response.data || []) {
           for (const round of season.rounds || []) {
-            if (round.number <= 0) continue;
-            if (round.completed) continue;
-            if (!round.startDate) continue;
-            const status =
-              round.startDate > todayStr ? "upcoming" : "ongoing";
-            let kind = status;
-            if (
-              status === "ongoing" &&
-              round.openPhaseEndedAt &&
-              !round.completed
-            ) {
-              kind = "grace";
-            } else if (
-              status === "ongoing" &&
-              round.remainingOpenDays <= 0 &&
-              round.remainingReviewDays > 0
-            ) {
-              kind = "review";
-            }
-            collected.push({
-              ...round,
-              season: season.number,
-              _status: status,
-              _kind: kind,
-            });
+            if (round.number <= 0 || round.accounted || !round.startDate) continue;
+            const kind = round.completed ? "review"
+              : round.nextEvent?.type === "start" ? "upcoming"
+              : round.nextEvent?.type === "graceEnd" ? "grace"
+              : "ongoing";
+            collected.push({ ...round, season: season.number, _kind: kind });
           }
         }
         const order = { ongoing: 0, grace: 1, review: 2, upcoming: 3 };
@@ -356,11 +204,12 @@ export function CompetitiveRounds() {
         });
         setRounds(collected);
       })
-      .catch(() => {
-        if (!cancelled) setRounds([]);
-      });
+      .catch(() => {}); // Keep the last known timestamps on transient errors.
+    refresh();
+    const timer = setInterval(refresh, 60_000);
     return () => {
       cancelled = true;
+      clearInterval(timer);
     };
   }, []);
 

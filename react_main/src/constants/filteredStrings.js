@@ -18,6 +18,7 @@ export const slurs = [
   "wnc",
   "xvxr",
   "xlf",
+  "yrryn",
   "yvogneq",
   "zbat",
   "avttn",

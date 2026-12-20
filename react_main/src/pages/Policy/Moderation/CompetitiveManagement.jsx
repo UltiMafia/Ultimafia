@@ -15,11 +15,111 @@ import {
 } from "@mui/material";
 
 import { useErrorAlert } from "components/Alerts";
+import { COMPETITIVE_FORTUNE_REQUIREMENT_URL } from "Constants";
 import { SiteInfoContext } from "Contexts";
 import { Loading } from "components/Loading";
 import Setup from "components/Setup";
 
 import { COMMAND_COLOR } from "./commands";
+
+function FortuneRequirementControl() {
+  const [setting, setSetting] = useState(null);
+  const [draft, setDraft] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const errorAlert = useErrorAlert();
+  const siteInfo = useContext(SiteInfoContext);
+
+  useEffect(() => {
+    let cancelled = false;
+    axios
+      .get(COMPETITIVE_FORTUNE_REQUIREMENT_URL)
+      .then(({ data }) => {
+        if (cancelled) return;
+        setSetting(data);
+        setDraft(String(data.requirement));
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          errorAlert(error.response?.data || "Could not load the fortune requirement.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [errorAlert]);
+
+  if (loading) return <Loading />;
+  if (!setting) {
+    return <Typography>Fortune requirement unavailable.</Typography>;
+  }
+
+  const requirement = Number(draft);
+  const valid =
+    draft.trim() !== "" &&
+    Number.isInteger(requirement) &&
+    requirement >= 0 &&
+    requirement <= setting.maxRequirement;
+  const canSave = valid && !saving && requirement !== setting.requirement;
+
+  const handleSave = async (e) => {
+    e.preventDefault();
+    if (!canSave) return;
+    setSaving(true);
+    try {
+      const { data } = await axios.post(COMPETITIVE_FORTUNE_REQUIREMENT_URL, {
+        requirement,
+      });
+      setSetting({ ...setting, requirement: data.requirement });
+      setDraft(String(data.requirement));
+      siteInfo.showAlert("Fortune requirement saved.", "success");
+    } catch (error) {
+      errorAlert(error.response?.data || "Could not save the fortune requirement.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Box
+      component="form"
+      onSubmit={handleSave}
+      sx={{ border: "1px solid var(--scheme-color-border)", p: 2 }}
+    >
+      <Stack spacing={1}>
+        <Typography variant="h6">Competitive fortune requirement</Typography>
+        <Typography>
+          Current: {setting.requirement === 0
+            ? "Disabled"
+            : `${setting.requirement.toLocaleString()} fortune`}
+        </Typography>
+        <Stack direction="row" spacing={1} alignItems="flex-start">
+          <TextField
+            label="Minimum fortune"
+            type="number"
+            size="small"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            disabled={saving}
+            slotProps={{
+              htmlInput: { min: 0, max: setting.maxRequirement, step: 1 },
+            }}
+            helperText={`0 disables the gate. Maximum: ${setting.maxRequirement.toLocaleString()}.`}
+          />
+          <Button type="submit" variant="contained" disabled={!canSave}>
+            {saving ? "Saving..." : "Save"}
+          </Button>
+        </Stack>
+        <Typography variant="body2" color="text.secondary">
+          Changes can take up to 30 seconds to reach the game server.
+        </Typography>
+      </Stack>
+    </Box>
+  );
+}
 
 export default function CompetitiveManagement() {
   const [seasonData, setSeasonData] = useState(null);
@@ -228,6 +328,7 @@ export default function CompetitiveManagement() {
       </Typography>
 
       <Stack direction="column" spacing={2}>
+        <FortuneRequirementControl />
         <Typography
           sx={{
             fontFamily: "RobotoMono",
@@ -256,10 +357,12 @@ export default function CompetitiveManagement() {
                   <Button disabled={controlsSaving} onClick={restartClock}>Restart open clock</Button>
                 </Stack>
                 <Typography variant="body2">
-                  Open and review days, the break and the round interval apply to
+                  Leave open days blank for a Fortune-only round. Turning off the
+                  finish line requires a day limit and starts it now if none exists.
+                  Other day limits, review days, the break and round interval apply to
                   rounds that haven't started yet. Daily hearts apply from the next
                   day; 0 stops new hearts without removing any. The finish line and
-                  grace hours also apply to the current round. Leave the break and
+                  grace hours also apply until grace begins. Leave the break and
                   interval empty to keep the weekly start day. Saving never resets
                   scores or hearts.
                 </Typography>
@@ -271,7 +374,6 @@ export default function CompetitiveManagement() {
                   ["graceHours", "Hours to spend remaining hearts"],
                   ["breakDays", "Break between rounds (days)"],
                   ["roundIntervalDays", "Minimum days between round starts"],
-                  ["entryMinimumPoints", "Points needed to join (0 = none)"],
                 ].map(([name, label]) => (
                   <TextField key={name} label={label} type="number"
                     disabled={controlsSaving || (name === "finishLinePoints" && seasonData.settings.finishLinePoints === null)}
@@ -293,7 +395,7 @@ export default function CompetitiveManagement() {
                     }))} />} />
                 <Button disabled={controlsSaving} onClick={() => saveControls({
                   settings: Object.fromEntries(Object.entries(seasonData.settings).map(([name, value]) =>
-                    [name, value === "" && ["breakDays", "roundIntervalDays"].includes(name) ? null : value])),
+                    [name, value === "" && ["openDays", "breakDays", "roundIntervalDays"].includes(name) ? null : value])),
                 })}>Save settings</Button>
               </Stack>
             )}

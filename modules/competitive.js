@@ -1,11 +1,10 @@
 const models = require("../db/models");
 const redis = require("./redis");
-const mongo = require("mongodb");
-const ObjectID = mongo.ObjectID;
 const shortid = require("shortid");
 const routeUtils = require("../routes/utils");
-const competitiveSettings = require("./competitiveSettings");
-const { DAY, competitiveDayDeadline } = require("./competitiveClock");
+const constants = require("../data/constants");
+const { competitiveSettings, roundSettings } = require("./competitiveSettings");
+const { UTC_DAY_MS, getGraceEnd } = require("./competitiveTiming");
 
 // SEE: https://docs.google.com/document/d/1amLZWVBKyalKh7KalYpCDgZSmmNmBy1-BIASOj9GnFA
 // v1: [25, 18, 15, 12, 10, 8, 6, 4, 2, 1], used in seasons 1 and 2
@@ -38,82 +37,79 @@ async function getMaxRoundFortune(seasonNumber, roundNumber) {
   return result[0]?.maxFortune ?? 0;
 }
 
-async function getSeasonSettings(seasonNumber) {
-  const season = await models.CompetitiveSeason.findOne({ number: seasonNumber }).lean();
-  return competitiveSettings(season || {});
+async function getFortuneCrossedAt(seasonNumber, roundNumber, finishLine) {
+  if ((await getMaxRoundFortune(seasonNumber, roundNumber)) < finishLine) {
+    return null;
+  }
+  // Use gameplay end times, not when an asynchronous write or poll saw the scores.
+  const result = await models.CompetitiveGameCompletion.aggregate([
+    { $match: { season: seasonNumber, round: roundNumber, valid: true } },
+    { $lookup: {
+      from: "games", localField: "game", foreignField: "_id", as: "match",
+      pipeline: [{ $project: { endTime: 1 } }],
+    } },
+    { $unwind: "$match" },
+    { $project: { userId: 1, points: 1, endedAt: "$match.endTime" } },
+    { $match: { endedAt: { $type: "number" } } },
+    { $setWindowFields: {
+      partitionBy: "$userId",
+      sortBy: { endedAt: 1, _id: 1 },
+      output: { total: { $sum: "$points", window: { documents: ["unbounded", "current"] } } },
+    } },
+    { $match: { total: { $gte: finishLine } } },
+    { $group: { _id: null, crossedAt: { $min: "$endedAt" } } },
+  ]);
+  return result[0]?.crossedAt ?? null;
 }
 
-async function hasRoundFortuneHammer(seasonNumber, roundNumber, settings) {
-  const { finishLinePoints } = settings || (await getSeasonSettings(seasonNumber));
-  if (finishLinePoints === null) return false;
-  const maxFortune = await getMaxRoundFortune(seasonNumber, roundNumber);
-  return maxFortune >= finishLinePoints;
-}
-
-async function endOpenPhase(roundId, seasonNumber, roundNumber) {
-  const now = Date.now();
-  await models.CompetitiveRound.updateOne(
-    { _id: ObjectID(roundId) },
-    {
-      $set: {
-        openPhaseEndedAt: now,
-        remainingOpenDays: 0,
-      },
-    }
-  ).exec();
-  await redis.invalidateCompRoundCache(seasonNumber, roundNumber);
-}
-
-async function endGracePeriod(roundId, seasonNumber, roundNumber) {
-  const now = new Date();
+async function endGracePeriod(round, seasonNumber, graceEndsAt) {
+  const reviewDay = Math.ceil((graceEndsAt - Date.parse(round.startDate)) / UTC_DAY_MS);
   console.log(`[progressCompetitive]: Grace period ended, resetting gold hearts`);
   await models.User.updateMany({}, { $set: { goldHearts: 0 } }).exec();
   await redis.invalidateAllCachedUsers();
   await models.CompetitiveRound.updateOne(
-    { _id: ObjectID(roundId) },
+    { _id: round._id, completed: false, openPhaseEndedAt: round.openPhaseEndedAt },
     {
       $set: {
         completed: true,
-        dateCompleted: now.toISOString().split("T")[0],
+        dateCompleted: new Date(graceEndsAt).toISOString().split("T")[0],
+        currentDay: Math.max(round.currentDay, reviewDay),
       },
     }
   ).exec();
-  await redis.invalidateCompRoundCache(seasonNumber, roundNumber);
+  await redis.invalidateCompRoundCache(seasonNumber, round.number);
 }
 
-// Returns true when the open phase ended now. With finishAtNextDay the
-// crossing is only recorded; the open phase ends at the next day boundary.
-async function checkFortuneHammerAndEndOpenPhase(seasonNumber, staleRound) {
-  // Game completion passes a cached round; reread it.
-  const round = await models.CompetitiveRound.findOne({ _id: ObjectID(staleRound._id) }).lean();
-  if (!round || round.completed || round.openPhaseEndedAt || round.currentDay < 1) {
-    return false;
-  }
+async function checkFortuneHammerAndEndOpenPhase(seasonNumber, round, matchEndedAt) {
+  if (round.completed || round.currentDay < 1 || round.finishLinePoints === null) return false;
+  if (round.openPhaseEndedAt && (
+    matchEndedAt == null || matchEndedAt >= round.openPhaseEndedAt
+  )) return false;
 
-  const settings = await getSeasonSettings(seasonNumber);
-  if (settings.finishAtNextDay && round.finishLineReachedAt) {
-    return false;
-  }
-  if (!(await hasRoundFortuneHammer(seasonNumber, round.number, settings))) {
-    return false;
-  }
-
-  if (settings.finishAtNextDay) {
-    console.log(
-      `[progressCompetitive]: Finish line reached in season ${seasonNumber} round ${round.number}; open phase ends at the next day boundary`
-    );
-    await models.CompetitiveRound.updateOne(
-      { _id: ObjectID(round._id), finishLineReachedAt: null },
-      { $set: { finishLineReachedAt: Date.now() } }
-    ).exec();
-    await redis.invalidateCompRoundCache(seasonNumber, round.number);
-    return false;
-  }
-
-  console.log(
-    `[progressCompetitive]: Finish line reached in season ${seasonNumber} round ${round.number}`
+  const crossedAt = await getFortuneCrossedAt(
+    seasonNumber, round.number, round.finishLinePoints ?? constants.competitiveRoundFortuneHammer
   );
-  await endOpenPhase(round._id, seasonNumber, round.number);
+  if (crossedAt === null) return false;
+  // A delayed poll cannot close the round on a midnight before the match ended.
+  const graceStartsAt = round.finishAtNextDay === false
+    ? crossedAt
+    : (Math.floor(crossedAt / UTC_DAY_MS) + 1) * UTC_DAY_MS;
+  const result = await models.CompetitiveRound.updateOne(
+    {
+      _id: round._id,
+      completed: false,
+      // A settings edit may have disabled or changed the threshold during aggregation.
+      finishLinePoints: round.finishLinePoints ?? { $exists: false },
+      finishAtNextDay: round.finishAtNextDay ?? { $exists: false },
+      $or: [{ openPhaseEndedAt: null }, { openPhaseEndedAt: { $gt: graceStartsAt } }],
+    },
+    { $set: { openPhaseEndedAt: graceStartsAt } }
+  ).exec();
+  if (!result.modifiedCount) return false;
+  console.log(
+    `[progressCompetitive]: Fortune hammer reached in season ${seasonNumber} round ${round.number}; grace starts ${new Date(graceStartsAt).toISOString()}`
+  );
+  await redis.invalidateCompRoundCache(seasonNumber, round.number);
   return true;
 }
 
@@ -150,22 +146,15 @@ async function progressCompetitive() {
 
     const now = new Date();
     let startDateNew = new Date();
-    if (
-      currentSeason.currentRound !== 1 &&
-      (settings.breakDays !== null || settings.roundIntervalDays !== null)
-    ) {
-      let earliest = now.getTime() + (settings.breakDays || 0) * DAY;
-      const previousRound = await models.CompetitiveRound.findOne({
-        season: seasonNumber,
-        number: currentSeason.currentRound - 1,
-      })
-        .select("startDate")
-        .lean();
-      if (settings.roundIntervalDays !== null && previousRound) {
-        earliest = Math.max(
-          earliest,
-          new Date(previousRound.startDate).getTime() +
-            settings.roundIntervalDays * DAY
+    if (currentSeason.currentRound !== 1 &&
+        (settings.breakDays !== null || settings.roundIntervalDays !== null)) {
+      let earliest = now.getTime() + (settings.breakDays ?? 0) * UTC_DAY_MS;
+      if (settings.roundIntervalDays !== null) {
+        const previous = await models.CompetitiveRound.findOne({
+          season: seasonNumber, number: currentSeason.currentRound - 1,
+        }).select("startDate").lean();
+        if (previous) earliest = Math.max(
+          earliest, Date.parse(previous.startDate) + settings.roundIntervalDays * UTC_DAY_MS
         );
       }
       startDateNew = new Date(earliest);
@@ -187,12 +176,12 @@ async function progressCompetitive() {
       startDateNew.setUTCDate(seasonStartDate.getUTCDate());
     }
 
+    const startDate = startDateNew.toISOString().split("T")[0];
     const round = new models.CompetitiveRound({
       season: seasonNumber,
       number: currentSeason.currentRound,
-      startDate: startDateNew.toISOString().split("T")[0],
-      remainingOpenDays: settings.openDays,
-      remainingReviewDays: settings.reviewDays,
+      startDate,
+      ...roundSettings(currentSeason, startDate),
     });
     const newDocument = await round.save();
 
@@ -209,136 +198,78 @@ async function progressCompetitive() {
     await models.User.updateMany({}, { $set: { goldHearts: 0 } }).exec();
     await redis.invalidateAllCachedUsers();
   } else if (!currentRound.completed) {
-    const now = new Date();
-    const nowMillis = now.getTime();
-
-    if (currentRound.openPhaseEndedAt) {
-      if (!currentSeason.paused) {
-        const graceEndsAt =
-          currentRound.openPhaseEndedAt +
-          settings.graceHours * 3600000;
-        if (nowMillis >= graceEndsAt) {
-          await endGracePeriod(
-            currentRound._id,
-            seasonNumber,
-            currentRound.number
-          );
-        }
+    const now = Date.now();
+    // Claim an expired optional clock before granting or resetting anything.
+    // Restart compares the same deadline and phase, so only one can win.
+    if (currentRound.clockEndsAt && now >= currentRound.clockEndsAt &&
+        (!currentRound.openPhaseEndedAt || currentRound.openPhaseEndedAt > currentRound.clockEndsAt)) {
+      const closed = await models.CompetitiveRound.updateOne(
+        {
+          _id: currentRound._id, completed: false,
+          currentDay: currentRound.currentDay, clockEndsAt: currentRound.clockEndsAt,
+          openPhaseEndedAt: currentRound.openPhaseEndedAt,
+        },
+        { $set: { openPhaseEndedAt: currentRound.clockEndsAt } }
+      ).exec();
+      if (!closed.modifiedCount) return;
+      currentRound.openPhaseEndedAt = currentRound.clockEndsAt;
+      await redis.invalidateCompRoundCache(seasonNumber, currentRound.number);
+    }
+    if (currentRound.openPhaseEndedAt && now >= currentRound.openPhaseEndedAt) {
+      const graceEndsAt = getGraceEnd(currentRound);
+      if (!currentSeason.paused && now >= graceEndsAt) {
+        await endGracePeriod(currentRound, seasonNumber, graceEndsAt);
       }
       return;
     }
+
+    const day = Math.floor((now - Date.parse(currentRound.startDate)) / UTC_DAY_MS) + 1;
+    const grantAt = Math.floor(now / UTC_DAY_MS) * UTC_DAY_MS;
+    if (!currentSeason.paused) {
+      if (day > currentRound.currentDay && (
+        now - grantAt < 1000 ||
+        await redis.hasPendingCompetitiveResults(seasonNumber, currentRound.number, grantAt)
+      )) return;
+      // Check after pending writes clear: the just-saved game can make this
+      // the grace day, and a grace day must not grant any new hearts.
+      if (await checkFortuneHammerAndEndOpenPhase(seasonNumber, currentRound)) return;
+    }
+    if (day <= currentRound.currentDay) return;
 
     if (!currentSeason.paused) {
-      if (
-        await checkFortuneHammerAndEndOpenPhase(seasonNumber, currentRound)
-      ) {
-        return;
-      }
-    }
-
-    const endOfRoundDay = competitiveDayDeadline(currentRound);
-    if (now > endOfRoundDay) {
-      if (currentSeason.paused) {
-        // Progress the day only if the round is paused
-        console.log(
-          `[progressCompetitive]: Starting season ${seasonNumber} round ${
-            currentRound.number
-          } day ${currentRound.currentDay + 1} (paused)`
-        );
-        await models.CompetitiveRound.updateOne(
-          { _id: ObjectID(currentRound._id) },
-          {
-            $inc: {
-              currentDay: 1,
-            },
-          }
-        ).exec();
-      } else if (
-        settings.finishAtNextDay &&
-        currentRound.remainingOpenDays > 0 &&
-        (await models.CompetitiveRound.exists({
-          _id: ObjectID(currentRound._id),
-          finishLineReachedAt: { $ne: null },
-        }))
-      ) {
-        console.log(
-          `[progressCompetitive]: Open phase ended for season ${seasonNumber} round ${currentRound.number} (finish line reached the previous day)`
-        );
-        await endOpenPhase(
-          currentRound._id,
-          seasonNumber,
-          currentRound.number
-        );
-      } else if (currentRound.remainingOpenDays > 0) {
-        // Check to see if the round is still open. If so, progress the day by one and give everyone their gold hearts
-        console.log(
-          `[progressCompetitive]: Starting season ${seasonNumber} round ${
-            currentRound.number
-          } day ${currentRound.currentDay + 1}`
-        );
-
-        // Only give out gold hearts on the open days of a round
-        if (
-          currentRound.remainingOpenDays > 0
-        ) {
-          console.log(
-            `[progressCompetitive]: Giving everyone ${settings.dailyHearts} gold hearts`
-          );
-          await models.User.updateMany(
-            {},
-            { $inc: { goldHearts: settings.dailyHearts } }
-          ).exec();
-          await redis.invalidateAllCachedUsers();
+      // Reserve the grant against this clock snapshot. A retry can reuse its
+      // reservation after a partial grant, but Restart cannot race that write.
+      const claimed = await models.CompetitiveRound.updateOne(
+        {
+          _id: currentRound._id, completed: false, currentDay: currentRound.currentDay,
+          clockEndsAt: currentRound.clockEndsAt ?? null,
+          openPhaseEndedAt: currentRound.openPhaseEndedAt,
+        },
+        { $set: { heartGrantPendingAt: grantAt } }
+      ).exec();
+      if (!claimed.matchedCount) return;
+      // Match each account at most once per UTC day, even after a partial write
+      // or if the round-day update fails and the next tick retries the grant.
+      await models.User.updateMany(
+        { $or: [
+          { competitiveHeartGrantAt: { $exists: false } },
+          { competitiveHeartGrantAt: { $lt: grantAt } },
+        ] },
+        {
+          $inc: { goldHearts: settings.dailyHearts },
+          $set: { competitiveHeartGrantAt: grantAt },
         }
-
-        const remainingOpenDaysAfter = currentRound.remainingOpenDays - 1;
-
-        await models.CompetitiveRound.updateOne(
-          { _id: ObjectID(currentRound._id) },
-          {
-            $inc: {
-              currentDay: 1,
-              remainingOpenDays: -1,
-            },
-          }
-        ).exec();
-
-        if (remainingOpenDaysAfter <= 0) {
-          console.log(
-            `[progressCompetitive]: Open days exhausted for season ${seasonNumber} round ${currentRound.number}`
-          );
-          await endOpenPhase(
-            currentRound._id,
-            seasonNumber,
-            currentRound.number
-          );
-        } else if (
-          !settings.finishAtNextDay &&
-          (await hasRoundFortuneHammer(seasonNumber, currentRound.number, settings))
-        ) {
-          console.log(
-            `[progressCompetitive]: Fortune limit reached after day progression`
-          );
-          await endOpenPhase(
-            currentRound._id,
-            seasonNumber,
-            currentRound.number
-          );
-        }
-      } else {
-        console.log(
-          `[progressCompetitive]: Open phase ended for season ${seasonNumber} round ${currentRound.number}`
-        );
-        await endOpenPhase(
-          currentRound._id,
-          seasonNumber,
-          currentRound.number
-        );
-      }
-    } else {
-      // Nothing to do, we are still on the same round's day
-      return;
+      ).exec();
+      await redis.invalidateAllCachedUsers();
     }
+    await models.CompetitiveRound.updateOne(
+      {
+        _id: currentRound._id, completed: false, currentDay: currentRound.currentDay,
+        clockEndsAt: currentRound.clockEndsAt ?? null,
+      },
+      { $set: { currentDay: day, heartGrantPendingAt: null } }
+    ).exec();
+    await redis.invalidateCompRoundCache(seasonNumber, currentRound.number);
   }
 }
 
@@ -410,70 +341,35 @@ async function confirmStandings(seasonNumber, roundNumber) {
     false
   );
 
-  let i = 0;
   for (const roundStanding of roundInfo.standings) {
-    const userId = roundStanding.userId;
-    const ranking = roundStanding.ranking;
-    const points = roundStanding.points;
-    const championshipPoints =
-      ranking < POINTS_TABLE.length ? POINTS_TABLE[ranking] : 0;
-    const existingSeasonStanding =
-      await models.CompetitiveSeasonStanding.findOne({
-        userId: roundStanding.userId,
-        season: seasonNumber,
-      });
-    if (existingSeasonStanding) {
-      console.log(
-        `[confirmStandings]: Updating season ${seasonNumber} standing for ${userId}: achieved ranking ${ranking} and earned ${championshipPoints} prestige from round ${roundNumber}`
-      );
-      await models.CompetitiveSeasonStanding.updateOne(
-        { _id: existingSeasonStanding._id },
-        {
-          $inc: {
-            points: championshipPoints,
-            tiebreakerPoints: points,
-          },
-        }
-      ).exec();
-    } else {
-      console.log(
-        `[confirmStandings]: Creating season ${seasonNumber} standing for ${userId}: achieved ranking ${ranking} and earned ${championshipPoints} prestige from round ${roundNumber}`
-      );
-      const seasonStanding = new models.CompetitiveSeasonStanding({
-        userId: roundStanding.userId,
-        season: seasonNumber,
-        points: championshipPoints,
-        tiebreakerPoints: points,
-      });
-      await seasonStanding.save();
-    }
-
-    try {
-      await models.User.updateOne(
-        { id: userId },
-        {
-          $inc: {
-            championshipPoints: championshipPoints,
-          },
-        }
-      ).exec();
-    }
-    catch (e) {
-      console.error(`[confirmStandings]: Error updating championship points for ${userId}`, e);
-    }
-
-    // Round winners earn a crown trophy; single-round seasons skip this and
-    // award gold/silver/bronze at endSeason instead.
-    if (roundStanding.ranking === 0 && awardRoundCrownTrophy) {
-      try {
-        await awardRoundTrophy(seasonNumber, roundNumber, userId);
+    const { userId, ranking, points } = roundStanding;
+    const championshipPoints = POINTS_TABLE[ranking] ?? 0;
+    const standingKey = { userId, season: seasonNumber };
+    // Account for this round once even if a later trophy or participant write
+    // fails and the periodic job has to retry the whole finalization.
+    await models.CompetitiveSeasonStanding.updateOne(
+      standingKey, { $setOnInsert: standingKey }, { upsert: true }
+    ).exec();
+    await models.CompetitiveSeasonStanding.updateOne(
+      { ...standingKey, accountedRounds: { $ne: roundNumber } },
+      {
+        $inc: { points: championshipPoints, tiebreakerPoints: points },
+        $addToSet: { accountedRounds: roundNumber },
       }
-      catch (e) {
-        console.error(`[confirmStandings]: Error awarding round trophy to ${userId} for season ${seasonNumber} round ${roundNumber}`, e);
+    ).exec();
+    const roundKey = `${seasonNumber}:${roundNumber}`;
+    await models.User.updateOne(
+      { id: userId, lastCompetitivePrestigeRound: { $ne: roundKey } },
+      {
+        $inc: { championshipPoints },
+        $set: { lastCompetitivePrestigeRound: roundKey },
       }
-    }
+    ).exec();
 
-    i++;
+    // Single-round seasons award gold/silver/bronze at endSeason instead.
+    if (ranking === 0 && awardRoundCrownTrophy) {
+      await awardRoundTrophy(seasonNumber, roundNumber, userId);
+    }
   }
 }
 
@@ -648,8 +544,12 @@ async function accountCompetitiveRounds() {
 
   if (!currentSeason.paused) {
     const now = Date.now();
-    const endOfRoundDay = competitiveDayDeadline(currentRound);
-    if (now > endOfRoundDay) {
+    const startDate = new Date(currentRound.startDate);
+    let endOfRoundDay = new Date(startDate);
+
+    // Check to see if the round's current day has ended
+    endOfRoundDay.setUTCDate(startDate.getUTCDate() + currentRound.currentDay);
+    if (now >= endOfRoundDay) {
       // Check to see if the round is still in review
       if (currentRound.remainingReviewDays > 0) {
         // If so, progress the day by one
@@ -660,7 +560,7 @@ async function accountCompetitiveRounds() {
         );
 
         await models.CompetitiveRound.updateOne(
-          { _id: ObjectID(currentRound._id) },
+          { _id: currentRound._id, currentDay: currentRound.currentDay, accounted: false },
           {
             $inc: {
               currentDay: 1,
@@ -675,22 +575,22 @@ async function accountCompetitiveRounds() {
 
         await confirmStandings(seasonNumber, currentRound.number);
 
-        await models.CompetitiveRound.updateOne(
-          { _id: ObjectID(currentRound._id) },
-          { $set: { accounted: true } }
-        ).exec();
-
         const roundNumberNew = currentRound.number + 1;
         if (roundNumberNew <= currentSeason.numRounds) {
           // Now that this round is fully done, increment the season's round counter
           await models.CompetitiveSeason.updateOne(
-            { number: seasonNumber },
-            { $inc: { currentRound: 1 } }
+            { number: seasonNumber, currentRound: currentRound.number },
+            { $set: { currentRound: roundNumberNew } }
           ).exec();
         } else {
           // All rounds are complete, end the season
           await endSeason(seasonNumber);
         }
+        await models.CompetitiveRound.updateOne(
+          { _id: currentRound._id, accounted: false },
+          { $set: { accounted: true } }
+        ).exec();
+        await redis.invalidateCompRoundCache(seasonNumber, currentRound.number);
       }
     } else {
       // Nothing to do, we are still on the same round's day

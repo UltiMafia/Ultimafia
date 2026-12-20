@@ -6,7 +6,7 @@ import { ViewNavigate as Navigate, useViewNavigate as useNavigate } from "hooks/
 import axios from "axios";
 import update from "immutability-helper";
 import colorContrast from "color-contrast";
-import { Icon } from "@iconify/react";
+import CoinIcon from "components/CoinIcon";
 
 import { UserContext, SiteInfoContext } from "Contexts";
 import {
@@ -285,55 +285,20 @@ export default function Profile() {
     if (bustCache) setBustCache(false);
   }, [bustCache]);
 
-  // Apply profile background to site-wrapper when viewing a profile with custom background
-  // This replaces the default diamond pattern background ONLY on the Profile page
   useEffect(() => {
     const siteWrapper = document.querySelector(".site-wrapper");
-    if (!siteWrapper) return;
+    if (!siteWrapper || !profileBackground || !settings?.backgroundRepeatMode)
+      return;
 
-    if (profileBackground && settings?.backgroundRepeatMode) {
-      const backgroundUrl = `/uploads/${profileUserId}_profileBackground.webp?t=${
-        siteInfo?.cacheVal || Date.now()
-      }`;
-      const repeatMode = settings.backgroundRepeatMode || "checker";
+    const backgroundUrl = `/uploads/${profileUserId}_profileBackground.webp?t=${
+      siteInfo?.cacheVal || Date.now()
+    }`;
+    siteWrapper.style.setProperty("--profile-background", `url(${backgroundUrl})`);
+    siteWrapper.dataset.profileBackground = settings.backgroundRepeatMode;
 
-      let backgroundSize, backgroundRepeat, backgroundPosition;
-
-      if (repeatMode === "stretch") {
-        backgroundSize = "cover";
-        backgroundRepeat = "no-repeat";
-        backgroundPosition = "center";
-      } else {
-        // Default: checker (tiled pattern)
-        backgroundSize = "auto";
-        backgroundRepeat = "repeat";
-      }
-
-      // Apply custom background to site-wrapper, replacing the default diamond pattern
-      siteWrapper.style.backgroundImage = `url(${backgroundUrl})`;
-      siteWrapper.style.backgroundSize = backgroundSize;
-      siteWrapper.style.backgroundRepeat = backgroundRepeat;
-      siteWrapper.style.backgroundPosition = backgroundPosition || "top left";
-      siteWrapper.style.backgroundAttachment = "fixed";
-    } else {
-      // Remove inline styles to restore CSS default (white-diamond-dark.png)
-      siteWrapper.style.backgroundImage = "";
-      siteWrapper.style.backgroundSize = "";
-      siteWrapper.style.backgroundRepeat = "";
-      siteWrapper.style.backgroundPosition = "";
-      siteWrapper.style.backgroundAttachment = "";
-    }
-
-    // Cleanup: restore original background when component unmounts
     return () => {
-      if (siteWrapper) {
-        // Remove inline styles to restore CSS default (white-diamond-dark.png)
-        siteWrapper.style.backgroundImage = "";
-        siteWrapper.style.backgroundSize = "";
-        siteWrapper.style.backgroundRepeat = "";
-        siteWrapper.style.backgroundPosition = "";
-        siteWrapper.style.backgroundAttachment = "";
-      }
+      delete siteWrapper.dataset.profileBackground;
+      siteWrapper.style.removeProperty("--profile-background");
     };
   }, [
     profileBackground,
@@ -1032,7 +997,6 @@ export default function Profile() {
   }
 
   const panelStyle = {
-    // Ensure panels always have explicit background to prevent site-wrapper background from showing through
     position: "relative",
     zIndex: 1,
   };
@@ -1054,6 +1018,30 @@ export default function Profile() {
       headingStyle.color = "#fff";
     }
     panelTextStyle.color = headingStyle.color;
+  }
+
+  // Change the surface paint only: opacity on the panel element would also fade
+  // its text, images and controls. Older profiles keep their existing solid look.
+  const savedPanelOpacity = Number(settings.profilePanelOpacity ?? 100);
+  const panelOpacity =
+    [100, 90, 75, 50, 25, 0].includes(savedPanelOpacity)
+      ? savedPanelOpacity
+      : 100;
+  // The existing contrast choice uses the solid base color. An arbitrary
+  // background image cannot be reliably contrast-corrected after blending;
+  // Settings warns about readability and offers the unchanged solid setting.
+  const transparentPanels = panelOpacity < 100;
+  const profileStyle = transparentPanels
+    ? {
+        "--profile-panel-opacity": `${panelOpacity}%`,
+        "--profile-panel-background":
+          settings.backgroundColor || "var(--scheme-color-sec)",
+        "--profile-panel-text": headingStyle.color || "var(--scheme-color-text)",
+      }
+    : undefined;
+  if (transparentPanels) {
+    panelStyle.backgroundColor =
+      "color-mix(in srgb, var(--profile-panel-background) var(--profile-panel-opacity), transparent)";
   }
 
   const bannerExtSafe = ["webp", "gif", "png", "jpg", "jpeg"].includes(bannerExt)
@@ -1635,7 +1623,13 @@ export default function Profile() {
           />
         </Suspense>
       )}
-      <Grid container rowSpacing={1} columnSpacing={1} className="profile">
+      <Grid
+        container
+        rowSpacing={1}
+        columnSpacing={1}
+        className={`profile${transparentPanels ? " profile--transparent-panels" : ""}`}
+        style={profileStyle}
+      >
         <Grid item xs={12}>
           <Stack
             direction="row"
@@ -1868,7 +1862,7 @@ export default function Profile() {
                         Current Price
                       </Typography>
                       <Typography variant="h4" sx={{ fontWeight: "bold", color: goldColor, display: "flex", alignItems: "center", gap: 0.5 }}>
-                        {stockInfo.buyPrice.toFixed(2)} <Icon icon="lucide:coins" style={{ fontSize: "24px", verticalAlign: "middle" }} />
+                        {stockInfo.buyPrice.toFixed(2)} <CoinIcon size={24} />
                       </Typography>
                     </Box>
                     <Box>
@@ -1890,7 +1884,7 @@ export default function Profile() {
                         Market Cap
                       </Typography>
                       <Typography variant="body2" sx={{ fontWeight: "bold", color: goldColor, display: "flex", alignItems: "center", gap: 0.5 }}>
-                        {stockInfo.marketCap.toFixed(2)} <Icon icon="lucide:coins" style={{ fontSize: "14px", verticalAlign: "middle" }} />
+                        {stockInfo.marketCap.toFixed(2)} <CoinIcon size={14} />
                       </Typography>
                     </Grid>
                     <Grid item xs={6}>
@@ -1906,7 +1900,7 @@ export default function Profile() {
                         Dividends Paid
                       </Typography>
                       <Typography variant="body2" sx={{ fontWeight: "bold", color: goldColor, display: "flex", alignItems: "center", gap: 0.5 }}>
-                        {(stockInfo.dividendsPaidOut || 0).toFixed(2)} <Icon icon="lucide:coins" style={{ fontSize: "14px", verticalAlign: "middle" }} />
+                        {(stockInfo.dividendsPaidOut || 0).toFixed(2)} <CoinIcon size={14} />
                       </Typography>
                     </Grid>
                   </Grid>

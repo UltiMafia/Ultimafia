@@ -1,9 +1,15 @@
+@import "../components/ui/utilityIcons.css";
+
 :root {
   --theme-color: #3b3b3b;
   --theme-color-sec: #535353;
   --theme-color-light: #68a9dc;
   --theme-color-text: #97bde1;
-  --scroll-color: #8b8b8b;
+  --scrollbar-size: 10px;
+  --scrollbar-track: transparent;
+  --scrollbar-thumb: rgba(255, 255, 255, 0.22);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.42);
+  --scrollbar-thumb-active: #efbf04;
   --gradient-color-light: #76bd5b;
   --gradient-color-dark: #385b2b;
 
@@ -24,6 +30,9 @@
   --scheme-color-text: black;
   --scheme-color-border: #c7c7c7;
   --scheme-color-code: #e0e0e0;
+  --scrollbar-thumb: rgba(24, 26, 27, 0.24);
+  --scrollbar-thumb-hover: rgba(24, 26, 27, 0.44);
+  --scrollbar-thumb-active: #d50032;
   --gradient-color: var(--gradient-color-light);
 }
 
@@ -45,6 +54,9 @@
     --scheme-color-text: #000000;
     --scheme-color-border: #c7c7c7;
     --scheme-color-code: #e0e0e0;
+    --scrollbar-thumb: rgba(24, 26, 27, 0.24);
+    --scrollbar-thumb-hover: rgba(24, 26, 27, 0.44);
+    --scrollbar-thumb-active: #d50032;
     --gradient-color: var(--gradient-color-light);
   }
 }
@@ -768,28 +780,47 @@ input:focus:not(:focus-visible) {
 }
 
 @media only screen and (min-width: 700px) {
-  /* For Webkit browsers like Chrome, Safari, and new Edge */
   *::-webkit-scrollbar {
-    width: 8px;
+    width: var(--scrollbar-size);
+    height: var(--scrollbar-size);
   }
 
   *::-webkit-scrollbar-track {
-    background: #888;
+    background: var(--scrollbar-track);
   }
 
   *::-webkit-scrollbar-thumb {
-    background: #555;
+    background-color: var(--scrollbar-thumb);
+    background-clip: content-box;
+    border: 2px solid transparent;
+    border-radius: 999px;
   }
 
   *::-webkit-scrollbar-thumb:hover {
-    background: #444;
+    background-color: var(--scrollbar-thumb-hover);
   }
 
-  /*!* Standard CSS scrollbar styling *!*/
-  /** {*/
-  /*    scrollbar-width: thin;*/
-  /*    scrollbar-color: #555 #888;*/
-  /*}*/
+  *::-webkit-scrollbar-thumb:active {
+    background-color: var(--scrollbar-thumb-active);
+  }
+
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+}
+
+/* Chromium ignores the WebKit pseudo-elements when standard scrollbar
+   properties are set. Keep those for Firefox, which lacks the pseudo-elements. */
+@supports not selector(::-webkit-scrollbar) {
+  @media only screen and (min-width: 700px) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+    }
+    *:hover {
+      scrollbar-color: var(--scrollbar-thumb-hover) var(--scrollbar-track);
+    }
+  }
 }
 
 .MuiDialogTitle-root,

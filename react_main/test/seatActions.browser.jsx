@@ -8,7 +8,8 @@
 import React, { useState } from "react";
 import ReactDOM from "react-dom";
 import { BrowserRouter } from "react-router-dom";
-import { Box, createTheme, Stack, ThemeProvider } from "@mui/material";
+import { Box, CssBaseline, Stack, ThemeProvider } from "@mui/material";
+import { getSiteTheme } from "../src/constants/themes";
 import {
   GameTypeContext,
   MobileLayout,
@@ -25,7 +26,7 @@ const params = new URLSearchParams(window.location.search);
 const testCase = params.get("case") || "seated";
 const legacy = params.get("legacy") === "1";
 
-const theme = createTheme({ palette: { mode: "dark" } });
+const theme = getSiteTheme();
 const user = { id: "tester", loggedIn: true, settings: {} };
 window.__sent = [];
 
@@ -58,7 +59,7 @@ function makeGame(selectedPanel, setSelectedPanel) {
     players: {},
     spectators: [],
     settings: {},
-    filters: {},
+    speechFilters: {},
     setup: { total: 8 },
     spectatorCount: 0,
     socket: { on: () => {}, send: (...args) => window.__sent.push(args) },
@@ -108,7 +109,8 @@ root.id = "root";
 document.body.append(root);
 ReactDOM.render(
   <BrowserRouter>
-    <ThemeProvider theme={theme}>
+    <ThemeProvider theme={theme} noSsr defaultMode="dark">
+      <CssBaseline enableColorScheme />
       <UserContext.Provider value={user}>
         <SiteInfoContext.Provider value={{ showAlert: () => {} }}>
           <Fixture />

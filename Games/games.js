@@ -23,6 +23,7 @@ const server = new sockets.SocketServer(port);
 
 var games = {};
 var deprecated = false;
+var retiring = false;
 
 (async function () {
   try {
@@ -98,7 +99,7 @@ var deprecated = false;
         var user;
 
         socket.logId = shortid.generate();
-        socket.send("connected");
+        socket.send("connected", { serverAuthentication: true });
 
         socket.on("auth", async (token) => {
           try {
@@ -256,7 +257,10 @@ var deprecated = false;
         // The main server authenticating as a server
         socket.on("authAsServer", async (token) => {
           try {
-            if (token == process.env.LOAD_BALANCER_KEY) socket.isServer = true;
+            if (token == process.env.LOAD_BALANCER_KEY) {
+              socket.isServer = true;
+              socket.send("serverAuthenticated");
+            }
           } catch (e) {
             logger.error(e);
           }
@@ -307,8 +311,7 @@ var deprecated = false;
             await game.userLeave(data.userId);
             // userLeave can be a no-op when Redis still lists a player that
             // the in-memory game no longer knows about.
-            if ((await redis.inGame(data.userId)) === gameId)
-              await redis.leaveGame(data.userId);
+            await redis.leaveGame(data.userId, gameId);
             socket.send("gameLeft", data.userId);
           } catch (e) {
             logger.error(e);
@@ -316,6 +319,21 @@ var deprecated = false;
               userId: data.userId,
               error: e.message,
             });
+          }
+        });
+
+        // The main server removing a user from every game they spectate
+        socket.on("kickSpectator", (data) => {
+          try {
+            if (!socket.isServer)
+              throw new Error("Not authenticated as server.");
+
+            for (const game of Object.values(games))
+              for (const spectator of [...game.spectators])
+                if (spectator.user.id === data.userId)
+                  game.kickSpectator(spectator);
+          } catch (e) {
+            logger.error(e);
           }
         });
 
@@ -345,11 +363,6 @@ var deprecated = false;
 
             if (!game) throw new Error(`Unable to cancel game ${data.gameId}.`);
 
-            // A tutorial's script and phase timers must not outlive it.
-            if (game.tutorial) {
-              game.tutorial.destroy();
-              game.clearTimers();
-            }
             await game.cancel();
             socket.send("gameLeft", data.userId);
           } catch (e) {
@@ -421,7 +434,8 @@ async function clearBrokenGames() {
       if (game.port != port) continue;
       if (game.settings.scheduled > Date.now()) continue;
 
-      if (game.status == "Open") await redis.deleteGame(game.id);
+      if (game.settings.tutorial || game.status == "Open")
+        await redis.deleteGame(game.id);
       else await redis.breakGame(game.id);
     }
   } catch (e) {
@@ -430,7 +444,8 @@ async function clearBrokenGames() {
 }
 
 async function deprecationCheck() {
-  if (deprecated && Object.keys(games).length == 0) {
+  if (deprecated && !retiring && Object.keys(games).length == 0) {
+    retiring = true;
     console.log("The Game Service is deprecated… Closing it!");
     await onClose();
   }

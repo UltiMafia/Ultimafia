@@ -68,8 +68,8 @@ async function makeGame(extra) {
 }
 
 // start() without roles or states. Records how many players roles were
-// dealt to, and holds the start on a slow step (like the heart charge and
-// stock snapshot of a ranked game) so a seat change can land in between.
+// dealt to, and simulates a slow step before the ranked stock snapshot
+// so a seat change can land in between.
 function instrumentStart(game, holdMs) {
   const dealt = [];
   game.assignRoles = () => dealt.push(game.players.length);

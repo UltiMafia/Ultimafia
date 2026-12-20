@@ -1,7 +1,6 @@
+import UiIcon from "components/ui/UiIcon";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Button, IconButton, Snackbar, Stack } from "@mui/material";
-import CloseIcon from "@mui/icons-material/Close";
-import NotificationsActiveIcon from "@mui/icons-material/NotificationsActive";
 
 import {
   canRequestPush,
@@ -16,6 +15,10 @@ import {
 /**
  * Offers push notifications while a player waits in pregame, so they can put the
  * phone down and still be told when the game fills.
+ *
+ * The same subscription carries the kicks reminders sent once the game is
+ * running, so this is also how a player finds out that they still owe an action
+ * before being kicked.
  *
  * This is the only place the site asks for notification permission. Asking on
  * page load instead (as the game page used to) prompts with no context, and
@@ -138,7 +141,7 @@ export default function PushNotificationPrompt({ socket }) {
       aria-label="Dismiss"
       onClick={onDismiss}
     >
-      <CloseIcon fontSize="small" />
+      <UiIcon name="times" size={20} />
     </IconButton>
   );
 
@@ -172,8 +175,8 @@ export default function PushNotificationPrompt({ socket }) {
   if (isIos() && !isStandalone()) {
     return banner(
       <>
-        Add UltiMafia to your home screen (Share &rarr; Add to Home Screen) to get
-        notified when your game starts.
+        Add UltiMafia to your home screen (Share &rarr; Add to Home Screen) to be
+        notified when your game starts and when you still owe an action.
       </>,
       null
     );
@@ -182,11 +185,14 @@ export default function PushNotificationPrompt({ socket }) {
   if (permission !== "default") return null;
 
   return banner(
-    "Get a notification when this game starts.",
+    <>
+      Get notified when this game starts, and when kicks begin and you still
+      owe an action.
+    </>,
     <Button
       color="inherit"
       size="small"
-      startIcon={<NotificationsActiveIcon />}
+      startIcon={<UiIcon name="bell-exclaimation" />}
       onClick={onEnableClick}
     >
       Notify me

@@ -1,7 +1,7 @@
 const Utils = require("./Utils");
 const Action = require("./Action");
 const constants = require("../../data/constants");
-const modifierData = require("../..//data/modifiers");
+const modifierData = require("../../data/modifiers");
 
 module.exports = class Role {
   constructor(name, player, data) {
@@ -70,20 +70,34 @@ module.exports = class Role {
   }
 
   init(modifiers, itemStatus) {
-    this.modifier = modifiers || "";
+    const modifiersArray = modifiers ? modifiers.split("/") : [];
+    const gameType = this.game.type;
+    // Older saved Mafia setups may predate the Scatterbrained migration.
+    if (gameType === "Mafia") {
+      for (const [index, modifier] of modifiersArray.entries()) {
+        if (modifier === "Scatterbrained") modifiersArray[index] = "Humble";
+      }
+    }
+    this.modifier = modifiersArray.join("/");
 
-    if (modifiers) {
-      const modifiersArray = modifiers.split("/");
+    if (modifiersArray.length) {
+      const gameModifiers = modifierData[gameType];
+      const modifierCards = constants.modifiers[gameType];
+      for (const modifier of modifiersArray) {
+        if (!Object.hasOwn(modifierCards, modifier) || !modifierCards[modifier]) {
+          throw new Error(
+            `Invalid modifier ${JSON.stringify(modifier)} for ${gameType} role ${this.name}`
+          );
+        }
+      }
       modifiersArray.sort((a, b) => {
-        const modA = modifierData[this.game.type][a];
-        const modB = modifierData[this.game.type][b];
+        const modA = gameModifiers[a];
+        const modB = gameModifiers[b];
         return (modA.priority ?? 0) - (modB.priority ?? 0);
       });
 
       for (const modifier of modifiersArray) {
-        this.cards = this.cards.concat(
-          constants.modifiers[this.game.type][modifier]
-        );
+        this.cards = this.cards.concat(modifierCards[modifier]);
       }
     }
 

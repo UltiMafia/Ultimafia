@@ -22,6 +22,10 @@ tmp/
 testing/
 dumps/
 
+# Python bytecode.
+__pycache__/
+*.pyc
+
 # Data.
 uploads/
 
@@ -40,3 +44,4 @@ firebase.json
 .codex/
 AGENTS.md
 backups/
+mafia-fuzz-failures/

@@ -4,11 +4,10 @@ const shortid = require("shortid");
 const sha1 = require("sha1");
 const models = require("../db/models");
 const constants = require("../data/constants");
-const competitiveSettings = require("./competitiveSettings");
-const { competitiveDayDeadline } = require("./competitiveClock");
 const Random = require("./../lib/Random");
 const utils = require("../lib/Utils");
 const dateOnly = require("../lib/dateOnly");
+const { getRoundNextEvent } = require("./competitiveTiming");
 
 var client = redis.createClient({
   url: process.env.REDIS_URL || "redis://redis:6379",
@@ -187,7 +186,7 @@ async function cacheUserInfo(userId, reset) {
 
     var user = await models.User.findOne({ id: userId, deleted: false })
       .select(
-        "_id id name avatar deathSound deathSoundExt banner forumBanner profileBackground blockedUsers settings customEmotes customStickers itemsOwned nameChanged bdayChanged birthday pronouns achievements redHearts goldHearts points dailyChallengesCompleted dailyChallenges joined lastActive"
+        "_id id name avatar deathSound deathSoundExt banner forumBanner profileBackground blockedUsers settings customEmotes customStickers itemsOwned nameChanged bdayChanged birthday pronouns achievements goldHearts points dailyChallengesCompleted dailyChallenges joined lastActive"
       )
       .populate([
         {
@@ -211,21 +210,6 @@ async function cacheUserInfo(userId, reset) {
     ]);
     var gamesPlayed = 0;
     aggregation.forEach((match) => (gamesPlayed = match.count));
-
-    // Get all of the user's heart refreshes
-    let heartRefreshes = await models.HeartRefresh.find({
-      userId: userId,
-    }).select("when type");
-
-    var redHeartRefreshTimestamp = 0;
-    var goldHeartRefreshTimestamp = 0;
-
-    for (let heartRefresh of heartRefreshes) {
-      if (heartRefresh.type === "red")
-        redHeartRefreshTimestamp = heartRefresh.when;
-      else if (heartRefresh.type === "gold")
-        goldHeartRefreshTimestamp = heartRefresh.when;
-    }
 
     user = user.toJSON();
     utils.remapCustomEmotes(user, userId);
@@ -269,17 +253,8 @@ async function cacheUserInfo(userId, reset) {
     await client.setAsync(`user:${userId}:info:gamesPlayed`, gamesPlayed);
     await client.setAsync(`user:${userId}:info:joined`, user.joined || 0);
     await client.setAsync(`user:${userId}:info:lastActive`, user.lastActive || 0);
-    await client.setAsync(`user:${userId}:info:redHearts`, user.redHearts);
     await client.setAsync(`user:${userId}:info:goldHearts`, user.goldHearts);
     await client.setAsync(`user:${userId}:info:points`, user.points);
-    await client.setAsync(
-      `user:${userId}:info:redHeartRefreshTimestamp`,
-      redHeartRefreshTimestamp
-    );
-    await client.setAsync(
-      `user:${userId}:info:goldHeartRefreshTimestamp`,
-      goldHeartRefreshTimestamp
-    );
     await client.setAsync(
       `user:${userId}:info:dailyChallenges`,
       JSON.stringify(user.dailyChallenges || [])
@@ -323,11 +298,8 @@ async function cacheUserInfo(userId, reset) {
   client.expire(`user:${userId}:info:gamesPlayed`, 3600);
   client.expire(`user:${userId}:info:joined`, 3600);
   client.expire(`user:${userId}:info:lastActive`, 3600);
-  client.expire(`user:${userId}:info:redHearts`, 3600);
   client.expire(`user:${userId}:info:goldHearts`, 3600);
   client.expire(`user:${userId}:info:points`, 3600);
-  client.expire(`user:${userId}:info:redHeartRefreshTimestamp`, 3600);
-  client.expire(`user:${userId}:info:goldHeartRefreshTimestamp`, 3600);
   client.expire(`user:${userId}:info:dailyChallenges`, 3600);
   client.expire(`user:${userId}:info:blockedUsers`, 3600);
   client.expire(`user:${userId}:info:settings`, 3600);
@@ -353,11 +325,8 @@ async function deleteUserInfo(userId) {
   await client.delAsync(`user:${userId}:info:gamesPlayed`);
   await client.delAsync(`user:${userId}:info:joined`);
   await client.delAsync(`user:${userId}:info:lastActive`);
-  await client.delAsync(`user:${userId}:info:redHearts`);
   await client.delAsync(`user:${userId}:info:goldHearts`);
   await client.delAsync(`user:${userId}:info:points`);
-  await client.delAsync(`user:${userId}:info:redHeartRefreshTimestamp`);
-  await client.delAsync(`user:${userId}:info:goldHeartRefreshTimestamp`);
   await client.delAsync(`user:${userId}:info:dailyChallenges`);
   await client.delAsync(`user:${userId}:info:status`);
   await client.delAsync(`user:${userId}:info:blockedUsers`);
@@ -387,11 +356,8 @@ async function getUserInfo(userId) {
       `user:${userId}:info:gamesPlayed`,
       `user:${userId}:info:joined`,
       `user:${userId}:info:lastActive`,
-      `user:${userId}:info:redHearts`,
       `user:${userId}:info:goldHearts`,
       `user:${userId}:info:points`,
-      `user:${userId}:info:redHeartRefreshTimestamp`,
-      `user:${userId}:info:goldHeartRefreshTimestamp`,
       `user:${userId}:info:dailyChallenges`,
       `user:${userId}:info:status`,
       `user:${userId}:info:blockedUsers`,
@@ -418,11 +384,8 @@ async function getUserInfo(userId) {
     gamesPlayed,
     joined,
     lastActive,
-    redHearts,
     goldHearts,
     points,
-    redHeartRefreshTimestamp,
-    goldHeartRefreshTimestamp,
     dailyChallenges,
     status,
     blockedUsers,
@@ -449,11 +412,8 @@ async function getUserInfo(userId) {
   info.gamesPlayed = gamesPlayed;
   info.joined = Number(joined || 0);
   info.lastActive = Number(lastActive || 0);
-  info.redHearts = redHearts;
   info.goldHearts = goldHearts;
   info.points = points;
-  info.redHeartRefreshTimestamp = redHeartRefreshTimestamp;
-  info.goldHeartRefreshTimestamp = goldHeartRefreshTimestamp;
   info.dailyChallenges = JSON.parse(dailyChallenges || "[]");
   info.status = status;
   info.blockedUsers = JSON.parse(blockedUsers || "[]");
@@ -731,7 +691,7 @@ async function _getCompRoundInfo(seasonNumber = null, roundNumber = null) {
   }
 
   const season = await models.CompetitiveSeason.findOne(seasonQuery)
-    .select("-_id setups setupOrder number paused graceHours")
+    .select("-_id setups setupOrder number paused")
     .populate([
       {
         path: "setups",
@@ -908,53 +868,7 @@ async function _getCompRoundInfo(seasonNumber = null, roundNumber = null) {
   });
   roundInfo.standings.sort((a, b) => a.ranking - b.ranking);
 
-  // Help clients know when the next thing is going to happen
-  if (roundInfo.round) {
-    const startDate = new Date(roundInfo.round.startDate);
-    let endOfRoundDay = new Date(startDate);
-
-    // Check to see if the round's current day has ended
-    if (!roundInfo.round.completed) {
-      if (roundInfo.round.currentDay === 0) {
-        roundInfo.nextEvent = {
-          type: "start",
-          date: startDate,
-        };
-      } else if (roundInfo.round.openPhaseEndedAt) {
-        roundInfo.nextEvent = {
-          type: "graceEnd",
-          date: new Date(
-            roundInfo.round.openPhaseEndedAt +
-              competitiveSettings(season).graceHours * 3600000
-          ),
-        };
-      } else {
-        endOfRoundDay.setUTCDate(
-          startDate.getUTCDate() +
-            roundInfo.round.currentDay +
-            roundInfo.round.remainingOpenDays
-        );
-        roundInfo.nextEvent = {
-          type: "complete",
-          date: roundInfo.round.clockBaseAt == null ? endOfRoundDay :
-            competitiveDayDeadline(roundInfo.round, Math.max(0, roundInfo.round.remainingOpenDays - 1)),
-        };
-      }
-    } else if (!roundInfo.round.accounted) {
-      endOfRoundDay.setUTCDate(
-        startDate.getUTCDate() +
-          roundInfo.round.currentDay +
-          roundInfo.round.remainingReviewDays
-      );
-      roundInfo.nextEvent = {
-        type: "account",
-        date: competitiveDayDeadline(roundInfo.round, roundInfo.round.remainingReviewDays),
-      };
-    } else {
-      // there is no next event, this round is over
-    }
-  }
-
+  roundInfo.nextEvent = getRoundNextEvent(roundInfo.round);
   return roundInfo;
 }
 
@@ -988,6 +902,32 @@ async function invalidateCompRoundCache(seasonNumber, roundNumber) {
   const latestKey = "competitive:season:latest:round:latest";
   await client.delAsync(key);
   await client.delAsync(latestKey);
+}
+
+function competitivePendingKey(season, round) {
+  return `competitive:season:${season}:round:${round}:pending`;
+}
+
+async function markCompetitiveResultPending(season, round, gameId, endedAt) {
+  const key = competitivePendingKey(season, round);
+  await client.zaddAsync(key, endedAt, gameId);
+  await client.expireAsync(key, 7 * 24 * 60 * 60);
+}
+
+async function clearCompetitiveResultPending(season, round, gameId) {
+  await client.zremAsync(competitivePendingKey(season, round), gameId);
+}
+
+async function hasPendingCompetitiveResults(season, round, before) {
+  const key = competitivePendingKey(season, round);
+  const games = await client.zrangebyscoreAsync(key, "-inf", `(${before}`);
+  if (!games.length) return false;
+  const statuses = await client.mgetAsync(games.map((id) => `game:${id}:status`));
+  // Broken or removed games cannot publish a score. Drop stale markers so a
+  // departed worker cannot block the round's daily heart grant.
+  const abandoned = games.filter((_, i) => !statuses[i] || statuses[i] === "Broken");
+  if (abandoned.length) await client.zremAsync(key, ...abandoned);
+  return games.length !== abandoned.length;
 }
 
 async function gameExists(gameId) {
@@ -1070,6 +1010,26 @@ async function setHostingScheduled(userId, gameId) {
 
 async function clearHostingScheduled(userId) {
   await client.delAsync(`user:${userId}:scheduled`);
+}
+
+// Admission only needs routing, access settings and the block-check roster.
+// Pipeline these reads instead of fetching the full lobby card field by field.
+async function getGameConnectionInfo(gameId) {
+  const prefix = `game:${gameId}:`;
+  const replies = await client.batch()
+    .sismember("games", gameId)
+    .mget(["type", "port", "hostId", "lobby", "settings"].map(key => prefix + key))
+    .smembers(prefix + "players")
+    .execAsync();
+  // A failed roster read must never turn into an empty block check.
+  for (const reply of replies) if (reply instanceof Error) throw reply;
+  const [exists, [type, port, hostId, lobby, rawSettings], seated] = replies;
+  if (!exists) return;
+  const settings = JSON.parse(rawSettings || "{}");
+  const players = settings.scheduled && settings.scheduled >= Date.now()
+    ? await getGameReservations(gameId)
+    : seated;
+  return { type, port, hostId, lobby, settings, players };
 }
 
 async function getGameInfo(gameId, idsOnly) {
@@ -1385,12 +1345,22 @@ async function joinGame(userId, gameId, ranked, competitive) {
   await cacheUserPermissions(userId);
 }
 
-async function leaveGame(userId) {
-  const gameId = await client.getAsync(`user:${userId}:game`);
+async function leaveGame(userId, expectedGameId) {
+  const membershipKey = `user:${userId}:game`;
+  if (expectedGameId != null) {
+    const removed = await client.evalAsync(
+      "if redis.call('get', KEYS[1]) ~= ARGV[1] then return 0 end " +
+      "redis.call('del', KEYS[1]); redis.call('srem', KEYS[2], ARGV[2]); return 1",
+      2, membershipKey, `game:${expectedGameId}:players`, expectedGameId, userId
+    );
+    if (!removed) return;
+  } else {
+    const gameId = await client.getAsync(membershipKey);
 
-  if (gameId) {
-    await client.delAsync(`user:${userId}:game`);
-    await client.sremAsync(`game:${gameId}:players`, userId);
+    if (gameId) {
+      await client.delAsync(membershipKey);
+      await client.sremAsync(`game:${gameId}:players`, userId);
+    }
   }
 
   await models.Ban.deleteMany({ userId, type: "gameAuto" }).exec();
@@ -1421,7 +1391,7 @@ async function deleteGame(gameId, game) {
   game = game || (await getGameInfo(gameId, true));
 
   for (let playerId of game.players) {
-    if ((await inGame(playerId)) === gameId) await leaveGame(playerId);
+    await leaveGame(playerId, gameId);
   }
 
   if (game.settings.scheduled) {
@@ -1691,6 +1661,18 @@ async function hasPermission(userId, perm, rank) {
   return await hasPermissions(userId, [perm], rank);
 }
 
+const LOBBY_WALL_LOCK_KEY = "site:lobbyWallLocked";
+
+async function getLobbyWallLocked() {
+  const value = await client.getAsync(LOBBY_WALL_LOCK_KEY);
+  return value === "1";
+}
+
+async function setLobbyWallLocked(locked) {
+  if (locked) await client.setAsync(LOBBY_WALL_LOCK_KEY, "1");
+  else await client.delAsync(LOBBY_WALL_LOCK_KEY);
+}
+
 async function clearPermissionCache() {
   var keys = await client.keysAsync("user:*:perms");
 
@@ -1750,6 +1732,9 @@ module.exports = {
   getFeaturedSetup,
   getCompRoundInfo,
   invalidateCompRoundCache,
+  markCompetitiveResultPending,
+  clearCompetitiveResultPending,
+  hasPendingCompetitiveResults,
   gameExists,
   inGame,
   hostingScheduled,
@@ -1762,6 +1747,7 @@ module.exports = {
   releaseRehost,
   setHostingScheduled,
   clearHostingScheduled,
+  getGameConnectionInfo,
   getGameInfo,
   setPlayerDead,
   getDeadPlayers,
@@ -1805,6 +1791,8 @@ module.exports = {
   hasPermissions,
   hasPermission,
   clearPermissionCache,
+  getLobbyWallLocked,
+  setLobbyWallLocked,
   rateLimit,
   cacheDeletedVanityUrl,
   getDeletedVanityUrlUserId,

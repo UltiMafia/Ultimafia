@@ -1,14 +1,14 @@
 const Card = require("../../Card");
 const { PRIORITY_CONVERT_DEFAULT } = require("../../const/Priority");
 const { addArticle } = require("../../../../core/Utils");
-const { attachConversionPhase } = require("../../const/ConversionPhases");
+const { conversionMeetingState } = require("../../const/ConversionPhases");
 module.exports = class ConvertToChosenRole extends Card {
   constructor(role) {
     super(role);
 
     this.meetings = {
       "Select Player": {
-        states: ["Night (Converting)"],
+        states: [conversionMeetingState(this.game, "Night (Converting)")],
         flags: ["voting"],
         targets: { include: ["alive", "self"] },
         action: {
@@ -20,7 +20,7 @@ module.exports = class ConvertToChosenRole extends Card {
         },
       },
       "Convert To": {
-        states: ["Night (Converting)"],
+        states: [conversionMeetingState(this.game, "Night (Converting)")],
         flags: ["voting"],
         inputType: "AllRoles",
         //targets: { targetOptions },
@@ -88,6 +88,5 @@ module.exports = class ConvertToChosenRole extends Card {
         },
       },
     };
-    attachConversionPhase(this, "Night (Converting)");
   }
 };

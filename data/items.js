@@ -38,7 +38,7 @@ const modifierData = {
     Bomb: {
       internal: ["Bomb"],
       tags: ["Night Killer", "Common"],
-      description: `If a Bomb's holder is killed, their killer is killed.`,
+      description: `If a Bomb's holder is killed, their killer is killed. When the Mafia attacks, the Bomb targets the kill leader even if the holder is saved.`,
     },
     TNT: {
       internal: ["TNT"],
@@ -110,7 +110,7 @@ const modifierData = {
     "Jack-In-The-Box": {
       internal: ["JackInTheBox"],
       tags: ["Banished Interaction", "Common"],
-      description: `A Jack-In-The-Box can be used at night to gain the abilites of a Village-aligned Banished role until the next night.`,
+      description: `A Jack-In-The-Box can be used at night to gain the abilities of a Village-aligned Banished role until the next night.`,
     },
     //Non Town Items
     Suit: {
