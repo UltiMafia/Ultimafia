@@ -31,6 +31,7 @@ import { Loading } from "components/Loading";
 import { NameWithAvatar } from "../User/UserWidgets";
 import { CoinAmount } from "../User/FamilyExtras";
 import { FamilyAvatarImage } from "utils/avatarUrl";
+import { LatestRequest } from "lib/latestRequest";
 
 function FamilyAvatar({ family }) {
   const siteInfo = useContext(SiteInfoContext);
@@ -209,8 +210,9 @@ function FamilyCard({ family }) {
         <Button
           component={RouterLink}
           to={`/user/family/${family.id}`}
-          variant="contained"
+          variant="text"
           size="small"
+          sx={{ alignSelf: "flex-start" }}
           startIcon={
             <Box component="i" className="fas fa-eye" aria-hidden="true" />
           }
@@ -225,6 +227,7 @@ function FamilyCard({ family }) {
 export default function FamilyDiscovery() {
   const [families, setFamilies] = useState([]);
   const [loaded, setLoaded] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState("members");
@@ -232,13 +235,16 @@ export default function FamilyDiscovery() {
   const [total, setTotal] = useState(0);
   const errorAlert = useErrorAlert();
   const errorAlertRef = useRef(errorAlert);
+  const loadRequest = useRef(new LatestRequest());
 
   useEffect(() => {
     errorAlertRef.current = errorAlert;
   }, [errorAlert]);
 
   const loadFamilies = useCallback(() => {
+    const request = loadRequest.current.begin();
     setLoaded(false);
+    setLoadFailed(false);
     axios
       .get("/api/family/discover", {
         params: {
@@ -246,15 +252,19 @@ export default function FamilyDiscovery() {
           sort,
           openOnly,
         },
+        signal: request.signal,
       })
       .then((res) => {
+        if (!request.isCurrent()) return;
         setFamilies(res.data.families || []);
         setTotal(res.data.total || 0);
         setLoaded(true);
       })
       .catch((e) => {
+        if (!request.isCurrent()) return;
         setFamilies([]);
         setLoaded(true);
+        setLoadFailed(true);
         errorAlertRef.current(e);
       });
   }, [openOnly, search, sort]);
@@ -265,6 +275,7 @@ export default function FamilyDiscovery() {
 
   useEffect(() => {
     loadFamilies();
+    return () => loadRequest.current.invalidate();
   }, [loadFamilies]);
 
   // Debounce search input changes (300ms) to trigger search automatically
@@ -382,7 +393,14 @@ export default function FamilyDiscovery() {
 
       {!loaded && <Loading small />}
 
-      {loaded && families.length === 0 && (
+      {loaded && loadFailed && (
+        <Box>
+          <Typography>Could not load families.</Typography>
+          <Button variant="text" onClick={loadFamilies}>Try again</Button>
+        </Box>
+      )}
+
+      {loaded && !loadFailed && families.length === 0 && (
         <Paper
           sx={{
             p: 2,
@@ -394,18 +412,12 @@ export default function FamilyDiscovery() {
         </Paper>
       )}
 
-      {loaded && families.length > 0 && (
-        <Grid container spacing={2}>
-          <Grid item xs={12}>
-            <Grid container spacing={2}>
-              {families.map((family) => (
-                <Grid item xs={12} md={6} xl={4} key={family.id}>
-                  <FamilyCard family={family} />
-                </Grid>
-              ))}
-            </Grid>
-          </Grid>
-        </Grid>
+      {loaded && !loadFailed && families.length > 0 && (
+        <Box sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", md: "repeat(2, minmax(0, 1fr))", xl: "repeat(3, minmax(0, 1fr))" }, gap: 2 }}>
+          {families.map((family) => (
+            <FamilyCard family={family} key={family.id} />
+          ))}
+        </Box>
       )}
     </Stack>
   );

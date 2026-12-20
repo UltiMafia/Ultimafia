@@ -1,9 +1,8 @@
-import React, { useContext, useEffect, useState } from "react";
+import React, { useContext, useEffect, useRef, useState } from "react";
 import "css/buttons.css";
 import "css/host.css";
 import "css/deck.css";
 import "css/play.css";
-import { BotBarLink } from "../Play";
 import { useLocation, Link } from "react-router-dom";
 import { ViewNavigate as Navigate, useViewNavigate as useNavigate } from "hooks/useViewActivity";
 import { useErrorAlert } from "../../../components/Alerts";
@@ -13,6 +12,8 @@ import { ItemList, filterProfanity } from "../../../components/Basic";
 import { PageNav, SearchBar } from "../../../components/Nav";
 import { camelCase } from "../../../utils";
 import { Button, Typography } from "@mui/material";
+import { LatestRequest } from "../../../lib/latestRequest";
+import { Loading } from "../../../components/Loading";
 
 export default function WordDeckSelector() {
   const [listType, setListType] = useState("featured");
@@ -22,6 +23,9 @@ export default function WordDeckSelector() {
   const [decks, setDecks] = useState([]);
   const [selDeck, setSelDeck] = useState({});
   const [slots, setSlots] = useState({ owned: 0, purchased: 0 });
+  const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const listRequest = useRef(new LatestRequest());
 
   const location = useLocation();
   const navigate = useNavigate();
@@ -31,21 +35,31 @@ export default function WordDeckSelector() {
 
   useEffect(() => {
     document.title = "Word Decks | UltiMafia";
+    return () => listRequest.current.invalidate();
   }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(location.search);
 
     if (params.get("deck")) {
-      getDeckList("id", 1, params.get("deck"));
-
+      const request = listRequest.current.begin();
       axios
-        .get(`/api/wordDeck/${params.get("deck")}`)
+        .get(`/api/wordDeck/${encodeURIComponent(params.get("deck"))}`, { signal: request.signal })
         .then((res) => {
+          if (!request.isCurrent()) return;
           res.data.name = filterProfanity(res.data.name, user.settings);
           setSelDeck(res.data);
+          setDecks([res.data]);
+          setPageCount(1);
+          setListType("id");
+          setLoading(false);
         })
-        .catch(errorAlert);
+        .catch((error) => {
+          if (!request.isCurrent()) return;
+          setLoading(false);
+          setLoadFailed(true);
+          errorAlert(error);
+        });
     } else getDeckList(listType, page);
   }, []);
 
@@ -58,19 +72,28 @@ export default function WordDeckSelector() {
   }, [user.loggedIn]);
 
   function getDeckList(listType, page, query) {
+    const request = listRequest.current.begin();
+    setLoading(true);
+    setLoadFailed(false);
+    setListType(listType);
     axios
       .get(
-        `/api/wordDeck/${camelCase(listType)}?&page=${page}&query=${
-          query || ""
-        }`
+        `/api/wordDeck/${camelCase(listType)}`,
+        { params: { page, query: query || "" }, signal: request.signal }
       )
       .then((res) => {
-        setListType(listType);
+        if (!request.isCurrent()) return;
         setPage(page);
         setDecks(res.data.decks);
         setPageCount(res.data.pages);
+        setLoading(false);
       })
-      .catch(errorAlert);
+      .catch((error) => {
+        if (!request.isCurrent()) return;
+        setLoadFailed(true);
+        setLoading(false);
+        errorAlert(error);
+      });
   }
 
   function onHostNavClick(listType) {
@@ -103,26 +126,27 @@ export default function WordDeckSelector() {
   }
 
   function onDelDeck(deck) {
+    if (!window.confirm(`Delete "${deck.name}"?`)) return;
     axios
       .post("/api/wordDeck/delete", { id: deck.id })
       .then(() => {
-        getDeckList(listType, page);
+        getDeckList(listType, page, searchVal);
       })
       .catch(errorAlert);
   }
 
   const hostButtonLabels = ["Featured", "Popular", "Yours"];
   const hostButtons = hostButtonLabels.map((label) => (
-    <BotBarLink
-      text={label}
-      sel={listType}
+    <Button variant="text" size="small"
+      aria-pressed={listType.toLowerCase() === label.toLowerCase()}
       onClick={() => onHostNavClick(label)}
       key={label}
-    />
+    >{label}</Button>
   ));
 
   return (
-    <div className="span-panel main host">
+    <div className="span-panel main host deck-browser">
+      <Typography variant="h2">Word decks</Typography>
       <div className="bot-bar">
         {hostButtons}
         <SearchBar
@@ -150,7 +174,7 @@ export default function WordDeckSelector() {
           </Link>
         </div>
       )}
-      <ItemList
+      {loading ? <Loading small /> : loadFailed ? <Typography>Could not load word decks.</Typography> : decks.length === 0 ? <Typography>No word decks found.</Typography> : <ItemList
         items={decks}
         map={(deck) => {
           return (
@@ -169,8 +193,8 @@ export default function WordDeckSelector() {
           );
         }}
         empty="No word decks"
-      />
-      <PageNav page={page} maxPage={pageCount} onNav={onPageNav} />
+      />}
+      {!loading && !loadFailed && <PageNav page={page} maxPage={pageCount} onNav={onPageNav} />}
     </div>
   );
 }
@@ -181,8 +205,8 @@ function WordDeckRow(props) {
   const [redirect, setRedirect] = useState(false);
 
   const deck = props.deck;
-  const wordPreview = deck.wordPreview || [];
-  const wordCount = deck.wordCount != null ? deck.wordCount : 0;
+  const wordPreview = deck.wordPreview || deck.words || [];
+  const wordCount = deck.wordCount != null ? deck.wordCount : (deck.words || []).length;
   const previewText = wordPreview.slice(0, 5).join(", ");
 
   if (redirect) return <Navigate to={redirect} />;
@@ -244,33 +268,29 @@ function WordDeckRow(props) {
       </div>
       <div className="deck-buttons-wrapper">
         {user.loggedIn && (
-          <i
-            className={`deck-btn host-deck fa-play-circle fas`}
+          <Button size="small" variant="text"
             onClick={() => {
               setRedirect(`/play/host?wordDeck=${deck.id}`);
             }}
-          />
+          >Host</Button>
         )}
         {user.loggedIn && props.listType === "Yours" && !deck.isDefault && (
-          <i
-            className={`deck-btn edit-deck fa-pen-square fas`}
+          <Button size="small" variant="text"
             onClick={() => props.onEdit(deck)}
-          />
+          >Edit</Button>
         )}
         {user.loggedIn && (
-          <i
-            className={`deck-btn copy-deck fa-copy fas`}
+          <Button size="small" variant="text"
             onClick={() => {
               navigator.clipboard.writeText(deck.id);
               siteInfo.showAlert("Copied deck ID to clipboard", "success");
             }}
-          />
+          >Copy ID</Button>
         )}
         {user.loggedIn && props.listType === "Yours" && !deck.isDefault && (
-          <i
-            className={`deck-btn del-deck fa-times-circle fas`}
+          <Button size="small" variant="text" color="error"
             onClick={() => props.onDel(deck)}
-          />
+          >Delete</Button>
         )}
       </div>
     </div>

@@ -596,6 +596,7 @@ export function Avatar(props) {
           style={{
             display: "block",
             position: "absolute",
+            pointerEvents: "none",
             transform: santaProps.transform,
           }}
           src={santaDir}

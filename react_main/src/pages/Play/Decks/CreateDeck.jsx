@@ -7,11 +7,13 @@ import axios from "axios";
 import { useErrorAlert } from "../../../components/Alerts";
 import "css/deck.css";
 import "css/form.css";
+import { Button, Typography } from "@mui/material";
 
 export default function CreateDecks() {
   const location = useLocation();
   const navigate = useNavigate();
   const params = new URLSearchParams(location.search);
+  const editId = params.get("edit");
   const siteInfo = useContext(SiteInfoContext);
   const errorAlert = useErrorAlert();
 
@@ -45,12 +47,17 @@ export default function CreateDecks() {
 
   const [deckName, setDeckName] = useState("");
   const [editing, setEditing] = useState(false);
+  const [loaded, setLoaded] = useState(!editId);
+  const [submitting, setSubmitting] = useState(false);
   const [selectedFiles, setSelectedFiles] = useState([]);
   const [slots, setSlots] = useState({ owned: 0, purchased: 0 });
   const [coverPhoto, setCoverPhoto] = useState("");
   const [coverFile, setCoverFile] = useState(null);
   const [coverPreview, setCoverPreview] = useState("");
   const coverInputRef = useRef(null);
+  useEffect(() => () => {
+    if (coverPreview) URL.revokeObjectURL(coverPreview);
+  }, [coverPreview]);
 
   const setFile = (index) => (e) => {
     let newArr = [...selectedFiles]; // copying the old datas array
@@ -58,18 +65,28 @@ export default function CreateDecks() {
     setSelectedFiles(newArr);
   };
 
-  if (params.get("edit") && !editing) {
+  useEffect(() => {
+    if (!editId) {
+      setEditing(false);
+      setLoaded(true);
+      return;
+    }
+    let active = true;
     setEditing(true);
+    setLoaded(false);
     axios
-      .get(`/api/deck/${params.get("edit")}`)
+      .get(`/api/deck/${encodeURIComponent(editId)}`)
       .then((res) => {
+        if (!active) return;
         let deck = res.data;
         setDeckName(deck.name);
         setCoverPhoto(deck.coverPhoto || "");
         getDeckProfiles(deck.profiles, deck.id);
+        setLoaded(true);
       })
-      .catch(errorAlert);
-  }
+      .catch((error) => { if (active) errorAlert(error); });
+    return () => { active = false; };
+  }, [editId]);
 
   function onCoverSelect(e) {
     const file = e.target.files && e.target.files[0];
@@ -113,9 +130,9 @@ export default function CreateDecks() {
         siteInfo.clearCache();
       })
       .catch((e) => {
-        if (e.response == null || e.response.status == 413)
-          errorAlert("Cover photo too large, must be less than 2 MB.");
-        else errorAlert(e);
+        if (e.response == null || e.response.status === 413)
+          throw new Error("Deck saved, but the cover photo could not be uploaded. It must be less than 2 MB.");
+        throw e;
       });
   }
 
@@ -138,6 +155,12 @@ export default function CreateDecks() {
   }
 
   function onCreateDeck(editing, data) {
+    if (submitting) return;
+    if (!deckName.trim()) {
+      errorAlert("Deck name is required.");
+      return;
+    }
+    setSubmitting(true);
     let profiles = data.cards;
     axios
       .post("/api/deck/create", {
@@ -146,31 +169,30 @@ export default function CreateDecks() {
         editing: editing,
         id: params.get("edit"),
       })
-      .then((res) => {
-        siteInfo.showAlert(
-          `${editing ? "Edited" : "Created"} deck '${deckName}'`,
-          "success"
-        );
+      .then(async (res) => {
         if (editing) {
-          let profiles = data.cards;
-          for (let i = 0; i < fields.length; i++) {
-            if (selectedFiles[i]) {
-              profiles[i].image = selectedFiles[i];
-            }
-          }
-          onFileUpload(profiles);
-          uploadCoverPhoto(params.get("edit"));
+          let profiles = data.cards.map((profile, i) => ({
+            ...profile,
+            deckId: editId,
+            image: selectedFiles[i] || null,
+          }));
+          await onFileUpload(profiles);
+          await uploadCoverPhoto(editId);
         } else {
           navigate({ search: `?edit=${res.data.id}` });
-          setEditing(true);
-          uploadCoverPhoto(res.data.id);
+          await uploadCoverPhoto(res.data.id);
           axios
             .get("/api/deck/slots/info")
             .then((res) => setSlots(res.data))
             .catch(() => {});
         }
+        siteInfo.showAlert(
+          `${editing ? "Edited" : "Created"} deck '${deckName}'`,
+          "success"
+        );
       })
-      .catch(errorAlert);
+      .catch(errorAlert)
+      .finally(() => setSubmitting(false));
   }
 
   function onFileUpload(profiles) {
@@ -187,7 +209,7 @@ export default function CreateDecks() {
         };
       }
 
-      axios
+      return axios
         .post(`/api/deck/profiles/create`, formData, {
           headers: {
             "Content-Type": "multipart/form-data",
@@ -197,9 +219,9 @@ export default function CreateDecks() {
           siteInfo.clearCache();
         })
         .catch((e) => {
-          if (e.response == null || e.response.status == 413)
-            errorAlert("File too large, must be less than 1 MB.");
-          else errorAlert(e);
+          if (e.response == null || e.response.status === 413)
+            throw new Error("File too large, must be less than 1 MB.");
+          throw e;
         });
     }
   }
@@ -221,6 +243,7 @@ export default function CreateDecks() {
     <div className="deck">
       <div className="main-section">
         <div className="span-panel deck-editor">
+          <Typography variant="h2" gutterBottom>{editing ? "Edit character deck" : "Create character deck"}</Typography>
           <form
             onSubmit={handleSubmit((data) => {
               onCreateDeck(editing, data);
@@ -228,7 +251,9 @@ export default function CreateDecks() {
           >
             <div className="deck-cover-section">
               <span className="deck-field-label">Cover Photo</span>
-              <div
+              <button
+                type="button"
+                aria-label="Choose cover photo"
                 className={`deck-cover-upload ${
                   coverPreview || coverPhoto ? "" : "empty"
                 }`}
@@ -251,24 +276,23 @@ export default function CreateDecks() {
                     <span>Click to upload</span>
                   </div>
                 )}
-                <input
-                  ref={coverInputRef}
-                  className="hidden-upload"
-                  type="file"
-                  accept="image/*"
-                  onChange={onCoverSelect}
-                />
-              </div>
+              </button>
+              <input
+                ref={coverInputRef}
+                className="hidden-upload"
+                type="file"
+                accept="image/*"
+                onChange={onCoverSelect}
+              />
               {(coverPreview || coverPhoto) && (
-                <a
-                  className="btn deck-cover-remove"
+                <Button type="button" variant="text" color="error" size="small"
                   onClick={(e) => {
                     e.stopPropagation();
                     onCoverRemove();
                   }}
                 >
                   Remove cover
-                </a>
+                </Button>
               )}
             </div>
             <div className="deck-top-bar">
@@ -328,6 +352,7 @@ export default function CreateDecks() {
                       />
                       <input
                         className="deck-input"
+                        aria-label={`Card ${index + 1} name`}
                         placeholder="Name"
                         maxLength={20}
                         {...register(`cards.${index}.name`)}
@@ -336,39 +361,35 @@ export default function CreateDecks() {
                       <input
                         className="color-input"
                         type="color"
+                        aria-label={`Card ${index + 1} color`}
                         {...register(`cards.${index}.color`)}
                         defaultValue={profile.color}
                       />
-                      <a
-                        className="btn deck-delete-btn"
+                      <Button type="button" size="small" color="error" variant="text"
+                        aria-label={`Remove card ${index + 1}`}
                         onClick={() => removeProfile(index)}
-                        title="Delete card"
+                        title="Remove card"
                       >
-                        <i className="fas fa-trash-alt"></i>
-                      </a>
+                        Remove
+                      </Button>
                     </section>
                   );
                 })}
               </div>
             )}
             <div className="deck-actions">
-              <button
-                type="submit"
-                className="btn btn-success deck-submit-btn"
-                title="Save deck"
-              >
-                <i className="fas fa-check-circle fa-lg"></i>
-              </button>
+              <Button type="submit" variant="contained" disabled={submitting || !loaded}>
+                {submitting ? "Saving..." : editing ? "Save changes" : "Create deck"}
+              </Button>
               {editing && fields.length < 50 && (
-                <a
-                  className="btn deck-add-btn"
+                <Button type="button" variant="text"
                   onClick={() =>
-                    append({ name: `Profile ${fields.length + 1}` })
+                    append({ name: `Profile ${fields.length + 1}`, color: "#ffffff", deckId: editId })
                   }
                   title="Add card"
                 >
-                  <i className="fas fa-plus"></i>
-                </a>
+                  Add card
+                </Button>
               )}
             </div>
           </form>
@@ -434,17 +455,10 @@ export const ImageUpload = (props) => {
 
   return (
     <div className="upload">
-      <div className="avatar" style={style} onClick={onClick}>
+      <button type="button" className="avatar" style={style} onClick={onClick}
+        aria-label={`Choose image for card ${props.indx + 1}`}>
         <div className="edit">
           <i className="far fa-file-image" />
-          <input
-            id={`preview-${props.indx}`}
-            {...props.reg(`cards.${props.indx}.image`)}
-            className="hidden-upload"
-            type="file"
-            ref={inputRef}
-            onChange={onSelectFile}
-          />
           {selectedFile && false && (
             <img
               className="card-preview"
@@ -464,7 +478,16 @@ export const ImageUpload = (props) => {
             />
           )}
         </div>
-      </div>
+      </button>
+      <input
+        id={`preview-${props.indx}`}
+        {...props.reg(`cards.${props.indx}.image`)}
+        className="hidden-upload"
+        type="file"
+        accept="image/*"
+        ref={inputRef}
+        onChange={onSelectFile}
+      />
     </div>
   );
 };

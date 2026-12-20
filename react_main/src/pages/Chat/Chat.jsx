@@ -1,4 +1,3 @@
-import UiIcon from "components/ui/UiIcon";
 import React, {
   useState,
   useEffect,
@@ -18,12 +17,8 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   List,
   ListItemButton,
-  ListItemIcon,
-  ListItemText,
-  Menu,
   MenuItem,
   Paper,
   Select,
@@ -38,15 +33,9 @@ import { LatestRequest } from "../../lib/latestRequest.js";
 import { useErrorAlert } from "../../components/Alerts";
 import { NameWithAvatar, StatusIcon } from "../User/UserWidgets";
 import { UserContext } from "../../Contexts";
-import { MaxChatMessageLength } from "../../Constants";
-import { Time, UserText, useOnOutsideClick } from "../../components/Basic";
-import {
-  resolveDisplayNameColor,
-  resolveDisplayTextColor,
-} from "../../utils/accessibleNameColors";
 
 import { countUnreadDmChannels, sendErrorText } from "../../utils/dmWindow";
-import DmPanel from "../../components/dms/DmPanel";
+import DmPanel, { ConversationView } from "../../components/dms/DmPanel";
 
 import "css/chat.css";
 
@@ -207,7 +196,7 @@ export default function Chat({
     });
 
     socket.on("message", (message) => {
-      if (panel && message.sender && message.sender.id === user.id) {
+      if (message.sender && message.sender.id === user.id) {
         const i = pendingSends.current.indexOf(message.content);
         if (i !== -1) pendingSends.current.splice(i, 1);
       }
@@ -300,7 +289,7 @@ export default function Chat({
     socket.on("error", (error) => {
       // Panel: show it in the window, next to what it is about, and put a
       // refused message back in the composer (rate limit, blocks, ...).
-      if (panel) {
+      if (pendingSends.current.length || panel) {
         const refused = pendingSends.current.pop();
         if (refused != null)
           setTextInput((current) => (current ? current : refused));
@@ -391,15 +380,6 @@ export default function Chat({
           })
         );
       }
-    }
-  }
-
-  function onSendMessage(e) {
-    if (e.key === "Enter" && textInput.length) {
-      const message = e.target.value;
-      socket.send("sendMessage", message);
-      setTextInput("");
-      setAutoScroll(true);
     }
   }
 
@@ -653,10 +633,6 @@ export default function Chat({
     return items;
   }, []);
 
-  const messages = channel.messages.map((message) => (
-    <Message message={message} socket={socket} key={message.id} />
-  ));
-
   // const closeChatTab = () => {
   //   setShowChatTab(false);
   //   localStorage.setItem("showChatTab", false);
@@ -820,39 +796,21 @@ export default function Chat({
           )}
           {!dmLocked && channel.id && (
             <>
-              <Box
-                className="channel-messages"
-                ref={messageListRef}
-                onScroll={onMessagesScroll}
-                sx={{
-                  flexGrow: 1,
-                  overflowY: "auto",
-                  px: 2,
-                  py: 1,
-                  backgroundColor: theme.palette.background.default,
-                }}
-              >
-                {messages}
-              </Box>
-
-              <Box
-                sx={{
-                  px: 2,
-                  py: 1.5,
-                  borderTop: `1px solid ${theme.palette.divider}`,
-                  bgcolor: theme.palette.background.paper,
-                }}
-              >
-                <TextField
-                  value={textInput}
-                  onChange={(e) => setTextInput(e.target.value)}
-                  onKeyPress={onSendMessage}
-                  placeholder="Send message"
-                  fullWidth
-                  size="small"
-                  inputProps={{ maxLength: MaxChatMessageLength }}
-                />
-              </Box>
+              <ConversationView
+                user={user}
+                socket={socket}
+                channel={channel}
+                current={navEntries.find((entry) => entry.channel.id === currentChannelId)?.channel}
+                currentChannelId={currentChannelId}
+                publicRoom={!!channel.public}
+                textInput={textInput}
+                setTextInput={setTextInput}
+                onSend={sendPanelMessage}
+                sendError={sendError}
+                clearSendError={() => setSendError(null)}
+                messageListRef={messageListRef}
+                onMessagesScroll={onMessagesScroll}
+              />
             </>
           )}
         </Box>
@@ -908,184 +866,6 @@ export default function Chat({
         </DialogActions>
       </Dialog>
     </Paper>
-  );
-}
-
-function Message(props) {
-  const message = props.message;
-  const socket = props.socket;
-
-  const [menuPosition, setMenuPosition] = useState(null);
-
-  const longPressTimerRef = useRef();
-  const touchStartRef = useRef();
-  const user = useContext(UserContext);
-  const isSelf = message.sender.id === user.id;
-  const canDelete = isSelf || user.perms.deleteChatMessage;
-  const age = Date.now() - message.date;
-  const showTimestamp = age > 1000 * 60;
-
-  useEffect(() => {
-    return () => clearTimeout(longPressTimerRef.current);
-  }, []);
-
-  function openDeleteMenu(x, y) {
-    if (!canDelete) return;
-    setMenuPosition({ top: y, left: x });
-  }
-
-  function onContextMenu(e) {
-    if (!canDelete) return;
-    e.preventDefault();
-    openDeleteMenu(e.clientX, e.clientY);
-  }
-
-  function onTouchStart(e) {
-    if (!canDelete || e.touches.length !== 1) return;
-
-    const touch = e.touches[0];
-    touchStartRef.current = { x: touch.clientX, y: touch.clientY };
-    clearTimeout(longPressTimerRef.current);
-    longPressTimerRef.current = setTimeout(() => {
-      openDeleteMenu(touch.clientX, touch.clientY);
-    }, 550);
-  }
-
-  function onTouchMove(e) {
-    const start = touchStartRef.current;
-    const touch = e.touches[0];
-    if (!start || !touch) return;
-
-    if (
-      Math.abs(touch.clientX - start.x) > 10 ||
-      Math.abs(touch.clientY - start.y) > 10
-    ) {
-      clearTimeout(longPressTimerRef.current);
-    }
-  }
-
-  function cancelLongPress() {
-    clearTimeout(longPressTimerRef.current);
-    touchStartRef.current = null;
-  }
-
-  function onDeleteClick() {
-    setMenuPosition(null);
-    socket.send("deleteMessage", message.id);
-  }
-
-  const theme = useTheme();
-  const accessibleNameColors = user.settings?.accessibleNameColors;
-  const rawNameColor = message.sender.settings?.nameColor || null;
-  const rawTextColor = message.sender.settings?.textColor || null;
-
-  const textColorOverride = resolveDisplayTextColor({
-    accessibleNameColors,
-    ignoreTextColor: user.settings?.ignoreTextColor,
-    rawTextColor,
-    autoContrastColor: user.autoContrastColor.bind(user),
-    theme,
-  });
-
-  const nameColorOverride = resolveDisplayNameColor({
-    accessibleNameColors,
-    ignoreTextColor: user.settings?.ignoreTextColor,
-    rawNameColor,
-    autoContrastColor: user.autoContrastColor.bind(user),
-    theme,
-  });
-
-  return (
-    <Box
-      className={`message ${isSelf ? "self" : ""}`}
-      onContextMenu={onContextMenu}
-      onTouchStart={onTouchStart}
-      onTouchMove={onTouchMove}
-      onTouchEnd={cancelLongPress}
-      onTouchCancel={cancelLongPress}
-      sx={{
-        display: "flex",
-        alignItems: "center",
-        gap: 1.25,
-        px: 2,
-        py: 1,
-        borderRadius: 1.5,
-        maxWidth: "100%",
-        transition: "background-color 120ms ease",
-        "&:hover": {
-          backgroundColor: "action.hover",
-        },
-      }}
-    >
-      <Stack
-        direction="row"
-        spacing={1}
-        alignItems="center"
-        sx={{ flexWrap: "wrap", flexGrow: 1, minWidth: 0 }}
-      >
-        <NameWithAvatar
-          small
-          id={message.sender.id}
-          name={message.sender.name}
-          avatar={message.sender.avatar}
-          avatarUrl={message.sender.avatarUrl}
-          color={nameColorOverride || ""}
-          nameColorSwatch={
-            accessibleNameColors && rawNameColor ? rawNameColor : undefined
-          }
-          groups={message.sender.groups}
-          vanityUrl={message.sender.vanityUrl}
-          noLink={isSelf || message.sender.site}
-        />
-        <Typography
-          variant="body2"
-          component="span"
-          className="content"
-          sx={{
-            flexGrow: 1,
-            minWidth: 0,
-            display: "inline-flex",
-            flexWrap: "wrap",
-            alignItems: "center",
-            wordBreak: "break-word",
-            whiteSpace: "pre-wrap",
-            color: textColorOverride || "inherit",
-          }}
-        >
-          <UserText
-            text={message.content}
-            settings={user.settings}
-            filterProfanity
-            linkify
-            emotify
-            roleify
-          />
-        </Typography>
-        {showTimestamp && (
-          <Typography
-            variant="caption"
-            color="text.secondary"
-            sx={{ whiteSpace: "nowrap" }}
-          >
-            <Time millisec={age} suffix=" ago" />
-          </Typography>
-        )}
-      </Stack>
-      <Menu
-        open={Boolean(menuPosition)}
-        onClose={() => setMenuPosition(null)}
-        anchorReference="anchorPosition"
-        anchorPosition={menuPosition}
-        slotProps={{ paper: { sx: { minWidth: 150, borderRadius: 2 } } }}
-      >
-        <MenuItem onClick={onDeleteClick} sx={{ color: "error.main", py: 1.25 }}>
-          <ListItemIcon sx={{ color: "inherit", minWidth: 36 }}>
-            <UiIcon name="trash" size={20} />
-          </ListItemIcon>
-          <ListItemText primary="Delete message" />
-        </MenuItem>
-      </Menu>
-    </Box>
   );
 }
 

@@ -41,8 +41,8 @@ const TYPE_TEXT = "The Doctor watched the Janitor.";
     }
   };
   const openComposer = async (page) => {
-    await page.getByRole("button", { name: "Reply", exact: true }).click();
     await page.locator(".reply-form textarea").waitFor();
+    await page.locator(".reply-form textarea").focus();
   };
   try {
     browser = await chromium.launch({ headless: true, executablePath });
@@ -218,6 +218,7 @@ const TYPE_TEXT = "The Doctor watched the Janitor.";
     await test("clicking a name still opens the profile popover", async (page) => {
       await page.locator(".post .name-with-avatar").first().click();
       await page.locator(".miniprofile").waitFor();
+      await page.mouse.move(5, 5);
       assert.equal(await page.locator(".MuiPopover-root").count(), 1);
       await page.keyboard.press("Escape");
       await page.waitForFunction(() => !document.querySelector(".MuiPopover-root"));

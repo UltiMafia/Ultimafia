@@ -62,6 +62,8 @@
     "test:chat-reply:browser": "rsbuild build --config rsbuild.chat-reply-test.config.ts && node test/run-chat-reply.cjs",
     "test:speech-filters:browser": "rsbuild build --config rsbuild.speech-filters-test.config.ts && node test/run-speech-filters.cjs",
     "test:dm-panel-site:browser": "rsbuild build --config rsbuild.dm-panel-site-test.config.ts && node test/run-dm-panel-site.cjs",
+    "test:shared-chat:browser": "rsbuild build --config rsbuild.shared-chat-test.config.ts && node test/run-shared-chat.cjs",
+    "test:deck-workflows:browser": "rsbuild build --config rsbuild.deck-workflows-test.config.ts && node test/run-deck-workflows.cjs",
     "test:lobby-count:browser": "rsbuild build --config rsbuild.lobby-count-test.config.ts && node test/run-lobby-count.cjs",
     "test:site-scroll:browser": "node test/run-site-scroll.cjs",
     "test:mobile-header:browser": "rsbuild build --config rsbuild.mobile-header-test.config.ts && node test/run-mobile-header.cjs",

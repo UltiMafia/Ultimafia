@@ -174,6 +174,7 @@
     border-color 120ms ease;
   position: relative;
   overflow: hidden;
+  color: var(--scheme-color-text);
 }
 
 .deck .deck-cover-upload:hover {
@@ -285,7 +286,7 @@
 .deck .deck-grid-header,
 .deck .deck-grid-row {
   display: grid;
-  grid-template-columns: 56px 56px minmax(0, 320px) 64px 44px 1fr;
+  grid-template-columns: 56px 56px minmax(0, 320px) 64px 72px 1fr;
   gap: 16px;
   align-items: center;
 }
@@ -351,6 +352,29 @@
   width: 100%;
 }
 
+.deck textarea.deck-input {
+  box-sizing: border-box;
+  padding: 8px 10px;
+  background: var(--scheme-color);
+  color: var(--scheme-color-text);
+  border: 1px solid var(--scheme-color-border);
+  border-radius: 4px;
+}
+
+.play .deck-browser > .item-list {
+  min-height: 0;
+}
+
+.deck-browser .bot-bar {
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.deck-browser .row {
+  border-bottom: 1px solid var(--scheme-color-border);
+}
+
 .deck .color-input {
   width: 56px;
   height: 36px;
@@ -404,9 +428,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
+  min-width: 44px;
+  width: auto;
+  padding: 0 16px;
   height: 44px;
-  border-radius: 50%;
+  border-radius: 4px;
   cursor: pointer;
   transition:
     background-color 120ms ease,
@@ -416,7 +442,8 @@
 .deck .deck-submit-btn {
   border: none;
   color: #ffffff;
-  background-color: #2baf48;
+  background-color: var(--mui-palette-primary-main);
+  color: var(--mui-palette-primary-contrastText);
 }
 
 .deck .deck-submit-btn:hover {
@@ -445,7 +472,8 @@
 
 .row .deck-buttons-wrapper {
   display: flex;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .row .edit-deck {
@@ -465,6 +493,13 @@
    */
 
 @media (max-width: 720px) {
+  .host .row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .row .deck-buttons-wrapper {
+    width: 100%;
+  }
   .deck .deck-editor {
     padding: 16px;
   }
@@ -479,9 +514,15 @@
     display: none;
   }
   .deck .deck-grid-row {
-    grid-template-columns: 40px 48px 1fr 48px 36px;
+    grid-template-columns: 36px 48px minmax(0, 1fr) 72px;
     gap: 10px;
     padding: 8px 10px;
+  }
+  .deck .deck-grid-row > .deck-input {
+    grid-column: 3 / 5;
+  }
+  .deck .deck-grid-row > .color-input {
+    grid-column: 3;
   }
   .deck .color-input {
     width: 48px;

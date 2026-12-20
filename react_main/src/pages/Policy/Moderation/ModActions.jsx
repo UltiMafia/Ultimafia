@@ -305,6 +305,9 @@ function ModActionArg({ label, arg }) {
           display: "inline",
           fontFamily: "RobotoMono",
           color: "#28ab48ff",
+          minWidth: 0,
+          overflowWrap: "anywhere",
+          whiteSpace: "pre-wrap",
         }}
       >
         {arg}
@@ -313,11 +316,12 @@ function ModActionArg({ label, arg }) {
   }
 
   return (
-    <Stack direction="row" spacing={1}>
+    <Stack direction="row" spacing={1} sx={{ minWidth: 0 }}>
       <Typography
         sx={{
           display: "inline",
           fontFamily: "RobotoMono",
+          flexShrink: 0,
         }}
       >
         {label}

@@ -7,6 +7,7 @@ import { SiteInfoContext } from "../../../Contexts";
 import { useErrorAlert } from "../../../components/Alerts";
 import "css/deck.css";
 import "css/form.css";
+import { Button, Typography } from "@mui/material";
 
 const MAX_NAME_LENGTH = 25;
 const MAX_DESCRIPTION_LENGTH = 120;
@@ -30,12 +31,16 @@ export default function CreateWordDeck() {
   const [editing, setEditing] = useState(false);
   const [isDefault, setIsDefault] = useState(false);
   const [loaded, setLoaded] = useState(!editId);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [slots, setSlots] = useState({ owned: 0, purchased: 0 });
   const [coverPhoto, setCoverPhoto] = useState("");
   const [coverFile, setCoverFile] = useState(null);
   const [coverPreview, setCoverPreview] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const coverInputRef = useRef(null);
+  useEffect(() => () => {
+    if (coverPreview) URL.revokeObjectURL(coverPreview);
+  }, [coverPreview]);
 
   useEffect(() => {
     document.title = "Create Word Deck | UltiMafia";
@@ -51,6 +56,8 @@ export default function CreateWordDeck() {
   useEffect(() => {
     if (!editId) return;
     setEditing(true);
+    setLoaded(false);
+    setLoadFailed(false);
     axios
       .get(`/api/wordDeck/${editId}`)
       .then((res) => {
@@ -65,7 +72,7 @@ export default function CreateWordDeck() {
       })
       .catch((err) => {
         errorAlert(err);
-        setLoaded(true);
+        setLoadFailed(true);
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editId]);
@@ -155,9 +162,9 @@ export default function CreateWordDeck() {
         siteInfo.clearCache();
       })
       .catch((e) => {
-        if (e.response == null || e.response.status == 413)
-          errorAlert("Cover photo too large, must be less than 2 MB.");
-        else errorAlert(e);
+        if (e.response == null || e.response.status === 413)
+          throw new Error("Deck saved, but the cover photo could not be uploaded. It must be less than 2 MB.");
+        throw e;
       });
   }
 
@@ -197,6 +204,8 @@ export default function CreateWordDeck() {
       })
       .then(async (res) => {
         const newId = (res.data && res.data.id) || editId;
+        if (!editId && newId && coverFile)
+          navigate({ search: `?edit=${encodeURIComponent(newId)}` }, { replace: true });
         await uploadCoverPhoto(newId);
         siteInfo.showAlert(
           `${editing ? "Edited" : "Created"} word deck '${deckName.trim()}'`,
@@ -216,6 +225,8 @@ export default function CreateWordDeck() {
     <div className="deck">
       <div className="main-section">
         <div className="span-panel deck-editor">
+          <Typography variant="h2" gutterBottom>{editing ? "Edit word deck" : "Create word deck"}</Typography>
+          {loadFailed && <Typography color="error">Could not load this deck. Reload the page to try again.</Typography>}
           {isDefault && (
             <div
               className="deck-default-warning"
@@ -250,7 +261,10 @@ export default function CreateWordDeck() {
           <form onSubmit={onSubmit}>
             <div className="deck-cover-section">
               <span className="deck-field-label">Cover Photo</span>
-              <div
+              <button
+                type="button"
+                aria-label="Choose cover photo"
+                disabled={inputsDisabled}
                 className={`deck-cover-upload ${
                   coverPreview || coverPhoto ? "" : "empty"
                 }`}
@@ -274,25 +288,24 @@ export default function CreateWordDeck() {
                     <span>Click to upload</span>
                   </div>
                 )}
-                <input
-                  ref={coverInputRef}
-                  className="hidden-upload"
-                  type="file"
-                  accept="image/*"
-                  onChange={onCoverSelect}
-                  disabled={inputsDisabled}
-                />
-              </div>
+              </button>
+              <input
+                ref={coverInputRef}
+                className="hidden-upload"
+                type="file"
+                accept="image/*"
+                onChange={onCoverSelect}
+                disabled={inputsDisabled}
+              />
               {(coverPreview || coverPhoto) && !inputsDisabled && (
-                <a
-                  className="btn deck-cover-remove"
+                <Button type="button" variant="text" color="error" size="small"
                   onClick={(e) => {
                     e.stopPropagation();
                     onCoverRemove();
                   }}
                 >
                   Remove cover
-                </a>
+                </Button>
               )}
             </div>
 
@@ -431,9 +444,9 @@ export default function CreateWordDeck() {
             </div>
 
             <div className="deck-actions">
-              <button
+              <Button
                 type="submit"
-                className="btn btn-success deck-submit-btn"
+                variant="contained"
                 title="Save deck"
                 disabled={
                   inputsDisabled ||
@@ -446,11 +459,8 @@ export default function CreateWordDeck() {
                   !loaded
                 }
               >
-                <i className="fas fa-check-circle fa-lg" />
-                <span style={{ marginLeft: 6 }}>
-                  {editing ? "Save Changes" : "Create Deck"}
-                </span>
-              </button>
+                {submitting ? "Saving..." : editing ? "Save Changes" : "Create Deck"}
+              </Button>
             </div>
           </form>
         </div>

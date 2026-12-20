@@ -1302,7 +1302,7 @@ export default function Settings() {
           )}
 
           {/* Create Family Section */}
-          {user.itemsOwned?.createFamily && (
+          {!!user.itemsOwned?.createFamily && (
             <Box>
               <Typography variant="h4" sx={{ mb: 2 }}>
                 Create Family

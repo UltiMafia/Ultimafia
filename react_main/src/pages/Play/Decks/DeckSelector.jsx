@@ -1,9 +1,8 @@
-import React, { useContext, useEffect, useState } from "react";
+import React, { useContext, useEffect, useRef, useState } from "react";
 import "css/buttons.css";
 import "css/host.css";
 import "css/deck.css";
 import "css/play.css";
-import { BotBarLink } from "../Play";
 import { useLocation, Link } from "react-router-dom";
 import { useViewNavigate as useNavigate } from "hooks/useViewActivity";
 import { useErrorAlert } from "../../../components/Alerts";
@@ -17,6 +16,8 @@ import { SiteInfoContext } from "../../../Contexts";
 import { ViewNavigate as Navigate } from "hooks/useViewActivity";
 import { Button } from "@mui/material";
 import { VoteWidget } from "../../../components/VoteWidget";
+import { LatestRequest } from "../../../lib/latestRequest";
+import { Loading } from "../../../components/Loading";
 
 export default function DeckSelector() {
   const [listType, setListType] = useState("featured");
@@ -25,6 +26,9 @@ export default function DeckSelector() {
   const [searchVal, setSearchVal] = useState("");
   const [decks, setDecks] = useState([]);
   const [selDeck, setSelDeck] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const listRequest = useRef(new LatestRequest());
 
   const location = useLocation();
   const navigate = useNavigate();
@@ -33,31 +37,54 @@ export default function DeckSelector() {
   const user = useContext(UserContext);
 
   useEffect(() => {
+    document.title = "Character Decks | UltiMafia";
     const params = new URLSearchParams(location.search);
 
     if (params.get("deck")) {
-      getDeckList("id", 1, params.get("deck"));
-
+      const request = listRequest.current.begin();
       axios
-        .get(`/api/deck/${params.get("deck")}`)
+        .get(`/api/deck/${encodeURIComponent(params.get("deck"))}`, { signal: request.signal })
         .then((res) => {
+          if (!request.isCurrent()) return;
           res.data.name = filterProfanity(res.data.name, user.settings);
           setSelDeck(res.data);
+          setDecks([res.data]);
+          setPageCount(1);
+          setListType("id");
+          setLoading(false);
         })
-        .catch(errorAlert);
+        .catch((error) => {
+          if (!request.isCurrent()) return;
+          setLoading(false);
+          setLoadFailed(true);
+          errorAlert(error);
+        });
     } else getDeckList(listType, page);
+    return () => listRequest.current.invalidate();
   }, []);
 
   function getDeckList(listType, page, query) {
+    const request = listRequest.current.begin();
+    setLoading(true);
+    setLoadFailed(false);
+    setListType(listType);
     axios
       .get(
-        `/api/deck/${camelCase(listType)}?&page=${page}&query=${query || ""}`
+        `/api/deck/${camelCase(listType)}`,
+        { params: { page, query: query || "" }, signal: request.signal }
       )
       .then((res) => {
-        setListType(listType);
+        if (!request.isCurrent()) return;
         setPage(page);
         setDecks(res.data.decks);
         setPageCount(res.data.pages);
+        setLoading(false);
+      })
+      .catch((error) => {
+        if (!request.isCurrent()) return;
+        setLoadFailed(true);
+        setLoading(false);
+        errorAlert(error);
       });
   }
 
@@ -91,26 +118,27 @@ export default function DeckSelector() {
   }
 
   function onDelDeck(deck) {
+    if (!window.confirm(`Delete "${deck.name}"?`)) return;
     axios
       .post("/api/deck/delete", { id: deck.id })
       .then(() => {
-        getDeckList(listType, page);
+        getDeckList(listType, page, searchVal);
       })
       .catch(errorAlert);
   }
 
   const hostButtonLabels = ["Featured", "Popular", "Yours"];
   const hostButtons = hostButtonLabels.map((label) => (
-    <BotBarLink
-      text={label}
-      sel={listType}
+    <Button variant="text" size="small"
+      aria-pressed={listType.toLowerCase() === label.toLowerCase()}
       onClick={() => onHostNavClick(label)}
       key={label}
-    />
+    >{label}</Button>
   ));
 
   return (
-    <div className="span-panel main host">
+    <div className="span-panel main host deck-browser">
+      <h2>Character decks</h2>
       <div className="bot-bar">
         {hostButtons}
         <SearchBar
@@ -122,7 +150,7 @@ export default function DeckSelector() {
           Create New Deck
         </Button>
       </div>
-      <ItemList
+      {loading ? <Loading small /> : loadFailed ? <p>Could not load decks.</p> : decks.length === 0 ? <p>No decks found.</p> : <ItemList
         items={decks}
         map={(deck) => {
           return (
@@ -141,8 +169,8 @@ export default function DeckSelector() {
           );
         }}
         empty="No decks"
-      />
-      <PageNav page={page} maxPage={pageCount} onNav={onPageNav} />
+      />}
+      {!loading && !loadFailed && <PageNav page={page} maxPage={pageCount} onNav={onPageNav} />}
     </div>
   );
 }
@@ -152,20 +180,10 @@ function DeckRow(props) {
   const siteInfo = useContext(SiteInfoContext);
   const [redirect, setRedirect] = useState(false);
 
-  let selIconFormat = "far";
-
-  if (props.sel.id === props.deck.id) selIconFormat = "fas";
-
   if (redirect) return <Navigate to={redirect} />;
 
   return (
     <div className={`row ${props.odd ? "odd" : ""}`}>
-      {/* {user.loggedIn && (
-        <i
-          className={`select-deck fa-circle ${selIconFormat}`}
-          onClick={() => props.onSelect(props.deck)}
-        />
-      )} */}
       {user.loggedIn && (
         <div className="deck-vote-wrapper">
           <VoteWidget
@@ -182,36 +200,32 @@ function DeckRow(props) {
       <div className="deck-buttons-wrapper">
         {/*Create a button that lets a user host a game with the deck ID selected */}
         {user.loggedIn && (
-          <i
-            className={`deck-btn host-deck fa-play-circle fas`}
+          <Button size="small" variant="text"
             onClick={() => {
               setRedirect(`/play/host?deck=${props.deck.id}`);
             }}
-          />
+          >Host</Button>
         )}
         {/*Create a button that lets the user edit the deck*/}
         {user.loggedIn && props.listType === "Yours" && (
-          <i
-            className={`deck-btn edit-deck fa-pen-square fas`}
+          <Button size="small" variant="text"
             onClick={() => props.onEdit(props.deck)}
-          />
+          >Edit</Button>
         )}
         {/*Create a button that lets a user copy the deck ID*/}
         {user.loggedIn && (
-          <i
-            className={`deck-btn copy-deck fa-copy fas`}
+          <Button size="small" variant="text"
             onClick={() => {
               navigator.clipboard.writeText(props.deck.id);
               siteInfo.showAlert("Copied deck ID to clipboard", "success");
             }}
-          />
+          >Copy ID</Button>
         )}
         {/*Create a button that lets the user delete the deck*/}
         {user.loggedIn && props.listType === "Yours" && (
-          <i
-            className={`deck-btn del-deck fa-times-circle fas`}
+          <Button size="small" variant="text" color="error"
             onClick={() => props.onDel(props.deck)}
-          />
+          >Delete</Button>
         )}
       </div>
     </div>
