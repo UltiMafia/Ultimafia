@@ -82,10 +82,13 @@ export default function DmPanel(props) {
           >
             {current ? dmTitle(current, user.id) : "Conversation"}
           </Typography>
-          {current && isGroupDm(current) && (
+          {current && isNamedDm(current) && (
             <Typography noWrap variant="caption" color="text.secondary" sx={{ display: "block", lineHeight: 1.2 }}>
               {current.members.length} people
             </Typography>
+          )}
+          {current && isGroupDm(current) && !isNamedDm(current) && (
+            <GroupMembers channel={current} />
           )}
         </Box>
       </>
@@ -160,6 +163,57 @@ export default function DmPanel(props) {
       >
         {body}
       </Box>
+    </>
+  );
+}
+
+function GroupMembers({ channel }) {
+  const [anchor, setAnchor] = useState(null);
+  const creator = channel.members.find((m) => m.id === channel.creatorId);
+  const summary = `${creator ? `Created by ${creator.name} · ` : ""}${channel.members.length} people`;
+
+  return (
+    <>
+      <Typography
+        component="button"
+        type="button"
+        data-testid="dm-group-members"
+        variant="caption"
+        color="text.secondary"
+        noWrap
+        onClick={(e) => setAnchor(e.currentTarget)}
+        sx={{
+          display: "block",
+          maxWidth: "100%",
+          lineHeight: 1.2,
+          p: 0,
+          border: 0,
+          bgcolor: "transparent",
+          cursor: "pointer",
+          textAlign: "left",
+          "&:hover": { textDecoration: "underline" },
+        }}
+      >
+        {summary}
+      </Typography>
+      <Menu
+        anchorEl={anchor}
+        open={Boolean(anchor)}
+        onClose={() => setAnchor(null)}
+        slotProps={{ paper: { sx: { maxHeight: 320, minWidth: 200 } } }}
+      >
+        {channel.members.map((m) => (
+          <MenuItem key={m.id} data-testid="dm-group-member" component="a" href={`/user/${m.id}`} target="_blank" rel="noopener noreferrer">
+            <ListItemIcon sx={{ "& .avatar": { width: "24px !important", height: "24px !important" } }}>
+              <Avatar id={m.id} name={m.name} hasImage={m.avatar} />
+            </ListItemIcon>
+            <ListItemText primary={m.name} />
+            {m.id === channel.creatorId && (
+              <Chip label="Creator" size="small" sx={{ ml: 1 }} />
+            )}
+          </MenuItem>
+        ))}
+      </Menu>
     </>
   );
 }
