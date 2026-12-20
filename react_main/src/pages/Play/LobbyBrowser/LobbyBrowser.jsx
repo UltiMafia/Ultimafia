@@ -44,6 +44,9 @@ import { LatestRequest } from "../../../lib/latestRequest.js";
 // How often the lobby refreshes its open-game list on its own. A tick is
 // skipped while the tab is hidden or a game has the screen.
 const LOBBY_POLL_MS = 10000;
+// Give the MUI tab indicator its full slide before committing the next
+// lobby's rows, comments and sidebar. The move is cheap; the rest is not.
+const LOBBY_SWITCH_SETTLE_MS = 320;
 
 // Count, loading and sidebar updates don't change the game snapshot.
 const LobbyGameRow = React.memo(GameRow);
@@ -79,6 +82,111 @@ function matchesLanding(entry, url, userId) {
   return entry?.url === url && entry.userId === userId && performance.now() - entry.started < 5000;
 }
 
+const LobbyTabs = React.memo(function LobbyTabs({
+  value,
+  lobbies,
+  counts,
+  badgeColor,
+  onSelect,
+}) {
+  const [selected, setSelected] = useState(value);
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  useEffect(() => setSelected(value), [value]);
+
+  function handleChange(_, next) {
+    if (next === selected) return;
+    setSelected(next);
+    Promise.resolve(onSelect(next)).then((ok) => {
+      if (!ok) {
+        setSelected((current) =>
+          current === next ? valueRef.current : current
+        );
+      }
+    });
+  }
+
+  return (
+    <Tabs value={selected} onChange={handleChange}>
+      {lobbies
+        .filter((lobby) => !lobby.hidden)
+        .map((lobby) => (
+          <Tab
+            key={`lobby-tab-${lobby.name}`}
+            label={
+              <div>
+                {lobby.displayName}
+                {counts[lobby.name] && (
+                  <span
+                    style={{
+                      marginLeft: "5px",
+                      borderRadius: "50%",
+                      backgroundColor: badgeColor,
+                      color: "white",
+                      padding: "0 5px",
+                    }}
+                  >
+                    {counts[lobby.name]}
+                  </span>
+                )}
+              </div>
+            }
+            value={lobby.name}
+            disabled={lobby?.disabled}
+          />
+        ))}
+    </Tabs>
+  );
+});
+
+const LobbyComments = React.memo(Comments);
+
+// The comment wall sits below the game list. Mount and refresh it only when
+// it is near the viewport so switching lobbies does not rebuild its Markdown
+// off-screen; once visible it follows lobby changes as usual.
+function LazyComments({ fullWidth, location, postLocation }) {
+  const ref = useRef(null);
+  const [near, setNear] = useState(false);
+  const [mounted, setMounted] = useState(false);
+  const [shownLocation, setShownLocation] = useState(location);
+
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return undefined;
+    if (typeof IntersectionObserver === "undefined") {
+      setNear(true);
+      setMounted(true);
+      setShownLocation(location);
+      return undefined;
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        setNear(entry.isIntersecting);
+        if (entry.isIntersecting) setMounted(true);
+      },
+      { rootMargin: "100px 0px" }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (near) setShownLocation(location);
+  }, [near, location]);
+
+  return (
+    <div ref={ref}>
+      {mounted && (
+        <LobbyComments
+          fullWidth={fullWidth}
+          location={shownLocation}
+          postLocation={postLocation}
+        />
+      )}
+    </div>
+  );
+}
+
 export default function LobbyBrowser({ firstPage }) {
   const theme = useTheme();
   const defaultLobbyName = "All";
@@ -112,6 +220,7 @@ export default function LobbyBrowser({ firstPage }) {
   });
   const games = snapshot || [];
   const listRequests = useRef(new LatestRequest());
+  const pendingSwitchRef = useRef(null);
   const countRequests = useRef(new LatestRequest());
   const [loading, setLoading] = useState(snapshot === null);
   const active = useViewActive();
@@ -152,14 +261,22 @@ export default function LobbyBrowser({ firstPage }) {
     };
   }, []);
 
-  // Start the request in the click itself, before rendering the next tab.
-  // The URL, selection and page reset then share the same React event batch.
+  // Start the request in the click itself. LobbyTabs moves immediately, but
+  // this component keeps the current lobby's tree until the response is ready
+  // so the click doesn't rebuild the whole page under the indicator animation.
   function selectLobby(name) {
-    if (!active) return;
-    getGameList(listType, 1, null, { requestedLobby: name });
+    if (!active) return Promise.resolve(false);
+    if (name !== lobbyName) {
+      pendingSwitchRef.current = name;
+      return getGameList(listType, 1, null, {
+        requestedLobby: name,
+        settleUntil: performance.now() + LOBBY_SWITCH_SETTLE_MS,
+      });
+    }
     setPage(1);
     setRefreshButtonIsSpinning(false);
     syncLobby(name);
+    return getGameList(listType, 1, null, { requestedLobby: name });
   }
 
   function syncLobby(name) {
@@ -206,13 +323,15 @@ export default function LobbyBrowser({ firstPage }) {
     _listType,
     _page,
     finallyCallback = null,
-    { background = false, reload = false, requestedLobby = lobbyName } = {}
+    { background = false, reload = false, requestedLobby = lobbyName, settleUntil = 0 } = {}
   ) => {
     if (!currentViewRef.current.active || currentViewRef.current.lobbyName !== lobbyName ||
-        (background && loading)) return;
+        (background && (loading || pendingSwitchRef.current))) return false;
+    const switchingLobby = requestedLobby !== lobbyName;
     // A background refresh (the poll) must not flash the loading skeleton on an
-    // empty list, so it leaves the loading state alone entirely.
-    if (!background) setLoading(true);
+    // empty list, so it leaves the loading state alone entirely. A lobby switch
+    // also keeps the old list visible until its response can replace it.
+    if (!background && !switchingLobby) setLoading(true);
 
     // A reload re-fetches the page already on screen. Paging computes a cursor
     // from the items on screen; a reload reuses the cursor that worked.
@@ -223,13 +342,15 @@ export default function LobbyBrowser({ firstPage }) {
       : getPageNavFilterArg(_page, page, games, "endTime");
 
     if (filterArg == null) {
+      if (pendingSwitchRef.current === requestedLobby) pendingSwitchRef.current = null;
       if (isMountedRef.current && !background) {
         setLoading(false);
       }
-      return;
+      return false;
     }
 
     const request = listRequests.current.begin();
+    let succeeded = false;
     try {
       const url = pageUrl(requestedLobby, _listType, filterArg, _page);
       // Consume the landing request once, never on a later poll or account.
@@ -243,22 +364,41 @@ export default function LobbyBrowser({ firstPage }) {
         ({ data } = await axios.get(url, { signal: request.signal }));
       }
       if (!isMountedRef.current || !request.isCurrent() ||
-          !currentViewRef.current.active || currentViewRef.current.lobbyName !== requestedLobby) return;
+          !currentViewRef.current.active ||
+          (!switchingLobby && currentViewRef.current.lobbyName !== requestedLobby)) {
+        if (pendingSwitchRef.current === requestedLobby) pendingSwitchRef.current = null;
+        return false;
+      }
+      if (settleUntil) {
+        const remaining = settleUntil - performance.now();
+        if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
+        if (!isMountedRef.current || !request.isCurrent() || !currentViewRef.current.active) {
+          if (pendingSwitchRef.current === requestedLobby) pendingSwitchRef.current = null;
+          return false;
+        }
+      }
+      if (pendingSwitchRef.current === requestedLobby) pendingSwitchRef.current = null;
 
       if (data.length > 0 || _page === 1) {
         // A failed/obsolete page request must not change the reload cursor.
         pageCursorRef.current = { lobby: requestedLobby, listType: _listType, page: _page, value: filterArg };
         // Axios callbacks aren't batched automatically in React 17.
         unstable_batchedUpdates(() => {
+          if (switchingLobby) {
+            syncLobby(requestedLobby);
+            setRefreshButtonIsSpinning(false);
+          }
           setListType(_listType);
           setPage(_page);
           setGames(oneRowPerGame(data));
           if (!background) setLoading(false);
         });
+        succeeded = true;
       } else if (!background) {
         setLoading(false);
       }
     } catch (err) {
+      if (pendingSwitchRef.current === requestedLobby) pendingSwitchRef.current = null;
       // A failed background refresh must not raise an alert every tick; the
       // list it already has stays on screen and the next tick tries again.
       if (isMountedRef.current && request.isCurrent() && !background) {
@@ -266,7 +406,7 @@ export default function LobbyBrowser({ firstPage }) {
         // the new tab or use its endTime as the new paging cursor.
         const previous = pageCursorRef.current;
         unstable_batchedUpdates(() => {
-          if (previous && previous.lobby !== requestedLobby) {
+          if (!switchingLobby && previous && previous.lobby !== requestedLobby) {
             syncLobby(previous.lobby);
             setPage(previous.page);
           }
@@ -278,6 +418,7 @@ export default function LobbyBrowser({ firstPage }) {
     if (isMountedRef.current && request.isCurrent() && finallyCallback) {
       finallyCallback();
     }
+    return succeeded;
   };
 
   // What the poll loop should call next: the newest functions and the page and
@@ -297,7 +438,7 @@ export default function LobbyBrowser({ firstPage }) {
 
     async function poll() {
       const current = pollRef.current;
-      if (inFlight || current.inGame || !current.active || current.loading) return;
+      if (inFlight || current.inGame || !current.active || current.loading || pendingSwitchRef.current) return;
       if (document.visibilityState !== "visible") return;
 
       inFlight = true;
@@ -377,40 +518,13 @@ export default function LobbyBrowser({ firstPage }) {
   // Allow logged-out users to access LobbyBrowser
 
   const lobbyTabs = (
-    <Tabs
+    <LobbyTabs
       value={lobbyName}
-      onChange={(_, newValue) => {
-        if (newValue !== lobbyName) selectLobby(newValue);
-      }}
-    >
-      {lobbies
-        .filter((lobby) => !lobby.hidden)
-        .map((lobby) => (
-          <Tab
-            key={`lobby-tab-${lobby.name}`}
-            label={
-              <div>
-                {lobby.displayName}
-                {openGamesCounts[lobby.name] && (
-                  <span
-                    style={{
-                      marginLeft: "5px",
-                      borderRadius: "50%",
-                      backgroundColor: theme.palette.secondary.main,
-                      color: "white",
-                      padding: "0 5px",
-                    }}
-                  >
-                    {openGamesCounts[lobby.name]}
-                  </span>
-                )}
-              </div>
-            }
-            value={lobby.name}
-            disabled={lobby?.disabled}
-          />
-        ))}
-    </Tabs>
+      lobbies={lobbies}
+      counts={openGamesCounts}
+      badgeColor={theme.palette.secondary.main}
+      onSelect={selectLobby}
+    />
   );
   // Keep the current list visible while the next one loads, so switching
   // lobbies does not blank the page or flash a spinner. The spinner is only
@@ -491,7 +605,7 @@ export default function LobbyBrowser({ firstPage }) {
               {buttons}
               {gameList}
             </Stack>
-            {showExtras && <Comments
+            {showExtras && <LazyComments
               fullWidth
               location={
                 lobbyName === "All"
