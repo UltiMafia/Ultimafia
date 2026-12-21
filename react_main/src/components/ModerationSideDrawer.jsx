@@ -49,7 +49,9 @@ export default function ModerationSideDrawer({
       )}
       <SwipeableDrawer
         anchor="left"
-        open={open}
+        // Wait for the command list and the drawer's focus trap to mount
+        // before hiding the page that contains the trigger.
+        open={open && commandsAvailable}
         onClose={() => setOpen(false)}
         onOpen={() => setOpen(true)}
         sx={{

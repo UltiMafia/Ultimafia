@@ -554,13 +554,10 @@ export default function Chat({
     const { channel, type } = entry;
 
     const notifCount = chatInfo.notifs.byChannel[channel.id] || 0;
-    const isSelected = channel.id === currentChannelId;
-
     items.push(
       <MenuItem
         key={`${type}-${channel.id}`}
-        selected={isSelected}
-        onClick={() => onChannelSelect(channel.id, type)}
+        value={channel.id}
         sx={{
           display: "flex",
           alignItems: "center",
@@ -716,7 +713,9 @@ export default function Chat({
         <Box sx={{ flexGrow: 1 }} />
         <Select
           size="small"
-          value={currentChannelId || (navEntries[0]?.channel.id ?? "")}
+          value={navEntries.some(({ channel }) => channel.id === currentChannelId)
+            ? currentChannelId
+            : ""}
           onChange={(event) => {
             const value = event.target.value;
             const entry = navEntries.find((item) => item.channel.id === value);

@@ -1219,10 +1219,9 @@ export default function Profile() {
         <Stack direction="row" className="options">
           {!isSelf && user.loggedIn && (
             <>
-              <IconButton aria-label="friend user">
+              <IconButton aria-label="friend user" onClick={onFriendUserClick}>
                 <i
                   className={`fas fa-user-plus ${isFriend || isFriendRequested ? "sel" : ""}`}
-                  onClick={onFriendUserClick}
                 />
               </IconButton>
               {userFamily &&
@@ -1231,11 +1230,9 @@ export default function Profile() {
                   <IconButton
                     aria-label="request to join family"
                     title={`Invite to ${userFamily.name}`}
+                    onClick={onFamilyJoinRequestClick}
                   >
-                    <i
-                      className="fas fa-users"
-                      onClick={onFamilyJoinRequestClick}
-                    />
+                    <i className="fas fa-users" />
                   </IconButton>
                 )}
               <LoveIcon
