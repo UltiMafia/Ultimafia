@@ -130,9 +130,9 @@ function EmotePicker({ onEmoteSelected, className = "", players }) {
     return {
       id: emoteName,
       names: [emoteName],
-      imgUrl: require(
+      imgUrl: `${require(
         `images/emotes/${emote.name.toLowerCase()}.${emote.type}`
-      ),
+      )}#pixel-art`,
     };
   });
 
@@ -184,7 +184,7 @@ function EmotePicker({ onEmoteSelected, className = "", players }) {
             border: `1px solid ${theme.palette.primary.main}`,
           }}
         >
-          <img src={happy} alt="Emotes" />
+          <img className="pixel-art" src={happy} alt="Emotes" />
         </Button>
       </Tooltip>
       <Popover

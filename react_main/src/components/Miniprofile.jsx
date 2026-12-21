@@ -195,6 +195,7 @@ function Miniprofile(props) {
         <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mt: 1, mb: 1, justifyContent: "center" }}>
           {TIER_ICONS[user.skillRating.tier] && (
             <img
+              className="pixel-art"
               src={TIER_ICONS[user.skillRating.tier]}
               alt={user.skillRating.tier}
               style={{ width: 18, height: 18, objectFit: "contain" }}
@@ -288,19 +289,19 @@ function Miniprofile(props) {
       <div className="score-info">
         <div className="score-info-column">
           <div className="score-info-row score-info-smallicon">
-            <img src={KUDOS_ICON} />
+            <img className="pixel-art" src={KUDOS_ICON} />
           </div>
           <div className="score-info-row">{user.kudos}</div>
         </div>
         <div className="score-info-column">
           <div className="score-info-row score-info-smallicon">
-            <img src={KARMA_ICON} />
+            <img className="pixel-art" src={KARMA_ICON} />
           </div>
           <div className="score-info-row">{user.karma}</div>
         </div>
         <div className="score-info-column">
           <div className="score-info-row score-info-smallicon">
-            <img src={ACHIEVEMENTS_ICON} />
+            <img className="pixel-art" src={ACHIEVEMENTS_ICON} />
           </div>
           <div className="score-info-row">{user.achievements.length}/{totalAchievements}</div>
         </div>

@@ -159,6 +159,7 @@ function Overview({ roundInfo, seasonInfo }) {
                     </Typography>
                     <Tooltip title="prestige">
                       <img
+                        className="pixel-art"
                         src={PRESTIGE_ICON}
                         alt="prestige"
                         width="16px"
@@ -175,6 +176,7 @@ function Overview({ roundInfo, seasonInfo }) {
                     </Typography>
                     <Tooltip title="fortune">
                       <img
+                        className="pixel-art"
                         src={POINTS_ICON}
                         alt="Fortune"
                         width="16px"
@@ -243,6 +245,7 @@ function Overview({ roundInfo, seasonInfo }) {
                     </Typography>
                     <Tooltip title="fortune">
                       <img
+                        className="pixel-art"
                         src={POINTS_ICON}
                         alt="Fortune"
                         width="16px"
@@ -460,7 +463,7 @@ function GameHistory({ roundInfo, canManageCompetitive, reloadRoundInfo }) {
                           <Typography sx={{ marginLeft: "auto !important" }}>
                             {Math.trunc(pointsEarnedByPlayer.points)}
                           </Typography>
-                          <img src={POINTS_ICON} alt="Fortune" />
+                          <img className="pixel-art" src={POINTS_ICON} alt="Fortune" />
                         </Stack>
                       );
                     }
@@ -760,6 +763,7 @@ export default function Competitive() {
                     </Typography>
                     <Tooltip title="prestige">
                       <img
+                        className="pixel-art"
                         src={PRESTIGE_ICON}
                         alt="Prestige"
                         width="16px"
@@ -785,6 +789,7 @@ export default function Competitive() {
                       </Typography>
                       <Tooltip title="fortune">
                         <img
+                          className="pixel-art"
                           src={POINTS_ICON}
                           alt="Fortune"
                           width="16px"

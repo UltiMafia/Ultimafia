@@ -23,9 +23,12 @@
   margin: 0px;
   background-image: url("/src/images/ConnectFourBackground.png");
   background-size: 100% 100%;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
 }
 
 .game .connectFour-board-box .avatar {
+  image-rendering: auto;
   width: calc(100% - 10px) !important;
   height: calc(100% - 10px) !important;
 }

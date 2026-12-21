@@ -6536,7 +6536,7 @@ function ActionImageButtons(props) {
           <img
             src={emoteMap[targetDisplay]}
             alt={targetDisplay}
-            className="action-icon"
+            className="action-icon pixel-art"
           />
         </div>
       </button>

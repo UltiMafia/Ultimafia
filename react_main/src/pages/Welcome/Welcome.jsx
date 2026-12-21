@@ -202,6 +202,7 @@ export const Welcome = () => {
             >
               <Box
                 component="img"
+                className="pixel-art"
                 src={welcomeImage1}
                 alt="Welcome feature 1"
                 sx={{
@@ -229,6 +230,7 @@ export const Welcome = () => {
             >
               <Box
                 component="img"
+                className="pixel-art"
                 src={welcomeImage2}
                 alt="Welcome feature 2"
                 sx={{
@@ -256,6 +258,7 @@ export const Welcome = () => {
             >
               <Box
                 component="img"
+                className="pixel-art"
                 src={welcomeImage3}
                 alt="Welcome feature 3"
                 sx={{
@@ -283,6 +286,7 @@ export const Welcome = () => {
             >
               <Box
                 component="img"
+                className="pixel-art"
                 src={welcomeImage4}
                 alt="Welcome feature 4"
                 sx={{

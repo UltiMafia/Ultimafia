@@ -22,7 +22,7 @@ export default function ProfileTrophies({
         arrow
       >
         <div className="trophy-tile">
-          <img src={KUDOS_ICON} alt="Kudos" className="trophy-icon" />
+          <img src={KUDOS_ICON} alt="Kudos" className="trophy-icon pixel-art" />
           <div className="trophy-meta">
             <div className="trophy-value">{kudos}</div>
             <div className="trophy-label">Kudos</div>
@@ -32,7 +32,7 @@ export default function ProfileTrophies({
       {karmaInfo && (
         <Tooltip title="Upvotes from other players on your profile." arrow>
           <div className="trophy-tile">
-            <img src={KARMA_ICON} alt="Karma" className="trophy-icon" />
+            <img src={KARMA_ICON} alt="Karma" className="trophy-icon pixel-art" />
             <div className="trophy-meta">
               <div className="trophy-value">{karmaInfo.voteCount}</div>
               <div className="trophy-label">Karma</div>
@@ -45,7 +45,7 @@ export default function ProfileTrophies({
         arrow
       >
         <div className="trophy-tile">
-          <img src={POINTS_ICON} alt="Fortune" className="trophy-icon" />
+          <img src={POINTS_ICON} alt="Fortune" className="trophy-icon pixel-art" />
           <div className="trophy-meta">
             <div className="trophy-value">{points}</div>
             <div className="trophy-label">Fortune</div>
@@ -61,7 +61,7 @@ export default function ProfileTrophies({
             <img
               src={POINTS_NEGATIVE_ICON}
               alt="Misfortune"
-              className="trophy-icon"
+              className="trophy-icon pixel-art"
             />
             <div className="trophy-meta">
               <div className="trophy-value">{pointsNegative}</div>
@@ -75,7 +75,7 @@ export default function ProfileTrophies({
         arrow
       >
         <div className="trophy-tile trophy-tile-prestige">
-          <img src={PRESTIGE_ICON} alt="Prestige" className="trophy-icon" />
+          <img src={PRESTIGE_ICON} alt="Prestige" className="trophy-icon pixel-art" />
           <div className="trophy-meta">
             <div className="trophy-value">{championshipPoints || 0}</div>
             <div className="trophy-label">Prestige</div>

@@ -26,7 +26,7 @@ export default function GameIcon(props) {
 
   return (
     <img
-      className="game-icon"
+      className="game-icon pixel-art"
       src={gamesIcons[gameType]}
       alt={gameType}
       width={size}

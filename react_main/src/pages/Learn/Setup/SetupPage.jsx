@@ -1343,6 +1343,7 @@ function StatBadge({ icon, iconImage, iconColor, label, value, suffix, compact }
       >
         {iconImage ? (
           <img
+            className="pixel-art"
             src={iconImage}
             alt={label}
             style={{

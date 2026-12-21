@@ -131,7 +131,7 @@ function VerdictIcon({ report, onClick }) {
       <img
         src={verdictIcon}
         alt={violationName}
-        className="verdict-icon"
+        className="verdict-icon pixel-art"
         style={{
           width: "100%",
           height: "100%",

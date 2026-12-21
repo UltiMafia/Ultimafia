@@ -99,7 +99,7 @@ function renderDesktopCells(user, category) {
       return [
         <Stack direction="row" spacing={1} alignItems="center">
           {TIER_ICONS[user.skillTier] && (
-            <img src={TIER_ICONS[user.skillTier]} alt={user.skillTier} style={{ width: 20, height: 20 }} />
+            <img className="pixel-art" src={TIER_ICONS[user.skillTier]} alt={user.skillTier} style={{ width: 20, height: 20 }} />
           )}
           <Typography variant="body2" sx={{ fontWeight: 600 }}>{user.skillTier}</Typography>
         </Stack>,
@@ -120,7 +120,7 @@ function renderMobileMetric(user, category) {
       return (
         <Stack component="span" direction="row" spacing={0.5} alignItems="center" justifyContent="flex-end">
           {TIER_ICONS[user.skillTier] && (
-            <img src={TIER_ICONS[user.skillTier]} alt={user.skillTier} style={{ width: 16, height: 16 }} />
+            <img className="pixel-art" src={TIER_ICONS[user.skillTier]} alt={user.skillTier} style={{ width: 16, height: 16 }} />
           )}
           <span>{user.skillTier} ({user.skillRating})</span>
         </Stack>
@@ -303,27 +303,27 @@ function SkillRatingAboutContent({ minRatedGames = MIN_RATED_GAMES }) {
       </Typography>
       <Box component="ul" sx={{ pl: 0, mt: 0, mb: 1, listStyle: 'none', '& li': { display: 'flex', alignItems: 'center', mb: 0.5, gap: 1 } }}>
         <li>
-          <img src={TIER_ICONS.Master} alt="Master" style={{ width: 20, height: 20 }} />
+          <img className="pixel-art" src={TIER_ICONS.Master} alt="Master" style={{ width: 20, height: 20 }} />
           <span><strong>Master:</strong> Top 2% (Percentile &ge; 98)</span>
         </li>
         <li>
-          <img src={TIER_ICONS.Diamond} alt="Diamond" style={{ width: 20, height: 20 }} />
+          <img className="pixel-art" src={TIER_ICONS.Diamond} alt="Diamond" style={{ width: 20, height: 20 }} />
           <span><strong>Diamond:</strong> Next 8% (Percentile &ge; 90)</span>
         </li>
         <li>
-          <img src={TIER_ICONS.Platinum} alt="Platinum" style={{ width: 20, height: 20 }} />
+          <img className="pixel-art" src={TIER_ICONS.Platinum} alt="Platinum" style={{ width: 20, height: 20 }} />
           <span><strong>Platinum:</strong> Next 15% (Percentile &ge; 75)</span>
         </li>
         <li>
-          <img src={TIER_ICONS.Gold} alt="Gold" style={{ width: 20, height: 20 }} />
+          <img className="pixel-art" src={TIER_ICONS.Gold} alt="Gold" style={{ width: 20, height: 20 }} />
           <span><strong>Gold:</strong> Next 25% (Percentile &ge; 50)</span>
         </li>
         <li>
-          <img src={TIER_ICONS.Silver} alt="Silver" style={{ width: 20, height: 20 }} />
+          <img className="pixel-art" src={TIER_ICONS.Silver} alt="Silver" style={{ width: 20, height: 20 }} />
           <span><strong>Silver:</strong> Next 30% (Percentile &ge; 20)</span>
         </li>
         <li>
-          <img src={TIER_ICONS.Bronze} alt="Bronze" style={{ width: 20, height: 20 }} />
+          <img className="pixel-art" src={TIER_ICONS.Bronze} alt="Bronze" style={{ width: 20, height: 20 }} />
           <span><strong>Bronze:</strong> Bottom 20% (Percentile &lt; 20)</span>
         </li>
       </Box>
