@@ -61,6 +61,34 @@ export function ProfileSkeleton() {
   );
 }
 
+export function FamilySkeleton() {
+  return (
+    <Box
+      sx={{
+        display: "grid",
+        gridTemplateColumns: {
+          xs: "minmax(0, 1fr)",
+          md: "minmax(0, 2fr) minmax(0, 1fr)",
+        },
+        gap: 2,
+        width: "100%",
+        minHeight: pageLoadingHeight,
+      }}
+    >
+      <Stack spacing={1}>
+        <Skeleton variant="rounded" height={286} />
+        <Skeleton variant="rounded" height={177} />
+        <Skeleton variant="rounded" height={220} />
+      </Stack>
+      <Stack spacing={1}>
+        <Skeleton variant="rounded" height={170} />
+        <Skeleton variant="rounded" height={160} />
+        <Skeleton variant="rounded" height={300} />
+      </Stack>
+    </Box>
+  );
+}
+
 export function ThreadSkeleton({ replies = 4 }) {
   return (
     <Stack spacing={2} sx={{ width: "100%" }}>
