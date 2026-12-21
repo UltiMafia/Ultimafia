@@ -609,10 +609,9 @@ export function Avatar(props) {
 
 // Small green leaf shown inline beside guest names so players know they are
 // new. Deliberately a plain inline SVG (not the white-circle group Badge): it
-// must sit directly next to the name at the name's own text size in every
-// layout (chat, player lists, sidebar, popovers, profiles, DMs).
+// sits directly next to the name and sizes in em so it scales with whatever
+// text it is beside (chat captions, player list, sidebar, profile heading).
 export function GuestLeaf({ small, style }) {
-  const size = small ? 11 : 13;
   return (
     <span
       className="guest-leaf"
@@ -621,7 +620,7 @@ export function GuestLeaf({ small, style }) {
       title="Guest — new player"
       style={{
         display: "inline-block",
-        marginLeft: 6,
+        marginLeft: small ? "0.28em" : "0.32em",
         lineHeight: 0,
         verticalAlign: "middle",
         flexShrink: 0,
@@ -629,12 +628,10 @@ export function GuestLeaf({ small, style }) {
       }}
     >
       <svg
-        width={size}
-        height={size}
         viewBox="0 0 24 24"
         aria-hidden="true"
         focusable="false"
-        style={{ display: "block" }}
+        style={{ display: "block", width: "0.85em", height: "0.85em" }}
       >
         <path
           fill="#4caf50"

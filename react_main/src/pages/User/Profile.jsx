@@ -1484,8 +1484,8 @@ export default function Profile() {
               }}
             >
               {name}
+              {profileGuest && <GuestLeaf />}
             </Typography>
-            {profileGuest && <GuestLeaf />}
             {pronouns && (
               <Typography
                 variant="caption"
