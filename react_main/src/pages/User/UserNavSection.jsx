@@ -135,7 +135,7 @@ export default function UserNavSection({
             {user.goldHearts ?? 0}
             <UiIcon name="heart" size={18} sx={{ color: "var(--gold-heart-color)" }} />
           </Stack>
-          <DmButton><UiIcon name="envelope" /></DmButton>
+          <DmButton />
           <Tooltip title="Notifications">
             <IconButton component={Link} to="/user/notifications" aria-label="Notifications">
               <CountBadge count={unreadCount} label="unread notifications" offset={-6}>

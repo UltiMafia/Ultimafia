@@ -8,22 +8,26 @@ import {
 } from "@mui/material";
 
 import { UserContext } from "../Contexts";
+import { siteLink } from "../lib/siteNavigation";
 
 // Primary sections for the phone bottom bar. Play and Host are the everyday
 // actions; Forums and Profile round it out. Fame and Learn are occasional
 // and stay in the header menu, so they are not worth a permanent tab.
 function buildTabs(user) {
+  const games = siteLink("games");
+  const forums = siteLink("forums");
   const tabs = [
-    { label: "Play", path: "/play", match: "/play", icon: "shapes" },
-    { label: "Forums", path: "/community/forums", match: "/community", icon: "comments" },
+    { label: games.label, path: games.path, match: "/play", icon: games.icon },
+    { label: forums.label, path: forums.path, match: "/community", icon: forums.icon },
   ];
 
   if (user.loggedIn) {
+    const host = siteLink("host");
     tabs.splice(1, 0, {
-      label: "Host",
-      path: "/play/host",
+      label: host.shortLabel || host.label,
+      path: host.path,
       match: "/play/host",
-      icon: "plus",
+      icon: host.icon,
     });
   }
 

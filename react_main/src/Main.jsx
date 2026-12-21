@@ -69,9 +69,11 @@ import {
 
 import { Announcement } from "./components/alerts/Announcement";
 import SiteLogo from "./components/SiteLogo";
+import UiIcon from "./components/ui/UiIcon";
 import { useIsPhoneDevice } from "./hooks/useIsPhoneDevice";
 import { useSnowstorm } from "./hooks/useSnowstorm";
 import { GuestAuthButtons } from "./components/GuestAuthButtons";
+import { visibleSiteNavigation } from "./lib/siteNavigation";
 
 // Component to handle snowstorm with user settings
 function SnowstormController() {
@@ -487,70 +489,14 @@ export function Header({ setShowAnnouncementTemporarily, collapsed, onToggle }) 
           {/* Unified mobile menu */}
           <NavDropdown
             isMobileMenu={true}
-            groups={[
-              {
-                label: "Play",
-                items: [
-                  { text: "Play", path: "/play" },
-                  { text: "Tutorial", path: "/play/tutorial" },
-                  {
-                    text: "Host",
-                    path: "/play/host",
-                    hide: !user.loggedIn,
-                  },
-                  {
-                    text: "Create Setup",
-                    path: "/play/create",
-                    hide: !user.loggedIn,
-                  },
-                  {
-                    text: "Character Decks",
-                    path: "/play/decks",
-                    hide: !user.loggedIn,
-                  },
-                  {
-                    text: "Word Decks",
-                    path: "/play/wordDecks",
-                    hide: !user.loggedIn,
-                  },
-                ],
-              },
-              {
-                label: "Community",
-                items: [
-                  { text: "Forums", path: "/community/forums" },
-                  { text: "Users", path: "/community/users" },
-                  { text: "Families", path: "/community/families" },
-                  { text: "Metrics", path: "/activity/metrics", hide: !user.loggedIn },
-                  { text: "Feedback", path: "/community/feedback" },
-                ],
-              },
-              {
-                label: "Fame",
-                items: [
-                  { text: "Hall of Fame", path: "/fame/hall-of-fame" },
-                  { text: "Competitive", path: "/fame/competitive" },
-                  { text: "Stock Market", path: "/fame/stocks" },
-                  { text: "Contributors", path: "/fame/contributors" },
-                  { text: "Donors", path: "/fame/donors" },
-                ],
-              },
-              {
-                label: "Learn",
-                items: [
-                  { text: "Games", path: "/learn/games" },
-                  { text: "Terminology", path: "/learn/terminology" },
-                ],
-              },
-              {
-                label: "Policy",
-                items: [
-                  { text: "Rules", path: "/policy/rules" },
-                  { text: "Moderation", path: "/policy/moderation" },
-                  { text: "Invoices", path: "/policy/invoices", hide: !(user.groups || []).some((g) => g && g.name === "Owner") },
-                ],
-              },
-            ]}
+            groups={visibleSiteNavigation(user).map(({ heading, links }) => ({
+              label: heading,
+              items: links.map(({ label, path, icon }) => ({
+                text: label,
+                path,
+                icon: <UiIcon name={icon} />,
+              })),
+            }))}
           />
           <SiteLogo small flexible />
           {/* User section */}
