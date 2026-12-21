@@ -52,6 +52,8 @@ import { RoleCount } from "components/Roles";
 import AdminVisuals from "./AdminVisuals";
 import ProfileTrophies from "./ProfileTrophies";
 import { ProfileSkeleton } from "components/Skeletons";
+import ModerationSideDrawerTrigger from "components/ModerationSideDrawerTrigger";
+import { hasProfileModCommands } from "lib/profileModCommands";
 import { TIER_ICONS, getConservativeRank } from "utils/skillRating";
 import { GameRow } from "pages/Play/LobbyBrowser/GameRow";
 import {
@@ -273,6 +275,7 @@ export default function Profile() {
   const isSelf = profileUserId === user.id;
   const isBlocked = !isSelf && user.blockedUsers.indexOf(profileUserId) !== -1;
   const canViewNameHistory = user.perms.seeModPanel;
+  const canUseProfileModCommands = hasProfileModCommands(user.perms);
 
 
 
@@ -1615,12 +1618,19 @@ export default function Profile() {
           setShow={setShowStatsModal}
         />
       )}
+      {canUseProfileModCommands && (
+        <ModerationSideDrawerTrigger
+          open={moderationDrawerOpen}
+          onOpen={() => setModerationDrawerOpen(true)}
+        />
+      )}
       {moderationDrawerOpen && (
         <Suspense fallback={null}>
           <ModerationSideDrawer
             open={moderationDrawerOpen}
             setOpen={setModerationDrawerOpen}
             prefilledArgs={{ userId: profileUserId }}
+            showTrigger={false}
           />
         </Suspense>
       )}
