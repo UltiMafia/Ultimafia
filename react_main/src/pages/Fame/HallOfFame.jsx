@@ -25,7 +25,7 @@ import {
 import { useSearchParams } from "react-router-dom";
 
 import { useErrorAlert } from "components/Alerts";
-import { Loading } from "components/Loading";
+import { ListSkeleton, PageSkeleton } from "components/Skeletons";
 import { PageNav } from "components/Nav";
 import TrophyCase from "components/TrophyCase";
 import { UserContext } from "Contexts";
@@ -444,7 +444,7 @@ export default function HallOfFame() {
   }
 
   if (loading && !data) {
-    return <Loading />;
+    return <PageSkeleton />;
   }
 
   const activeSortBy = data?.sort?.sortBy || sortBy || data?.metric || "skillRating";
@@ -643,7 +643,7 @@ export default function HallOfFame() {
           </Stack>
 
           {loading ? (
-            <Loading />
+            <ListSkeleton />
           ) : data?.users?.length ? (
             <StandingsTable
               category={category}

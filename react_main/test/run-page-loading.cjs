@@ -1,5 +1,5 @@
 // Browser regression for page loading placeholders:
-//   - route Loading/Skeletons reserve a full viewport height on desktop
+//   - route placeholders match the skeletons shown while fetching page data
 //   - the Forum Activity skeleton matches its loaded panel height
 //
 //   npx rsbuild build --config rsbuild.page-loading-test.config.ts
@@ -73,14 +73,32 @@ async function main() {
       return route.abort();
     });
 
-    async function heightFor(view) {
-      await page.goto(`${base}/?view=${view}`);
+    async function geometry(view, path = "/") {
+      await page.goto(`${base}${path}?view=${view}`);
       await page.waitForFunction(() => window.__pageLoadingReady === true);
-      return page.locator('[data-testid="slot"] > *').first().evaluate((el) => el.getBoundingClientRect().height);
+      return page.locator('[data-testid="slot"] > *').first().evaluate((el) => ({
+        height: el.getBoundingClientRect().height,
+        rows: Array.from(el.querySelectorAll(".MuiSkeleton-root"), (row) => [
+          row.offsetLeft, row.offsetTop, row.offsetWidth, row.offsetHeight,
+        ]),
+      }));
     }
-    for (const view of ["loading", "page", "profile", "family"]) {
-      const height = await heightFor(view);
-      check(height >= 900, `${view} reserves a viewport-height page area`, height);
+    const expected = {};
+    for (const view of ["page", "profile", "family"]) {
+      const layout = await geometry(view);
+      expected[view] = JSON.stringify(layout);
+      check(layout.height >= 900 && layout.rows.length, `${view} reserves a viewport-height page area`, layout.height);
+    }
+    for (const [path, view] of Object.entries({
+      "/user": "profile",
+      "/user/settings123": "profile",
+      "/user/family/example": "family",
+      "/user/settings/profile": "page",
+      "/user/shop": "page",
+      "/play/host": "page",
+    })) {
+      const layout = await geometry("loading", path);
+      check(JSON.stringify(layout) === expected[view], `${path} matches ${view} placeholders`);
     }
 
     await page.goto(`${base}/?view=forums`, { waitUntil: "domcontentloaded" });
@@ -98,6 +116,68 @@ async function main() {
       await page.getByText(count ? "Fixture reply 1" : "No recent replies.").waitFor({ timeout: 5000 });
       const height = await panel.evaluate((el) => el.getBoundingClientRect().height);
       check(Math.abs(skeletonHeight - height) <= 1, `forum height with ${count} replies and no threads`, height);
+    }
+    for (const width of [1080, 390]) {
+      await page.setViewportSize({ width, height: 850 });
+      let release;
+      let pending = new Promise((resolve) => { release = resolve; });
+      let fail = false;
+      const endpoint = "**/api/site-activity/**";
+      await page.route(endpoint, async (route) => {
+        const url = new URL(route.request().url());
+        const period = url.searchParams.get("window");
+        if (period === "7d") await pending;
+        if (fail) return route.fulfill({ status: 503, json: {} });
+        const count = { "24h": 123, "7d": 456, "30d": 789 }[period];
+        const summary = Object.fromEntries([
+          "gamesHosted", "dau", "newSignups", "commentsCreated", "threadsCreated",
+          "setupsEdited", "reportsFiled", "modActionsTaken",
+        ].map((key) => [key, count]));
+        const games = {
+          gameTypes: [{ label: "mafia", count }],
+          mafiaGames: [{ label: "ranked", count }],
+          topSetups: Array.from({ length: 8 }, (_, i) => ({
+            setupId: `s${i}`, name: `Example setup ${i}`, count: 10,
+          })),
+        };
+        return route.fulfill({ json: url.pathname.endsWith("/summary") ? summary : games });
+      });
+      await page.goto(`${base}/?view=metrics`);
+      const loaded = (value) => page.locator("dd").first().getByText(value).waitFor({ timeout: 5000 });
+      await loaded("123");
+      const height = () => panel.evaluate((el) => el.getBoundingClientRect().height);
+      const before = await height();
+      const request = page.waitForRequest("**/api/site-activity/summary?window=7d");
+      await page.getByRole("button", { name: "7 days" }).click();
+      await request;
+      const during = await height();
+      const animations = await panel.locator('.MuiSkeleton-root, [role="progressbar"]').count();
+      const selected = () => panel.locator('button[aria-pressed="true"]').textContent();
+      const unchanged = await selected() === "24 hours" && await panel.locator("dd").first().textContent() === "123";
+      release();
+      await loaded("456");
+      check(before === during && !animations && unchanged && await selected() === "7 days",
+        `metrics switch numbers and timeframe together at ${width}px`, { before, during, animations });
+      if (width === 1080) {
+        fail = true;
+        await page.getByRole("button", { name: "24 hours" }).click();
+        await page.getByText("Could not load metrics.").waitFor();
+        fail = false;
+        await page.getByRole("button", { name: "Retry" }).click();
+        await loaded("123");
+        check(await page.locator("dd").count() === 8, "metrics retry restores all counters");
+
+        pending = new Promise((resolve) => { release = resolve; });
+        const slow = page.waitForRequest("**/api/site-activity/summary?window=7d");
+        await page.getByRole("button", { name: "7 days" }).click();
+        await slow;
+        await page.getByRole("button", { name: "30 days" }).click();
+        await loaded("789");
+        release();
+        await page.waitForLoadState("networkidle");
+        check(await page.locator("dd").first().textContent() === "789", "late metrics cannot replace the latest period");
+      }
+      await page.unroute(endpoint);
     }
     check(errors.length === 0, "no page errors", errors);
   } finally {

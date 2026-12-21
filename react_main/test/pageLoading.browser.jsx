@@ -3,19 +3,20 @@ import React from "react";
 import ReactDOM from "react-dom";
 import { createTheme, CssBaseline, ThemeProvider } from "@mui/material";
 import { BrowserRouter } from "react-router-dom";
-import { Loading } from "../src/components/Loading";
+import { RouteSkeleton } from "../src/components/RouteSkeleton";
 import {
   FamilySkeleton,
   PageSkeleton,
   ProfileSkeleton,
 } from "../src/components/Skeletons";
 import { RecentForumReplies } from "../src/components/RecentForumReplies";
+import Metrics from "../src/pages/Activity/Metrics";
 import { SiteInfoContext, UserContext } from "../src/Contexts";
 
 const view = new URLSearchParams(window.location.search).get("view") || "loading";
 const theme = createTheme({ palette: { mode: "dark" } });
 const user = {
-  loggedIn: false,
+  loggedIn: view === "metrics",
   loaded: true,
   settings: {},
   perms: {},
@@ -27,6 +28,8 @@ const siteInfo = { cacheVal: "fixture" };
 
 function content() {
   switch (view) {
+    case "metrics":
+      return <Metrics />;
     case "page":
       return <PageSkeleton />;
     case "profile":
@@ -36,7 +39,7 @@ function content() {
     case "forums":
       return <RecentForumReplies />;
     default:
-      return <Loading page />;
+      return <RouteSkeleton />;
   }
 }
 
@@ -48,7 +51,7 @@ ReactDOM.render(
         <SiteInfoContext.Provider value={siteInfo}>
           <div
             data-testid="slot"
-            style={{ width: view === "forums" ? 343 : 1080, padding: 8 }}
+            style={{ maxWidth: view === "forums" ? 343 : 1080, padding: 8 }}
           >
             {content()}
           </div>

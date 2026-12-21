@@ -28,7 +28,7 @@ import "css/buttons.css";
 import "css/setupPage.css";
 
 import { useErrorAlert } from "../../../components/Alerts";
-import { Loading } from "../../../components/Loading";
+import { PageSkeleton } from "../../../components/Skeletons";
 import { RoleCount } from "../../../components/Roles";
 import { getAlignmentColor } from "../../../components/Setup";
 import { ExtraRoleData } from "../../../constants/ExtraRoleData";
@@ -193,7 +193,7 @@ export function RoleThings() {
 
   if (user.loaded && !user.loggedIn) return <Navigate to="/play" />;
 
-  if (!role || !user.loaded) return <Loading small />;
+  if (!role || !user.loaded) return <PageSkeleton />;
 
   let commentLocation = `role/${RoleName}`;
   let temproleSkins;

@@ -58,7 +58,7 @@ function setupHasEvent(roles, rolesRaw) {
 import { useErrorAlert } from "components/Alerts";
 
 import "css/createSetup.css";
-import { Loading } from "components/Loading";
+import { PageSkeleton } from "components/Skeletons";
 import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
 
 function StickyStateViewer(props) {
@@ -951,7 +951,7 @@ export default function CreateSetup(props) {
     return modifierOptions;
   }
 
-  if (params.get("edit") && !editing) return <Loading small />;
+  if (params.get("edit") && !editing) return <PageSkeleton />;
 
   const innerContentHeight = "calc(1.2 * 2em)";
   const iconLength = isPhoneDevice ? "1em" : innerContentHeight;

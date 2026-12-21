@@ -4,7 +4,7 @@ import { Route, Routes } from "react-router-dom";
 import { ViewNavigate as Navigate } from "hooks/useViewActivity";
 
 import { lazyWithRetry } from "lib/lazyWithRetry";
-import { Loading } from "components/Loading";
+import { RouteSkeleton } from "components/RouteSkeleton";
 import { UserContext } from "Contexts";
 
 // Shared user widgets (Avatar, NameWithAvatar, MediaEmbed, ...) live in
@@ -30,7 +30,7 @@ export default function User(props) {
   // Local boundary: without it the nearest fallback is the one in Main, which
   // would blank the whole page (header and all) on every sub-route switch.
   return (
-    <Suspense fallback={<Loading page />}>
+    <Suspense fallback={<RouteSkeleton />}>
       <Routes>
         <Route path="/" element={<Profile />} />
         <Route path="settings/*" element={<Settings />} />

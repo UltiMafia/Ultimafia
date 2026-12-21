@@ -35,6 +35,7 @@ import IosBetaTicker from "./components/IosBetaTicker";
 import LeaveGameDialog from "./components/LeaveGameDialog";
 import NavDropdown from "./components/NavDropdown";
 import { Loading } from "./components/Loading";
+import { RouteSkeleton, userPageRoutes } from "./components/RouteSkeleton";
 import { MobileNav } from "./components/MobileNav";
 import { ProfileSheetProvider } from "./components/ProfileSheet";
 import { SheetProvider } from "./components/Sheet";
@@ -154,12 +155,6 @@ const loadFame = () => import("pages/Fame/Fame");
 const loadLearn = () => import("pages/Learn/Learn");
 const loadPolicy = () => import("pages/Policy/Policy");
 const loadUser = () => import("pages/User/User");
-const loadProfile = () => import("pages/User/Profile");
-const loadFamily = () => import("pages/User/Family");
-const loadSettings = () => import("pages/User/Settings");
-const loadShop = () => import("pages/User/Shop");
-const loadInbox = () => import("pages/User/Inbox");
-const loadDeveloperApi = () => import("pages/User/DeveloperApi");
 const Game = lazyWithRetry(loadGame);
 const Play = lazyWithRetry(loadPlay);
 const Community = lazyWithRetry(loadCommunity);
@@ -181,16 +176,7 @@ const routePreloaders = [
   {
     path: "user",
     load: loadUser,
-    children: [
-      { index: true, load: loadProfile },
-      { path: ":userId", load: loadProfile },
-      { path: "settings/*", load: loadSettings },
-      { path: "shop", load: loadShop },
-      { path: "notifications", load: loadInbox },
-      { path: "inbox", load: loadInbox },
-      { path: "developer", load: loadDeveloperApi },
-      { path: "family/:familyId", load: loadFamily },
-    ],
+    children: userPageRoutes,
   },
 ];
 
@@ -341,7 +327,7 @@ function Main(props) {
             {errorContent ? (
               errorContent
             ) : (
-              <Suspense fallback={<Loading page />}>
+              <Suspense fallback={<RouteSkeleton />}>
                 <RetainedSiteRoutes active={!inGame}>
                   <Route path="welcome" element={<Welcome />} />
                   <Route path="play/*" element={<Play firstPage={firstPage} />} />

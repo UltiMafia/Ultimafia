@@ -5,7 +5,6 @@ import {
   Alert,
   Box,
   Button,
-  LinearProgress,
   Paper,
   Stack,
   ToggleButton,
@@ -13,6 +12,7 @@ import {
   Typography,
 } from "@mui/material";
 import { UserContext } from "Contexts";
+import { PageSkeleton } from "components/Skeletons";
 import { ViewNavigate } from "hooks/useViewActivity";
 
 const counters = [
@@ -75,13 +75,15 @@ function Breakdown({ title, rows, total }) {
   );
 }
 
-function Results({ period }) {
+function MetricsPage() {
+  const [period, setPeriod] = useState("24h");
   const [data, setData] = useState(null);
-  const [failed, setFailed] = useState(false);
+  const [failedPeriod, setFailedPeriod] = useState(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
+    setFailedPeriod(null);
     const options = { params: { window: period }, signal: controller.signal };
     Promise.all([
       axios.get("/api/site-activity/summary", options),
@@ -89,37 +91,58 @@ function Results({ period }) {
     ])
       .then(([summary, games]) => {
         if (!controller.signal.aborted)
-          setData({ summary: summary.data, games: games.data });
+          setData({ period, summary: summary.data, games: games.data });
       })
       .catch(() => {
-        if (!controller.signal.aborted) setFailed(true);
+        if (!controller.signal.aborted) setFailedPeriod(period);
       });
     return () => controller.abort();
   }, [period, attempt]);
 
-  if (failed) {
-    return (
-      <Alert
-        severity="error"
-        action={
-          <Button
-            color="inherit"
-            onClick={() => {
-              setFailed(false);
-              setAttempt((n) => n + 1);
-            }}
-          >
-            Retry
-          </Button>
-        }
-      >
-        Could not load metrics.
-      </Alert>
-    );
-  }
-  if (!data) return <LinearProgress aria-label="Loading metrics" />;
+  const failed = failedPeriod === period;
+  if (!data && !failed) return <PageSkeleton />;
 
-  const { summary, games } = data;
+  // Commit the selected button and both sets of numbers together.
+  const displayedPeriod = data?.period ?? period;
+  return (
+    <Paper sx={{ p: { xs: 2, md: 3 } }}>
+      <Stack spacing={3} aria-busy={!failed && displayedPeriod !== period}>
+        <Stack
+          direction="row"
+          alignItems="center"
+          justifyContent="space-between"
+          sx={{ flexWrap: "wrap", gap: 1 }}
+        >
+          <Typography component="h1" variant="h3">
+            Site metrics
+          </Typography>
+          <ToggleButtonGroup
+            size="small"
+            exclusive
+            value={displayedPeriod}
+            aria-label="Time period"
+            onChange={(_, value) => setPeriod(value ?? displayedPeriod)}
+          >
+            <ToggleButton value="24h">24 hours</ToggleButton>
+            <ToggleButton value="7d">7 days</ToggleButton>
+            <ToggleButton value="30d">30 days</ToggleButton>
+          </ToggleButtonGroup>
+        </Stack>
+        {failed && (
+          <Alert
+            severity="error"
+            action={<Button color="inherit" onClick={() => setAttempt((n) => n + 1)}>Retry</Button>}
+          >
+            Could not load metrics.
+          </Alert>
+        )}
+        {data && <Results summary={data.summary} games={data.games} />}
+      </Stack>
+    </Paper>
+  );
+}
+
+function Results({ summary, games }) {
   const countGames = (rows) => rows.reduce((sum, row) => sum + row.count, 0);
   const total = countGames(games.gameTypes);
   return (
@@ -170,36 +193,7 @@ function Results({ period }) {
 
 export default function Metrics() {
   const user = useContext(UserContext);
-  const [period, setPeriod] = useState("24h");
   if (!user.loaded) return null;
   if (!user.loggedIn) return <ViewNavigate to="/play" replace />;
-
-  return (
-    <Paper sx={{ p: { xs: 2, md: 3 } }}>
-      <Stack spacing={3}>
-        <Stack
-          direction="row"
-          alignItems="center"
-          justifyContent="space-between"
-          sx={{ flexWrap: "wrap", gap: 1 }}
-        >
-          <Typography component="h1" variant="h3">
-            Site metrics
-          </Typography>
-          <ToggleButtonGroup
-            size="small"
-            exclusive
-            value={period}
-            aria-label="Time period"
-            onChange={(_, value) => value && setPeriod(value)}
-          >
-            <ToggleButton value="24h">24 hours</ToggleButton>
-            <ToggleButton value="7d">7 days</ToggleButton>
-            <ToggleButton value="30d">30 days</ToggleButton>
-          </ToggleButtonGroup>
-        </Stack>
-        <Results key={period} period={period} />
-      </Stack>
-    </Paper>
-  );
+  return <MetricsPage />;
 }

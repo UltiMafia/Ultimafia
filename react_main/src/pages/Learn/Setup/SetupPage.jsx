@@ -54,7 +54,7 @@ import { SetupStrategiesSection } from "components/Strategies";
 import { NameWithAvatar } from "pages/User/UserWidgets";
 import { TextEditor } from "components/Form";
 import CustomMarkdown from "components/CustomMarkdown";
-import { Loading } from "components/Loading";
+import { PageSkeleton } from "components/Skeletons";
 import { VoteWidget } from "components/VoteWidget";
 import {
   getRowStubColor,
@@ -279,7 +279,7 @@ export function SetupPage() {
   if (user.loaded && !user.loggedIn) return <Navigate to="/play" />;
   if (!setupId) return <Navigate to="/learn/games" replace />;
 
-  if (!setup || !user.loaded) return <Loading small />;
+  if (!setup || !user.loaded) return <PageSkeleton />;
 
   let commentLocation = `setup/${setupId}`;
   const isSetupCreator = user.loggedIn && setup?.creator && user.id === setup.creator.id;
