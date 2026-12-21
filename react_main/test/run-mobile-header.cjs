@@ -100,6 +100,15 @@ async function main() {
         for (const size of [240, 64]) {
           if (size === 64) await page.getByLabel("Collapse sidebar").click();
           await page.waitForFunction((w) => document.querySelector("aside")?.offsetWidth === w, size);
+          if (size === 240) {
+            const logoBox = await sidebar.locator('img[alt="Site logo"]').boundingBox();
+            const toggleBox = await sidebar.getByLabel("Collapse sidebar").boundingBox();
+            check(logoBox && logoBox.width >= 185, `${size}px sidebar: logo is larger than the 175px preset`,
+              `${logoBox ? logoBox.width.toFixed(1) : "none"}px`);
+            check(logoBox && toggleBox && logoBox.x + logoBox.width <= toggleBox.x + 0.5,
+              `${size}px sidebar: logo clears the collapse control`,
+              logoBox && toggleBox ? `logo ends ${logoBox.x + logoBox.width}, button starts ${toggleBox.x}` : "missing box");
+          }
           const heart = sidebar.locator('a[href="/fame/competitive"] [data-icon="heart"]');
           check(await sidebar.locator('[data-icon="heart"], .fa-heart').count() === 1 && await heart.isVisible(),
             `${size}px sidebar: only the competitive balance is shown`);
