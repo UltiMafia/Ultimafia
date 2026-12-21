@@ -5,12 +5,12 @@ import SiteLogo from "./SiteLogo";
 import UiIcon from "./ui/UiIcon";
 import { visibleSiteNavigation } from "../lib/siteNavigation";
 
-export default function SiteNavigation({ user, collapsed, onToggle, children }) {
+export default function SiteNavigation({ user, collapsed, width, onToggle, children }) {
   const sections = visibleSiteNavigation(user);
   const toggleLabel = collapsed ? "Expand sidebar" : "Collapse sidebar";
   return (
     <Stack component="aside" sx={{
-      position: "fixed", inset: "0 auto 0 0", width: "var(--sidebar-width, 240px)",
+      position: "fixed", inset: "0 auto 0 0", width,
       bgcolor: "background.paper", color: "text.primary",
       borderRight: 1, borderColor: "divider",
     }}>
