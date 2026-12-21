@@ -73,6 +73,8 @@ describe("guest access to public profiles and families", function () {
     }
     await models.User.deleteMany({ id: /^guestpage-/ });
     await models.Family.deleteMany({ id: /^guestpage-/ });
+    await models.Game.deleteMany({ id: /^guestpage-game-/ });
+    await models.ArchivedGame.deleteMany({ description: /^guestpage-/ });
   });
 
   async function makeUser(id, extra = {}) {
@@ -143,6 +145,72 @@ describe("guest access to public profiles and families", function () {
     expect(games.statusCode).to.equal(200);
     expect(games.body.games).to.deep.equal([]);
     expect(games.body.total).to.equal(0);
+  });
+
+  it("shows guests only public, non-anonymous profile game history", async function () {
+    const target = await makeUser("guestpage-games");
+    const game = (id, endTime, extra = {}) =>
+      models.Game.create({
+        id,
+        type: "Mafia",
+        lobby: "Main",
+        endTime,
+        users: [target._id],
+        players: [],
+        winners: [],
+        ...extra,
+      });
+
+    const hiddenGames = [
+      await game("guestpage-game-private", 600, { private: true }),
+      await game("guestpage-game-anon", 500, { anonymousGame: true }),
+      await game("guestpage-game-broken", 400, { broken: true }),
+      await game("guestpage-game-testing", 300, { lobby: "Testing" }),
+    ];
+    const publicGame = await game("guestpage-game-public", 100);
+    await models.User.updateOne(
+      { _id: target._id },
+      { $set: { games: [...hiddenGames, publicGame].map((g) => g._id) } }
+    );
+    const privateArchived = await game("guestpage-game-archived-private", 50, {
+      private: true,
+    });
+    const publicArchived = await game("guestpage-game-archived-public", 40);
+    await models.ArchivedGame.create([
+      {
+        user: target._id,
+        game: privateArchived._id,
+        description: "guestpage-private",
+      },
+      {
+        user: target._id,
+        game: publicArchived._id,
+        description: "guestpage-public",
+      },
+    ]);
+
+    const profile = await call(userRouter, "get", "/:id/profile", {
+      params: { id: target.id },
+    });
+    expect(profile.statusCode).to.equal(200);
+    expect(profile.body.games.map((g) => g.id)).to.deep.equal([
+      publicGame.id,
+    ]);
+    expect(profile.body.archivedGames.map((g) => g.id)).to.deep.equal([
+      publicArchived.id,
+    ]);
+    expect(profile.body.totalGames).to.equal(2);
+    expect(profile.body.maxGamesPage).to.equal(1);
+
+    const games = await call(userRouter, "get", "/:id/games", {
+      params: { id: target.id },
+    });
+    expect(games.statusCode).to.equal(200);
+    expect(games.body.total).to.equal(2);
+    expect(games.body.games.map((g) => g.id)).to.deep.equal([
+      publicGame.id,
+      publicArchived.id,
+    ]);
   });
 
   it("returns a family page to a signed-out visitor without member controls", async function () {

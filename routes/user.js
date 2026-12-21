@@ -65,6 +65,15 @@ async function resolveUserId(identifier) {
 
   return null;
 }
+// Guest profile game lists only include games that are safe to show without
+// an account: not private, anonymous, broken, or from the Testing lobby.
+const publicProfileGameFilter = {
+  private: { $ne: true },
+  anonymousGame: { $ne: true },
+  broken: { $ne: true },
+  lobby: { $ne: "Testing" },
+};
+
 function pokePairIds(id1, id2) {
   return id1 < id2 ? { userA: id1, userB: id2 } : { userA: id2, userB: id1 };
 }
@@ -432,6 +441,7 @@ router.get("/:id/profile", async function (req, res) {
         path: "games",
         select:
           "id setup lobby endTime private broken ranked competitive spectating anonymousGame users players winners -_id",
+        ...(reqUserId ? {} : { match: publicProfileGameFilter }),
         populate: {
           path: "setup",
           select:
@@ -547,6 +557,7 @@ router.get("/:id/profile", async function (req, res) {
 
     const totalGames = await models.Game.countDocuments({
       users: userMongoId,
+      ...(reqUserId ? {} : publicProfileGameFilter),
     });
     user.maxGamesPage =
       Math.max(Math.ceil(totalGames / (constants.userGamesPerPage || 1)), 1) ||
@@ -563,6 +574,7 @@ router.get("/:id/profile", async function (req, res) {
         path: "game",
         select:
           "id setup lobby endTime private broken ranked competitive spectating anonymousGame users players winners -_id",
+        ...(reqUserId ? {} : { match: publicProfileGameFilter }),
         populate: {
           path: "setup",
           select:
@@ -573,25 +585,27 @@ router.get("/:id/profile", async function (req, res) {
           limit: constants.maxArchivedGamesMax,
         },
       });
-    user.archivedGames = archivedGames.map((item) => {
-      const game = item.game._doc;
-      let won = null;
-      if (!game.broken && game.winners && game.winners.length > 0) {
-        const userIdx = (game.users || []).findIndex(
-          (u) => u && u.toString() === userMongoId.toString()
-        );
-        if (userIdx !== -1 && game.players && game.players[userIdx]) {
-          won = game.winners.includes(game.players[userIdx]);
+    user.archivedGames = archivedGames
+      .filter((item) => item.game)
+      .map((item) => {
+        const game = item.game._doc;
+        let won = null;
+        if (!game.broken && game.winners && game.winners.length > 0) {
+          const userIdx = (game.users || []).findIndex(
+            (u) => u && u.toString() === userMongoId.toString()
+          );
+          if (userIdx !== -1 && game.players && game.players[userIdx]) {
+            won = game.winners.includes(game.players[userIdx]);
+          }
         }
-      }
-      const { users, players, winners, ...rest } = game;
-      return {
-        ...rest,
-        won,
-        description: item.description,
-        status: "Finished",
-      };
-    });
+        const { users, players, winners, ...rest } = game;
+        return {
+          ...rest,
+          won,
+          description: item.description,
+          status: "Finished",
+        };
+      });
 
     // Fetch stamps sorted by creation time to preserve acquisition order
     var stampQuery = isSelf ? { userId } : { userId, hidden: { $ne: true } };
@@ -1289,6 +1303,7 @@ router.get("/:id/setups", async function (req, res) {
 router.get("/:id/games", async function (req, res) {
   res.setHeader("Content-Type", "application/json");
   try {
+    const reqUserId = await routeUtils.verifyLoggedIn(req, true);
     const identifier = String(req.params.id);
     const userId = await resolveUserId(identifier);
 
@@ -1313,10 +1328,12 @@ router.get("/:id/games", async function (req, res) {
     }
 
     const userMongoId = userDoc._id;
-
-    const total = await models.Game.countDocuments({
+    const gameFilter = {
       users: userMongoId,
-    });
+      ...(reqUserId ? {} : publicProfileGameFilter),
+    };
+
+    const total = await models.Game.countDocuments(gameFilter);
 
     const maxPage = Math.max(Math.ceil(total / pageSize), 1);
     const sanitizedPage = Math.min(Math.max(requestedPage, 1), maxPage);
@@ -1325,9 +1342,7 @@ router.get("/:id/games", async function (req, res) {
     let games = [];
 
     if (total > 0) {
-      games = await models.Game.find({
-        users: userMongoId,
-      })
+      games = await models.Game.find(gameFilter)
         .sort("-endTime")
         .skip(skip)
         .limit(pageSize)

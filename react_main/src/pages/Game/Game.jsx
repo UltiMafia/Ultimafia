@@ -37,6 +37,7 @@ import Newspaper, {
 import { newspaperPlayer } from "../../utils/newspaperPlayers";
 import { legacyObituaryMessages } from "../../utils/legacyObituaries";
 import { gameUrlTarget } from "../../utils/gameUrlSync";
+import { classifyGameConnectError } from "../../utils/gameConnectError";
 import { gameIdAt } from "../../hooks/useHostedGameSession";
 import { pingSenderName } from "../../utils/pingSender";
 import MafiaGame from "./MafiaGame";
@@ -1681,21 +1682,13 @@ export default function Game(props) {
       })
       .catch((e) => {
         if (!request.isCurrent()) return;
-        var msg = e && e.response && e.response.data;
-        if (msg === "Game not found.") {
+        const problem = classifyGameConnectError(e);
+        if (problem.kind === "review") {
           setReview(true);
           return;
         }
         if (!loaded) {
-          const status = e?.response?.status;
-          const detail = typeof msg === "string" && msg ? msg : undefined;
-          if (status === 401) {
-            setGameProblem({ kind: "sign-in", message: detail });
-          } else if (status) {
-            setGameProblem({ kind: "forbidden", message: detail });
-          } else {
-            setGameProblem({ kind: "retry" });
-          }
+          setGameProblem(problem);
           return;
         }
         setLeave(true);

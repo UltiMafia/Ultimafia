@@ -449,7 +449,7 @@ export default function Profile() {
 
       return () => controller.abort();
     }
-  }, [userId, profileRefetchKey]);
+  }, [userId, profileRefetchKey, user.id, user.loggedIn]);
 
   const refetchProfile = () => setProfileRefetchKey((k) => k + 1);
 

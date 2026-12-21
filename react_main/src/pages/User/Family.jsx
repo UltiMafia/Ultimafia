@@ -99,6 +99,7 @@ export default function Family() {
     if (familyId) {
       setFamilyLoaded(false);
       setFamily(null);
+      setPendingInvite(null);
       const controller = new AbortController();
       loadFamilyProfile(controller.signal);
 
@@ -120,7 +121,7 @@ export default function Family() {
 
       return () => controller.abort();
     }
-  }, [familyId]);
+  }, [familyId, user.id, user.loggedIn]);
 
   // Apply family background to site-wrapper when viewing a family page with custom background
   // This replaces the default diamond pattern background ONLY on the Family page
