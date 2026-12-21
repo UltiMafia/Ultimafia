@@ -5,6 +5,7 @@ import { ViewNavigate as Navigate } from "hooks/useViewActivity";
 
 import { lazyWithRetry } from "lib/lazyWithRetry";
 import { RouteSkeleton } from "components/RouteSkeleton";
+import SignInRequired from "components/SignInRequired";
 import { UserContext } from "Contexts";
 
 // Shared user widgets (Avatar, NameWithAvatar, MediaEmbed, ...) live in
@@ -21,26 +22,84 @@ const Shop = lazyWithRetry(() => import("./Shop"));
 const Inbox = lazyWithRetry(() => import("./Inbox"));
 const Family = lazyWithRetry(() => import("./Family"));
 const DeveloperApi = lazyWithRetry(() => import("./DeveloperApi"));
+const NotFound = lazyWithRetry(() => import("pages/Status/NotFound"));
 
-export default function User(props) {
+function SignedInOnly({ title, message, children }) {
   const user = useContext(UserContext);
 
-  if (user.loaded && !user.loggedIn) return <Navigate to="/" />;
+  if (!user.loaded) return <RouteSkeleton />;
+  if (!user.loggedIn) {
+    return <SignInRequired title={title} message={message} />;
+  }
+  return children;
+}
 
-  // Local boundary: without it the nearest fallback is the one in Main, which
-  // would blank the whole page (header and all) on every sub-route switch.
+export default function User(props) {
   return (
+    // Local boundary: without it the nearest fallback is the one in Main, which
+    // would blank the whole page (header and all) on every sub-route switch.
     <Suspense fallback={<RouteSkeleton />}>
       <Routes>
-        <Route path="/" element={<Profile />} />
-        <Route path="settings/*" element={<Settings />} />
-        <Route path="shop" element={<Shop />} />
-        <Route path="notifications" element={<Inbox />} />
+        <Route
+          path="/"
+          element={
+            <SignedInOnly
+              title="Log in to view your profile"
+              message="Your profile shows your games, stats, friends, and settings. Log in to open yours."
+            >
+              <Profile />
+            </SignedInOnly>
+          }
+        />
+        <Route
+          path="settings/*"
+          element={
+            <SignedInOnly
+              title="Log in to change your settings"
+              message="Account, display, and privacy settings are available after you log in."
+            >
+              <Settings />
+            </SignedInOnly>
+          }
+        />
+        <Route
+          path="shop"
+          element={
+            <SignedInOnly
+              title="Log in to visit the Shop"
+              message="Cosmetics and profile upgrades can be bought after you log in."
+            >
+              <Shop />
+            </SignedInOnly>
+          }
+        />
+        <Route
+          path="notifications"
+          element={
+            <SignedInOnly
+              title="Log in to view your notifications"
+              message="Your notifications are only available on your account."
+            >
+              <Inbox />
+            </SignedInOnly>
+          }
+        />
         {/* Old address for the Notifications page, kept for bookmarks. */}
         <Route path="inbox" element={<Navigate to="/user/notifications" replace />} />
-        <Route path="developer" element={<DeveloperApi />} />
+        <Route
+          path="developer"
+          element={
+            <SignedInOnly
+              title="Log in to use the Developer API"
+              message="Developer API keys and testing tools are only available on a developer account."
+            >
+              <DeveloperApi />
+            </SignedInOnly>
+          }
+        />
         <Route path="family/:familyId" element={<Family />} />
         <Route path=":userId" element={<Profile />} />
+        <Route path="*" element={<NotFound />} />
       </Routes>
     </Suspense>
   );

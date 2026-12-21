@@ -73,14 +73,14 @@ describe("Saving spectator chat at postgame", () => {
   }
 });
 
-function reviewFixture(stored) {
+function reviewFixture(stored, viewerId = "ordinary-reviewer") {
   const query = (value) => ({ select() { return this; }, populate() { return this; },
     then(resolve, reject) { return Promise.resolve(value).then(resolve, reject); } });
   const dependencies = {
     express, "../data/constants": require("../../data/constants"),
     "../db/models": { Game: { findOne: () => query({ ...stored, toJSON: () => structuredClone(stored) }) }, VanityUrl: { findOne: () => query(null) } },
     "./utils": {
-      verifyLoggedIn: async () => "ordinary-reviewer",
+      verifyLoggedIn: async () => viewerId,
       verifyPermission: async () => false,
     },
     "../lib/Utils": { remapCustomEmotes() {} },
@@ -95,8 +95,8 @@ function reviewFixture(stored) {
   return app;
 }
 
-async function review(stored) {
-  const app = reviewFixture(stored);
+async function review(stored, viewerId) {
+  const app = reviewFixture(stored, viewerId);
   const server = await new Promise(resolve => {
     const listening = app.listen(0, "127.0.0.1", () => resolve(listening));
   });
@@ -104,7 +104,10 @@ async function review(stored) {
     const response = await fetch(`http://127.0.0.1:${server.address().port}/api/game/finished-game/review/data`, {
       signal: AbortSignal.timeout(3000),
     });
-    return { status: response.status, body: await response.json() };
+    const text = await response.text();
+    let body = text;
+    try { body = JSON.parse(text); } catch (_) {}
+    return { status: response.status, body };
   } finally {
     await new Promise(resolve => server.close(resolve));
   }
@@ -125,5 +128,30 @@ describe("Spectator transcript review HTTP round trip", () => {
         expect(body).not.to.have.property("spectatorHistory");
       }
     });
+
+    it(`lets guests review the saved public game ${withChat ? "with chat" : "without chat"}`, async () => {
+      const { game, errors, saved } = makeGame(withChat);
+      await game.endPostgame();
+      expect(errors).to.deep.equal([]);
+      const { status, body } = await review(saved(), null);
+      expect(status).to.equal(200);
+      expect(body.history).to.equal(saved().history);
+    });
   }
+
+  it("keeps private games hidden from guests", async () => {
+    const { game, saved } = makeGame(true);
+    await game.endPostgame();
+    const { status, body } = await review({ ...saved(), private: true }, null);
+    expect(status).to.equal(404);
+    expect(body).to.equal("Game not found");
+  });
+
+  it("keeps Testing lobby reviews hidden from guests", async () => {
+    const { game, saved } = makeGame(true);
+    await game.endPostgame();
+    const { status, body } = await review({ ...saved(), lobby: "Testing" }, null);
+    expect(status).to.equal(404);
+    expect(body).to.equal("Game not found");
+  });
 });

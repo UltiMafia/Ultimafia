@@ -165,6 +165,7 @@ const Metrics = lazyWithRetry(() => import("pages/Activity/Metrics"));
 const User = lazyWithRetry(loadUser);
 const Welcome = lazyWithRetry(() => import("pages/Welcome/Welcome"));
 const Banned = lazyWithRetry(() => import("pages/Banned/Banned"));
+const NotFound = lazyWithRetry(() => import("pages/Status/NotFound"));
 
 // Use the router's segment boundaries and ranking for static and dynamic paths.
 const routePreloaders = [
@@ -339,7 +340,7 @@ function Main(props) {
                   <Route path="activity/*" element={<ViewNavigate to="/activity/metrics" replace />} />
 
                   <Route path="user/*" element={<User />} />
-                  <Route path="*" element={<ViewNavigate to="play" />} />
+                  <Route path="*" element={<NotFound />} />
                 </RetainedSiteRoutes>
               </Suspense>
             )}

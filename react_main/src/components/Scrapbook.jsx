@@ -390,6 +390,7 @@ export default function Scrapbook({
   const [tradeModalStamp, setTradeModalStamp] = useState(null);
   const [requestTradeStamp, setRequestTradeStamp] = useState(null);
   const siteInfo = useContext(SiteInfoContext);
+  const currentUser = useContext(UserContext);
   const isPhoneDevice = useIsPhoneDevice();
   const hasVisible = stamps.length > 0;
   const hasHidden = hiddenStamps.length > 0;
@@ -423,7 +424,10 @@ export default function Scrapbook({
     lockedCountsByRoleKey,
     isSelf,
     onStampClick: (s) => setTradeModalStamp(s),
-    onRequestTrade: !isSelf && profileUserId ? (s) => setRequestTradeStamp(s) : null,
+    onRequestTrade:
+      currentUser.loggedIn && !isSelf && profileUserId
+        ? (s) => setRequestTradeStamp(s)
+        : null,
   };
 
   return (
