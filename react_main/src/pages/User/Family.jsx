@@ -253,7 +253,7 @@ export default function Family() {
   }
 
   const familyProblem =
-    familyProblemState?.familyId === familyId
+    familyProblemState && familyProblemState.familyId === familyId
       ? familyProblemState.kind
       : null;
 

@@ -1199,7 +1199,9 @@ export default function Profile() {
   ));
 
   const profileProblem =
-    profileProblemState?.userId === userId ? profileProblemState.kind : null;
+    profileProblemState && profileProblemState.userId === userId
+      ? profileProblemState.kind
+      : null;
 
   if (user.loaded && !user.loggedIn && !userId) {
     return (
