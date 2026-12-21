@@ -83,6 +83,8 @@ export function UserProvider({
       perms: {},
       rank: 0,
       blockedUsers: [],
+      settings: {},
+      itemsOwned: {},
     });
   }, [setInGame, cancelHeartRefresh]);
 

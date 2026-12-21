@@ -418,7 +418,7 @@ router.get("/:id/profile", async function (req, res) {
     var isSelf = reqUserId == userId;
     var user = await models.User.findOne({ id: userId, deleted: false })
       .select(
-        "id name avatar profileBackground settings accounts wins losses kudos karma points pointsNegative championshipPoints achievements bio pronouns banner bannerExt setups games numFriends stats lastActive joined favoriteRoles roleIconCredits skillRating _id"
+        "id name avatar profileBackground settings wins losses kudos karma points pointsNegative championshipPoints achievements bio pronouns banner bannerExt setups games numFriends stats lastActive joined favoriteRoles roleIconCredits skillRating _id"
       )
       .populate({
         path: "setups",
@@ -734,10 +734,12 @@ router.get("/:id/profile", async function (req, res) {
     }
 
     var karmaInfo = { voteCount: user.karma, vote: 0 };
-    var karmaVote = await models.KarmaVote.findOne({
-      voterId: reqUserId,
-      targetId: userId,
-    });
+    var karmaVote = reqUserId
+      ? await models.KarmaVote.findOne({
+          voterId: reqUserId,
+          targetId: userId,
+        })
+      : null;
     if (karmaVote) {
       karmaInfo.vote = karmaVote.direction;
     }
@@ -842,7 +844,7 @@ router.get("/:id/profile", async function (req, res) {
       user.love.love.type = user.love.type;
       user.love = user.love.love;
 
-      if (!isSelf && user.love.type === "Lover") {
+      if (reqUserId && !isSelf && user.love.type === "Lover") {
         var docSave = await models.DocSave.find({
           $or: [
             { $and: [{ userId: userId }, { saverId: reqUserId }] },
@@ -857,9 +859,11 @@ router.get("/:id/profile", async function (req, res) {
       user.love = {};
     }
 
-    user.currentLove = await models.Love.findOne({ userId: reqUserId }).select(
-      "userId loveId type -_id"
-    );
+    user.currentLove = reqUserId
+      ? await models.Love.findOne({ userId: reqUserId }).select(
+          "userId loveId type -_id"
+        )
+      : null;
 
     if (!user.settings) user.settings = {};
 
@@ -874,14 +878,18 @@ router.get("/:id/profile", async function (req, res) {
       delete user.pointsNegative;
     }
     // Hide join date if user has setting enabled, unless viewer is the profile owner or has seeModPanel permission
-    if (user.settings.hideJoinDate && reqUserId && !isSelf) {
-      const hasPermission = await redis.hasPermission(reqUserId, "seeModPanel");
+    if (user.settings.hideJoinDate && !isSelf) {
+      const hasPermission = reqUserId
+        ? await redis.hasPermission(reqUserId, "seeModPanel")
+        : false;
       if (!hasPermission) {
         delete user.joined;
       }
     }
 
-    if (userId) {
+    user.isFriendRequested = false;
+    user.isFriend = false;
+    if (reqUserId && !isSelf) {
       user.isFriendRequested =
         (await models.FriendRequest.findOne({
           userId: reqUserId,
@@ -893,7 +901,7 @@ router.get("/:id/profile", async function (req, res) {
           userId: reqUserId,
           friendId: userId,
         })) != null;
-    } else user.isFriend = false;
+    }
 
     user.pokeStatus = { status: "none" };
     if (reqUserId && !isSelf && user.isFriend) {
@@ -913,29 +921,29 @@ router.get("/:id/profile", async function (req, res) {
 
     user.isLove = false;
     user.isMarried = false;
-    if (userId) {
-      if (Object.keys(user.love).length !== 0) {
-        if (user.love.type === "Married") {
-          user.isMarried = true;
-        } else if (user.love.type === "Lover") {
+    if (Object.keys(user.love).length !== 0) {
+      if (user.love.type === "Married") {
+        user.isMarried = true;
+      } else if (user.love.type === "Lover") {
+        if (reqUserId) {
           user.isMarried =
             (await models.LoveRequest.findOne({
               userId: reqUserId,
               targetId: userId,
               type: "Married",
             })) != null;
-          if (!user.isMarried) {
-            user.isLove = true;
-          }
         }
-      } else {
-        user.isLove =
-          (await models.LoveRequest.findOne({
-            userId: reqUserId,
-            targetId: userId,
-            type: "Lover",
-          })) != null;
+        if (!user.isMarried) {
+          user.isLove = true;
+        }
       }
+    } else if (reqUserId) {
+      user.isLove =
+        (await models.LoveRequest.findOne({
+          userId: reqUserId,
+          targetId: userId,
+          type: "Lover",
+        })) != null;
     }
 
     // Add online status, last active time, and inGame status
@@ -1159,12 +1167,6 @@ router.get("/:id/love", async function (req, res) {
 router.get("/:id/friends", async function (req, res) {
   res.setHeader("Content-Type", "application/json");
   try {
-    const reqUserId = await routeUtils.verifyLoggedIn(req, true);
-    if (!reqUserId) {
-      res.status(401).send("You must be logged in to view this.");
-      return;
-    }
-
     const identifier = String(req.params.id);
     const userId = await resolveUserId(identifier);
 
@@ -1287,12 +1289,6 @@ router.get("/:id/setups", async function (req, res) {
 router.get("/:id/games", async function (req, res) {
   res.setHeader("Content-Type", "application/json");
   try {
-    const reqUserId = await routeUtils.verifyLoggedIn(req, true);
-    if (!reqUserId) {
-      res.status(401).send("You must be logged in to view this.");
-      return;
-    }
-
     const identifier = String(req.params.id);
     const userId = await resolveUserId(identifier);
 

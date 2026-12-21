@@ -2,13 +2,15 @@
 import { unstable_batchedUpdates } from "react-dom";
 import React, { useState, useEffect, useContext, useRef, useMemo, Suspense, lazy } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ViewNavigate as Navigate, useViewNavigate as useNavigate } from "hooks/useViewActivity";
+import { ViewNavigate as Navigate } from "hooks/useViewActivity";
 import axios from "axios";
 import update from "immutability-helper";
 import colorContrast from "color-contrast";
 import CoinIcon from "components/CoinIcon";
 
 import { UserContext, SiteInfoContext } from "Contexts";
+import StatusPage from "components/StatusPage";
+import SignInRequired from "components/SignInRequired";
 import {
   Avatar,
   Badge,
@@ -182,6 +184,7 @@ export default function Profile() {
   const goldColor = theme.palette.mode === "light" ? "#b8860b" : "gold";
 
   const [profileLoaded, setProfileLoaded] = useState(false);
+  const [profileProblemState, setProfileProblemState] = useState(null);
   const [name, setName] = useState();
   const [avatar, setAvatar] = useState();
   const [banner, setBanner] = useState();
@@ -264,7 +267,6 @@ export default function Profile() {
 
   const user = useContext(UserContext);
   const siteInfo = useContext(SiteInfoContext);
-  const navigate = useNavigate();
   const errorAlert = useErrorAlert();
   const { userId } = useParams();
   const isPhoneDevice = useIsPhoneDevice();
@@ -321,6 +323,7 @@ export default function Profile() {
 
     if (userId) {
       setProfileLoaded(false);
+      setProfileProblemState(null);
       setCanonicalUserId(null);
       setProfileTotalGames(0);
       setStockInfo(null);
@@ -330,6 +333,7 @@ export default function Profile() {
       axios
         .get(`/api/user/${userId}/profile`, { signal: controller.signal })
         .then((res) => {
+          setProfileProblemState(null);
           // React 17 only batches state updates inside its own event handlers,
           // not inside promise callbacks. This one runs 59 setState calls, so
           // without batching the whole profile re-renders 59 times before it
@@ -431,8 +435,13 @@ export default function Profile() {
           ) {
             return;
           }
-          errorAlert(e);
-          navigate("/play");
+          const kind = e?.response?.status === 404 ? "not-found" : "retry";
+          setProfileLoaded(false);
+          setProfileProblemState({ userId, kind });
+          document.title =
+            kind === "not-found"
+              ? "User not found | UltiMafia"
+              : "Couldn't load profile | UltiMafia";
         });
 
       return () => controller.abort();
@@ -1186,7 +1195,17 @@ export default function Profile() {
     </div>
   ));
 
-  if (user.loaded && !user.loggedIn && !userId) return <Navigate to="/play" />;
+  const profileProblem =
+    profileProblemState?.userId === userId ? profileProblemState.kind : null;
+
+  if (user.loaded && !user.loggedIn && !userId) {
+    return (
+      <SignInRequired
+        title="Log in to view your profile"
+        message="Your profile shows your games, stats, friends, and settings. Log in to open yours."
+      />
+    );
+  }
 
   if (user.loaded && user.loggedIn && !userId) {
     // Use vanity URL if available, otherwise use user ID
@@ -1194,6 +1213,39 @@ export default function Profile() {
       ? `/user/${user.vanityUrl}`
       : `/user/${user.id}`;
     return <Navigate to={profilePath} replace />;
+  }
+
+  if (profileProblem === "not-found") {
+    return (
+      <StatusPage
+        icon="user"
+        title="User not found"
+        message={`We couldn't find a user named “${userId}”. The account may have been deleted, or the link may be wrong.`}
+        actions={
+          <Button component={Link} to="/play">
+            Browse lobbies
+          </Button>
+        }
+      />
+    );
+  }
+
+  if (profileProblem === "retry") {
+    return (
+      <StatusPage
+        icon="exclamation-triangle"
+        title="Couldn't load this profile"
+        message="Something went wrong while loading this profile. Check your connection and try again."
+        actions={
+          <>
+            <Button onClick={refetchProfile}>Retry</Button>
+            <Button component={Link} to="/play" variant="outlined">
+              Browse lobbies
+            </Button>
+          </>
+        }
+      />
+    );
   }
 
   if (!profileLoaded || !user.loaded) return <ProfileSkeleton />;
@@ -2325,6 +2377,13 @@ export function KarmaVoteWidget(props) {
       .catch(errorAlert);
   }
 
+  const canVote = Boolean(user.perms && user.perms.vote);
+  const voteTitle = !user.loggedIn
+    ? "Log in to vote on profiles."
+    : canVote
+      ? undefined
+      : "You don't have permission to vote.";
+
   return (
     <Stack direction="column" spacing={1}>
       <IconButton
@@ -2334,6 +2393,9 @@ export function KarmaVoteWidget(props) {
           ...(item.vote === 1 ? { color: theme.palette.info.main } : {}),
         }}
         onClick={() => onVote(1)}
+        disabled={!canVote}
+        title={voteTitle}
+        aria-label="Vote up"
       />
       <IconButton
         className={`fas fa-arrow-down`}
@@ -2342,6 +2404,9 @@ export function KarmaVoteWidget(props) {
           ...(item.vote === -1 ? { color: theme.palette.info.main } : {}),
         }}
         onClick={() => onVote(-1)}
+        disabled={!canVote}
+        title={voteTitle}
+        aria-label="Vote down"
       />
     </Stack>
   );

@@ -602,6 +602,7 @@ export function FamilyProgress({ family }) {
 export function FamilyStockCard({ stockInfo, family, familyId, refreshFamilyTools }) {
   const theme = useTheme();
   const siteInfo = useContext(SiteInfoContext);
+  const user = useContext(UserContext);
   const goldColor = theme.palette.mode === "light" ? "#b8860b" : "gold";
   const [tradeModalOpen, setTradeModalOpen] = useState(false);
 
@@ -694,16 +695,18 @@ export function FamilyStockCard({ stockInfo, family, familyId, refreshFamilyTool
             </Typography>
           </Grid>
         </Grid>
-          <Button
-            variant="contained"
-            color="primary"
-            fullWidth
-            onClick={() => setTradeModalOpen(true)}
-            sx={{ mt: 1, fontWeight: "bold" }}
-            startIcon={<i className="fas fa-chart-line" />}
-          >
-            Trade Shares
-          </Button>
+          {user.loggedIn && (
+            <Button
+              variant="contained"
+              color="primary"
+              fullWidth
+              onClick={() => setTradeModalOpen(true)}
+              sx={{ mt: 1, fontWeight: "bold" }}
+              startIcon={<i className="fas fa-chart-line" />}
+            >
+              Trade Shares
+            </Button>
+          )}
         </Box>
       </Paper>
     </>

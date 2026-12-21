@@ -158,6 +158,7 @@ const Metrics = lazyWithRetry(() => import("pages/Activity/Metrics"));
 const User = lazyWithRetry(() => import("pages/User/User"));
 const Welcome = lazyWithRetry(() => import("pages/Welcome/Welcome"));
 const Banned = lazyWithRetry(() => import("pages/Banned/Banned"));
+const NotFound = lazyWithRetry(() => import("pages/Status/NotFound"));
 
 // Resolve the landing route while site metadata loads, before mounting the
 // shell. Signed-in visitors don't need the Firebase sign-in page or a second
@@ -287,7 +288,7 @@ function Main(props) {
                   <Route path="activity/*" element={<ViewNavigate to="/activity/metrics" replace />} />
 
                   <Route path="user/*" element={<User />} />
-                  <Route path="*" element={<ViewNavigate to="play" />} />
+                  <Route path="*" element={<NotFound />} />
                 </RetainedSiteRoutes>
               </Suspense>
             )}
