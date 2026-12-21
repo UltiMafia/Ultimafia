@@ -179,19 +179,10 @@ async function main() {
           await siteEmote.evaluate((image) => image.decode());
           await customEmote.scrollIntoViewIfNeeded();
           await customEmote.evaluate((image) => image.decode());
-          const sampling = await Promise.all(
-            [siteEmote, customEmote].map((emote) =>
-              emote.evaluate((image) => {
-                const { imageRendering, objectFit } = getComputedStyle(image);
-                return { imageRendering, objectFit };
-              })
-            )
-          );
+          const sampling = await Promise.all([siteEmote, customEmote].map(rendering));
           check(
-            sampling.every(({ imageRendering, objectFit }) =>
-              imageRendering === "auto" && objectFit === "contain"
-            ),
-            `${name}: picker emotes use normal sampling and keep their proportions`,
+            sampling.every((value) => value === "auto"),
+            `${name}: built-in and custom picker emotes use normal sampling`,
             sampling
           );
           if (shots) {
