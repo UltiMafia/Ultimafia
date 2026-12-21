@@ -30,7 +30,7 @@ import { PageNav } from "components/Nav";
 import { Time } from "components/Basic";
 import { NameWithAvatar } from "pages/User/UserWidgets";
 import { UserContext, SiteInfoContext } from "../../Contexts";
-import { Loading } from "components/Loading";
+import { PageSkeleton } from "components/Skeletons";
 import ReportDetail from "components/ReportDetail";
 import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
 
@@ -169,7 +169,7 @@ export default function Reports({ basePath = "/policy" }) {
   };
 
   if (loading && !selectedReport) {
-    return <Loading />;
+    return <PageSkeleton />;
   }
 
   if (showDetail && selectedReport) {

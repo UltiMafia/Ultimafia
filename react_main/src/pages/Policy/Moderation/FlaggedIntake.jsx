@@ -16,7 +16,7 @@ import { useErrorAlert } from "components/Alerts";
 import { NameWithAvatar } from "pages/User/UserWidgets";
 import { Time } from "components/Basic";
 import { PageNav } from "components/Nav";
-import { Loading } from "components/Loading";
+import { PageSkeleton } from "components/Skeletons";
 
 export default function FlaggedIntake() {
   const { user } = useOutletContext() || {};
@@ -135,7 +135,7 @@ export default function FlaggedIntake() {
   }
 
   if (loading && users.length === 0) {
-    return <Loading small />;
+    return <PageSkeleton />;
   }
 
   const userRows = users.map((flaggedUser) => {

@@ -11,7 +11,7 @@ import { useViewActive } from "../../hooks/useViewActivity";
 
 import "css/play.css";
 
-import { Loading } from "../../components/Loading";
+import { PageSkeleton } from "../../components/Skeletons";
 import LobbyBrowser from "./LobbyBrowser/LobbyBrowser";
 
 // Route components must be created once, at module scope. Calling lazy() inside
@@ -69,7 +69,7 @@ export default function Play(props) {
   return (
     <>
       <div className="inner-content play">
-        <Suspense fallback={<Loading small />}>
+        <Suspense fallback={<PageSkeleton />}>
           <Routes>
             <Route path="/" element={<LobbyBrowser firstPage={props.firstPage} />} />
             <Route path="host" element={<HostBrowser />} />

@@ -8,6 +8,7 @@ import { lazyWithRetry } from "./lib/lazyWithRetry";
 import {
   Route,
   Link,
+  matchRoutes,
   Navigate,
   Routes,
   useLocation,
@@ -34,6 +35,7 @@ import IosBetaTicker from "./components/IosBetaTicker";
 import LeaveGameDialog from "./components/LeaveGameDialog";
 import NavDropdown from "./components/NavDropdown";
 import { Loading } from "./components/Loading";
+import { RouteSkeleton, userPageRoutes } from "./components/RouteSkeleton";
 import { MobileNav } from "./components/MobileNav";
 import { ProfileSheetProvider } from "./components/ProfileSheet";
 import { SheetProvider } from "./components/Sheet";
@@ -148,16 +150,42 @@ function ErrorFallbackNoMain({ error, resetErrorBoundary }) {
 // and the game page reconnected its socket.
 const loadGame = () => import("pages/Game/Game");
 const loadPlay = () => import("pages/Play/Play");
+const loadCommunity = () => import("pages/Community/Community");
+const loadFame = () => import("pages/Fame/Fame");
+const loadLearn = () => import("pages/Learn/Learn");
+const loadPolicy = () => import("pages/Policy/Policy");
+const loadUser = () => import("pages/User/User");
 const Game = lazyWithRetry(loadGame);
 const Play = lazyWithRetry(loadPlay);
-const Community = lazyWithRetry(() => import("pages/Community/Community"));
-const Fame = lazyWithRetry(() => import("pages/Fame/Fame"));
-const Learn = lazyWithRetry(() => import("pages/Learn/Learn"));
-const Policy = lazyWithRetry(() => import("pages/Policy/Policy"));
+const Community = lazyWithRetry(loadCommunity);
+const Fame = lazyWithRetry(loadFame);
+const Learn = lazyWithRetry(loadLearn);
+const Policy = lazyWithRetry(loadPolicy);
 const Metrics = lazyWithRetry(() => import("pages/Activity/Metrics"));
-const User = lazyWithRetry(() => import("pages/User/User"));
+const User = lazyWithRetry(loadUser);
 const Welcome = lazyWithRetry(() => import("pages/Welcome/Welcome"));
 const Banned = lazyWithRetry(() => import("pages/Banned/Banned"));
+
+// Use the router's segment boundaries and ranking for static and dynamic paths.
+const routePreloaders = [
+  { path: "play/*", load: loadPlay },
+  { path: "community/*", load: loadCommunity },
+  { path: "fame/*", load: loadFame },
+  { path: "learn/*", load: loadLearn },
+  { path: "policy/*", load: loadPolicy },
+  {
+    path: "user",
+    load: loadUser,
+    children: userPageRoutes,
+  },
+];
+
+// Fetch parent and child in parallel. Only navigation should trigger error recovery.
+function preloadRoute(pathname) {
+  for (const { route } of matchRoutes(routePreloaders, pathname) ?? []) {
+    route.load().catch(() => {});
+  }
+}
 
 // Resolve the landing route while site metadata loads, before mounting the
 // shell. Signed-in visitors don't need the Firebase sign-in page or a second
@@ -247,6 +275,30 @@ function Main(props) {
     }
   }, [inGame, location.pathname]);
 
+  useEffect(() => {
+    function onIntent(event) {
+      const anchor = event.target?.closest?.("a[href]");
+      if (!anchor) return;
+      let url;
+      try {
+        url = new URL(anchor.href, window.location.origin);
+      } catch (_) {
+        return;
+      }
+      if (url.origin !== window.location.origin) return;
+      preloadRoute(url.pathname);
+    }
+    const events = ["pointerover", "focusin", "pointerdown"];
+    for (const name of events) {
+      document.addEventListener(name, onIntent, { passive: true, capture: true });
+    }
+    return () => {
+      for (const name of events) {
+        document.removeEventListener(name, onIntent, { capture: true });
+      }
+    };
+  }, []);
+
   const siteContent = (
     <AppShell isPhoneDevice={isPhoneDevice} hidden={inGame && !errorContent}>
       <CookieBanner />
@@ -275,7 +327,7 @@ function Main(props) {
             {errorContent ? (
               errorContent
             ) : (
-              <Suspense fallback={<Loading small />}>
+              <Suspense fallback={<RouteSkeleton />}>
                 <RetainedSiteRoutes active={!inGame}>
                   <Route path="welcome" element={<Welcome />} />
                   <Route path="play/*" element={<Play firstPage={firstPage} />} />
