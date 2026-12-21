@@ -14,6 +14,10 @@ const path = require("node:path");
 const VIEWPORTS = [
   { name: "desktop", options: { viewport: { width: 1280, height: 800 } } },
   {
+    name: "desktop-fractional",
+    options: { viewport: { width: 1024, height: 640 }, deviceScaleFactor: 1.25 },
+  },
+  {
     name: "phone",
     options: {
       viewport: { width: 412, height: 839 },
@@ -140,13 +144,12 @@ async function main() {
       const buttonTop = async () => Math.round((await button.boundingBox()).y);
       const rendering = (element) =>
         element.evaluate((node) => getComputedStyle(node).imageRendering);
-      const isPixelArt = (value) => ["pixelated", "crisp-edges"].includes(value);
       const messageEmotes = page.getByTestId("message-emotes");
       check(
-        isPixelArt(await rendering(messageEmotes.locator('[title="happy"]'))) &&
+        (await rendering(messageEmotes.locator('[title="happy"]'))) === "auto" &&
           (await rendering(messageEmotes.locator('[title="Fixture"]'))) === "auto" &&
-          isPixelArt(await rendering(button.locator("img"))),
-        `${name}: built-in message emotes and the picker button use pixel-art sampling; custom message emotes use normal sampling`
+          (await rendering(button.locator("img"))) === "auto",
+        `${name}: message emotes and the picker button use normal sampling`
       );
 
       for (const open of [1, 2]) {
@@ -176,10 +179,20 @@ async function main() {
           await siteEmote.evaluate((image) => image.decode());
           await customEmote.scrollIntoViewIfNeeded();
           await customEmote.evaluate((image) => image.decode());
+          const sampling = await Promise.all(
+            [siteEmote, customEmote].map((emote) =>
+              emote.evaluate((image) => {
+                const { imageRendering, objectFit } = getComputedStyle(image);
+                return { imageRendering, objectFit };
+              })
+            )
+          );
           check(
-            isPixelArt(await rendering(siteEmote)) &&
-              (await rendering(customEmote)) === "auto",
-            `${name}: the picker preserves built-in pixels and leaves uploads on normal sampling`
+            sampling.every(({ imageRendering, objectFit }) =>
+              imageRendering === "auto" && objectFit === "contain"
+            ),
+            `${name}: picker emotes use normal sampling and keep their proportions`,
+            sampling
           );
           if (shots) {
             await page.screenshot({

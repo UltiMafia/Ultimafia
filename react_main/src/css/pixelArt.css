@@ -1,8 +1,6 @@
-/* Opt in only for known pixel art. Uploads and ordinary illustrations use
-   the browser's normal sampling. The picker identifies bundled emotes by
-   their URL fragment because its library owns the image elements. */
-.pixel-art,
-.EmojiPickerReact img[src$="#pixel-art"] {
+/* Opt in for hard-edged artwork. Emotes use normal sampling because
+   fractional scaling with hard edges distorts small faces. */
+.pixel-art {
   image-rendering: pixelated;
   image-rendering: crisp-edges;
 }

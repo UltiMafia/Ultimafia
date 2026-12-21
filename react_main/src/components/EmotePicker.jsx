@@ -130,9 +130,9 @@ function EmotePicker({ onEmoteSelected, className = "", players }) {
     return {
       id: emoteName,
       names: [emoteName],
-      imgUrl: `${require(
+      imgUrl: require(
         `images/emotes/${emote.name.toLowerCase()}.${emote.type}`
-      )}#pixel-art`,
+      ),
     };
   });
 
@@ -184,7 +184,7 @@ function EmotePicker({ onEmoteSelected, className = "", players }) {
             border: `1px solid ${theme.palette.primary.main}`,
           }}
         >
-          <img className="pixel-art" src={happy} alt="Emotes" />
+          <img src={happy} alt="Emotes" />
         </Button>
       </Tooltip>
       <Popover
@@ -206,8 +206,9 @@ function EmotePicker({ onEmoteSelected, className = "", players }) {
       >
         <Box
           ref={observeContent}
-          sx={{
-            bgcolor: "var(--scheme-color)",
+            sx={{
+              "& .EmojiPickerReact img.epr-emoji-img": { objectFit: "contain" },
+              bgcolor: "var(--scheme-color)",
             color: "var(--scheme-color-text)",
             border: `1px solid ${theme.palette.divider}`,
           }}

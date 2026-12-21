@@ -7,7 +7,7 @@ export function Emote(props) {
 
   return (
     <div
-      className="emote pixel-art"
+      className="emote"
       title={emote.name}
       style={{
         backgroundImage: `url('${require(`images/emotes/${emote.name.toLowerCase()}.${

@@ -59,7 +59,7 @@ export default function ModerationSideDrawer({
           boxShadow: "0px 2px 4px rgba(0, 0, 0, 0.2)",
         }}
       >
-        <img className="pixel-art" src={hammer} />
+        <img src={hammer} />
       </IconButton>
       <Paper
         onClick={() => setOpen(true)}

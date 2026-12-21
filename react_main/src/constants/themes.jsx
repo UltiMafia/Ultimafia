@@ -25,10 +25,10 @@ const CUSTOM_EXPAND_ICON = (
     }}
   >
     <div className="expandIconWrapper">
-      <img className="pixel-art" src={surprised} />
+      <img src={surprised} />
     </div>
     <div className="collapsIconWrapper">
-      <img className="pixel-art" src={sad} />
+      <img src={sad} />
     </div>
   </Box>
 );

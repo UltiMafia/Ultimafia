@@ -358,7 +358,6 @@ function StrategiesBase({
           data-testid="strategy-row"
           expandIcon={
             <img
-              className="pixel-art"
               src={isExpanded ? surprisedFace : sadFace}
               alt={isExpanded ? "Collapse" : "Expand"}
               width={24}
