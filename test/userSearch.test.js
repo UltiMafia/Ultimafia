@@ -52,7 +52,8 @@ function createAggregate(records) {
                 spec.$regexMatch.regex,
                 spec.$regexMatch.options || ""
               );
-              out[field] = re.test(spec.$regexMatch.input);
+              assert.strictEqual(spec.$regexMatch.input, "$name");
+              out[field] = re.test(r.name);
             } else if (spec.$strLenCP) {
               assert.strictEqual(spec.$strLenCP, "$name");
               out[field] = Array.from(r.name).length;
@@ -217,6 +218,15 @@ describe("user search with hyphens", function () {
     const search = createSearchHandler(sampleUsers());
     const names = (await search("butt-head")).map((u) => u.name);
     assert.strictEqual(names[0], "Butt-Head");
+  });
+
+  it("/api/user/searchName ranks a prefix ahead of a shorter substring match", async function () {
+    const search = createSearchHandler([
+      makeUser("u1", "XButt-H"),
+      makeUser("u2", "Butt-Head"),
+    ]);
+    const names = (await search("Butt-H")).map((u) => u.name);
+    assert.deepStrictEqual(names, ["Butt-Head", "XButt-H"]);
   });
 
   it("/api/user/searchName still supports partial names", async function () {
