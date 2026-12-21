@@ -503,6 +503,8 @@ var schemas = {
     ],
     skillRefunded: { type: Boolean, default: false },
   })
+    // Finished game lists sort by endTime and use _id to break ties.
+    .index({ endTime: -1, _id: -1 })
     // Profile game counts and the paged game history filter on users and
     // sort by endTime; without this both were full collection scans.
     .index({ users: 1, endTime: -1 })
