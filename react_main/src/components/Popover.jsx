@@ -897,6 +897,7 @@ export function parseGamePopover(game) {
     if (isKudos) {
       trophies.push(
         <img
+          className="pixel-art"
           src={KUDOS_ICON}
           alt="Kudos"
           width="20px"

@@ -14,6 +14,10 @@ const path = require("node:path");
 const VIEWPORTS = [
   { name: "desktop", options: { viewport: { width: 1280, height: 800 } } },
   {
+    name: "desktop-fractional",
+    options: { viewport: { width: 1024, height: 640 }, deviceScaleFactor: 1.25 },
+  },
+  {
     name: "phone",
     options: {
       viewport: { width: 412, height: 839 },
@@ -124,6 +128,9 @@ async function main() {
         errors.push("blocked external request " + u.origin);
         return route.abort();
       });
+      await page.route("**/uploads/fixture.png", (route) =>
+        route.fulfill({ path: path.resolve(__dirname, "../src/images/emotes/glad.png") })
+      );
       await page.goto(url);
       await page.waitForFunction(() => window.__emotePickerReady);
       const vp = options.viewport;
@@ -135,6 +142,15 @@ async function main() {
         r.right <= vp.width;
       const button = page.locator("button:has(img[alt='Emotes'])");
       const buttonTop = async () => Math.round((await button.boundingBox()).y);
+      const rendering = (element) =>
+        element.evaluate((node) => getComputedStyle(node).imageRendering);
+      const messageEmotes = page.getByTestId("message-emotes");
+      check(
+        (await rendering(messageEmotes.locator('[title="happy"]'))) === "auto" &&
+          (await rendering(messageEmotes.locator('[title="Fixture"]'))) === "auto" &&
+          (await rendering(button.locator("img"))) === "auto",
+        `${name}: message emotes and the picker button use normal sampling`
+      );
 
       for (const open of [1, 2]) {
         await button.click();
@@ -156,6 +172,33 @@ async function main() {
             path: path.join(shots, `${name}-open${open}.png`),
           });
         if (open === 2) {
+          const picker = page.locator(".EmojiPickerReact");
+          const siteEmote = picker.locator('img[alt=":)"]').first();
+          const customEmote = picker.locator('img[alt=":fixture:"]').first();
+          await siteEmote.scrollIntoViewIfNeeded();
+          await siteEmote.evaluate((image) => image.decode());
+          await customEmote.scrollIntoViewIfNeeded();
+          await customEmote.evaluate((image) => image.decode());
+          const styles = await Promise.all(
+            [siteEmote, customEmote].map((emote) =>
+              emote.evaluate((image) => {
+                const { imageRendering, objectFit } = getComputedStyle(image);
+                return { imageRendering, objectFit };
+              })
+            )
+          );
+          check(
+            styles.every(({ imageRendering, objectFit }) =>
+              imageRendering === "auto" && objectFit === "contain"
+            ),
+            `${name}: picker emotes use normal sampling and keep their proportions`,
+            styles
+          );
+          if (shots) {
+            await page.screenshot({
+              path: path.join(shots, `${name}-pixel-emotes.png`),
+            });
+          }
           await page.getByRole("button", { name: /Stickers/ }).click();
           await settle(page);
           const s = await popoverRect(page);

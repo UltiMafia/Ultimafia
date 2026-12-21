@@ -52,6 +52,7 @@ import { gameIdAt, useHostedGameSession } from "./hooks/useHostedGameSession";
 import { StartSpectating, useSpectatorEntry } from "./hooks/useSpectatorEntry";
 import { browserReservesBottomSafeArea } from "./utils/platform";
 import "css/main.css";
+import "css/pixelArt.css";
 import "css/accessibility.css";
 
 import SiteNavigation from "./components/SiteNavigation";

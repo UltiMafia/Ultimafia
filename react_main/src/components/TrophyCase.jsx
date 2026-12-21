@@ -93,7 +93,7 @@ export default function TrophyCase({
           <img
             src={trophyIcon}
             alt={keyboardAccessible ? "" : `${trophy.name} ${trophyLabel} trophy`}
-            className="trophy-icon"
+            className="trophy-icon pixel-art"
             style={{ height: 30, width: "auto", maxWidth: 30, objectFit: "contain" }}
           />
         </Box>

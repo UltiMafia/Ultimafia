@@ -85,7 +85,7 @@ export default function CompetitiveFaq() {
           mb: 0.5,
         }}
       >
-        <img src={POINTS_ICON} />
+        <img className="pixel-art" src={POINTS_ICON} />
         <Typography variant="h3">What are fortune points?</Typography>
       </Stack>
       <Typography paragraph>
@@ -129,7 +129,7 @@ export default function CompetitiveFaq() {
           mb: 0.5,
         }}
       >
-        <img src={PRESTIGE_ICON} />
+        <img className="pixel-art" src={PRESTIGE_ICON} />
         <Typography variant="h3" gutterBottom>
           How many prestige points do I earn if I place in a round?
         </Typography>
