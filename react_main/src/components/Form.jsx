@@ -563,6 +563,7 @@ export default function Form({
                 onChange={(e) => onFieldChange(e, field)}
                 helperText={field.extraInfo}
                 label={compact ? field.label : undefined}
+                slotProps={{ formHelperText: { component: "div" } }}
                 SelectProps={{
                   // Show selected option with its font / animation preview
                   renderValue: (selected) => {
@@ -626,9 +627,11 @@ export default function Form({
                     onChange={(e, value) =>
                       onFieldChange({ target: { value } }, field)
                     }
-                    helperText={field.extraInfo}
-                    label={compact ? field.label : undefined}
+                    aria-label={field.label}
                   />
+                  {field.extraInfo && (
+                    <FormHelperText component="div">{field.extraInfo}</FormHelperText>
+                  )}
                 </Stack>
               </Paper>
             </FormField>

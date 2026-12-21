@@ -51,6 +51,9 @@ async function main() {
     const page = await browser.newPage();
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
+    page.on("console", (message) => {
+      if (message.text().includes("Blocked aria-hidden")) errors.push("hidden focus");
+    });
     await page.route("**/*", (route) => {
       const u = new URL(route.request().url());
       if (u.protocol === "data:" || u.hostname === "127.0.0.1") return route.continue();
@@ -88,6 +91,25 @@ async function main() {
         "1 admin: accept 0 of 1 needed, deny 1 of 1 needed",
         "0 admins: nobody can vote",
       ]));
+    const trigger = page.getByRole("button", { name: "menu", exact: true });
+    await trigger.press("Enter");
+    const search = page.getByPlaceholder(/Command Name/);
+    const ban = page.getByRole("button", { name: "Ban", exact: true });
+    await ban.waitFor({ timeout: 5000 });
+    await search.fill("no such command");
+    await ban.waitFor({ state: "hidden" });
+    const searchVisible = await search.isVisible();
+    check("empty command search stays open", () => assert.ok(searchVisible));
+    await search.fill("");
+    await ban.press("Enter");
+    await page.getByRole("dialog").waitFor({ timeout: 5000 });
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog").waitFor({ state: "hidden", timeout: 5000 });
+    await page.waitForFunction(() => document.activeElement.textContent === "Ban");
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.activeElement.getAttribute("aria-label") === "menu");
+    const focused = await trigger.evaluate((node) => node === document.activeElement);
+    check("Escape restores focus to the profile trigger", () => assert.ok(focused));
     check("no page errors or external requests", () => assert.deepEqual(errors, []));
   } finally {
     if (browser) await browser.close();

@@ -2,7 +2,12 @@
 // definitions and exposes the Ban and Unban forms and the appeal tally text.
 import React from "react";
 import ReactDOM from "react-dom";
-import { SiteInfoContext } from "../src/Contexts";
+import { BrowserRouter } from "react-router-dom";
+import { ThemeProvider, createTheme } from "@mui/material";
+import { SiteInfoContext, UserContext } from "../src/Contexts";
+import ModerationSideDrawer from "../src/components/ModerationSideDrawer";
+import ModerationSideDrawerTrigger from "../src/components/ModerationSideDrawerTrigger";
+import ViewOverlayBoundary from "../src/components/ViewOverlayBoundary";
 import {
   formatAppealTally,
   useModCommands,
@@ -33,10 +38,33 @@ function Probe() {
   return <div>ready</div>;
 }
 
+// Profile mounts the drawer on demand, unlike forums where it is already mounted.
+function ProfileDrawer() {
+  const [open, setOpen] = React.useState(false);
+  return (
+    <ViewOverlayBoundary active>
+      <div className="app-shell">
+        <ModerationSideDrawerTrigger open={open} onOpen={() => setOpen(true)} />
+        {open && (
+          <ModerationSideDrawer open setOpen={setOpen} showTrigger={false}
+            prefilledArgs={{ userId: "fixture" }} />
+        )}
+      </div>
+    </ViewOverlayBoundary>
+  );
+}
+
 ReactDOM.render(
-  <SiteInfoContext.Provider value={{ showAlert() {} }}>
-    <Probe />
-  </SiteInfoContext.Provider>,
+  <BrowserRouter>
+    <ThemeProvider theme={createTheme()}>
+      <SiteInfoContext.Provider value={{ showAlert() {} }}>
+        <UserContext.Provider value={{ perms: { ban: true }, settings: {} }}>
+          <Probe />
+          <ProfileDrawer />
+        </UserContext.Provider>
+      </SiteInfoContext.Provider>
+    </ThemeProvider>
+  </BrowserRouter>,
   document.getElementById("root"),
 );
 window.__modCommandsReady = true;

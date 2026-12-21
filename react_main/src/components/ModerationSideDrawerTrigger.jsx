@@ -32,7 +32,7 @@ export default function ModerationSideDrawerTrigger({
           boxShadow: "0px 2px 4px rgba(0, 0, 0, 0.2)",
         }}
       >
-        <img src={hammer} />
+        <img src={hammer} alt="" />
       </IconButton>
       <Paper
         onClick={onOpen}
