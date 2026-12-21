@@ -169,6 +169,31 @@ const mime = { ".html": "text/html", ".js": "application/javascript", ".css": "t
       page.once("dialog", (dialog) => dialog.dismiss());
       await page.getByRole("button", { name: "Delete deck" }).click();
       assert.equal(await page.evaluate(() => window.__deckFixture.posts.length), 0);
+      if (width === 1440 && palette === "dark") {
+        await page.goto(origin + "/play/wordDecks?delayVote=1");
+        await page.getByRole("button", { name: "Upvote" }).click();
+        await page.waitForFunction(() => !!window.__deckFixture.finishVote);
+        await page.getByRole("tab", { name: "Yours" }).click();
+        const mine = page.locator('[data-deck-id="mine"]');
+        await mine.waitFor();
+        await page.evaluate(() => window.__deckFixture.finishVote());
+        assert.equal(await mine.count(), 1, "late vote replaced the Yours list");
+        assert.equal(await page.locator('[data-deck-id="word1"]').count(), 0);
+
+        for (const uncensored of [false, true]) {
+          await page.goto(origin + "/play/wordDecks?filterTest=1" + (uncensored ? "&uncensored=1" : ""));
+          const row = page.locator('[data-deck-id="word1"]');
+          await row.getByRole("button", { name: "View deck Words" }).click();
+          const details = page.locator(".MuiPopover-paper").last();
+          await details.getByText("Words (20)").waitFor();
+          const description = await row.getByText(/^Example:/).innerText();
+          assert.equal(description === "Example: shit", uncensored);
+          assert.ok((await details.innerText()).includes(description));
+          const words = await details.getByText(/, wordb, wordc/).innerText();
+          assert.equal(words.startsWith("shit, "), uncensored);
+          assert.equal(/\bshit\b/i.test(await row.innerText()), uncensored);
+        }
+      }
       assert.deepEqual(errors, []);
       await page.close();
       console.log(`PASS deck and directory workflows ${palette} at ${width}px`);

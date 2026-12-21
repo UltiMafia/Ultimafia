@@ -267,7 +267,6 @@ export default function WordDeckSelector() {
                 deck={deck}
                 own={listType === "yours"}
                 deleting={deletingId === deck.id}
-                decks={decks}
                 setDecks={setDecks}
                 onDel={onDelDeck}
               />
@@ -291,19 +290,45 @@ function WordDeckRow(props) {
   const siteInfo = useContext(SiteInfoContext);
   const navigate = useNavigate();
   const [redirect, setRedirect] = useState(false);
+  const filterDetails = React.useCallback(
+    (data) => {
+      data.description = filterProfanity(data.description, user.settings);
+      if (Array.isArray(data.words)) {
+        data.words = data.words.map((word) => filterProfanity(word, user.settings));
+      }
+    },
+    [user.settings]
+  );
   const popoverProps = usePopover({
     path: `/api/wordDeck/${deck.id}`,
     type: "wordDeck",
+    postprocessData: filterDetails,
   });
 
-  const wordPreview = deck.wordPreview || deck.words || [];
+  const wordPreview = (deck.wordPreview || deck.words || [])
+    .slice(0, 5)
+    .map((word) => filterProfanity(word, user.settings));
   const wordCount =
     deck.wordCount != null ? deck.wordCount : (deck.words || []).length;
-  const previewText = wordPreview.slice(0, 5).join(", ");
+  const previewText = wordPreview.join(", ");
   const displayName = filterProfanity(deck.name || "", user.settings);
   const canEdit = own && !deck.isDefault;
 
   if (redirect) return <Navigate to={redirect} />;
+
+  function onVote({ id, vote }) {
+    props.setDecks((current) =>
+      current.map((entry) =>
+        entry.id === id
+          ? {
+              ...entry,
+              vote,
+              voteCount: (entry.voteCount ?? 0) + vote - (entry.vote ?? 0),
+            }
+          : entry
+      )
+    );
+  }
 
   function onHost() {
     localStorage.setItem("hostOptions.wordDeck", deck.id);
@@ -334,8 +359,7 @@ function WordDeckRow(props) {
             <VoteWidget
               item={deck}
               itemType="wordDeck"
-              itemHolder={props.decks}
-              setItemHolder={props.setDecks}
+              setItemHolder={onVote}
             />
           )}
           <InfoPopover
