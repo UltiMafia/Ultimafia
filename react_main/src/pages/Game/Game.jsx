@@ -3649,10 +3649,8 @@ function ReplyReference(props) {
     setTimeout(() => row.classList.remove("reply-jump-highlight"), 1600);
   }
 
-  let className = `reply-reference reply-reference-${dense ? "dense" : layout === "defaultLarge" ? "large" : "default"}`;
-  if (dense && timestamps) className += " reply-reference-timestamps";
-
-  return (
+  const className = `reply-reference reply-reference-${dense ? "dense" : layout === "defaultLarge" ? "large" : "default"}`;
+  const reference = (
     <div
       className={className}
       title={`Replying to ${reply.senderName}`}
@@ -3718,6 +3716,10 @@ function ReplyReference(props) {
       </span>
     </div>
   );
+
+  return dense && timestamps ? (
+    <div className="reply-reference-timestamps">{reference}</div>
+  ) : reference;
 }
 
 const MessageRow = React.memo(function MessageRow(props) {
