@@ -6,6 +6,8 @@ import ReactDOM from "react-dom";
 import { BrowserRouter } from "react-router-dom";
 import { CssBaseline, ThemeProvider } from "@mui/material";
 import { Header } from "../src/Main";
+import { MobileNav } from "../src/components/MobileNav";
+import { useIsPhoneDevice } from "../src/hooks/useIsPhoneDevice";
 import { getSiteTheme } from "../src/constants/themes";
 import { SiteInfoContext, UserContext } from "../src/Contexts";
 import "../src/css/main.css";
@@ -29,6 +31,7 @@ const siteInfo = { cacheVal: 1, showAlert() {} };
 
 function Fixture() {
   const [collapsed, setCollapsed] = React.useState(false);
+  const isPhone = useIsPhoneDevice();
   React.useLayoutEffect(() => {
     document.documentElement.style.setProperty("--sidebar-width", collapsed ? "64px" : "240px");
   }, [collapsed]);
@@ -40,6 +43,7 @@ function Fixture() {
           <BrowserRouter>
             <Header collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)}
               setShowAnnouncementTemporarily={() => {}} />
+            {isPhone && <MobileNav />}
           </BrowserRouter>
         </SiteInfoContext.Provider>
       </UserContext.Provider>

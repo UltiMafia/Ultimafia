@@ -3,41 +3,10 @@ import { NavLink } from "react-router-dom";
 import { Box, IconButton, Stack, Tooltip, Typography } from "@mui/material";
 import SiteLogo from "./SiteLogo";
 import UiIcon from "./ui/UiIcon";
-
-const sections = [
-  ["Main", [
-    ["Games", "/play", "shapes"],
-    ["Forums", "/community/forums", "comments"],
-    ["Users", "/community/users", "users"],
-    ["Learn", "/learn/games", "book"],
-    ["Tutorial", "/play/tutorial", "graduation-cap"],
-    ["Hall of Fame", "/fame/hall-of-fame", "crown"],
-  ]],
-  ["Play", [
-    ["Host a game", "/play/host", "plus", "member"],
-    ["Create setup", "/play/create", "pencil", "member"],
-    ["Competitive", "/fame/competitive", "trophy"],
-    ["Stock Market", "/fame/stocks", "chart-line"],
-    ["Character decks", "/play/decks", "briefcase", "member"],
-    ["Word decks", "/play/wordDecks", "notebook", "member"],
-  ]],
-  ["Community", [
-    ["Families", "/community/families", "users-crown"],
-    ["Metrics", "/activity/metrics", "analytics", "member"],
-    ["Feedback", "/community/feedback", "lightbulb"],
-    ["Contributors", "/fame/contributors", "code"],
-    ["Donors", "/fame/donors", "box-heart"],
-  ]],
-  ["Help", [
-    ["Glossary", "/learn/glossary", "search"],
-    ["Rules", "/policy/rules", "flag"],
-    ["Moderation", "/policy/moderation", "badge-check"],
-    ["Invoices", "/policy/invoices", "receipt", "owner"],
-  ]],
-];
+import { visibleSiteNavigation } from "../lib/siteNavigation";
 
 export default function SiteNavigation({ user, collapsed, onToggle, children }) {
-  const isOwner = user.groups?.some(group => group?.name === "Owner");
+  const sections = visibleSiteNavigation(user);
   const toggleLabel = collapsed ? "Expand sidebar" : "Collapse sidebar";
   return (
     <Stack component="aside" sx={{
@@ -58,32 +27,28 @@ export default function SiteNavigation({ user, collapsed, onToggle, children }) 
         flex: 1, minHeight: 0, overflowY: "auto", overscrollBehavior: "contain",
         px: 1, pb: 1,
       }}>
-        {sections.map(([heading, links], index) => (
+        {sections.map(({ heading, links }, index) => (
           <Box key={heading} sx={index ? { mt: 1, pt: 1, borderTop: 1, borderColor: "divider" } : {}}>
             {!collapsed && index > 0 && (
               <Typography component="div" variant="caption" sx={{
                 px: 1.5, pb: 0.5, fontWeight: 700, color: "text.secondary", textTransform: "uppercase",
               }}>{heading}</Typography>
             )}
-            {links.map(([label, path, icon, access]) => {
-              if (access === "member" && !user.loggedIn) return null;
-              if (access === "owner" && !isOwner) return null;
-              return (
-                <Tooltip key={path} title={collapsed ? label : ""} placement="right">
-                  <Box component={NavLink} to={path} end={path === "/play"} aria-label={label} sx={{
-                    display: "flex", alignItems: "center", gap: 1.5, height: 38,
-                    justifyContent: collapsed ? "center" : "flex-start",
-                    px: collapsed ? 0 : 1.5, borderRadius: 1, color: "text.primary",
-                    typography: "body2", fontWeight: 500,
-                    "&:hover": { bgcolor: "action.hover", textDecoration: "none" },
-                    '&[aria-current="page"]': { bgcolor: "action.selected", color: "primary.main" },
-                  }}>
-                    <UiIcon name={icon} />
-                    {!collapsed && label}
-                  </Box>
-                </Tooltip>
-              );
-            })}
+            {links.map(({ label, path, icon }) => (
+              <Tooltip key={path} title={collapsed ? label : ""} placement="right">
+                <Box component={NavLink} to={path} end={path === "/play"} aria-label={label} sx={{
+                  display: "flex", alignItems: "center", gap: 1.5, height: 38,
+                  justifyContent: collapsed ? "center" : "flex-start",
+                  px: collapsed ? 0 : 1.5, borderRadius: 1, color: "text.primary",
+                  typography: "body2", fontWeight: 500,
+                  "&:hover": { bgcolor: "action.hover", textDecoration: "none" },
+                  '&[aria-current="page"]': { bgcolor: "action.selected", color: "primary.main" },
+                }}>
+                  <UiIcon name={icon} />
+                  {!collapsed && label}
+                </Box>
+              </Tooltip>
+            ))}
           </Box>
         ))}
       </Box>
