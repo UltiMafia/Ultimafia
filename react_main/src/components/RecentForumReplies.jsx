@@ -8,6 +8,12 @@ import { Time } from "components/Basic";
 import LobbySidebarPanel from "pages/Play/LobbyBrowser/LobbySidebarPanel";
 import { useViewActive } from "../hooks/useViewActivity";
 
+const rowHeight = 44;
+const replyLimit = 5;
+// Reserve the same rows and Stack spacing even when the API returns fewer replies.
+const replyHeight = (theme) =>
+  `calc(${rowHeight * replyLimit}px + ${theme.spacing(replyLimit - 1)})`;
+
 function ActivityRowSkeleton() {
   return (
     <Box
@@ -16,7 +22,7 @@ function ActivityRowSkeleton() {
         alignItems: "center",
         gap: 1,
         minWidth: 0,
-        minHeight: 44,
+        minHeight: rowHeight,
       }}
     >
       <Skeleton variant="circular" width={20} height={20} />
@@ -41,7 +47,7 @@ function ForumActivitySkeleton() {
         Recent Replies
       </Typography>
       <Stack spacing={1}>
-        {Array.from({ length: 5 }).map((_, index) => (
+        {Array.from({ length: replyLimit }).map((_, index) => (
           <ActivityRowSkeleton key={index} />
         ))}
       </Stack>
@@ -99,7 +105,7 @@ export function RecentForumReplies() {
         threads.sort((a, b) => (b.date || 0) - (a.date || 0));
         replies.sort((a, b) => (b.date || 0) - (a.date || 0));
         setNewestThreads(threads.slice(0, 1));
-        setRecentReplies(replies.slice(0, 5));
+        setRecentReplies(replies.slice(0, replyLimit));
       } catch (e) {
         // Silently ignore; show empty state below
         if (!cancelled) {
@@ -134,11 +140,11 @@ export function RecentForumReplies() {
         Newest Thread
       </Typography>
       {newestThreads.length === 0 ? (
-        <Typography variant="body2" sx={{ mb: 1 }}>
-          No recent replies.
+        <Typography variant="body2" sx={{ mb: 1, minHeight: rowHeight }}>
+          No recent threads.
         </Typography>
       ) : (
-        <Stack spacing={1} sx={{ mb: 1 }}>
+        <Stack spacing={1} sx={{ mb: 1, minHeight: rowHeight }}>
           {newestThreads.map((item) => {
             const link = `/community/forums/thread/${item.threadId}`;
             return (
@@ -187,9 +193,9 @@ export function RecentForumReplies() {
         Recent Replies
       </Typography>
       {recentReplies.length === 0 ? (
-        <Typography variant="body2">No recent replies.</Typography>
+        <Typography variant="body2" sx={{ minHeight: replyHeight }}>No recent replies.</Typography>
       ) : (
-        <Stack spacing={1}>
+        <Stack spacing={1} sx={{ minHeight: replyHeight }}>
           {recentReplies.map((item) => {
             const link = `/community/forums/thread/${item.threadId}?reply=${item.replyId}`;
             return (

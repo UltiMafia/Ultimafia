@@ -61,12 +61,13 @@ async function main() {
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     let forumRequests = 0;
+    let categories = forumCategories;
     await page.route("**/*", async (route) => {
       const url = new URL(route.request().url());
       if (url.pathname === "/api/forums/categories") {
         forumRequests += 1;
         await new Promise((resolve) => setTimeout(resolve, 500));
-        return route.fulfill({ contentType: "application/json", body: JSON.stringify(forumCategories) });
+        return route.fulfill({ contentType: "application/json", body: JSON.stringify(categories) });
       }
       if (url.protocol === "data:" || url.hostname === "127.0.0.1") return route.continue();
       return route.abort();
@@ -90,6 +91,14 @@ async function main() {
     const loadedHeight = await panel.evaluate((el) => el.getBoundingClientRect().height);
     check(forumRequests >= 1, "forum activity fetched", forumRequests);
     check(Math.abs(skeletonHeight - loadedHeight) <= 1, "forum activity skeleton matches loaded height", { skeletonHeight, loadedHeight });
+    const board = forumCategories[0].boards[0];
+    for (const count of [1, 0]) {
+      categories = [{ boards: [{ recentReplies: board.recentReplies.slice(0, count) }] }];
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await page.getByText(count ? "Fixture reply 1" : "No recent replies.").waitFor({ timeout: 5000 });
+      const height = await panel.evaluate((el) => el.getBoundingClientRect().height);
+      check(Math.abs(skeletonHeight - height) <= 1, `forum height with ${count} replies and no threads`, height);
+    }
     check(errors.length === 0, "no page errors", errors);
   } finally {
     if (browser) await browser.close();

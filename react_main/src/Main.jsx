@@ -8,6 +8,7 @@ import { lazyWithRetry } from "./lib/lazyWithRetry";
 import {
   Route,
   Link,
+  matchRoutes,
   Navigate,
   Routes,
   useLocation,
@@ -170,29 +171,34 @@ const User = lazyWithRetry(loadUser);
 const Welcome = lazyWithRetry(() => import("pages/Welcome/Welcome"));
 const Banned = lazyWithRetry(() => import("pages/Banned/Banned"));
 
+// Use the router's segment boundaries and ranking for static and dynamic paths.
 const routePreloaders = [
-  ["/play", loadPlay],
-  ["/community", loadCommunity],
-  ["/fame", loadFame],
-  ["/learn", loadLearn],
-  ["/policy", loadPolicy],
-  ["/user/settings", [loadUser, loadSettings]],
-  ["/user/shop", [loadUser, loadShop]],
-  ["/user/notifications", [loadUser, loadInbox]],
-  ["/user/inbox", [loadUser, loadInbox]],
-  ["/user/developer", [loadUser, loadDeveloperApi]],
-  ["/user/family/", [loadUser, loadFamily]],
-  ["/user/", [loadUser, loadProfile]],
-  ["/user", [loadUser, loadProfile]],
+  { path: "play/*", load: loadPlay },
+  { path: "community/*", load: loadCommunity },
+  { path: "fame/*", load: loadFame },
+  { path: "learn/*", load: loadLearn },
+  { path: "policy/*", load: loadPolicy },
+  {
+    path: "user",
+    load: loadUser,
+    children: [
+      { index: true, load: loadProfile },
+      { path: ":userId", load: loadProfile },
+      { path: "settings/*", load: loadSettings },
+      { path: "shop", load: loadShop },
+      { path: "notifications", load: loadInbox },
+      { path: "inbox", load: loadInbox },
+      { path: "developer", load: loadDeveloperApi },
+      { path: "family/:familyId", load: loadFamily },
+    ],
+  },
 ];
 
-// Start fetching the route module on link intent. Navigation then updates the
-// page in one commit instead of flashing the full-page loading fallback.
+// Fetch parent and child in parallel. Only navigation should trigger error recovery.
 function preloadRoute(pathname) {
-  const match = routePreloaders.find(([prefix]) => pathname.startsWith(prefix));
-  if (!match) return;
-  const loaders = Array.isArray(match[1]) ? match[1] : [match[1]];
-  for (const load of loaders) load().catch(() => {});
+  for (const { route } of matchRoutes(routePreloaders, pathname) ?? []) {
+    route.load().catch(() => {});
+  }
 }
 
 // Resolve the landing route while site metadata loads, before mounting the
@@ -306,29 +312,6 @@ function Main(props) {
       }
     };
   }, []);
-
-  useEffect(() => {
-    if (loading) return;
-    // Warm the primary section modules when idle so ordinary link travel does
-    // not wait on a lazy route chunk.
-    const loaders = [
-      loadPlay,
-      loadCommunity,
-      loadFame,
-      loadLearn,
-      loadPolicy,
-      loadUser,
-    ];
-    const run = () => {
-      for (const load of loaders) load().catch(() => {});
-    };
-    if (typeof window.requestIdleCallback === "function") {
-      const id = window.requestIdleCallback(run, { timeout: 3000 });
-      return () => window.cancelIdleCallback(id);
-    }
-    const id = window.setTimeout(run, 800);
-    return () => window.clearTimeout(id);
-  }, [loading]);
 
   const siteContent = (
     <AppShell isPhoneDevice={isPhoneDevice} hidden={inGame && !errorContent}>
