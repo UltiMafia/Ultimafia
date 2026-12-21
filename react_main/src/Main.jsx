@@ -2,7 +2,6 @@ import React, {
   useState,
   useContext,
   useEffect,
-  useLayoutEffect,
   Suspense,
 } from "react";
 import { lazyWithRetry } from "./lib/lazyWithRetry";
@@ -204,26 +203,6 @@ function Main(props) {
   const location = useLocation();
   const isFamePage =
     location.pathname === "/fame" || location.pathname.startsWith("/fame/");
-  const narrowDesktop = useMediaQuery("(max-width: 1199px)");
-  const [collapsed, setCollapsed] = useState(() => {
-    const saved = localStorage.getItem("sidebarCollapsed");
-    return saved === null ? null : saved === "true";
-  });
-  const sidebarCollapsed = collapsed ?? narrowDesktop;
-  const toggleSidebar = () => {
-    setCollapsed(!sidebarCollapsed);
-    localStorage.setItem("sidebarCollapsed", String(!sidebarCollapsed));
-  };
-  // Portaled UI such as Snackbar sits outside .app-shell, so expose the
-  // sidebar width on the root element.
-  useLayoutEffect(() => {
-    const root = document.documentElement;
-    root.style.setProperty(
-      "--sidebar-width",
-      sidebarCollapsed ? "64px" : "240px"
-    );
-    return () => root.style.removeProperty("--sidebar-width");
-  }, [sidebarCollapsed]);
   // Size the phone shell and game session to the visual viewport.
   useAppViewport();
 
@@ -269,35 +248,10 @@ function Main(props) {
   }, [inGame, location.pathname]);
 
   const siteContent = (
-    <Stack
-      className="app-shell"
-      sx={{
-        backgroundColor: "background.paper",
-        // Kept mounted, not unmounted, while a game is displayed.
-        display: inGame && !errorContent ? "none" : undefined,
-        ...(isPhoneDevice
-          ? {
-              // A fixed frame that reaches the screen edge. The site bottom nav
-              // does not move with the on-screen keyboard (the keyboard covers
-              // it); only the game session insets for the keyboard.
-              position: "fixed",
-              top: 0,
-              left: 0,
-              right: 0,
-              bottom: 0,
-              overflow: "hidden",
-            }
-          : {
-              minHeight: "100dvh",
-              paddingLeft: "var(--sidebar-width)",
-            }),
-      }}
-    >
+    <AppShell isPhoneDevice={isPhoneDevice} hidden={inGame && !errorContent}>
       <CookieBanner />
       <IosBetaTicker />
       <Header
-        collapsed={sidebarCollapsed}
-        onToggle={toggleSidebar}
         setShowAnnouncementTemporarily={setShowAnnouncementTemporarily}
       />
       <Stack ref={siteWrapper} direction="row" className="site-wrapper" sx={{
@@ -349,7 +303,7 @@ function Main(props) {
           menu and the pages themselves. */}
       {!isPhoneDevice && <Footer />}
       {isPhoneDevice && <MobileNav />}
-    </Stack>
+    </AppShell>
   );
 
   // The game session is rendered outside the route table so that navigating
@@ -444,7 +398,50 @@ function Main(props) {
   );
 }
 
-export function Header({ setShowAnnouncementTemporarily, collapsed, onToggle }) {
+const SidebarContext = React.createContext(null);
+
+// Keep the page children stable on toggle. Only the shell, sidebar and
+// portaled game warning need the width; inheriting it from :root restyles the page.
+export function AppShell({ isPhoneDevice, hidden, children }) {
+  const narrowDesktop = useMediaQuery("(max-width: 1199px)");
+  const [preference, setPreference] = useState(() => {
+    const saved = localStorage.getItem("sidebarCollapsed");
+    return saved === null ? null : saved === "true";
+  });
+  const collapsed = preference ?? narrowDesktop;
+  const width = collapsed ? "64px" : "240px";
+  const onToggle = () => {
+    setPreference(!collapsed);
+    localStorage.setItem("sidebarCollapsed", String(!collapsed));
+  };
+
+  return (
+    <SidebarContext.Provider value={{ collapsed, width, onToggle }}>
+      <Stack
+        className="app-shell"
+        sx={{
+          backgroundColor: "background.paper",
+          // Kept mounted while a game is displayed.
+          display: hidden ? "none" : undefined,
+          ...(isPhoneDevice
+            ? {
+                // The keyboard covers the site bottom nav; only the game
+                // session insets for the keyboard.
+                position: "fixed",
+                inset: 0,
+                overflow: "hidden",
+              }
+            : { minHeight: "100dvh", paddingLeft: width }),
+        }}
+      >
+        {children}
+      </Stack>
+    </SidebarContext.Provider>
+  );
+}
+
+export function Header({ setShowAnnouncementTemporarily }) {
+  const { collapsed, width, onToggle } = useContext(SidebarContext);
   const user = useContext(UserContext);
   const isPhoneDevice = useIsPhoneDevice();
   const location = useLocation();
@@ -456,7 +453,7 @@ export function Header({ setShowAnnouncementTemporarily, collapsed, onToggle }) 
 
   if (!isPhoneDevice) {
     return (
-      <SiteNavigation user={user} collapsed={collapsed} onToggle={onToggle}>
+      <SiteNavigation user={user} collapsed={collapsed} width={width} onToggle={onToggle}>
         {user.loggedIn ? (
           <UserNavSection
             collapsed={collapsed}
@@ -519,6 +516,7 @@ export function Header({ setShowAnnouncementTemporarily, collapsed, onToggle }) 
 }
 
 function InGameWarning() {
+  const { width } = useContext(SidebarContext);
   const user = useContext(UserContext);
   const errorAlert = useErrorAlert();
   const isPhoneDevice = useIsPhoneDevice();
@@ -597,8 +595,8 @@ function InGameWarning() {
           open={user.inGame !== null}
           anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
           sx={{
-            ml: "var(--sidebar-width) !important",
-            maxWidth: "calc(100vw - var(--sidebar-width) - 48px)",
+            ml: `${width} !important`,
+            maxWidth: `calc(100vw - ${width} - 48px)`,
           }}
         >
           {warning}

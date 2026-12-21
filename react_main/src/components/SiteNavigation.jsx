@@ -5,20 +5,20 @@ import SiteLogo from "./SiteLogo";
 import UiIcon from "./ui/UiIcon";
 import { visibleSiteNavigation } from "../lib/siteNavigation";
 
-export default function SiteNavigation({ user, collapsed, onToggle, children }) {
+export default function SiteNavigation({ user, collapsed, width, onToggle, children }) {
   const sections = visibleSiteNavigation(user);
   const toggleLabel = collapsed ? "Expand sidebar" : "Collapse sidebar";
   return (
     <Stack component="aside" sx={{
-      position: "fixed", inset: "0 auto 0 0", width: "var(--sidebar-width, 240px)",
+      position: "fixed", inset: "0 auto 0 0", width,
       bgcolor: "background.paper", color: "text.primary",
       borderRight: 1, borderColor: "divider",
     }}>
       <Stack direction="row" alignItems="center" justifyContent={collapsed ? "center" : "space-between"}
-        sx={{ px: 1.5, height: 64, flexShrink: 0 }}>
-        {!collapsed && <SiteLogo small flexible />}
+        sx={{ px: 1, height: 64, flexShrink: 0 }}>
+        {!collapsed && <SiteLogo width={188} flexible />}
         <Tooltip title={toggleLabel} placement="right">
-          <IconButton onClick={onToggle} aria-label={toggleLabel}>
+          <IconButton size="small" onClick={onToggle} aria-label={toggleLabel}>
             <UiIcon name={collapsed ? "side-nav-expand" : "side-nav-collapse"} />
           </IconButton>
         </Tooltip>
