@@ -69,7 +69,7 @@ export default function Play(props) {
   return (
     <>
       <div className="inner-content play">
-        <Suspense fallback={<Loading small />}>
+        <Suspense fallback={<Loading page />}>
           <Routes>
             <Route path="/" element={<LobbyBrowser firstPage={props.firstPage} />} />
             <Route path="host" element={<HostBrowser />} />

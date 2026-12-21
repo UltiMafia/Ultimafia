@@ -148,16 +148,52 @@ function ErrorFallbackNoMain({ error, resetErrorBoundary }) {
 // and the game page reconnected its socket.
 const loadGame = () => import("pages/Game/Game");
 const loadPlay = () => import("pages/Play/Play");
+const loadCommunity = () => import("pages/Community/Community");
+const loadFame = () => import("pages/Fame/Fame");
+const loadLearn = () => import("pages/Learn/Learn");
+const loadPolicy = () => import("pages/Policy/Policy");
+const loadUser = () => import("pages/User/User");
+const loadProfile = () => import("pages/User/Profile");
+const loadFamily = () => import("pages/User/Family");
+const loadSettings = () => import("pages/User/Settings");
+const loadShop = () => import("pages/User/Shop");
+const loadInbox = () => import("pages/User/Inbox");
+const loadDeveloperApi = () => import("pages/User/DeveloperApi");
 const Game = lazyWithRetry(loadGame);
 const Play = lazyWithRetry(loadPlay);
-const Community = lazyWithRetry(() => import("pages/Community/Community"));
-const Fame = lazyWithRetry(() => import("pages/Fame/Fame"));
-const Learn = lazyWithRetry(() => import("pages/Learn/Learn"));
-const Policy = lazyWithRetry(() => import("pages/Policy/Policy"));
+const Community = lazyWithRetry(loadCommunity);
+const Fame = lazyWithRetry(loadFame);
+const Learn = lazyWithRetry(loadLearn);
+const Policy = lazyWithRetry(loadPolicy);
 const Metrics = lazyWithRetry(() => import("pages/Activity/Metrics"));
-const User = lazyWithRetry(() => import("pages/User/User"));
+const User = lazyWithRetry(loadUser);
 const Welcome = lazyWithRetry(() => import("pages/Welcome/Welcome"));
 const Banned = lazyWithRetry(() => import("pages/Banned/Banned"));
+
+const routePreloaders = [
+  ["/play", loadPlay],
+  ["/community", loadCommunity],
+  ["/fame", loadFame],
+  ["/learn", loadLearn],
+  ["/policy", loadPolicy],
+  ["/user/settings", [loadUser, loadSettings]],
+  ["/user/shop", [loadUser, loadShop]],
+  ["/user/notifications", [loadUser, loadInbox]],
+  ["/user/inbox", [loadUser, loadInbox]],
+  ["/user/developer", [loadUser, loadDeveloperApi]],
+  ["/user/family/", [loadUser, loadFamily]],
+  ["/user/", [loadUser, loadProfile]],
+  ["/user", [loadUser, loadProfile]],
+];
+
+// Start fetching the route module on link intent. Navigation then updates the
+// page in one commit instead of flashing the full-page loading fallback.
+function preloadRoute(pathname) {
+  const match = routePreloaders.find(([prefix]) => pathname.startsWith(prefix));
+  if (!match) return;
+  const loaders = Array.isArray(match[1]) ? match[1] : [match[1]];
+  for (const load of loaders) load().catch(() => {});
+}
 
 // Resolve the landing route while site metadata loads, before mounting the
 // shell. Signed-in visitors don't need the Firebase sign-in page or a second
@@ -247,6 +283,53 @@ function Main(props) {
     }
   }, [inGame, location.pathname]);
 
+  useEffect(() => {
+    function onIntent(event) {
+      const anchor = event.target?.closest?.("a[href]");
+      if (!anchor) return;
+      let url;
+      try {
+        url = new URL(anchor.href, window.location.origin);
+      } catch (_) {
+        return;
+      }
+      if (url.origin !== window.location.origin) return;
+      preloadRoute(url.pathname);
+    }
+    const events = ["pointerover", "focusin", "pointerdown"];
+    for (const name of events) {
+      document.addEventListener(name, onIntent, { passive: true, capture: true });
+    }
+    return () => {
+      for (const name of events) {
+        document.removeEventListener(name, onIntent, { capture: true });
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (loading) return;
+    // Warm the primary section modules when idle so ordinary link travel does
+    // not wait on a lazy route chunk.
+    const loaders = [
+      loadPlay,
+      loadCommunity,
+      loadFame,
+      loadLearn,
+      loadPolicy,
+      loadUser,
+    ];
+    const run = () => {
+      for (const load of loaders) load().catch(() => {});
+    };
+    if (typeof window.requestIdleCallback === "function") {
+      const id = window.requestIdleCallback(run, { timeout: 3000 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const id = window.setTimeout(run, 800);
+    return () => window.clearTimeout(id);
+  }, [loading]);
+
   const siteContent = (
     <AppShell isPhoneDevice={isPhoneDevice} hidden={inGame && !errorContent}>
       <CookieBanner />
@@ -275,7 +358,7 @@ function Main(props) {
             {errorContent ? (
               errorContent
             ) : (
-              <Suspense fallback={<Loading small />}>
+              <Suspense fallback={<Loading page />}>
                 <RetainedSiteRoutes active={!inGame}>
                   <Route path="welcome" element={<Welcome />} />
                   <Route path="play/*" element={<Play firstPage={firstPage} />} />

@@ -4,7 +4,7 @@ import { Box } from "@mui/material";
 import { useIsPhoneDevice } from "../hooks/useIsPhoneDevice";
 import { useTheme } from "@mui/material/styles";
 
-export const Loading = ({ small, extraSmall }) => {
+export const Loading = ({ small, extraSmall, page }) => {
   const theme = useTheme();
   const isPhoneDevice = useIsPhoneDevice();
 
@@ -14,6 +14,8 @@ export const Loading = ({ small, extraSmall }) => {
   let height;
   if (extraSmall) {
     height = `${extraSmallWidth}px`;
+  } else if (page) {
+    height = isPhoneDevice ? "calc(100dvh - 120px)" : "100dvh";
   } else if (small) {
     if (isPhoneDevice) height = "100px";
     else height = "300px";

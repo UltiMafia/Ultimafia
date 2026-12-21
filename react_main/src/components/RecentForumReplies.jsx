@@ -2,16 +2,58 @@ import React, { useEffect, useState } from "react";
 import axios from "axios";
 import { Link } from "react-router-dom";
 
-import { Paper, Stack, Typography, Box } from "@mui/material";
+import { Stack, Skeleton, Typography, Box } from "@mui/material";
 import { Avatar } from "pages/User/UserWidgets";
 import { Time } from "components/Basic";
 import LobbySidebarPanel from "pages/Play/LobbyBrowser/LobbySidebarPanel";
 import { useViewActive } from "../hooks/useViewActivity";
 
+function ActivityRowSkeleton() {
+  return (
+    <Box
+      sx={{
+        display: "flex",
+        alignItems: "center",
+        gap: 1,
+        minWidth: 0,
+        minHeight: 44,
+      }}
+    >
+      <Skeleton variant="circular" width={20} height={20} />
+      <Box sx={{ display: "flex", flexDirection: "column", flex: 1, minWidth: 0 }}>
+        <Skeleton variant="text" width="72%" height={20} />
+        <Skeleton variant="text" width="34%" height={16} />
+      </Box>
+    </Box>
+  );
+}
+
+function ForumActivitySkeleton() {
+  return (
+    <LobbySidebarPanel title="Forum Activity">
+      <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 0.5 }}>
+        Newest Thread
+      </Typography>
+      <Stack spacing={1} sx={{ mb: 1 }}>
+        <ActivityRowSkeleton />
+      </Stack>
+      <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 0.5 }}>
+        Recent Replies
+      </Typography>
+      <Stack spacing={1}>
+        {Array.from({ length: 5 }).map((_, index) => (
+          <ActivityRowSkeleton key={index} />
+        ))}
+      </Stack>
+    </LobbySidebarPanel>
+  );
+}
+
 export function RecentForumReplies() {
   const active = useViewActive();
   const [newestThreads, setNewestThreads] = useState([]);
   const [recentReplies, setRecentReplies] = useState([]);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     if (!active) return;
@@ -64,6 +106,8 @@ export function RecentForumReplies() {
           setNewestThreads([]);
           setRecentReplies([]);
         }
+      } finally {
+        if (!cancelled) setLoading(false);
       }
     };
 
@@ -81,6 +125,8 @@ export function RecentForumReplies() {
       clearInterval(interval);
     };
   }, [active]);
+
+  if (loading) return <ForumActivitySkeleton />;
 
   return (
     <LobbySidebarPanel title="Forum Activity">
