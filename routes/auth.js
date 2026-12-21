@@ -1061,7 +1061,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
     // per-user Redis cache (name, guest flag on in-place guest upgrades,
     // fbUid/email claims, groups, gold hearts, ...). Refresh it here so the
     // upgraded account never serves the previous guest name for up to an hour.
-    await redis.cacheUserInfo(id, true);
+    if (redis.cacheUserInfo) await redis.cacheUserInfo(id, true);
 
     return id;
   } catch (e) {

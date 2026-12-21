@@ -23,7 +23,7 @@ import {
 import { NameWithAvatar, Avatar } from "../User/UserWidgets";
 import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
 import Setup from "components/Setup";
-import { Loading } from "components/Loading";
+import { PageSkeleton } from "components/Skeletons";
 import { GameRow } from "pages/Play/LobbyBrowser/GameRow";
 import { Link, useSearchParams } from "react-router-dom";
 import { UserContext, SiteInfoContext } from "Contexts";
@@ -630,11 +630,11 @@ export default function Competitive() {
   }, [currentRoundInfo ? currentRoundInfo.seasonNumber : null]);
 
   if (!currentRoundInfo || Object.keys(currentRoundInfo).length === 0) {
-    return <Loading />;
+    return <PageSkeleton />;
   }
 
   if (currentRoundInfo.seasonNumber !== null && !currentSeasonInfo) {
-    return <Loading />;
+    return <PageSkeleton />;
   }
 
   const roundHasStarted =

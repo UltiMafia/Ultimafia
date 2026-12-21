@@ -218,7 +218,8 @@ html[data-keyboard="open"] .game .meeting-tabs {
 }
 
 /* A reply preview stays above both columns, not beside the nameplate. */
-.game .message .message-inner-aligned > .reply-reference {
+.game .message .message-inner-aligned > .reply-reference,
+.game .message .message-inner-aligned > .reply-reference-timestamps {
   grid-column: 1 / -1;
 }
 
@@ -1482,8 +1483,23 @@ html[data-keyboard="open"] .game .meeting-tabs {
   margin-left: 27px;
 }
 
-.game .message .reply-reference.reply-reference-dense.reply-reference-timestamps {
-  margin-left: 62px;
+/* Reserve the width of the header's mm:ss and its gap. The system font
+   determines how wide the digits and colon actually are. */
+.game .message .reply-reference-timestamps {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+}
+
+.game .message .reply-reference-timestamps::before {
+  content: "00:00";
+  visibility: hidden;
+  flex: none;
+  font-size: 12px;
+}
+
+.game .message .reply-reference-timestamps > .reply-reference {
+  flex: 1;
 }
 
 .game .message .reply-reference .reply-reference-sender {

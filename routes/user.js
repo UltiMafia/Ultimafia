@@ -67,6 +67,15 @@ async function resolveUserId(identifier) {
 
   return null;
 }
+// Guest profile game lists only include games that are safe to show without
+// an account: not private, anonymous, broken, or from the Testing lobby.
+const publicProfileGameFilter = {
+  private: { $ne: true },
+  anonymousGame: { $ne: true },
+  broken: { $ne: true },
+  lobby: { $ne: "Testing" },
+};
+
 function pokePairIds(id1, id2) {
   return id1 < id2 ? { userA: id1, userB: id2 } : { userA: id2, userB: id1 };
 }
@@ -431,7 +440,7 @@ router.get("/:id/profile", async function (req, res) {
     var isSelf = reqUserId == userId;
     var user = await models.User.findOne({ id: userId, deleted: false })
       .select(
-        "id name avatar guest profileBackground settings accounts wins losses kudos karma points pointsNegative championshipPoints achievements bio pronouns banner bannerExt setups games numFriends stats lastActive joined favoriteRoles roleIconCredits skillRating _id"
+        "id name avatar guest profileBackground settings wins losses kudos karma points pointsNegative championshipPoints achievements bio pronouns banner bannerExt setups games numFriends stats lastActive joined favoriteRoles roleIconCredits skillRating _id"
       )
       .populate({
         path: "setups",
@@ -445,6 +454,7 @@ router.get("/:id/profile", async function (req, res) {
         path: "games",
         select:
           "id setup lobby endTime private broken ranked competitive spectating anonymousGame users players winners -_id",
+        ...(reqUserId ? {} : { match: publicProfileGameFilter }),
         populate: {
           path: "setup",
           select:
@@ -561,6 +571,7 @@ router.get("/:id/profile", async function (req, res) {
 
     const totalGames = await models.Game.countDocuments({
       users: userMongoId,
+      ...(reqUserId ? {} : publicProfileGameFilter),
     });
     user.maxGamesPage =
       Math.max(Math.ceil(totalGames / (constants.userGamesPerPage || 1)), 1) ||
@@ -577,6 +588,7 @@ router.get("/:id/profile", async function (req, res) {
         path: "game",
         select:
           "id setup lobby endTime private broken ranked competitive spectating anonymousGame users players winners -_id",
+        ...(reqUserId ? {} : { match: publicProfileGameFilter }),
         populate: {
           path: "setup",
           select:
@@ -587,25 +599,27 @@ router.get("/:id/profile", async function (req, res) {
           limit: constants.maxArchivedGamesMax,
         },
       });
-    user.archivedGames = archivedGames.map((item) => {
-      const game = item.game._doc;
-      let won = null;
-      if (!game.broken && game.winners && game.winners.length > 0) {
-        const userIdx = (game.users || []).findIndex(
-          (u) => u && u.toString() === userMongoId.toString()
-        );
-        if (userIdx !== -1 && game.players && game.players[userIdx]) {
-          won = game.winners.includes(game.players[userIdx]);
+    user.archivedGames = archivedGames
+      .filter((item) => item.game)
+      .map((item) => {
+        const game = item.game._doc;
+        let won = null;
+        if (!game.broken && game.winners && game.winners.length > 0) {
+          const userIdx = (game.users || []).findIndex(
+            (u) => u && u.toString() === userMongoId.toString()
+          );
+          if (userIdx !== -1 && game.players && game.players[userIdx]) {
+            won = game.winners.includes(game.players[userIdx]);
+          }
         }
-      }
-      const { users, players, winners, ...rest } = game;
-      return {
-        ...rest,
-        won,
-        description: item.description,
-        status: "Finished",
-      };
-    });
+        const { users, players, winners, ...rest } = game;
+        return {
+          ...rest,
+          won,
+          description: item.description,
+          status: "Finished",
+        };
+      });
 
     // Fetch stamps sorted by creation time to preserve acquisition order
     var stampQuery = isSelf ? { userId } : { userId, hidden: { $ne: true } };
@@ -748,14 +762,14 @@ router.get("/:id/profile", async function (req, res) {
     }
 
     var karmaInfo = { voteCount: user.karma, vote: 0 };
-    if (reqUserId) {
-      var karmaVote = await models.KarmaVote.findOne({
-        voterId: reqUserId,
-        targetId: userId,
-      });
-      if (karmaVote) {
-        karmaInfo.vote = karmaVote.direction;
-      }
+    var karmaVote = reqUserId
+      ? await models.KarmaVote.findOne({
+          voterId: reqUserId,
+          targetId: userId,
+        })
+      : null;
+    if (karmaVote) {
+      karmaInfo.vote = karmaVote.direction;
     }
     user.karmaInfo = karmaInfo;
     user.achievements = user.achievements;
@@ -893,14 +907,17 @@ router.get("/:id/profile", async function (req, res) {
     }
     // Hide join date if user has setting enabled, unless viewer is the profile owner or has seeModPanel permission
     if (user.settings.hideJoinDate && !isSelf) {
-      const hasPermission =
-        reqUserId && (await redis.hasPermission(reqUserId, "seeModPanel"));
+      const hasPermission = reqUserId
+        ? await redis.hasPermission(reqUserId, "seeModPanel")
+        : false;
       if (!hasPermission) {
         delete user.joined;
       }
     }
 
-    if (userId) {
+    user.isFriendRequested = false;
+    user.isFriend = false;
+    if (reqUserId && !isSelf) {
       user.isFriendRequested =
         reqUserId &&
         (await models.FriendRequest.findOne({
@@ -914,7 +931,7 @@ router.get("/:id/profile", async function (req, res) {
           userId: reqUserId,
           friendId: userId,
         })) != null;
-    } else user.isFriend = false;
+    }
 
     user.pokeStatus = { status: "none" };
     if (reqUserId && !isSelf && user.isFriend) {
@@ -934,11 +951,11 @@ router.get("/:id/profile", async function (req, res) {
 
     user.isLove = false;
     user.isMarried = false;
-    if (userId) {
-      if (Object.keys(user.love).length !== 0) {
-        if (user.love.type === "Married") {
-          user.isMarried = true;
-        } else if (user.love.type === "Lover") {
+    if (Object.keys(user.love).length !== 0) {
+      if (user.love.type === "Married") {
+        user.isMarried = true;
+      } else if (user.love.type === "Lover") {
+        if (reqUserId) {
           user.isMarried =
             reqUserId &&
             (await models.LoveRequest.findOne({
@@ -946,19 +963,18 @@ router.get("/:id/profile", async function (req, res) {
               targetId: userId,
               type: "Married",
             })) != null;
-          if (!user.isMarried) {
-            user.isLove = true;
-          }
         }
-      } else {
-        user.isLove =
-          reqUserId &&
-          (await models.LoveRequest.findOne({
-            userId: reqUserId,
-            targetId: userId,
-            type: "Lover",
-          })) != null;
+        if (!user.isMarried) {
+          user.isLove = true;
+        }
       }
+    } else if (reqUserId) {
+      user.isLove =
+        (await models.LoveRequest.findOne({
+          userId: reqUserId,
+          targetId: userId,
+          type: "Lover",
+        })) != null;
     }
 
     // Add online status, last active time, and inGame status
@@ -1182,7 +1198,6 @@ router.get("/:id/love", async function (req, res) {
 router.get("/:id/friends", async function (req, res) {
   res.setHeader("Content-Type", "application/json");
   try {
-    // Profiles and their friend lists are public.
     const identifier = String(req.params.id);
     const userId = await resolveUserId(identifier);
 
@@ -1306,11 +1321,6 @@ router.get("/:id/games", async function (req, res) {
   res.setHeader("Content-Type", "application/json");
   try {
     const reqUserId = await routeUtils.verifyLoggedIn(req, true);
-    if (!reqUserId) {
-      res.status(401).send("You must be logged in to view this.");
-      return;
-    }
-
     const identifier = String(req.params.id);
     const userId = await resolveUserId(identifier);
 
@@ -1335,10 +1345,12 @@ router.get("/:id/games", async function (req, res) {
     }
 
     const userMongoId = userDoc._id;
-
-    const total = await models.Game.countDocuments({
+    const gameFilter = {
       users: userMongoId,
-    });
+      ...(reqUserId ? {} : publicProfileGameFilter),
+    };
+
+    const total = await models.Game.countDocuments(gameFilter);
 
     const maxPage = Math.max(Math.ceil(total / pageSize), 1);
     const sanitizedPage = Math.min(Math.max(requestedPage, 1), maxPage);
@@ -1347,9 +1359,7 @@ router.get("/:id/games", async function (req, res) {
     let games = [];
 
     if (total > 0) {
-      games = await models.Game.find({
-        users: userMongoId,
-      })
+      games = await models.Game.find(gameFilter)
         .sort("-endTime")
         .skip(skip)
         .limit(pageSize)

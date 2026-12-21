@@ -2,13 +2,15 @@
 import { unstable_batchedUpdates } from "react-dom";
 import React, { useState, useEffect, useContext, useRef, useMemo, Suspense, lazy } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ViewNavigate as Navigate, useViewNavigate as useNavigate } from "hooks/useViewActivity";
+import { ViewNavigate as Navigate } from "hooks/useViewActivity";
 import axios from "axios";
 import update from "immutability-helper";
 import colorContrast from "color-contrast";
 import CoinIcon from "components/CoinIcon";
 
 import { UserContext, SiteInfoContext } from "Contexts";
+import StatusPage from "components/StatusPage";
+import SignInRequired from "components/SignInRequired";
 import {
   Avatar,
   Badge,
@@ -53,6 +55,8 @@ import { RoleCount } from "components/Roles";
 import AdminVisuals from "./AdminVisuals";
 import ProfileTrophies from "./ProfileTrophies";
 import { ProfileSkeleton } from "components/Skeletons";
+import ModerationSideDrawerTrigger from "components/ModerationSideDrawerTrigger";
+import { hasProfileModCommands } from "lib/profileModCommands";
 import { TIER_ICONS, getConservativeRank } from "utils/skillRating";
 import { GameRow } from "pages/Play/LobbyBrowser/GameRow";
 import {
@@ -183,7 +187,7 @@ export default function Profile() {
   const goldColor = theme.palette.mode === "light" ? "#b8860b" : "gold";
 
   const [profileLoaded, setProfileLoaded] = useState(false);
-  const [profileError, setProfileError] = useState(null);
+  const [profileProblemState, setProfileProblemState] = useState(null);
   const [name, setName] = useState();
   const [profileGuest, setProfileGuest] = useState(false);
   const [avatar, setAvatar] = useState();
@@ -267,7 +271,6 @@ export default function Profile() {
 
   const user = useContext(UserContext);
   const siteInfo = useContext(SiteInfoContext);
-  const navigate = useNavigate();
   const errorAlert = useErrorAlert();
   const { userId } = useParams();
   const isPhoneDevice = useIsPhoneDevice();
@@ -276,6 +279,7 @@ export default function Profile() {
   const isSelf = profileUserId === user.id;
   const isBlocked = !isSelf && user.blockedUsers.indexOf(profileUserId) !== -1;
   const canViewNameHistory = user.perms.seeModPanel;
+  const canUseProfileModCommands = hasProfileModCommands(user.perms);
 
 
 
@@ -324,7 +328,7 @@ export default function Profile() {
 
     if (userId) {
       setProfileLoaded(false);
-      setProfileError(null);
+      setProfileProblemState(null);
       setCanonicalUserId(null);
       setProfileTotalGames(0);
       setStockInfo(null);
@@ -334,6 +338,7 @@ export default function Profile() {
       axios
         .get(`/api/user/${userId}/profile`, { signal: controller.signal })
         .then((res) => {
+          setProfileProblemState(null);
           // React 17 only batches state updates inside its own event handlers,
           // not inside promise callbacks. This one runs 59 setState calls, so
           // without batching the whole profile re-renders 59 times before it
@@ -344,7 +349,6 @@ export default function Profile() {
           const resolvedId = res.data.id;
           setCanonicalUserId(resolvedId);
           setProfileLoaded(true);
-          setProfileError(null);
           setProfileTotalGames(res.data.totalGames ?? 0);
           setName(res.data.name);
           setProfileGuest(res.data.guest === true);
@@ -437,16 +441,18 @@ export default function Profile() {
           ) {
             return;
           }
-          setProfileError(
-            e?.response?.status === 404
-              ? "We couldn’t find that profile."
-              : "Couldn’t load this profile. Please try again."
-          );
+          const kind = e?.response?.status === 404 ? "not-found" : "retry";
+          setProfileLoaded(false);
+          setProfileProblemState({ userId, kind });
+          document.title =
+            kind === "not-found"
+              ? "User not found | UltiMafia"
+              : "Couldn't load profile | UltiMafia";
         });
 
       return () => controller.abort();
     }
-  }, [userId, profileRefetchKey]);
+  }, [userId, profileRefetchKey, user.id, user.loggedIn]);
 
   const refetchProfile = () => setProfileRefetchKey((k) => k + 1);
 
@@ -1197,40 +1203,17 @@ export default function Profile() {
     </div>
   ));
 
-  if (user.loaded && !user.loggedIn && !userId) return <Navigate to="/welcome" />;
+  const profileProblem =
+    profileProblemState && profileProblemState.userId === userId
+      ? profileProblemState.kind
+      : null;
 
-  if (profileError && user.loaded) {
+  if (user.loaded && !user.loggedIn && !userId) {
     return (
-      <div className="profile">
-        <Stack
-          spacing={2}
-          sx={{
-            maxWidth: 440,
-            mx: "auto",
-            my: 6,
-            px: 2,
-            alignItems: "center",
-            textAlign: "center",
-          }}
-        >
-          <Typography variant="h5">{profileError}</Typography>
-          <Stack direction="row" spacing={1}>
-            <Button
-              variant="contained"
-              onClick={() => {
-                setProfileError(null);
-                setProfileLoaded(false);
-                setProfileRefetchKey((k) => k + 1);
-              }}
-            >
-              Try again
-            </Button>
-            <Button component={Link} to="/play" color="secondary">
-              Browse games
-            </Button>
-          </Stack>
-        </Stack>
-      </div>
+      <SignInRequired
+        title="Log in to view your profile"
+        message="Your profile shows your games, stats, friends, and settings. Log in to open yours."
+      />
     );
   }
 
@@ -1240,6 +1223,39 @@ export default function Profile() {
       ? `/user/${user.vanityUrl}`
       : `/user/${user.id}`;
     return <Navigate to={profilePath} replace />;
+  }
+
+  if (profileProblem === "not-found") {
+    return (
+      <StatusPage
+        icon="user"
+        title="User not found"
+        message={`We couldn't find a user named “${userId}”. The account may have been deleted, or the link may be wrong.`}
+        actions={
+          <Button component={Link} to="/play">
+            Browse lobbies
+          </Button>
+        }
+      />
+    );
+  }
+
+  if (profileProblem === "retry") {
+    return (
+      <StatusPage
+        icon="exclamation-triangle"
+        title="Couldn't load this profile"
+        message="Something went wrong while loading this profile. Check your connection and try again."
+        actions={
+          <>
+            <Button onClick={refetchProfile}>Retry</Button>
+            <Button component={Link} to="/play" variant="outlined">
+              Browse lobbies
+            </Button>
+          </>
+        }
+      />
+    );
   }
 
   if (!profileLoaded || !user.loaded) return <ProfileSkeleton />;
@@ -1262,10 +1278,9 @@ export default function Profile() {
         <Stack direction="row" className="options">
           {!isSelf && user.loggedIn && (
             <>
-              <IconButton aria-label="friend user">
+              <IconButton aria-label="friend user" onClick={onFriendUserClick}>
                 <i
                   className={`fas fa-user-plus ${isFriend || isFriendRequested ? "sel" : ""}`}
-                  onClick={onFriendUserClick}
                 />
               </IconButton>
               {userFamily &&
@@ -1274,11 +1289,9 @@ export default function Profile() {
                   <IconButton
                     aria-label="request to join family"
                     title={`Invite to ${userFamily.name}`}
+                    onClick={onFamilyJoinRequestClick}
                   >
-                    <i
-                      className="fas fa-users"
-                      onClick={onFamilyJoinRequestClick}
-                    />
+                    <i className="fas fa-users" />
                   </IconButton>
                 )}
               <LoveIcon
@@ -1662,12 +1675,19 @@ export default function Profile() {
           setShow={setShowStatsModal}
         />
       )}
+      {canUseProfileModCommands && (
+        <ModerationSideDrawerTrigger
+          open={moderationDrawerOpen}
+          onOpen={() => setModerationDrawerOpen(true)}
+        />
+      )}
       {moderationDrawerOpen && (
         <Suspense fallback={null}>
           <ModerationSideDrawer
             open={moderationDrawerOpen}
             setOpen={setModerationDrawerOpen}
             prefilledArgs={{ userId: profileUserId }}
+            showTrigger={false}
           />
         </Suspense>
       )}
@@ -2372,6 +2392,13 @@ export function KarmaVoteWidget(props) {
       .catch(errorAlert);
   }
 
+  const canVote = Boolean(user.perms && user.perms.vote);
+  const voteTitle = !user.loggedIn
+    ? "Log in to vote on profiles."
+    : canVote
+      ? undefined
+      : "You don't have permission to vote.";
+
   return (
     <Stack direction="column" spacing={1}>
       <IconButton
@@ -2381,6 +2408,9 @@ export function KarmaVoteWidget(props) {
           ...(item.vote === 1 ? { color: theme.palette.info.main } : {}),
         }}
         onClick={() => onVote(1)}
+        disabled={!canVote}
+        title={voteTitle}
+        aria-label="Vote up"
       />
       <IconButton
         className={`fas fa-arrow-down`}
@@ -2389,6 +2419,9 @@ export function KarmaVoteWidget(props) {
           ...(item.vote === -1 ? { color: theme.palette.info.main } : {}),
         }}
         onClick={() => onVote(-1)}
+        disabled={!canVote}
+        title={voteTitle}
+        aria-label="Vote down"
       />
     </Stack>
   );

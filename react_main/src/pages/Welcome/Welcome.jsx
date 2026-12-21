@@ -19,7 +19,7 @@ import {
 import axios from "axios";
 import { collectFingerprint } from "../../utils/fingerprint";
 import { useSnackbar } from "hooks/useSnackbar";
-import { Loading } from "../../components/Loading";
+import { PageSkeleton } from "../../components/Skeletons";
 import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
 import { UserContext } from "Contexts";
 import { guestAtLimit } from "../../utils/guest";
@@ -115,7 +115,7 @@ export const Welcome = () => {
   if (signupToken) return <SignupProfile signupToken={signupToken} />;
 
   if (isLoading) {
-    return <Loading />;
+    return <PageSkeleton />;
   }
 
   return (

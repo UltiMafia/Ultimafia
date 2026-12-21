@@ -35,6 +35,7 @@ import { NameWithAvatar, StatusIcon } from "../User/UserWidgets";
 import { UserContext } from "../../Contexts";
 
 import { countUnreadDmChannels, sendErrorText } from "../../utils/dmWindow";
+import { pathSocketProtocol } from "../../utils/socketProtocol";
 import DmPanel, { ConversationView } from "../../components/dms/DmPanel";
 
 import "css/chat.css";
@@ -139,11 +140,18 @@ export default function Chat({
     const pathSocketHost = usePageHost
       ? window.location.host
       : configuredSocketHost;
+    // A path-routed socket shares the page's scheme. https pages (such as a
+    // tailnet proxy) must use wss or the browser blocks the connection.
+    const pathProtocol = pathSocketProtocol({
+      locationProtocol: window.location.protocol,
+      usePageHost,
+      configuredProtocol: import.meta.env.REACT_APP_SOCKET_PROTOCOL,
+    });
 
     if (import.meta.env.REACT_APP_USE_PORT === "true")
       socketURL = `${import.meta.env.REACT_APP_SOCKET_PROTOCOL}://${socketHost}:${import.meta.env.REACT_APP_CHAT_PORT}`;
     else
-      socketURL = `${import.meta.env.REACT_APP_SOCKET_PROTOCOL}://${pathSocketHost}/chatSocket`;
+      socketURL = `${pathProtocol}://${pathSocketHost}/chatSocket`;
 
     var newSocket = new Socket(socketURL);
     newSocket.on("connected", () => setConnected((current) => current + 1));
@@ -554,13 +562,10 @@ export default function Chat({
     const { channel, type } = entry;
 
     const notifCount = chatInfo.notifs.byChannel[channel.id] || 0;
-    const isSelected = channel.id === currentChannelId;
-
     items.push(
       <MenuItem
         key={`${type}-${channel.id}`}
-        selected={isSelected}
-        onClick={() => onChannelSelect(channel.id, type)}
+        value={channel.id}
         sx={{
           display: "flex",
           alignItems: "center",
@@ -716,7 +721,9 @@ export default function Chat({
         <Box sx={{ flexGrow: 1 }} />
         <Select
           size="small"
-          value={currentChannelId || (navEntries[0]?.channel.id ?? "")}
+          value={navEntries.some(({ channel }) => channel.id === currentChannelId)
+            ? currentChannelId
+            : ""}
           onChange={(event) => {
             const value = event.target.value;
             const entry = navEntries.find((item) => item.channel.id === value);

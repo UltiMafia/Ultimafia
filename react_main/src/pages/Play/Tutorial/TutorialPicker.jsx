@@ -15,7 +15,7 @@ import {
 
 import { UserContext } from "../../../Contexts";
 import { useErrorAlert } from "../../../components/Alerts";
-import { Loading } from "../../../components/Loading";
+import { PageSkeleton } from "../../../components/Skeletons";
 import { useNavigate } from "react-router-dom";
 import { RoleCount } from "../../../components/Roles";
 
@@ -57,7 +57,7 @@ export default function TutorialPicker() {
       });
   }
 
-  if (!storylines) return <Loading small />;
+  if (!storylines) return <PageSkeleton />;
 
   return (
     <Stack spacing={2} sx={{ maxWidth: 900, mx: "auto", p: { xs: 1, sm: 2 } }}>

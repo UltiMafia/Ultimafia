@@ -23,6 +23,7 @@ import {
   InputLabel,
   List,
   ListItem,
+  ListItemButton,
   ListItemIcon,
   ListItemText,
   MenuItem,
@@ -366,16 +367,16 @@ export default function HostBrowser(props) {
           >
             <List>
               {ActiveGameTypes.map((game) => (
-                <ListItem
-                  button
-                  key={game}
-                  selected={gameType === game}
-                  onClick={() => handleListItemClick(game)}
-                >
-                  <ListItemIcon>
-                    <GameIcon gameType={game} size={24} />
-                  </ListItemIcon>
-                  <ListItemText primary={game} />
+                <ListItem key={game} disablePadding>
+                  <ListItemButton
+                    selected={gameType === game}
+                    onClick={() => handleListItemClick(game)}
+                  >
+                    <ListItemIcon aria-hidden="true">
+                      <GameIcon gameType={game} size={24} />
+                    </ListItemIcon>
+                    <ListItemText primary={game} />
+                  </ListItemButton>
                 </ListItem>
               ))}
             </List>
@@ -495,8 +496,7 @@ export default function HostBrowser(props) {
               >
                 <Stack direction="column" spacing={0.5}>
                   {ActiveGameTypes.map((game) => (
-                    <ListItem
-                      button
+                    <ListItemButton
                       key={game}
                       selected={gameType === game}
                       onClick={() => handleListItemClick(game)}
@@ -504,11 +504,11 @@ export default function HostBrowser(props) {
                         borderRadius: "8px",
                       }}
                     >
-                      <ListItemIcon>
+                      <ListItemIcon aria-hidden="true">
                         <GameIcon gameType={game} size={24} />
                       </ListItemIcon>
                       <ListItemText primary={game} />
-                    </ListItem>
+                    </ListItemButton>
                   ))}
                 </Stack>
               </Paper>

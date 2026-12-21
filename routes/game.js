@@ -790,11 +790,8 @@ router.get("/:id/review/data", async function (req, res) {
       return;
     }
 
-    if (!userId && !guestsAllowedInGame(game)) {
-      errors.unauthorized(res, "You must be logged in to review this game.");
-      return;
-    }
-
+    // Finished public games are reviewable without an account, matching the
+    // Review links in the lobby. Private and Testing games remain gated below.
     if (game !== null) {
       game = game.toJSON();
 

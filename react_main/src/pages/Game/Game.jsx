@@ -37,6 +37,8 @@ import Newspaper, {
 import { newspaperPlayer } from "../../utils/newspaperPlayers";
 import { legacyObituaryMessages } from "../../utils/legacyObituaries";
 import { gameUrlTarget } from "../../utils/gameUrlSync";
+import { pathSocketProtocol } from "../../utils/socketProtocol";
+import { classifyGameConnectError } from "../../utils/gameConnectError";
 import { gameIdAt } from "../../hooks/useHostedGameSession";
 import { pingSenderName } from "../../utils/pingSender";
 import MafiaGame from "./MafiaGame";
@@ -89,6 +91,7 @@ import "css/game.css";
 import EmotePicker from "../../components/EmotePicker";
 import "./Game.css";
 import { Loading } from "../../components/Loading";
+import StatusPage from "../../components/StatusPage";
 import StateSwitcher from "../../components/gameComponents/StateSwitcher";
 
 import { randomizeMeetingTargetsWithSeed } from "../../utilsFolder";
@@ -257,15 +260,91 @@ function readyCheckInitSupersededBySpectator(socket, data) {
   return false;
 }
 
-const ReviewSignIn = React.lazy(() =>
+const GameSignIn = React.lazy(() =>
   import("../../components/Auth").then(({ Auth }) => ({ default: Auth }))
 );
 
-const reviewProblemMessages = {
-  "sign-in": "Sign in to UltiMafia to open this review.",
-  unavailable: "This game review is unavailable.",
-  retry: "Couldn’t load this game review.",
+const reviewProblemContent = {
+  "sign-in": {
+    kind: "sign-in",
+    icon: "lock",
+    title: "Log in to view this review",
+    message: "This game review is only available to signed-in players.",
+  },
+  unavailable: {
+    kind: "unavailable",
+    icon: "gamepad",
+    title: "Game review unavailable",
+    message:
+      "We couldn't find this game, or its review is private. Public finished games can be reviewed by anyone.",
+  },
+  retry: {
+    kind: "retry",
+    icon: "exclamation-triangle",
+    title: "Couldn't load this review",
+    message:
+      "Something went wrong while loading the game review. Check your connection and try again.",
+  },
 };
+
+const gameProblemContent = {
+  "sign-in": {
+    kind: "sign-in",
+    icon: "lock",
+    title: "Log in to continue",
+    message: "You must be logged in to join or spectate games.",
+  },
+  forbidden: {
+    kind: "forbidden",
+    icon: "eye-cross",
+    title: "Unable to open this game",
+    message: "You don't have access to this game.",
+  },
+  retry: {
+    kind: "retry",
+    icon: "exclamation-triangle",
+    title: "Couldn't load this game",
+    message:
+      "Something went wrong while connecting to this game. Check your connection and try again.",
+  },
+};
+
+function GameStatusScreen({
+  problem,
+  onSignIn,
+  onRetry,
+  onBrowse,
+  children,
+}) {
+  const needsSignIn = problem.kind === "sign-in";
+  const needsRetry = problem.kind === "retry";
+
+  return (
+    <>
+      <div className="game">
+        <StatusPage
+          fullHeight
+          icon={problem.icon}
+          title={problem.title}
+          message={problem.message}
+          actions={
+            <>
+              {needsSignIn && <Button onClick={onSignIn}>Log in</Button>}
+              {needsRetry && <Button onClick={onRetry}>Retry</Button>}
+              <Button
+                variant={needsSignIn || needsRetry ? "outlined" : "contained"}
+                onClick={onBrowse}
+              >
+                Browse lobbies
+              </Button>
+            </>
+          }
+        />
+      </div>
+      {children}
+    </>
+  );
+}
 
 export default function Game(props) {
   const user = useContext(UserContext);
@@ -286,7 +365,8 @@ export default function Game(props) {
   const [review, setReview] = useState(false);
   const [reviewProblem, setReviewProblem] = useState(null);
   const [reviewAttempt, setReviewAttempt] = useState(0);
-  const [reviewSignInOpen, setReviewSignInOpen] = useState(false);
+  const [gameProblem, setGameProblem] = useState(null);
+  const [signInOpen, setSignInOpen] = useState(false);
   const initialIdentity = useRef(user.id || null);
   const [leave, setLeave] = useState(false);
   const leaveCauseRef = useRef(null);
@@ -432,19 +512,20 @@ export default function Game(props) {
   const gameId = props.gameId || routeGameId;
   // False while the session is retained but the user is on another page.
   const active = props.active !== false;
-  const reopeningReview =
-    review &&
+  const needsSignIn =
+    reviewProblem === "sign-in" || gameProblem?.kind === "sign-in";
+  const reopeningSession =
     !loaded &&
     !leave &&
     active &&
-    reviewProblem === "sign-in" &&
+    needsSignIn &&
     initialIdentity.current === null &&
     Boolean(user.id) &&
     gameIdAt(window.location.pathname) === gameId;
   const sessionIdentityValid = useGameSessionIdentity(() => {
-    if (reopeningReview) {
-      // Open a fresh Review as the signed-in user. Never reuse the guest
-      // session across identities or reload another view or a live game.
+    if (reopeningSession) {
+      // Open the same game or Review as the signed-in user. Never reuse the
+      // guest session across identities or reload another view or a live game.
       window.location.reload();
       return;
     }
@@ -943,11 +1024,18 @@ export default function Game(props) {
     const pathSocketHost = usePageHost
       ? window.location.host
       : configuredSocketHost;
+    // A path-routed socket shares the page's scheme. https pages (such as a
+    // tailnet proxy) must use wss or the browser blocks the connection.
+    const pathProtocol = pathSocketProtocol({
+      locationProtocol: window.location.protocol,
+      usePageHost,
+      configuredProtocol: import.meta.env.REACT_APP_SOCKET_PROTOCOL,
+    });
 
     if (import.meta.env.REACT_APP_USE_PORT === "true")
       socketURL = `${import.meta.env.REACT_APP_SOCKET_PROTOCOL}://${socketHost}:${port}`;
     else
-      socketURL = `${import.meta.env.REACT_APP_SOCKET_PROTOCOL}://${
+      socketURL = `${pathProtocol}://${
         import.meta.env[`REACT_APP_SOCKET_URI_${port}`] || pathSocketHost
       }/${port}`;
 
@@ -1211,7 +1299,10 @@ export default function Game(props) {
   }, [active, user.loaded, user.loggedIn, leave, review, signupRedirect, gameId, locationGameId, errorAlert]);
 
   useEffect(() => {
-    if (!sessionIdentityValid || !user.loggedIn || leave || finished || review || signupRedirect) {
+    if (
+      !sessionIdentityValid || !user.loggedIn || leave || finished || review ||
+      signupRedirect || gameProblem
+    ) {
       return;
     }
     if (socket.readyState !== 1) {
@@ -1628,52 +1719,63 @@ export default function Game(props) {
     });
     }, { replay });
   }, [
-    connected, user.loggedIn, sportsmanshipModal.open, sessionIdentityValid,
-    leave, finished, review, signupRedirect,
+    connected,
+    user.loaded,
+    user.loggedIn,
+    sportsmanshipModal.open,
+    sessionIdentityValid,
+    leave,
+    finished,
+    review,
+    signupRedirect,
+    gameProblem,
   ]);
 
   function settingIsTrue(value) {
     return value === true || value === "true";
   }
 
-  async function connectToGame(isSpectating) {
+  function connectToGame(isSpectating) {
     const request = connectionRequests.current.begin();
-    try {
-      const started = isSpectating &&
-        props.takeSpectatorEntry?.(gameId, user.id, request.signal);
-      let res;
-      if (started) {
-        res = await started;
-      } else {
-        res = await gameConnect(gameId, isSpectating, {
-          signal: request.signal,
-        });
+    const started = isSpectating &&
+      props.takeSpectatorEntry?.(gameId, user.id, request.signal);
+    const response = started ||
+      gameConnect(gameId, isSpectating, { signal: request.signal });
+    response
+      .then((res) => {
         if (!request.isCurrent()) return;
-      }
-      if (!request.isCurrent()) return;
-      // React 17 doesn't batch promise callbacks. Publish the complete
-      // connection together so the socket effect sees one consistent set.
-      unstable_batchedUpdates(() => {
-        setGameType(res.data.type);
-        setPort(res.data.port);
-        setToken(res.data.token);
-        setHostId(res.data.hostId);
-      });
-    } catch (e) {
-      if (!request.isCurrent()) return;
-      const message = e?.response?.data;
-      if (message === "Game not found.") {
-        setReview(true);
-      } else {
-        errorAlert(e);
-        if (typeof message === "string" && message.includes("Create an account to keep playing")) {
+        // React 17 doesn't batch promise callbacks. Publish the complete
+        // connection together so the socket effect sees one consistent set.
+        unstable_batchedUpdates(() => {
+          setGameType(res.data.type);
+          setPort(res.data.port);
+          setToken(res.data.token || false);
+          setHostId(res.data.hostId);
+        });
+      })
+      .catch((e) => {
+        if (!request.isCurrent()) return;
+        const message = e?.response?.data;
+        if (
+          typeof message === "string" &&
+          message.includes("Create an account to keep playing")
+        ) {
           setSignupRedirect(true);
           user.refreshUser();
-        } else {
-          setLeave(true);
+          return;
         }
-      }
-    }
+        const problem = classifyGameConnectError(e);
+        if (problem.kind === "review") {
+          setReview(true);
+          return;
+        }
+        if (!loaded) {
+          setGameProblem(problem);
+          return;
+        }
+        setLeave(true);
+        errorAlert(e);
+      });
   }
 
   function getConnectionInfo() {
@@ -1801,38 +1903,54 @@ export default function Game(props) {
     setSignupRedirect(true);
   }
 
-  // Stay on the review URL until the reload above; redirecting would lose it.
-  if (!sessionIdentityValid && reopeningReview) return null;
+  // Stay on the game URL until the reload above; redirecting would lose it.
+  if (!sessionIdentityValid && reopeningSession) return null;
   if (leave || !sessionIdentityValid) return props.onLeave ? null : <Navigate to="/play" />;
+
   if (signupRedirect) {
     return locationGameId === gameId ? <ViewNavigate to="/welcome" replace /> : null;
   }
+
+  const signInDialog = active && signInOpen && needsSignIn && (
+    <React.Suspense fallback={null}>
+      <GameSignIn
+        asDialog
+        open
+        onClose={() => setSignInOpen(false)}
+      />
+    </React.Suspense>
+  );
+
   if (reviewProblem) {
+    const problem = reviewProblemContent[reviewProblem];
     return (
-      <div className="game">
-        <Stack sx={{ p: 2, mx: "auto", maxWidth: 440 }} spacing={2}>
-          <Typography role="status">{reviewProblemMessages[reviewProblem]}</Typography>
-          <Stack direction="row" spacing={1} flexWrap="wrap">
-            {reviewProblem === "sign-in" && (
-              <Button onClick={() => setReviewSignInOpen(true)}>Sign in</Button>
-            )}
-            <Button onClick={() => {
-              setReviewProblem(null);
-              setReviewAttempt((attempt) => attempt + 1);
-            }}>Retry</Button>
-            <Button onClick={() => navigate("/play")}>Browse lobbies</Button>
-          </Stack>
-          {active && reviewProblem === "sign-in" && reviewSignInOpen && (
-            <React.Suspense fallback={null}>
-              <ReviewSignIn
-                asDialog
-                open
-                onClose={() => setReviewSignInOpen(false)}
-              />
-            </React.Suspense>
-          )}
-        </Stack>
-      </div>
+      <GameStatusScreen
+        problem={problem}
+        onSignIn={() => setSignInOpen(true)}
+        onRetry={() => {
+          setReviewProblem(null);
+          setReviewAttempt((attempt) => attempt + 1);
+        }}
+        onBrowse={() => navigate("/play")}
+      >
+        {signInDialog}
+      </GameStatusScreen>
+    );
+  }
+  if (gameProblem) {
+    const content = gameProblemContent[gameProblem.kind] || gameProblemContent.forbidden;
+    const problem = gameProblem.message
+      ? { ...content, message: gameProblem.message }
+      : content;
+    return (
+      <GameStatusScreen
+        problem={problem}
+        onSignIn={() => setSignInOpen(true)}
+        onRetry={() => setGameProblem(null)}
+        onBrowse={() => navigate("/play")}
+      >
+        {signInDialog}
+      </GameStatusScreen>
     );
   }
   if (active && guestPromptOpen) {
@@ -3751,10 +3869,8 @@ function ReplyReference(props) {
     setTimeout(() => row.classList.remove("reply-jump-highlight"), 1600);
   }
 
-  let className = `reply-reference reply-reference-${dense ? "dense" : layout === "defaultLarge" ? "large" : "default"}`;
-  if (dense && timestamps) className += " reply-reference-timestamps";
-
-  return (
+  const className = `reply-reference reply-reference-${dense ? "dense" : layout === "defaultLarge" ? "large" : "default"}`;
+  const reference = (
     <div
       className={className}
       title={`Replying to ${reply.senderName}`}
@@ -3821,6 +3937,10 @@ function ReplyReference(props) {
       </span>
     </div>
   );
+
+  return dense && timestamps ? (
+    <div className="reply-reference-timestamps">{reference}</div>
+  ) : reference;
 }
 
 const MessageRow = React.memo(function MessageRow(props) {

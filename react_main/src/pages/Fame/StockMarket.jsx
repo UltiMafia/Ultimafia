@@ -44,6 +44,7 @@ import { Avatar } from "../User/UserWidgets";
 import { FamilyAvatarImage } from "utils/avatarUrl";
 import { resolveDisplayNameColor } from "../../utils/accessibleNameColors";
 import { Loading } from "../../components/Loading";
+import { PageSkeleton } from "../../components/Skeletons";
 import TradeDialog from "../../components/TradeDialog";
 import Sparkline from "../../components/Sparkline";
 
@@ -487,7 +488,7 @@ export default function StockMarket() {
   }, [portfolio, familyPortfolio]);
 
   if (loading && stocks.length === 0 && familyStocks.length === 0) {
-    return <Loading />;
+    return <PageSkeleton />;
   }
 
   return (
