@@ -628,6 +628,7 @@ export function SetupPage() {
               }
             />
             <IconButton
+              disabled={user.guest}
               onClick={() => setIshostGameDialogueOpen(true)}
               sx={{
                 p: isPhoneDevice ? 1 : 2,
@@ -731,12 +732,16 @@ export function SetupPage() {
             spacing={1}
             alignItems={{ xs: "flex-start", md: "flex-end" }}
           >
-            <Button
-              onClick={() => setIshostGameDialogueOpen(true)}
-              sx={{ textShadow: "none" }}
-            >
-              Host
-            </Button>
+            {user.guest ? (
+              <Typography variant="caption">Create an account to host games.</Typography>
+            ) : (
+              <Button
+                onClick={() => setIshostGameDialogueOpen(true)}
+                sx={{ textShadow: "none" }}
+              >
+                Host
+              </Button>
+            )}
             {shouldDisplayStats && (
               <Stack
                 direction="column"

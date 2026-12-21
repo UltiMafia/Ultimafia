@@ -921,6 +921,7 @@ function ChannelName(props) {
                 small
                 id={m.id}
                 name={m.name}
+                guest={m.guest === true}
                 avatar={m.avatar}
                 vanityUrl={m.vanityUrl}
                 key={m.id}
@@ -937,6 +938,7 @@ function ChannelName(props) {
             noLink
             id={channel.id}
             name={channel.name}
+            guest={channel.guest === true}
             avatar={channel.avatar}
             vanityUrl={channel.vanityUrl}
           />

@@ -15,6 +15,13 @@ const {
 const { sendFlaggedUserDiscordAlert } = require("./report");
 const { normalizeFingerprint, checkFingerprintBan } = require("../modules/fingerprintBan");
 const { recordLoginFingerprint } = require("../modules/fingerprintLogin");
+const { recordUserEvidence } = require("../modules/userEvidence");
+const { guestSignupsEnabled } = require("../modules/siteSettings");
+const {
+  checkGuestNetwork,
+  guestNetworkBlockMessage,
+} = require("../modules/guestPolicy");
+const Random = require("../lib/Random");
 const {
   prepareFingerprintDiagnostic,
   recordFingerprintDiagnostic,
@@ -54,8 +61,10 @@ passport.use(
             delete req.session.pendingSignup;
             const result = await authSuccess(req, null, profile.email, profile, null);
             if (result?.signupToken) return done(null, result);
-            // Verify that authSuccess actually created a session
-            if (req.session.user) {
+            // Verify that authSuccess actually created a session (and not just
+            // left the previous guest session in place).
+            const stillGuest = await guestSessionUserId(req.session.user);
+            if (req.session.user && !stillGuest) {
               done(null, profile);
             } else {
               // authSuccess silently failed (banned IP, invalid domain, etc.)
@@ -107,11 +116,164 @@ async function removePendingSignup(key) {
   }
 }
 
+// Returns the session's user id when that session is a guest account.
+async function guestSessionUserId(sessionUser) {
+  if (!sessionUser || !sessionUser.id) return null;
+  const isGuest = await models.User.exists({
+    id: sessionUser.id,
+    guest: true,
+    deleted: false,
+  });
+  return isGuest ? sessionUser.id : null;
+}
+
+async function generateGuestName() {
+  for (let i = 0; i < 30; i++) {
+    const name = "Guest" + Random.randInt(1000, 9999);
+    if (!(await models.User.exists({ name: new RegExp("^" + name + "$", "i") }))) {
+      return name;
+    }
+  }
+  return "Guest" + shortid.generate().replace(/[^a-zA-Z0-9]/g, "").slice(0, 8);
+}
+
+// A guest may pick a display name. Same rules as registration: 4..max
+// characters, letters/numbers/single separators, unique case-insensitively
+// across accounts and guests. Returns {} when no name was supplied (a
+// generated Guest#### is used), { error } for a rejected choice, or { name }.
+async function resolveGuestName(rawName) {
+  const name = typeof rawName === "string" ? rawName.trim() : "";
+  if (!name) return {};
+  if (
+    name.length < 4 ||
+    name.length > constants.maxUserNameLength ||
+    !routeUtils.usernameRegex.test(name)
+  ) {
+    return {
+      error:
+        "Choose a valid name: 4 to " +
+        constants.maxUserNameLength +
+        " letters, numbers, or single underscores/hyphens.",
+    };
+  }
+  const existing = await models.User.exists({
+    name: new RegExp("^" + routeUtils.escapeRegExp(name) + "$", "i"),
+  });
+  if (existing) return { error: "That name is taken. Try another one." };
+  return { name };
+}
+
+// Guest play: a real User document created without any sign-up. Guests can
+// play every ranked and unranked game (never competitive) and are blocked
+// from banned networks/devices, VPNs and the admin's guest-signup switch.
+router.post("/guest", async function (req, res) {
+  res.setHeader("Content-Type", "application/json");
+  try {
+    const sessionId = routeUtils.getUserId(req);
+    if (sessionId) {
+      const sessionUser = await models.User.findOne({
+        id: sessionId,
+        deleted: false,
+      })
+        .select("id name guest")
+        .lean();
+      if (sessionUser) {
+        // Already signed in (guest or full account): keep the current identity.
+        res.send({ id: sessionUser.id, name: sessionUser.name });
+        return;
+      }
+    }
+
+    if (!(await guestSignupsEnabled())) {
+      res.status(403);
+      res.send(JSON.stringify({ guestSignupsDisabled: true }));
+      return;
+    }
+
+    const ip = routeUtils.getIP(req);
+    const rawFingerprint = req.body && req.body.fingerprint;
+    const fingerprint = normalizeFingerprint(rawFingerprint);
+
+    if (isBlockedIP(ip)) {
+      res.status(403);
+      res.send("Guest play is not available from this network. Please sign in.");
+      return;
+    }
+
+    const network = await checkGuestNetwork(ip);
+    if (network.blocked) {
+      if (network.unavailable) {
+        logger.warn("Guest sign-up refused: local IP reputation data is unavailable");
+      }
+      res.status(403);
+      res.send(guestNetworkBlockMessage(network));
+      return;
+    }
+
+    const armored = await sharesSignupEvidenceWithArmor({ ip, fingerprint });
+    if (!armored) {
+      if (ip && (await models.User.exists({ ip, banned: true }))) {
+        res.status(403);
+        res.send("Guest play is not available from this network. Please sign in.");
+        return;
+      }
+      if (fingerprint && (await checkFingerprintBan(fingerprint))) {
+        res.status(403);
+        res.send("Guest play is not available on this device. Please sign in.");
+        return;
+      }
+    }
+
+    const chosen = await resolveGuestName(req.body && req.body.name);
+    if (chosen.error) {
+      res.status(422);
+      res.send({ nameError: chosen.error });
+      return;
+    }
+
+    const id = shortid.generate();
+    const name = chosen.name || (await generateGuestName());
+    const user = new models.User({
+      id,
+      name,
+      nameChanged: true,
+      guest: true,
+      guestCreatedAt: Date.now(),
+      joined: Date.now(),
+      lastActive: Date.now(),
+      tutorialCompleted: true,
+      ip: ip ? [ip] : [],
+      fingerprints: fingerprint ? [fingerprint] : [],
+    });
+    await user.save();
+
+    await recordUserEvidence(id, {
+      source: "guest",
+      ip,
+      rawFingerprint: rawFingerprint || fingerprint || undefined,
+      fingerprint: fingerprint || undefined,
+    }).catch(() => null);
+
+    req.session.user = {
+      id,
+      fbUid: null,
+      _id: user._id,
+      csrf: crypto.randomInt(2 ** 48 - 1),
+    };
+
+    res.send({ id, name });
+  } catch (e) {
+    logger.error(e);
+    errors.serverError(res, "Could not start a guest session. Please try again.");
+  }
+});
+
 router.post("/", async function (req, res) {
   try {
     if (req.body.signupToken) {
       const key = req.session.pendingSignup;
-      if (!key || req.session.user || typeof req.body.signupToken !== "string" ||
+      const sessionIsGuest = await guestSessionUserId(req.session.user);
+      if (!key || (req.session.user && !sessionIsGuest) || typeof req.body.signupToken !== "string" ||
           key !== signupKey(req.body.signupToken)) {
         return res.status(403).send("Sign in again to finish creating your account.");
       }
@@ -131,7 +293,9 @@ router.post("/", async function (req, res) {
         if (!result?.nameError) await removePendingSignup(key);
       }
       if (result?.nameError) return res.status(422).send(result);
-      if (!req.session.user) return res.status(403).send("Authentication failed.");
+      if (!req.session.user || (await guestSessionUserId(req.session.user))) {
+        return res.status(403).send("Authentication failed.");
+      }
       return res.send({ csrf: req.session.user.csrf });
     }
 
@@ -161,8 +325,10 @@ router.post("/", async function (req, res) {
         signInProvider(userData)
       );
       if (result?.signupToken) return res.send(result);
-      // Check if authSuccess actually created a session
-      if (req.session.user) {
+      // Check if authSuccess actually created a session (not just leaving the
+      // browser's guest session in place after a silent failure).
+      const stillGuest = await guestSessionUserId(req.session.user);
+      if (req.session.user && !stillGuest) {
         res.sendStatus(200);
       } else {
         // authSuccess silently failed (banned IP, invalid domain, etc.)
@@ -443,6 +609,20 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
 
     var id = routeUtils.getUserId(req);
     var ip = routeUtils.getIP(req);
+    // A guest session is not an account: signing in or registering from one
+    // goes through the normal not-signed-in flow. A new sign-up converts the
+    // guest document in place instead of creating a second account.
+    var sessionGuest = null;
+    if (id) {
+      sessionGuest = await models.User.findOne({
+        id,
+        guest: true,
+        deleted: false,
+      })
+        .select("id")
+        .lean();
+      if (sessionGuest) id = null;
+    }
     var user = await models.User.findOne({ email, deleted: false }).select(
       "id deleted discordId fbUid"
     );
@@ -627,12 +807,13 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
         return { nameError: "Choose a valid username." };
       }
       const taken = { nameError: "That username is taken. Try another one." };
-      if (await models.User.exists({ name: new RegExp(`^${name}$`, "i") })) return taken;
+      const takenQuery = { name: new RegExp(`^${routeUtils.escapeRegExp(name)}$`, "i") };
+      // A guest keeps their own name when converting to a full account.
+      if (sessionGuest) takenQuery.id = { $ne: sessionGuest.id };
+      if (await models.User.exists(takenQuery)) return taken;
       await models.User.ensureAccountIndexes();
 
-      id = shortid.generate();
-      user = new models.User({
-        id: id,
+      const newAccountFields = {
         name,
         nameChanged: true,
         accountClaims: ["name", uid ? "fbUid" : "discordId"],
@@ -641,20 +822,45 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
         fbUid: uid,
         joined: Date.now(),
         lastActive: Date.now(),
-        ip: ips,
-        fingerprints: fingerprintMatch ? [fingerprintMatch] : [],
         discordId: discordProfile?.id,
         discordUsername: discordProfile?.username,
         discordName: discordProfile?.global_name,
         goldHearts: constants.initialGoldHeartCapacity,
-      });
-
-      if (process.env.NODE_ENV.includes("development")) {
-        user.dev = true;
-      }
+        guest: false,
+      };
 
       try {
-        await user.save();
+        if (sessionGuest) {
+          // Upgrade the guest account in place so its rating, stats and game
+          // history carry over and it never shows up as a linked alt.
+          const update = { $set: { ...newAccountFields } };
+          if (process.env.NODE_ENV.includes("development")) update.$set.dev = true;
+          const addOps = {};
+          if (ips.length) addOps.ip = { $each: ips };
+          if (fingerprintMatch) addOps.fingerprints = { $each: [fingerprintMatch] };
+          if (Object.keys(addOps).length) update.$addToSet = addOps;
+          user = await models.User.findOneAndUpdate(
+            { id: sessionGuest.id, guest: true, deleted: false },
+            update,
+            { new: true }
+          );
+          if (!user) return;
+          id = user.id;
+        } else {
+          id = shortid.generate();
+          user = new models.User({
+            id: id,
+            ...newAccountFields,
+            ip: ips,
+            fingerprints: fingerprintMatch ? [fingerprintMatch] : [],
+          });
+
+          if (process.env.NODE_ENV.includes("development")) {
+            user.dev = true;
+          }
+
+          await user.save();
+        }
       } catch (err) {
         if (err.code !== 11000) throw err;
         if (err.keyPattern?.name) return taken;
@@ -667,11 +873,13 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
           name: "Owner",
         }).select("rank");
 
-        var inGroup = new models.InGroup({
-          user: user._id,
-          group: group._id,
-        });
-        await inGroup.save();
+        if (group) {
+          var inGroup = new models.InGroup({
+            user: user._id,
+            group: group._id,
+          });
+          await inGroup.save();
+        }
       }
 
       if (req.session.ref) {
@@ -848,6 +1056,12 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       _id: user._id,
       csrf: crypto.randomInt(2 ** 48 - 1),
     };
+
+    // Sign-in and sign-up change fields that /api/user/info serves from the
+    // per-user Redis cache (name, guest flag on in-place guest upgrades,
+    // fbUid/email claims, groups, gold hearts, ...). Refresh it here so the
+    // upgraded account never serves the previous guest name for up to an hour.
+    await redis.cacheUserInfo(id, true);
 
     return id;
   } catch (e) {

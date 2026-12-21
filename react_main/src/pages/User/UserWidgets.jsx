@@ -607,6 +607,51 @@ export function Avatar(props) {
   );
 }
 
+// Small green leaf shown inline beside guest names so players know they are
+// new. Deliberately a plain inline SVG (not the white-circle group Badge): it
+// must sit directly next to the name at the name's own text size in every
+// layout (chat, player lists, sidebar, popovers, profiles, DMs).
+export function GuestLeaf({ small, style }) {
+  const size = small ? 11 : 13;
+  return (
+    <span
+      className="guest-leaf"
+      role="img"
+      aria-label="Guest — new player"
+      title="Guest — new player"
+      style={{
+        display: "inline-block",
+        marginLeft: 6,
+        lineHeight: 0,
+        verticalAlign: "middle",
+        flexShrink: 0,
+        ...style,
+      }}
+    >
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        aria-hidden="true"
+        focusable="false"
+        style={{ display: "block" }}
+      >
+        <path
+          fill="#4caf50"
+          d="M20.6 3.4C12 3.5 5.2 6.7 3.9 13.5c-.5 2.8.8 5.4 3.1 6.6.5-2.9 1.8-5.4 4.2-7.6-1.8 2.4-2.8 5-3.1 8 1 .2 2 .1 2.9-.2 5.3-1.6 8.5-8.1 9.6-16.9z"
+        />
+        <path
+          fill="none"
+          stroke="#2e7d32"
+          strokeWidth="1.2"
+          strokeLinecap="round"
+          d="M5.6 20.6c1.2-4.7 4.1-8.8 8.5-11.8"
+        />
+      </svg>
+    </span>
+  );
+}
+
 export function NameWithAvatar(props) {
   const id = props.id;
   const name = props.name || "[deleted]";
@@ -620,6 +665,7 @@ export function NameWithAvatar(props) {
   const active = props.active;
   const groups = props.groups;
   const dead = props.dead;
+  const guest = props.guest;
   const avatarId = props.avatarId;
   const deckProfile = props.deckProfile;
   const includeMiniprofile = props.includeMiniprofile;
@@ -786,6 +832,7 @@ export function NameWithAvatar(props) {
             >
               {name}
             </Typography>
+            {guest && !dead && <GuestLeaf small={small} />}
             {groups && <Badges groups={groups} small={small} />}
           </Stack>
         </div>

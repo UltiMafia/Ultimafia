@@ -602,6 +602,11 @@ export default function LobbyBrowser({ firstPage }) {
           <Stack spacing={2}>
             <Stack direction="column" spacing={1}>
               <TutorialLobbyBanner />
+              {user.guest && (
+                <Typography component={Link} to="/welcome" variant="caption" color="text.secondary">
+                  Create an account to host games.
+                </Typography>
+              )}
               {buttons}
               {gameList}
             </Stack>

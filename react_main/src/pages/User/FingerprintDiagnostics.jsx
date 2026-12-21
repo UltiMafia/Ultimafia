@@ -6,6 +6,13 @@ import {
   useMediaQuery, useTheme,
 } from "@mui/material";
 
+const sourceLabels = {
+  signup: "Signup",
+  login: "Login",
+  logout: "Logout",
+  guest: "Guest",
+  game: "Game join",
+};
 const labels = {
   allowed: "Allowed", restricted: "Restricted", "blocked-ip": "Blocked by IP",
   "blocked-fingerprint": "Blocked by fingerprint", "not-run": "Not run",
@@ -40,7 +47,9 @@ function Timeline({ rows, showComponents }) {
     {rows.map((row, index) => <Paper key={`${row.at}:${index}`} variant="outlined" sx={{ p: 2 }}>
       <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
         <Box>
-          <Typography variant="subtitle2">{row.source === "signup" ? "Signup" : "Login"}</Typography>
+          <Typography variant="subtitle2">
+            {sourceLabels[row.source] ?? row.source ?? "Event"}
+          </Typography>
           <Typography component="time" dateTime={row.at} variant="caption" color="text.secondary">
             {new Date(row.at).toLocaleString(undefined, { timeZone: "UTC", dateStyle: "medium", timeStyle: "medium" })} UTC
           </Typography>
@@ -102,11 +111,11 @@ function DiagnosticDialog({ userId, close }) {
     <DialogTitle id="fingerprint-diagnostics-title">Fingerprint Diagnostics</DialogTitle>
     <DialogContent dividers sx={{ minHeight: 180 }}>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-        Account {userId} · Up to 20 events from the last seven days. Values are client-reported, not proof of identity.
+        Account {userId} · Up to 20 recent events, kept permanently. Values are client-reported, not proof of identity.
       </Typography>
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
       {loading && <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }} role="status"><CircularProgress size={18} /><Typography variant="body2">Loading diagnostics…</Typography></Stack>}
-      {rows?.length ? <Timeline rows={rows} showComponents={showComponents} /> : !loading && !error && <Alert severity="info">No recent diagnostics. Collection may be disabled or the records may have expired.</Alert>}
+      {rows?.length ? <Timeline rows={rows} showComponents={showComponents} /> : !loading && !error && <Alert severity="info">No diagnostics recorded yet. Collection may be disabled.</Alert>}
     </DialogContent>
     <DialogActions sx={{ px: 3, py: 1.5, flexWrap: "wrap" }}>
       {error && <Button disabled={loading} onClick={() => load(request.components)}>Retry</Button>}

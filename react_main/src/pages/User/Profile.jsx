@@ -18,6 +18,7 @@ import {
   getLoveTitle,
   NameWithAvatar,
   OnlineStatus,
+  GuestLeaf,
 } from "./UserWidgets";
 import { FamilyAvatarImage } from "utils/avatarUrl";
 import { HiddenUpload, TextEditor } from "components/Form";
@@ -182,7 +183,9 @@ export default function Profile() {
   const goldColor = theme.palette.mode === "light" ? "#b8860b" : "gold";
 
   const [profileLoaded, setProfileLoaded] = useState(false);
+  const [profileError, setProfileError] = useState(null);
   const [name, setName] = useState();
+  const [profileGuest, setProfileGuest] = useState(false);
   const [avatar, setAvatar] = useState();
   const [banner, setBanner] = useState();
   const [bannerExt, setBannerExt] = useState("webp");
@@ -321,6 +324,7 @@ export default function Profile() {
 
     if (userId) {
       setProfileLoaded(false);
+      setProfileError(null);
       setCanonicalUserId(null);
       setProfileTotalGames(0);
       setStockInfo(null);
@@ -340,8 +344,10 @@ export default function Profile() {
           const resolvedId = res.data.id;
           setCanonicalUserId(resolvedId);
           setProfileLoaded(true);
+          setProfileError(null);
           setProfileTotalGames(res.data.totalGames ?? 0);
           setName(res.data.name);
+          setProfileGuest(res.data.guest === true);
           setAvatar(res.data.avatar);
           setBanner(res.data.banner);
           setBannerExt(res.data.bannerExt || "webp");
@@ -431,8 +437,11 @@ export default function Profile() {
           ) {
             return;
           }
-          errorAlert(e);
-          navigate("/play");
+          setProfileError(
+            e?.response?.status === 404
+              ? "We couldn’t find that profile."
+              : "Couldn’t load this profile. Please try again."
+          );
         });
 
       return () => controller.abort();
@@ -1155,6 +1164,7 @@ export default function Profile() {
       <NameWithAvatar
         id={user.id}
         name={user.name}
+        guest={user.guest === true}
         avatar={user.avatar}
         vanityUrl={user.vanityUrl}
       />
@@ -1171,6 +1181,7 @@ export default function Profile() {
         <NameWithAvatar
           id={friend.id}
           name={friend.name}
+          guest={friend.guest === true}
           avatar={friend.avatar}
           vanityUrl={friend.vanityUrl}
         />
@@ -1186,7 +1197,42 @@ export default function Profile() {
     </div>
   ));
 
-  if (user.loaded && !user.loggedIn && !userId) return <Navigate to="/play" />;
+  if (user.loaded && !user.loggedIn && !userId) return <Navigate to="/welcome" />;
+
+  if (profileError && user.loaded) {
+    return (
+      <div className="profile">
+        <Stack
+          spacing={2}
+          sx={{
+            maxWidth: 440,
+            mx: "auto",
+            my: 6,
+            px: 2,
+            alignItems: "center",
+            textAlign: "center",
+          }}
+        >
+          <Typography variant="h5">{profileError}</Typography>
+          <Stack direction="row" spacing={1}>
+            <Button
+              variant="contained"
+              onClick={() => {
+                setProfileError(null);
+                setProfileLoaded(false);
+                setProfileRefetchKey((k) => k + 1);
+              }}
+            >
+              Try again
+            </Button>
+            <Button component={Link} to="/play" color="secondary">
+              Browse games
+            </Button>
+          </Stack>
+        </Stack>
+      </div>
+    );
+  }
 
   if (user.loaded && user.loggedIn && !userId) {
     // Use vanity URL if available, otherwise use user ID
@@ -1426,6 +1472,7 @@ export default function Profile() {
             >
               {name}
             </Typography>
+            {profileGuest && <GuestLeaf />}
             {pronouns && (
               <Typography
                 variant="caption"

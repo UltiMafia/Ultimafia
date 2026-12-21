@@ -1,6 +1,5 @@
 const assert = require("node:assert/strict");
 const { createHash } = require("node:crypto");
-const schemas = require("../db/schemas");
 const { createFingerprintMongo, loadWithModels } = require("./helpers/fingerprintMongo");
 
 function fixture() {
@@ -15,7 +14,6 @@ describe("fingerprint diagnostics", function () {
   let db, diagnostics, matcher, previous;
   before(async function () {
     db = await createFingerprintMongo();
-    db.models.FingerprintDiagnostic = db.models.User.db.model("FingerprintDiagnostic", schemas.FingerprintDiagnostic);
     diagnostics = loadWithModels("../../modules/fingerprintDiagnostics", db.models);
     matcher = loadWithModels("../../modules/fingerprintBan", db.models);
     previous = process.env.FINGERPRINT_DIAGNOSTICS;
@@ -59,12 +57,46 @@ describe("fingerprint diagnostics", function () {
     assert.equal(allowed.components.stable.platform, "test Ω");
     assert.equal(allowed.components.stable.canvas, undefined);
     assert.match(allowed.components.stable.canvasDigest, /^[0-9a-f]{64}$/);
-    assert.ok(allowed.expiresAt > allowed.at);
+    assert.ok(allowed.at instanceof Date);
     const denied = rows.find((row) => row.outcome === "blocked-fingerprint");
     assert.equal(denied.userId, undefined);
     assert.equal(denied.components, undefined);
     assert.equal(denied.fingerprint, undefined);
     assert.equal(rows.filter((row) => row.source === "login").length, 1);
+  });
+
+  it("writes non-expiring component records for logout, game, and guest when enabled", async function () {
+    const raw = fixture(), fp = matcher.loaded.normalizeFingerprint(raw);
+    const { FingerprintDiagnostic } = db.models;
+    const sources = ["logout", "game", "guest"];
+    const submitted = [];
+    const create = FingerprintDiagnostic.create;
+    try {
+      // Mongoose silently strips unknown fields, so check the submitted document too.
+      FingerprintDiagnostic.create = function (doc) {
+        submitted.push(doc);
+        return create.call(this, doc);
+      };
+      const record = (source) => diagnostics.loaded.recordFingerprintDiagnostic({
+        userId: "permanent", source, raw, fp,
+      });
+      process.env.FINGERPRINT_DIAGNOSTICS = "false";
+      await record("guest");
+      assert.equal(submitted.length, 0);
+      process.env.FINGERPRINT_DIAGNOSTICS = "true";
+      for (const source of sources) await record(source);
+    } finally {
+      process.env.FINGERPRINT_DIAGNOSTICS = "true";
+      FingerprintDiagnostic.create = create;
+    }
+
+    assert.deepEqual(submitted.map(({ source }) => source), sources);
+    const stored = await FingerprintDiagnostic.collection.find({ userId: "permanent" }).toArray();
+    assert.deepEqual(stored.map(({ source }) => source).sort(), [...sources].sort());
+    for (const doc of [...submitted, ...stored]) {
+      assert.equal(Object.hasOwn(doc, "expiresAt"), false);
+      assert.equal(doc.components.stable.platform, "test Ω");
+    }
   });
 
   it("accepts a canvas-sized snapshot instead of dropping it", function () {

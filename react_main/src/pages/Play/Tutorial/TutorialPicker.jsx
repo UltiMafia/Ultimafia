@@ -46,6 +46,7 @@ export default function TutorialPicker() {
   }, []);
 
   function start(id) {
+    if (!user.loggedIn || user.guest) return;
     setStarting(id);
     axios
       .post("/api/game/tutorial/host", { storyline: id })
@@ -120,7 +121,7 @@ export default function TutorialPicker() {
                 <Button
                   variant="contained"
                   fullWidth
-                  disabled={!user.loggedIn || !s.available || Boolean(starting)}
+                  disabled={!user.loggedIn || user.guest || !s.available || Boolean(starting)}
                   onClick={() => start(s.id)}
                   sx={{ minHeight: 44, textTransform: "none", fontSize: "1rem", whiteSpace: "normal" }}
                 >
@@ -131,7 +132,9 @@ export default function TutorialPicker() {
           </Grid2>
         ))}
       </Grid2>
-      {!user.loggedIn && (
+      {user.guest ? (
+        <Typography variant="body2">Create an account to play the tutorial.</Typography>
+      ) : !user.loggedIn && (
         <Typography variant="body2">Log in to play the tutorial.</Typography>
       )}
     </Stack>

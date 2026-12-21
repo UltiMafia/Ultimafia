@@ -138,7 +138,7 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
   }
 
   const onHostGameWrapper = () => {
-    if (hosting) return;
+    if (hosting || !user.loggedIn || user.guest) return;
     setHostError("");
     if (!supportsGameType) {
       setHostError("This setup cannot be hosted right now. Please refresh and try again.");
@@ -203,6 +203,7 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
     }
   }, [isRanked, isCompetitive]);
 
+  const canHost = user.loggedIn && !user.guest;
   var alertText = "";
 
   const fortune = Number(user.points) || 0;
@@ -246,7 +247,7 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
               <div style={{ flex: "1" }} />
               <Button
                 onClick={onHostGameWrapper}
-                disabled={hosting}
+                disabled={hosting || !canHost}
                 sx={{
                   flex: "1",
                 }}
@@ -265,6 +266,7 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
                 true
               )}
             />
+            {!canHost && <Alert severity="info">Create an account to host games.</Alert>}
             {hostError && <Alert severity="error">{hostError}</Alert>}
             {alertText && <Alert severity="warning">{alertText}</Alert>}
             {isCompetitive && !alertText && fortuneRequirement === 0 && (
@@ -272,7 +274,7 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
                 No fortune is required to play competitive games.
               </Alert>
             )}
-            <Form compact fields={formFields} onChange={updateFormFields} />
+            {canHost && <Form compact fields={formFields} onChange={updateFormFields} />}
           </Stack>
         </DialogContent>
       </Dialog>

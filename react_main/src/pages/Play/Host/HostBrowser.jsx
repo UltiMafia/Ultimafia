@@ -32,6 +32,7 @@ import {
   SwipeableDrawer,
   Tab,
   Tabs,
+  Typography,
   useTheme,
   Grid,
 } from "@mui/material";
@@ -40,6 +41,7 @@ import GameIcon from "components/GameIcon";
 import { ActiveGameTypes, DisabledGameTypes } from "Constants";
 
 export default function HostBrowser(props) {
+  const user = useContext(UserContext);
   const defaultGameType = "Mafia";
   const defaultNavLabel = "Popular";
   const formFields = props.formFields;
@@ -244,6 +246,7 @@ export default function HostBrowser(props) {
   ];
 
   function onSelectSetup(setup) {
+    if (!user.loggedIn || user.guest) return;
     setSelSetup(setup);
     setIshostGameDialogueOpen(true);
   }
@@ -386,6 +389,11 @@ export default function HostBrowser(props) {
           alignItems: "center",
         }}
       >
+        {user.guest && (
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+            Create an account to host games.
+          </Typography>
+        )}
         <Grid container spacing={1} sx={{ my: 1 }}>
           <Grid item xs={6} md={4}>
             <Paper sx={{ height: "100%" }}>
@@ -560,7 +568,7 @@ function SetupRow(props) {
         width: "100%",
       }}
     >
-      {!isPhoneDevice && user.loggedIn && (
+      {!isPhoneDevice && user.loggedIn && !user.guest && (
         <Button onClick={() => props.onSelect(props.setup)}>Host</Button>
       )}
       <Box
@@ -580,7 +588,7 @@ function SetupRow(props) {
           ml: isPhoneDevice ? undefined : "auto !important",
         }}
       >
-        {isPhoneDevice && user.loggedIn && (
+        {isPhoneDevice && user.loggedIn && !user.guest && (
           <Button size="small" onClick={() => props.onSelect(props.setup)}>Host</Button>
         )}
         {user.loggedIn && (

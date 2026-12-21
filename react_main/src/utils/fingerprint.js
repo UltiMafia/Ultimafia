@@ -303,4 +303,42 @@ async function collectFingerprint() {
   }
 }
 
-export { collectFingerprint };
+const CACHE_KEY = "deviceFingerprintV2";
+let fingerprintPromise;
+
+function getFingerprint() {
+  if (!fingerprintPromise) {
+    fingerprintPromise = (async () => {
+      const wantsComponents =
+        import.meta.env.REACT_APP_FINGERPRINT_DIAGNOSTICS === "true";
+      try {
+        const cached = JSON.parse(window.sessionStorage.getItem(CACHE_KEY));
+        if (
+          cached &&
+          [cached.platform, cached.stable, cached.unstable].every(
+            (part) => typeof part === "string" && part.length > 0
+          ) &&
+          (!wantsComponents || cached.components?.version === "web-v2")
+        ) {
+          return cached;
+        }
+      } catch (_) {
+        // Storage can be unavailable. Keep using the in-memory cache.
+      }
+
+      const fingerprint = await collectFingerprint();
+      if (!fingerprint) return null;
+      try {
+        // Include the diagnostic snapshot in the cache: game joins, logout and
+        // guest creation use getFingerprint() and must send components too.
+        window.sessionStorage.setItem(CACHE_KEY, JSON.stringify(fingerprint));
+      } catch (_) {
+        // Storage is optional.
+      }
+      return fingerprint;
+    })().catch(() => null);
+  }
+  return fingerprintPromise;
+}
+
+export { collectFingerprint, getFingerprint };

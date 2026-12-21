@@ -22,6 +22,28 @@ const FINISHED_DEDUPE_SLACK = 5;
 const axios = require("axios");
 const { devApiEnabled } = require("../modules/devApi/policy");
 const errors = require("../lib/errors");
+const { normalizeFingerprint } = require("../modules/fingerprintBan");
+const { recordUserEvidence } = require("../modules/userEvidence");
+const { isBlockedIP } = require("../modules/blockedIpRange");
+const {
+  guestsAllowedInGame,
+  guestLimitMessage,
+  checkGuestNetwork,
+  guestNetworkBlockMessage,
+} = require("../modules/guestPolicy");
+
+function parseFingerprintParam(value) {
+  if (!value) return null;
+  let raw = value;
+  if (typeof raw === "string") {
+    try {
+      raw = JSON.parse(raw);
+    } catch (e) {
+      return null;
+    }
+  }
+  return raw && typeof raw === "object" ? raw : null;
+}
 
 const isTestingLobby = (lobby) => lobby == constants.testingLobby;
 const canUseTesting = (userId) =>
@@ -298,6 +320,10 @@ router.get("/list", async function (req, res) {
       newGame.lobbyName = game.settings.lobbyName;
       newGame.ranked = game.settings.ranked;
       newGame.competitive = game.settings.competitive;
+      newGame.guests = guestsAllowedInGame({
+        settings: game.settings,
+        lobby: game.lobby,
+      });
       newGame.spectating = game.settings.spectating;
       newGame.scheduled = game.settings.scheduled;
       newGame.readyCheck = game.settings.readyCheck;
@@ -517,6 +543,14 @@ router.post("/tutorial/host", async function (req, res) {
       return;
     }
 
+    const tutorialAccount = await models.User.findOne({ id: userId })
+      .select("guest")
+      .lean();
+    if (tutorialAccount && tutorialAccount.guest) {
+      errors.forbidden(res, "Create an account to host games.");
+      return;
+    }
+
     await hostTutorial(res, userId, req.body.storyline);
   } catch (e) {
     logger.error(e);
@@ -525,7 +559,7 @@ router.post("/tutorial/host", async function (req, res) {
   }
 });
 
-router.get("/:id/connect", async function (req, res) {
+async function connectGameRoute(req, res) {
   res.setHeader("Content-Type", "application/json");
   try {
     var gameId = String(req.params.id);
@@ -536,14 +570,15 @@ router.get("/:id/connect", async function (req, res) {
     ]);
 
     const now = Date.now();
-    const isSpectating = req.query.spectate === "true";
+    const isSpectating =
+      req.query.spectate === "true" || req.body?.spectate === true;
 
     if (!game) {
       errors.notFound(res, "Game not found.");
       return;
     }
 
-    if (!userId && !game.settings.guests) {
+    if (!userId) {
       errors.unauthorized(res, "You must be logged in to join or spectate games.");
       return;
     }
@@ -551,6 +586,56 @@ router.get("/:id/connect", async function (req, res) {
     if (isTestingLobby(game.lobby) && !(await canUseTesting(userId))) {
       errors.notFound(res, "Game not found.");
       return;
+    }
+
+    const account = await models.User.findOne({ id: userId, deleted: false })
+      .select("id guest guestGamesPlayed")
+      .lean();
+    if (!account) {
+      errors.unauthorized(res, "You must be logged in to join or spectate games.");
+      return;
+    }
+
+    const isGuest = !!account.guest;
+    const ip = routeUtils.getIP(req);
+
+    // Guests are mandatory in every ranked and unranked game, account-only in
+    // competitive, and blocked from VPN/proxy/hosting networks, banned address
+    // ranges and the guest game limit. Seat checks are skipped for a guest who
+    // is already in this game so an IP change mid-game cannot lock them out,
+    // but the VPN/hosting gate always applies: guests never play over a VPN,
+    // not even when reconnecting to a game they already hold a seat in.
+    if (isGuest) {
+      const network = await checkGuestNetwork(ip);
+      if (network.blocked) {
+        res.status(403);
+        res.send(guestNetworkBlockMessage(network));
+        return;
+      }
+
+      if (currentGameId !== gameId) {
+        if (!guestsAllowedInGame(game)) {
+          res.status(403);
+          res.send(
+            game.settings.competitive
+              ? "Competitive games require an account. Sign in to play."
+              : "You cannot join this game as a guest."
+          );
+          return;
+        }
+
+        if (Number(account.guestGamesPlayed || 0) >= constants.guestGameLimit) {
+          res.status(403);
+          res.send(guestLimitMessage());
+          return;
+        }
+
+        if (isBlockedIP(ip)) {
+          res.status(403);
+          res.send("Guest play is not available from this network. Please sign in.");
+          return;
+        }
+      }
     }
 
     // Approved game blocks against the host and seated players, either way
@@ -628,9 +713,27 @@ router.get("/:id/connect", async function (req, res) {
       }
     }
 
+    // Record the game-join IP and device fingerprint for alt detection, and
+    // attach them to the auth token so the game worker can apply the
+    // guest-vs-account seat priority rule.
+    const joinFingerprintRaw = parseFingerprintParam(
+      req.body?.fingerprint ?? req.query.fingerprint
+    );
+    const joinFingerprint = normalizeFingerprint(joinFingerprintRaw);
+    await recordUserEvidence(userId, {
+      source: "game",
+      ip,
+      rawFingerprint: joinFingerprintRaw || joinFingerprint || undefined,
+      fingerprint: joinFingerprint || undefined,
+    }).catch(() => null);
+
     var type = game.type;
     var port = game.port;
-    var token = userId && (await redis.createAuthToken(userId));
+    var token = await redis.createAuthToken(userId, {
+      ip,
+      fingerprint: joinFingerprint,
+      guest: isGuest,
+    });
 
     if (type && !isNaN(port))
       res.send({ port, type, token, hostId: game.hostId });
@@ -641,7 +744,10 @@ router.get("/:id/connect", async function (req, res) {
     logger.error(e);
     errors.serverError(res, "Could not load game. Please refresh and try again.");
   }
-});
+}
+
+router.get("/:id/connect", connectGameRoute);
+router.post("/:id/connect", connectGameRoute);
 
 router.get("/:id/review/data", async function (req, res) {
   res.setHeader("Content-Type", "application/json");
@@ -684,7 +790,7 @@ router.get("/:id/review/data", async function (req, res) {
       return;
     }
 
-    if (!userId && !game.guests) {
+    if (!userId && !guestsAllowedInGame(game)) {
       errors.unauthorized(res, "You must be logged in to review this game.");
       return;
     }
@@ -828,6 +934,15 @@ router.post("/host", async function (req, res) {
 
     if (!(await routeUtils.verifyPermission(userId, "playGame"))) {
       errors.forbidden(res, "You are unable to play games.");
+      return;
+    }
+
+    // Guests play, they do not host.
+    const hostAccount = await models.User.findOne({ id: userId })
+      .select("guest")
+      .lean();
+    if (hostAccount && hostAccount.guest) {
+      errors.forbidden(res, "Create an account to host games.");
       return;
     }
 
@@ -1042,18 +1157,8 @@ router.post("/host", async function (req, res) {
       return;
     }
 
-    if (req.body.ranked && req.body.guests) {
-      errors.badRequest(res, "Ranked games cannot contain guests.");
-      return;
-    }
-
     if (req.body.competitive && req.body.private) {
       errors.badRequest(res, "Competitive games cannot be private.");
-      return;
-    }
-
-    if (req.body.competitive && req.body.guests) {
-      errors.badRequest(res, "Competitive games cannot contain guests.");
       return;
     }
 
@@ -1225,7 +1330,8 @@ router.post("/host", async function (req, res) {
         lobbyName: lobbyName,
         lobbyNameCustom: lobbyNameCustom,
         private: Boolean(req.body.private),
-        guests: Boolean(req.body.guests),
+        // Guests are mandatory in every non-competitive game.
+        guests: !isCompetitive,
         ranked: Boolean(req.body.ranked),
         competitive: Boolean(req.body.competitive),
         spectating:

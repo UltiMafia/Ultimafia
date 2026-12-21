@@ -6,6 +6,30 @@ const redis = require("./redis");
 module.exports = async function () {
   await redis.clearPermissionCache();
 
+  // Fingerprint diagnostics are kept forever now; drop the old 7-day TTL index
+  // so records written before this deploy are not expired.
+  try {
+    await models.FingerprintDiagnostic.collection.dropIndex("expiresAt_1");
+  } catch (e) {
+    // No such index is the normal case after the first run.
+  }
+
+  // Load offline IP intelligence (guest VPN/hosting gate) at boot so the
+  // first guest request does not pay the load cost. Guest play fails closed
+  // until the data files are present (see scripts/update-ip-reputation.js).
+  try {
+    const ipReputation = require("./ipReputation");
+    const reputationStatus = await ipReputation.init();
+    if (!reputationStatus.available) {
+      console.warn(
+        "[startup] IP reputation data unavailable; guests will be refused until " +
+          "scripts/update-ip-reputation.js is run."
+      );
+    }
+  } catch (e) {
+    console.warn("[startup] IP reputation init failed:", e && e.message);
+  }
+
   for (let groupName in constants.defaultGroups) {
     let groupInfo = constants.defaultGroups[groupName];
     let group = await models.Group.findOne({

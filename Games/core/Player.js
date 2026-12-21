@@ -43,6 +43,10 @@ module.exports = class Player {
     // identity (which can be anonymous or controlled by another player).
     this.connectionAccountId = user.id;
     this.connectionGuestId = user.guestId;
+    // Connection evidence for the guest-priority seat rule.
+    this.connectionIp = user.ip || null;
+    this.connectionFingerprint = user.fingerprint || null;
+    this.isGuestAccount = !!(user.guest || user.guestId);
     this.name = user.name || nameGen();
     this.game = game;
     this.isBot = isBot;
@@ -1291,6 +1295,9 @@ module.exports = class Player {
       id: this.id,
       anonId: this.anonId,
       name: this.name,
+      // Guests are marked for the green leaf badge; never reveal it in an
+      // anonymous game or on a bot.
+      guest: anonymous || this.isBot ? undefined : this.user.guest ? true : undefined,
       userId: anonymous ? undefined : this.user.id,
       avatar: this.user.avatar,
       textColor: this.user.textColor,

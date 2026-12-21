@@ -1,0 +1,349 @@
+const { expect } = require("chai");
+const fs = require("fs");
+const path = require("path");
+const { loadModule } = require("./helpers/vmModuleLoader");
+
+const root = path.resolve(__dirname, "..");
+
+const ArrayHash = loadModule("Games/core/ArrayHash.js", {});
+
+function loadGame(overrides = {}) {
+  const deps = Object.fromEntries(
+    [...fs.readFileSync(path.join(root, "Games/core/Game.js"), "utf8")
+      .matchAll(/require\("([^"\n]+)"\)/g)]
+      .map((m) => [m[1], {}])
+  );
+  Object.assign(
+    deps,
+    {
+      "../../modules/logging": () => ({ error() {}, warn() {}, info() {} }),
+      "../../data/constants": require("../data/constants"),
+      "../../routes/utils": {
+        async verifyPermission() {
+          return true;
+        },
+      },
+      "../../db/models": {
+        User: {
+          findOne() {
+            return {
+              select() {
+                return {
+                  async lean() {
+                    return { guestGamesPlayed: 0 };
+                  },
+                };
+              },
+            };
+          },
+        },
+        LeavePenalty: {
+          findOne() {
+            return { select: async () => null };
+          },
+        },
+      },
+    },
+    overrides
+  );
+  return loadModule("Games/core/Game.js", deps);
+}
+
+function makeGame(Game, options = {}) {
+  const game = Object.create(Game.prototype);
+  // Production stores seats in an ArrayHash keyed by player id; use the real
+  // container so missing Array methods fail here rather than only at runtime.
+  const players = new ArrayHash();
+  for (const player of options.players || []) players.push(player);
+  Object.assign(game, {
+    started: false,
+    starting: false,
+    currentState: -1,
+    competitive: false,
+    ranked: false,
+    tutorial: null,
+    tutorialSettings: null,
+    spectators: [],
+    players,
+    banned: {},
+    demoted: [],
+  });
+  game.isTutorial = () => !!(game.tutorial || game.tutorialSettings);
+  game.demoteGuestToSpectator = async (player) => {
+    game.demoted.push(player);
+  };
+  return game;
+}
+
+function player(overrides = {}) {
+  return {
+    id: overrides.id || "p",
+    left: false,
+    isBot: false,
+    isGuestAccount: false,
+    connectionIp: null,
+    connectionFingerprint: null,
+    ...overrides,
+  };
+}
+
+describe("Guest seat priority", function () {
+  const Game = loadGame();
+
+  it("matches stable device fingerprints and exact IPs only", function () {
+    const fp = { platform: "web", stable: "s1", unstable: "u1" };
+    expect(
+      Game.prototype.connectionsShareEvidence(
+        { connectionFingerprint: fp },
+        { connectionFingerprint: { ...fp, unstable: "u2" } }
+      )
+    ).to.equal(true);
+    expect(
+      Game.prototype.connectionsShareEvidence(
+        { connectionIp: "1.2.3.4" },
+        { connectionIp: "1.2.3.4" }
+      )
+    ).to.equal(true);
+    expect(
+      Game.prototype.connectionsShareEvidence(
+        { connectionIp: "1.2.3.4", connectionFingerprint: fp },
+        { connectionIp: "5.6.7.8", connectionFingerprint: { platform: "web", stable: "s2" } }
+      )
+    ).to.equal(false);
+    expect(Game.prototype.connectionsShareEvidence({}, { connectionIp: "1.2.3.4" })).to.equal(false);
+  });
+
+  it("moves a guest off its seat when an account on the same IP joins", async function () {
+    const guestSeat = player({ id: "g1", isGuestAccount: true, connectionIp: "1.2.3.4" });
+    const accountSeat = player({ id: "p2", connectionIp: "9.9.9.9" });
+    const game = makeGame(Game, { players: [guestSeat, accountSeat] });
+    const joining = { id: "acct", guest: false, ip: "1.2.3.4", fingerprint: null };
+
+    const result = await game.guestSeatPriority(joining, false);
+    expect(result.allowed).to.equal(true);
+    expect(game.demoted).to.deep.equal([guestSeat]);
+  });
+
+  it("moves a guest off its seat when an account on the same device joins", async function () {
+    const fp = { platform: "web", stable: "s1", unstable: "u1" };
+    const guestSeat = player({
+      id: "g1",
+      isGuestAccount: true,
+      connectionIp: "1.2.3.4",
+      connectionFingerprint: fp,
+    });
+    const game = makeGame(Game, { players: [guestSeat] });
+    const joining = {
+      id: "acct",
+      guest: false,
+      ip: "8.8.8.8",
+      fingerprint: { ...fp, unstable: "u2" },
+    };
+    const result = await game.guestSeatPriority(joining, false);
+    expect(result.allowed).to.equal(true);
+    expect(game.demoted).to.deep.equal([guestSeat]);
+  });
+
+  it("never demotes real accounts sharing an IP with a joining account", async function () {
+    const other = player({ id: "p1", connectionIp: "1.2.3.4" });
+    const game = makeGame(Game, { players: [other] });
+    const joining = { id: "acct", guest: false, ip: "1.2.3.4", fingerprint: null };
+    const result = await game.guestSeatPriority(joining, false);
+    expect(result.allowed).to.equal(true);
+    expect(game.demoted).to.deep.equal([]);
+  });
+
+  it("detects a matching seated player through the ArrayHash player container", function () {
+    const guestSeat = player({ id: "g1", isGuestAccount: true, connectionIp: "1.2.3.4" });
+    const game = makeGame(Game, { players: [guestSeat] });
+    expect(game.hasConflictingSeat({ guest: true, ip: "1.2.3.4", fingerprint: null })).to.equal(true);
+    expect(game.hasConflictingSeat({ guest: true, ip: "5.6.7.8", fingerprint: null })).to.equal(false);
+  });
+
+  it("does not seat a guest beside a matching account or guest", async function () {
+    const accountSeat = player({ id: "p1", connectionIp: "1.2.3.4" });
+    const game = makeGame(Game, { players: [accountSeat] });
+    const guestJoining = { id: "g2", guest: true, ip: "1.2.3.4", fingerprint: null };
+    const refused = await game.guestSeatPriority(guestJoining, false);
+    expect(refused.allowed).to.equal(false);
+    expect(refused.reason).to.match(/same network or device/);
+
+    const guestSeat = player({
+      id: "g1",
+      isGuestAccount: true,
+      connectionFingerprint: { platform: "web", stable: "s1" },
+    });
+    const game2 = makeGame(Game, { players: [guestSeat] });
+    const secondGuest = {
+      id: "g2",
+      guest: true,
+      ip: "5.5.5.5",
+      fingerprint: { platform: "web", stable: "s1", unstable: "x" },
+    };
+    const refused2 = await game2.guestSeatPriority(secondGuest, false);
+    expect(refused2.allowed).to.equal(false);
+    expect(game2.demoted).to.deep.equal([]);
+  });
+
+  it("allows an unrelated guest and ignores everything after start or for bots", async function () {
+    const accountSeat = player({ id: "p1", connectionIp: "1.2.3.4" });
+    const game = makeGame(Game, { players: [accountSeat] });
+    const guest = { id: "g2", guest: true, ip: "7.7.7.7", fingerprint: null };
+    expect((await game.guestSeatPriority(guest, false)).allowed).to.equal(true);
+
+    game.started = true;
+    expect((await game.guestSeatPriority(guest, false)).allowed).to.equal(true);
+    game.started = false;
+    expect((await game.guestSeatPriority(guest, true)).allowed).to.equal(true);
+  });
+
+  it("counts finished guest games before the finished event and only once", async function () {
+    const order = [];
+    const updates = [];
+    const GameSpy = loadGame({
+      "../../db/models": {
+        User: {
+          updateOne(filter, update) {
+            updates.push({ filter, update });
+            return {
+              async exec() {
+                order.push("update");
+              },
+            };
+          },
+        },
+      },
+      "../../modules/logging": () => ({ error() {}, warn() {}, info() {} }),
+    });
+    const guest = player({ id: "g1", isGuestAccount: true });
+    guest.user = { id: "guest-u", guest: true };
+    const account = player({ id: "p1" });
+    account.user = { id: "acct-u", guest: false };
+    const bot = player({ id: "b1", isBot: true });
+    bot.user = { id: "bot-u", guest: true };
+    const game = makeGame(GameSpy, { players: [guest, account, bot] });
+    game.isTest = false;
+    game.countsForRankings = () => true;
+    game.clearTimers = () => {};
+    game.clearBotKudosTimers = () => {};
+    game.broadcast = (event) => {
+      if (event === "finished") order.push("finished");
+    };
+    game._doEndPostgame = async () => {
+      order.push("persist");
+    };
+
+    await game.endPostgame();
+    expect(updates).to.have.lengthOf(1);
+    expect(updates[0].filter).to.deep.equal({ id: "guest-u", guest: true });
+    expect(updates[0].update).to.deep.equal({ $inc: { guestGamesPlayed: 1 } });
+    expect(order).to.deep.equal(["update", "finished", "persist"]);
+
+    // A later postgame re-entry cannot count the same game twice.
+    game._endPostgameStarted = false;
+    await game.recordGuestGamesPlayed();
+    expect(updates).to.have.lengthOf(1);
+  });
+
+  it("skips guest counting for tutorials, test games and bot games", async function () {
+    const updates = [];
+    const GameSpy = loadGame({
+      "../../db/models": {
+        User: {
+          updateOne(filter, update) {
+            updates.push({ filter, update });
+            return { async exec() {} };
+          },
+        },
+      },
+      "../../modules/logging": () => ({ error() {}, warn() {}, info() {} }),
+    });
+    const guest = player({ id: "g1", isGuestAccount: true });
+    guest.user = { id: "guest-u", guest: true };
+    for (const setup of [
+      { isTest: true, countsForRankings: () => true },
+      { isTest: false, countsForRankings: () => false },
+    ]) {
+      const game = makeGame(GameSpy, { players: [guest] });
+      game.isTest = setup.isTest;
+      game.countsForRankings = setup.countsForRankings;
+      await game.recordGuestGamesPlayed();
+    }
+    const tutorialGame = makeGame(GameSpy, { players: [guest] });
+    tutorialGame.isTutorial = () => true;
+    await tutorialGame.recordGuestGamesPlayed();
+    expect(updates).to.have.lengthOf(0);
+  });
+
+  it("demotes by moving the seat to spectators deliberately and tells the guest", async function () {
+    const moves = [];
+    const alerts = [];
+    const game = makeGame(Game);
+    game.movePlayerToSpectator = async (p, options) => {
+      moves.push({ p, options });
+    };
+    game.findSpectator = () => ({ sendAlert: (text) => alerts.push(text) });
+    const guestSeat = player({
+      id: "g1",
+      isGuestAccount: true,
+      connectionIp: "1.2.3.4",
+      user: { id: "g1" },
+    });
+    game.players = { [guestSeat.id]: guestSeat };
+    await Game.prototype.demoteGuestToSpectator.call(game, guestSeat);
+    expect(moves.length).to.equal(1);
+    expect(moves[0].p).to.equal(guestSeat);
+    expect(moves[0].options).to.deep.equal({ deliberate: true });
+    expect(alerts[0]).to.match(/moved to spectators/);
+  });
+
+  it("blocks competitive seats and the guest game limit in seatBlockReason", async function () {
+    const game = makeGame(Game);
+    game.competitive = true;
+    const reason = await game.seatBlockReason({ id: "g1", guest: true });
+    expect(reason).to.match(/Competitive games require an account/);
+
+    const limitedGame = loadGame({
+      "../../db/models": {
+        User: {
+          findOne() {
+            return {
+              select() {
+                return {
+                  async lean() {
+                    return { guestGamesPlayed: 20 };
+                  },
+                };
+              },
+            };
+          },
+        },
+        LeavePenalty: { findOne() { return { select: async () => null }; } },
+      },
+    });
+    const limited = makeGame(limitedGame);
+    const limitReason = await limited.seatBlockReason({ id: "g1", guest: true });
+    expect(limitReason).to.match(/Create an account to keep playing/);
+
+    const freshGame = loadGame({
+      "../../db/models": {
+        User: {
+          findOne() {
+            return {
+              select() {
+                return {
+                  async lean() {
+                    return { guestGamesPlayed: 19 };
+                  },
+                };
+              },
+            };
+          },
+        },
+        LeavePenalty: { findOne() { return { select: async () => null }; } },
+      },
+    });
+    const fresh = makeGame(freshGame);
+    expect(await fresh.seatBlockReason({ id: "g1", guest: true })).to.equal(null);
+  });
+});

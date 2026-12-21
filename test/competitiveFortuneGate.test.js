@@ -105,6 +105,7 @@ function fixture({ points, goldHearts = 4, openPhaseEndedAt = null } = {}) {
       verifyPermission: async () => true,
       validProp: (value) => /^[a-zA-Z0-9 -]+$/.test(value),
       rateLimit: async () => true,
+      getIP: () => "198.51.100.10",
     },
     "./gameListPaging": {},
     "../lib/Utils": {},
@@ -127,6 +128,13 @@ function fixture({ points, goldHearts = 4, openPhaseEndedAt = null } = {}) {
     "../modules/logging": () => ({ error: (error) => state.errors.push(String(error)) }),
     axios: () => { throw new Error("No external notifications allowed"); },
     "../modules/devApi/policy": { devApiEnabled: () => false },
+    "../modules/fingerprintBan": { normalizeFingerprint: () => null },
+    "../modules/userEvidence": { recordUserEvidence: async () => null },
+    "../modules/blockedIpRange": { isBlockedIP: () => false },
+    "../modules/guestPolicy": {
+      guestsAllowedInGame: () => true,
+      guestLimitMessage: () => "",
+    },
     "../lib/errors": require("../lib/errors"),
   });
   const app = express();

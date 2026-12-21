@@ -66,6 +66,7 @@ function getTabValue(pathname) {
   if (pathname.includes("/flagged-intake")) return "flagged-intake";
   if (pathname.includes("/github-links")) return "github-links";
   if (pathname.includes("/volunteer")) return "volunteer";
+  if (pathname.includes("/guest-play")) return "guest-play";
   if (pathname.includes("/ban-appeals")) return "ban-appeals";
   return "log";
 }
@@ -129,6 +130,11 @@ export default function Moderation() {
       !user?.perms?.approveGithubLinks
     ) {
       navigate("/policy/moderation", { replace: true });
+    } else if (
+      location.pathname.includes("/guest-play") &&
+      !user?.perms?.manageGuestSignups
+    ) {
+      navigate("/policy/moderation", { replace: true });
     }
   }, [
     location.pathname,
@@ -137,6 +143,7 @@ export default function Moderation() {
     user?.perms?.manageCompetitive,
     user?.perms?.whitelist,
     user?.perms?.approveGithubLinks,
+    user?.perms?.manageGuestSignups,
     navigate,
   ]);
 
@@ -150,7 +157,7 @@ export default function Moderation() {
   return (
     <Box>
       <Tabs
-        value={tabValue}
+        value={sections.some((section) => section.value === tabValue) ? tabValue : false}
         onChange={handleTabChange}
         variant="scrollable"
         scrollButtons="auto"

@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useState } from "react";
-import { Box, Button, Container, Stack, Typography, Paper, Grid2 } from "@mui/material";
+import { Alert, Box, Container, Typography, Paper, Grid2 } from "@mui/material";
 import { ViewNavigate as Navigate } from "hooks/useViewActivity";
 import "css/main.css";
 import SignupProfile from "../../components/SignupProfile";
@@ -22,6 +22,7 @@ import { useSnackbar } from "hooks/useSnackbar";
 import { Loading } from "../../components/Loading";
 import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
 import { UserContext } from "Contexts";
+import { guestAtLimit } from "../../utils/guest";
 
 // localStorage.setItem('firebase:debug', 'true');
 
@@ -58,7 +59,7 @@ export const Welcome = () => {
               return;
             }
             // Refresh the session in place instead of reloading the document.
-            // The Welcome page redirects to /play once the user is logged in.
+            // The Welcome page redirects once a full account is signed in.
             await user.refreshUser();
           })
           .catch((err) => {
@@ -107,8 +108,8 @@ export const Welcome = () => {
 
   const paddingX = isPhoneDevice ? 1 : 4;
 
-  if (user && user.loggedIn) {
-    return <Navigate to="/play" />;
+  if (user.loggedIn && !user.guest) {
+    return <Navigate to="/play" replace />;
   }
 
   if (signupToken) return <SignupProfile signupToken={signupToken} />;
@@ -142,6 +143,13 @@ export const Welcome = () => {
         >
           The classic social deduction game, <Box component="span" sx={{ color: "primary.main" }}>online.</Box>
         </Typography>
+        {user.guest && (
+          <Alert severity="info" sx={{ mb: 1 }}>
+            {guestAtLimit(user)
+              ? `You’ve played ${user.guestLimit} games as a guest. Sign up to upgrade this account and keep playing — your name, stats, and game history carry over.`
+              : "You’re playing as a guest. Sign up to upgrade this account to a full account — your name, stats, and game history carry over."}
+          </Alert>
+        )}
         <Grid2 container rowSpacing={1} columnSpacing={1}>
           <Grid2 size={{ xs: 12, md: 4 }}>
             <Paper
@@ -153,7 +161,7 @@ export const Welcome = () => {
                 flexDirection: "column",
               }}
             >
-              <Auth defaultTab={0} />
+              <Auth defaultTab={user.guest ? 1 : 0} />
             </Paper>
           </Grid2>
 

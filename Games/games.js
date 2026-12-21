@@ -107,6 +107,7 @@ var retiring = false;
 
             const userId = await redis.authenticateToken(String(token));
             if (!userId) return;
+            const evidence = (await redis.getAuthTokenEvidence(String(token))) || {};
 
             const maxOwnedCustomEmotes =
               constants.maxOwnedCustomEmotes +
@@ -118,7 +119,7 @@ var retiring = false;
               deleted: false,
             })
               .select(
-                "id name avatar deathSound deathSoundExt settings customEmotes customStickers dev itemsOwned rankedCount competitiveCount stats achievements playedGame birthday referrer dailyChallenges dailyChallengesCompleted"
+                "id name avatar deathSound deathSoundExt settings customEmotes customStickers dev itemsOwned rankedCount competitiveCount stats achievements playedGame birthday referrer dailyChallenges dailyChallengesCompleted guest"
               )
               .populate([
                 {
@@ -151,6 +152,11 @@ var retiring = false;
                 (await routeUtils.verifyPermission(userId, "devApi")));
             user.socket = socket;
             user.settings = user.settings || {};
+            // Connection evidence comes from the HTTP /connect call that minted
+            // this token. It drives the guest-vs-account seat priority rule.
+            user.guest = !!user.guest;
+            user.ip = evidence.ip || null;
+            user.fingerprint = evidence.fingerprint || null;
             utils.remapCustomEmotes(user, userId);
             utils.remapCustomStickers(user, userId);
 
@@ -172,26 +178,22 @@ var retiring = false;
           try {
             const gameId = String(info.gameId);
             const game = games[gameId];
-            var isBot = false;
 
-            if (!user && !game.guests) return;
-            else if (!user) {
-              var guestId = String(info.guestId).slice(0, 20);
-              user = new User({ socket, guestId });
-              isBot = true;
+            if (!game || !(await redis.gameExists(gameId))) {
+              socket.send("error", "Unable to join game.");
+              return;
             }
 
-            isBot = isBot || (user.dev && info.isBot);
+            // Guests are persistent guest accounts (created by /api/auth/guest)
+            // and authenticate with a token exactly like full accounts, so the
+            // old unauthenticated guest-id join path is gone.
+            if (!user || !user.id) return;
+            var isBot = !!(user.dev && info.isBot);
 
             if (isBot) {
               user.id = shortid.generate();
               user.name = null;
               user.avatar = false;
-            }
-
-            if (!game || !(await redis.gameExists(gameId))) {
-              socket.send("error", "Unable to join game.");
-              return;
             }
 
             if (game.scheduled) {
@@ -235,7 +237,7 @@ var retiring = false;
         // cross-process lookup, nothing to persist.
         socket.on("pushSubscribe", (subscription) => {
           try {
-            if (!user || !user.id || user.guestId) return;
+            if (!user || !user.id || user.guestId || user.guest) return;
 
             const accepted = pushNotifications.register(user.id, subscription);
             socket.send("pushSubscribeResult", { accepted });

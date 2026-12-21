@@ -60,6 +60,7 @@ export function siteLink(id) {
 
 export function canSeeSiteLink(link, user) {
   if (link.access === "member" && !user?.loggedIn) return false;
+  if (link.id === "host" && user?.guest) return false;
   if (link.access === "owner") {
     const isOwner = Boolean(
       user?.groups?.some((group) => group && group.name === "Owner")

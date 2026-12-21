@@ -246,6 +246,7 @@ async function buildRows() {
   const users = await models.User.find({
     deleted: false,
     playedGame: true,
+    guest: { $ne: true },
   })
     .select(
       "id name avatar stats winRate kudos karma points championshipPoints achievementCount achievements settings skillRating"

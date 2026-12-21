@@ -1,7 +1,6 @@
 const { createHash } = require("node:crypto");
 const models = require("../db/models");
 
-const retention = 7 * 24 * 60 * 60 * 1000;
 const digest = (value) => createHash("sha256").update(value, "utf8").digest("hex");
 const text = (v, max) => typeof v === "string" && v.length <= max && !/[\u0000-\u001f\u007f]/.test(v);
 const integer = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
@@ -66,7 +65,7 @@ async function recordFingerprintDiagnostic({ userId, source, raw, fp, checks, ou
     const at = new Date();
     const inspected = diagnostic ?? prepareFingerprintDiagnostic(raw, fp);
     await models.FingerprintDiagnostic.create({
-      userId, source, at, expiresAt: new Date(at.getTime() + retention), checks, outcome,
+      userId, source, at, checks, outcome,
       signal: inspected.signal,
       componentStatus: inspected.componentStatus,
       // Denied signups have no account; don't retain component values or hashes.

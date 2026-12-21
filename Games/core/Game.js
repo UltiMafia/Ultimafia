@@ -87,7 +87,9 @@ module.exports = class Game {
     this.lobby = options.settings.lobby;
     this.lobbyName = options.settings.lobbyName;
     this.private = options.settings.private;
-    this.guests = options.settings.guests;
+    // Guests are allowed in every ranked and unranked game (not an option);
+    // competitive stays account-only.
+    this.guests = !options.settings.competitive;
     this.hasIntegrity = true;
     this.ranked = options.settings.ranked;
     this.competitive = options.settings.competitive;
@@ -722,6 +724,95 @@ module.exports = class Game {
     return this.setup;
   }
 
+  // Whether two connections look like the same network or device. Uses the
+  // stable fingerprint components (platform + stable hash) or the exact IP.
+  connectionsShareEvidence(a, b) {
+    if (!a || !b) return false;
+    // Seated players keep the connection evidence on connection*; a joining
+    // User object carries it on ip/fingerprint.
+    const fpA = a.connectionFingerprint || a.fingerprint;
+    const fpB = b.connectionFingerprint || b.fingerprint;
+    if (
+      fpA &&
+      fpB &&
+      fpA.platform &&
+      fpB.platform &&
+      fpA.platform === fpB.platform &&
+      fpA.stable &&
+      fpA.stable === fpB.stable
+    ) {
+      return true;
+    }
+    const ipA = a.connectionIp || a.ip;
+    const ipB = b.connectionIp || b.ip;
+    return !!(ipA && ipB && ipA === ipB);
+  }
+
+  // True when a seated human player shares this connection's network or
+  // device. this.players is an ArrayHash (no .some), so go through filter.
+  hasConflictingSeat(user) {
+    return (
+      this.players.filter(
+        (p) =>
+          p && !p.left && !p.isBot && this.connectionsShareEvidence(p, user)
+      ).length > 0
+    );
+  }
+
+  // Real accounts outrank guests. When an account joins a lobby, any guest
+  // whose connection matches the account's IP or device loses its seat (moved
+  // to spectators); a guest may not take a seat beside a matching player.
+  // Account-vs-account matches are intentionally ignored: shared networks cause
+  // false positives and must not penalise real users.
+  async guestSeatPriority(user, isBot) {
+    if (
+      this.started ||
+      this.starting ||
+      this.currentState != -1 ||
+      this.isTutorial() ||
+      isBot
+    ) {
+      return { allowed: true };
+    }
+    if (!user || !user.id) return { allowed: true };
+    const seated = this.players.filter((p) => p && !p.left && !p.isBot);
+    if (!user.guest) {
+      for (const player of seated) {
+        if (!player.isGuestAccount) continue;
+        if (!this.connectionsShareEvidence(player, user)) continue;
+        await this.demoteGuestToSpectator(player);
+      }
+      return { allowed: true };
+    }
+    const conflict = seated.find((player) =>
+      this.connectionsShareEvidence(player, user)
+    );
+    if (conflict) {
+      return {
+        allowed: false,
+        reason:
+          "You can't take a seat because someone in this game is on the same network or device.",
+      };
+    }
+    return { allowed: true };
+  }
+
+  async demoteGuestToSpectator(player) {
+    if (!player || player.left || this.players[player.id] !== player) return null;
+    await this.movePlayerToSpectator(player, { deliberate: true });
+    const spectator =
+      (player.user && this.findSpectator(player.user)) ||
+      this.spectators.find(
+        (s) => s.connectionAccountId === player.connectionAccountId
+      );
+    if (spectator) {
+      spectator.sendAlert(
+        ":system: You were moved to spectators because a player on your network or device joined this game."
+      );
+    }
+    return spectator;
+  }
+
   async userJoin(user, joinOptions) {
     const isBot = joinOptions === true || !!(joinOptions && joinOptions.isBot);
     const spectate = !this.isTutorial() && !!(
@@ -918,6 +1009,11 @@ module.exports = class Game {
         this.currentState == -1 &&
         !this.banned[user.id]
       ) {
+        const priority = await this.guestSeatPriority(user, isBot);
+        if (!priority.allowed) {
+          user.send("error", priority.reason);
+          return;
+        }
         const seated = await this.seatPlayer(user, isBot);
         if (seated) return;
 
@@ -1029,6 +1125,21 @@ module.exports = class Game {
   async seatBlockReason(user) {
     if (this.banned[user.id]) return "You are banned from this game.";
 
+    if (user.id && user.guest) {
+      if (this.competitive) {
+        return "Competitive games require an account. Sign in to play.";
+      }
+      const guestDoc = await models.User.findOne({ id: user.id })
+        .select("guestGamesPlayed")
+        .lean();
+      if (
+        guestDoc &&
+        Number(guestDoc.guestGamesPlayed || 0) >= constants.guestGameLimit
+      ) {
+        return "You have played " + constants.guestGameLimit + " games as a guest. Create an account to keep playing.";
+      }
+    }
+
     if (user.id) {
       const leavePenalty = await models.LeavePenalty.findOne({
         userId: user.id,
@@ -1089,6 +1200,12 @@ module.exports = class Game {
         (p) => p && (p.userId || (p.user && p.user.id)) === user.id
       );
       if (alreadySeated.length) return null;
+
+      // A guest may never hold a seat beside a connection from the same
+      // network or device (see guestSeatPriority).
+      if (user.guest && !isBot && this.hasConflictingSeat(user)) {
+        return null;
+      }
 
       const seatWrite = redis.joinGame(user.id, this.id, this.ranked, this.competitive);
       if (this.isTutorial()) this._tutorialSeatWrite = seatWrite;
@@ -1366,6 +1483,12 @@ module.exports = class Game {
     // "/join" only reads well where spectating is a normal option.
     if (!this.spectating) return;
 
+    // A guest whose device/network is already seated must not be invited back
+    // to a seat.
+    if (spectator.user.guest && this.hasConflictingSeat(spectator.user)) {
+      return;
+    }
+
     const reason = await this.seatBlockReason(spectator.user);
     if (reason) return;
 
@@ -1410,6 +1533,12 @@ module.exports = class Game {
     const reason = await this.seatBlockReason(user);
     if (reason) {
       refuse(spectator, reason);
+      return;
+    }
+
+    const priority = await this.guestSeatPriority(user, false);
+    if (!priority.allowed) {
+      refuse(spectator, priority.reason);
       return;
     }
 
@@ -1911,6 +2040,7 @@ module.exports = class Game {
       id: player.id,
       userId: player.user.id,
       name: player.name,
+      guest: player.isBot ? undefined : player.user.guest ? true : undefined,
       avatar: player.user.avatar,
       emojis: player.user.emojis,
       textColor: player.user.textColor,
@@ -2263,7 +2393,7 @@ module.exports = class Game {
   pushToPlayers(payload) {
     try {
       const userIds = this.players
-        .filter((player) => player.user && !player.isBot && !player.user.guestId)
+        .filter((player) => player.user && !player.isBot && !player.user.guestId && !player.user.guest)
         .map((player) => player.user.id);
 
       if (userIds.length === 0) return;
@@ -5748,6 +5878,36 @@ module.exports = class Game {
    * ensurePostgameTimer recreation) share one run so ranked payouts / Game
    * saves / skill ratings cannot be applied multiple times.
    */
+  // Guest game limit bookkeeping. Clients refresh their user when they receive
+  // the `finished` event to decide whether the sign-up wall has been reached,
+  // so the finished-game count is persisted before that event is broadcast; the
+  // full postgame save in _doEndPostgame runs afterwards. If this early write
+  // fails, _doEndPostgame still increments the counter for that player.
+  async recordGuestGamesPlayed() {
+    if (this._guestGamesCountAttempted) return;
+    this._guestGamesCountAttempted = true;
+    if (this.isTest || this.isTutorial() || !this.countsForRankings()) return;
+    const userIds = new Set();
+    for (const player of this.players) {
+      if (player.isBot || !player.user || !player.user.guest) continue;
+      const userId = player.userId || player.user.id;
+      if (userId) userIds.add(userId);
+    }
+    let ok = true;
+    for (const userId of userIds) {
+      try {
+        await models.User.updateOne(
+          { id: userId, guest: true },
+          { $inc: { guestGamesPlayed: 1 } }
+        ).exec();
+      } catch (e) {
+        ok = false;
+        logger.warn(`recordGuestGamesPlayed failed for ${userId}: ${e.message}`);
+      }
+    }
+    this._guestGamesRecorded = ok;
+  }
+
   async endPostgame() {
     if (this._tutorialClosing) return this._cancelPromise;
     if (this._postgameCleanupDone) return this._endPostgamePromise;
@@ -5760,6 +5920,7 @@ module.exports = class Game {
     if (this.isTutorial()) this.stopTutorialLifecycle();
     this.clearTimers();
     this.clearBotKudosTimers();
+    await this.recordGuestGamesPlayed();
     this.broadcast("finished");
 
     this._endPostgamePromise = this._doEndPostgame();
@@ -5996,6 +6157,17 @@ module.exports = class Game {
             kudos: kudosUserIds.includes(player.user.id) ? 1 : 0,
             points: pointsWon > 0 ? pointsWon : 0,
             pointsNegative: pointsWon < 0 ? -pointsWon : 0,
+            // Finished games a guest account has played (drives the sign-up
+            // wall at constants.guestGameLimit). Normally already counted in
+            // recordGuestGamesPlayed before `finished` was sent; this is the
+            // fallback when that early write failed.
+            guestGamesPlayed:
+              player.user.guest &&
+              !this.isTutorial() &&
+              countsForRankings &&
+              !this._guestGamesRecorded
+                ? 1
+                : 0,
             ...statIncrements,
           };
 

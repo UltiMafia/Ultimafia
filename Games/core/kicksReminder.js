@@ -61,7 +61,7 @@ function needsAction(player, game) {
   // Guests have no account to notify and no stats to damage.
   // Anonymous seats retain the real account only in originalProfile; resolve
   // that server-side identity without restoring it on the public user object.
-  if (!player.user || player.user.guestId || !accountIdOf(player)) return false;
+  if (!player.user || player.user.guestId || player.user.guest || !accountIdOf(player)) return false;
   // noVeg games never veg anyone, so kicks there are cosmetic.
   if (game.isNoVeg && game.isNoVeg()) return false;
 

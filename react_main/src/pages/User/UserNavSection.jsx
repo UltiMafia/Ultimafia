@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useContext } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import axios from "axios";
-import { NameWithAvatar, Avatar } from "./UserWidgets";
+import { getFingerprint } from "../../utils/fingerprint";
+import { NameWithAvatar, Avatar, GuestLeaf } from "./UserWidgets";
 import { FamilyAvatarImage } from "utils/avatarUrl";
 import { useIsPhoneDevice } from "../../hooks/useIsPhoneDevice";
 import {
@@ -13,6 +14,7 @@ import {
   Badge,
 } from "@mui/material";
 import NavDropdown from "../../components/NavDropdown";
+import GuestLogoutDialog from "../../components/GuestLogoutDialog";
 import CountBadge from "../../components/CountBadge";
 import { SiteInfoContext } from "../../Contexts";
 import DmButton from "../../components/dms/DmButton";
@@ -30,6 +32,8 @@ export default function UserNavSection({
   const isMobile = useIsPhoneDevice();
   const unreadCount = useUnreadNotifications();
   const [userFamily, setUserFamily] = useState(null);
+  const [guestLogoutOpen, setGuestLogoutOpen] = useState(false);
+  const [guestLogoutBusy, setGuestLogoutBusy] = useState(false);
   const { cacheVal } = useContext(SiteInfoContext);
 
   useEffect(() => {
@@ -45,17 +49,35 @@ export default function UserNavSection({
     }
   }, [user.loggedIn]);
 
-  const handleLogout = () => {
-    axios
-      .post("/api/user/logout")
-      .then(() => {
-        user.clear();
-        navigate("/");
-      })
-      .catch((error) => {
-        console.error("Logout failed:", error);
-      });
+  const performLogout = async () => {
+    setGuestLogoutBusy(true);
+    try {
+      const fingerprint = await getFingerprint();
+      await axios.post("/api/user/logout", { fingerprint });
+      setGuestLogoutOpen(false);
+      setGuestLogoutBusy(false);
+      user.clear();
+      navigate("/");
+    } catch (error) {
+      console.error("Logout failed:", error);
+      setGuestLogoutBusy(false);
+    }
   };
+
+  const handleLogout = () => {
+    if (user.guest) setGuestLogoutOpen(true);
+    else performLogout();
+  };
+
+  const guestLogoutDialog = (
+    <GuestLogoutDialog
+      open={guestLogoutOpen}
+      name={user.name}
+      busy={guestLogoutBusy}
+      onClose={() => setGuestLogoutOpen(false)}
+      onConfirm={performLogout}
+    />
+  );
 
   // Use vanity URL for profile link if available
   const profilePath = user.vanityUrl ? `/user/${user.vanityUrl}` : "/user";
@@ -70,6 +92,11 @@ export default function UserNavSection({
   ) : null;
 
   const userMenuItems = [
+    ...(user.guest ? [{
+      text: "Sign up",
+      path: "/welcome",
+      icon: <UiIcon name="login" />,
+    }] : []),
     {
       text: "Profile",
       path: profilePath,
@@ -128,6 +155,7 @@ export default function UserNavSection({
 
   if (!isMobile) {
     return (
+      <>
       <Stack spacing={0.5} sx={{ width: "100%" }}>
         <Stack direction={collapsed ? "column" : "row"} alignItems="center" gap={0.5}>
           <Stack component={Link} to="/fame/competitive" direction="row" alignItems="center"
@@ -153,9 +181,22 @@ export default function UserNavSection({
               <Avatar id={user.id} name={user.name} hasImage={user.avatar} />
               {!collapsed && (
                 <>
-                  <Typography component="span" noWrap sx={{ flex: 1, textAlign: "left" }} title={user.name}>
-                    {user.name}
-                  </Typography>
+                  <Stack
+                    direction="row"
+                    spacing={0.5}
+                    alignItems="center"
+                    sx={{ flex: 1, minWidth: 0 }}
+                  >
+                    <Typography
+                      component="span"
+                      noWrap
+                      sx={{ textAlign: "left" }}
+                      title={user.name}
+                    >
+                      {user.name}
+                    </Typography>
+                    {user.guest && <GuestLeaf small />}
+                  </Stack>
                   <UiIcon name="ellipses-horizontal" />
                 </>
               )}
@@ -163,10 +204,13 @@ export default function UserNavSection({
           }
         />
       </Stack>
+      {guestLogoutDialog}
+      </>
     );
   }
 
   return (
+    <>
     <Stack direction="row" spacing={0.5} divider={<Divider orientation="vertical" flexItem />} sx={{
       px: 1,
       alignItems: "center",
@@ -189,5 +233,7 @@ export default function UserNavSection({
         }
       />
     </Stack>
+    {guestLogoutDialog}
+    </>
   );
 }

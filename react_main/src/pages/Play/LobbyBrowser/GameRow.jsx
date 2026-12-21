@@ -46,26 +46,26 @@ export const GameStatus = (props) => {
     props.game.players >= props.game.setup.total;
 
   const canShowGameButton =
-    (user.loggedIn || props.game.status === "Finished") &&
     !props.game.broken &&
     (!props.game.private || isReviewableTestingGame);
 
   let buttonUrl, buttonText, buttonVariant, buttonColor, buttonDisabled;
+  const requiresAccount = props.game.competitive && (!user.loggedIn || user.guest);
   let showSpectate = false;
   if (props.game.status === "Open") {
     // The requested role travels in navigation state; the URL only describes
     // the confirmed role. A spectator who clicks Join is seated over the
     // existing socket (or by the new session's role request).
-    buttonUrl = `/game/${props.game.id}`;
-    buttonText = "Join";
+    buttonUrl = requiresAccount ? "/welcome" : `/game/${props.game.id}`;
+    buttonText = requiresAccount ? "Sign in" : "Join";
     buttonColor = "primary";
     buttonVariant = "contained";
     buttonDisabled = false;
-    showSpectate = !!props.game.spectating;
+    showSpectate = !requiresAccount && !!props.game.spectating;
   } else if (props.game.status === "In Progress") {
     if (props.game.spectating /* || user.perms.canSpectateAny */) {
-      buttonUrl = `/game/${props.game.id}?spectate=true`;
-      buttonText = "Spectate";
+      buttonUrl = requiresAccount ? "/welcome" : `/game/${props.game.id}?spectate=true`;
+      buttonText = requiresAccount ? "Sign in" : "Spectate";
       buttonColor = "inherit";
       buttonVariant = "contained";
       buttonDisabled = false;
@@ -85,7 +85,7 @@ export const GameStatus = (props) => {
   }
 
   const isRankedJoin =
-    props.game.status === "Open" && (props.game.ranked || props.game.competitive);
+    buttonText === "Join" && (props.game.ranked || props.game.competitive);
   // The requested role travels in navigation state; the URL describes only
   // the confirmed role. The mounted game applies a different role over its
   // existing socket.
@@ -142,7 +142,7 @@ export const GameStatus = (props) => {
     <Box sx={{ width: "100px" }}>
       {canShowGameButton && (
         <Stack spacing={0.5}>
-          {!isFullOpenGame && GameButton}
+          {(!isFullOpenGame || requiresAccount) && GameButton}
           {spectateButton}
         </Stack>
       )}
@@ -241,9 +241,8 @@ export const GameRow = (props) => {
   }
   const showGameState = props.showGameState;
   const showGameTypeIcon = props.showGameTypeIcon;
-  const showRedoButton = isPhoneDevice
-    ? !props.small && props.game.status === "Finished" && user.loggedIn
-    : !props.small;
+  const showRedoButton = !props.small && props.game.status === "Finished" &&
+    user.loggedIn && !user.guest;
   const lobbyName = props.game.lobbyName;
 
   if (!props.game.setup) return <></>;
@@ -387,7 +386,7 @@ export const GameRow = (props) => {
                       </IconButton>
                     </Tooltip>
                   )}
-                  {props.game.status === "Finished" && user.loggedIn && (
+                  {showRedoButton && (
                     <IconButton
                       size="small"
                       color="primary"

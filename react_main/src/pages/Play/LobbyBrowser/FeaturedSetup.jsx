@@ -1,10 +1,12 @@
-import React, { useEffect, useState } from "react";
+import React, { useContext, useEffect, useState } from "react";
 import axios from "axios";
 import { Button, Paper, Stack } from "@mui/material";
 import Setup from "components/Setup";
 import HostGameDialogue from "components/HostGameDialogue";
+import { UserContext } from "Contexts";
 
 export const FeaturedSetup = ({ featuredCategory, glowingHostButton }) => {
+  const user = useContext(UserContext);
   const [featuredSetup, setFeaturedSetup] = useState(null);
   const [hostOpen, setHostOpen] = useState(null);
   const isButtonGlowing = !hostOpen && glowingHostButton;
@@ -37,14 +39,16 @@ export const FeaturedSetup = ({ featuredCategory, glowingHostButton }) => {
       )}
       <Paper>
         <Stack direction="row" spacing={0.5} padding={1}>
-          <Button
-            color="primary"
-            sx={{ maxWidth: "4em" }}
-            className={isButtonGlowing ? "glow-slightly" : ""}
-            onClick={() => setHostOpen(true)}
-          >
-            Play Setup
-          </Button>
+          {user.loggedIn && !user.guest && (
+            <Button
+              color="primary"
+              sx={{ maxWidth: "4em" }}
+              className={isButtonGlowing ? "glow-slightly" : ""}
+              onClick={() => setHostOpen(true)}
+            >
+              Play Setup
+            </Button>
+          )}
           <Setup setup={featuredSetup} />
         </Stack>
       </Paper>

@@ -1,4 +1,4 @@
-import axios from "axios";
+import { gameConnect } from "../utils/guest";
 import { createContext, useCallback, useEffect, useLayoutEffect, useRef } from "react";
 
 export const StartSpectating = createContext(null);
@@ -29,9 +29,7 @@ export function useSpectatorEntry(hostedGameId) {
         gameId === hosted.current) return;
     discard();
     const controller = new AbortController();
-    const response = axios.get(`/api/game/${gameId}/connect?spectate=true`, {
-      signal: controller.signal,
-    });
+    const response = gameConnect(gameId, true, { signal: controller.signal });
     // An error can arrive before mount. The consumer still gets the original
     // rejection, including access denials, via the normal connection handler.
     response.catch(() => {});
