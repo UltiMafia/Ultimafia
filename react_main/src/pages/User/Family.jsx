@@ -23,7 +23,7 @@ import { filterProfanity } from "components/Basic";
 import { TextEditor } from "components/Form";
 import { Avatar, NameWithAvatar, MediaEmbed } from "./UserWidgets";
 import Comments from "../Community/Comments";
-import { PageSkeleton } from "components/Skeletons";
+import { FamilySkeleton } from "components/Skeletons";
 import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
 import CustomMarkdown from "components/CustomMarkdown";
 import TrophyCase from "components/TrophyCase";
@@ -256,7 +256,7 @@ export default function Family() {
       ? familyProblemState.kind
       : null;
 
-  if (!familyLoaded) return <PageSkeleton />;
+  if (!familyLoaded) return <FamilySkeleton />;
   if (familyProblem === "not-found") {
     return (
       <StatusPage

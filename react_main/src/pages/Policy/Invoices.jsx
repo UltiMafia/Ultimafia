@@ -18,7 +18,7 @@ import {
 } from "@mui/material";
 import { UserContext, SiteInfoContext } from "../../Contexts";
 import { useErrorAlert } from "components/Alerts";
-import { Loading } from "components/Loading";
+import { ListSkeleton, PageSkeleton } from "components/Skeletons";
 import { NameWithAvatar } from "pages/User/UserWidgets";
 
 function userIsOwner(user) {
@@ -87,7 +87,7 @@ export default function Invoices() {
     }
   }
 
-  if (!user.loaded) return <Loading />;
+  if (!user.loaded) return <PageSkeleton />;
   if (!user.loggedIn || !userIsOwner(user)) {
     return <Navigate to="/policy/rules" replace />;
   }
@@ -125,7 +125,7 @@ export default function Invoices() {
       </TextField>
 
       {loading && !data ? (
-        <Loading />
+        <ListSkeleton />
       ) : (
         <TableContainer component={Paper} variant="outlined">
           <Table size="small">

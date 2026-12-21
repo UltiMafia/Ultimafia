@@ -16,6 +16,7 @@ import {
   ListItemText,
 } from "@mui/material";
 import { useViolations } from "../../hooks/useViolations";
+import { PageSkeleton } from "../../components/Skeletons";
 
 const OFFENSE_LABELS = ["1st", "2nd", "3rd", "4th", "5th", "6th"];
 
@@ -500,7 +501,7 @@ export default function Rules() {
   };
 
   if (loading) {
-    return null;
+    return <PageSkeleton />;
   }
 
   const violationMap = violationDefinitions.reduce((acc, violation) => {

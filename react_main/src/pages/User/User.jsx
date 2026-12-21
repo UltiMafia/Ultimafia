@@ -4,7 +4,7 @@ import { Route, Routes } from "react-router-dom";
 import { ViewNavigate as Navigate } from "hooks/useViewActivity";
 
 import { lazyWithRetry } from "lib/lazyWithRetry";
-import { Loading } from "components/Loading";
+import { RouteSkeleton } from "components/RouteSkeleton";
 import SignInRequired from "components/SignInRequired";
 import { UserContext } from "Contexts";
 
@@ -27,7 +27,7 @@ const NotFound = lazyWithRetry(() => import("pages/Status/NotFound"));
 function SignedInOnly({ title, message, children }) {
   const user = useContext(UserContext);
 
-  if (!user.loaded) return <Loading small />;
+  if (!user.loaded) return <RouteSkeleton />;
   if (!user.loggedIn) {
     return <SignInRequired title={title} message={message} />;
   }
@@ -38,7 +38,7 @@ export default function User(props) {
   return (
     // Local boundary: without it the nearest fallback is the one in Main, which
     // would blank the whole page (header and all) on every sub-route switch.
-    <Suspense fallback={<Loading small />}>
+    <Suspense fallback={<RouteSkeleton />}>
       <Routes>
         <Route
           path="/"
