@@ -37,6 +37,8 @@ async function createFingerprintMongo() {
     ModAction: connection.model("ModAction", schemas.ModAction, `modactions_${namespace}`),
     Report: connection.model("Report", schemas.Report, `reports_${namespace}`),
     ViolationTicket: connection.model("ViolationTicket", schemas.ViolationTicket, `violations_${namespace}`),
+    WordDeck: connection.model("WordDeck", schemas.WordDeck, `worddecks_${namespace}`),
+    ForumVote: connection.model("ForumVote", schemas.ForumVote, `forumvotes_${namespace}`),
   };
   return {
     models,

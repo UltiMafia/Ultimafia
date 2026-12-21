@@ -20,6 +20,8 @@ import {
 import { useViewNavigate as useNavigate, ViewNavigate as Navigate } from "hooks/useViewActivity";
 import { useErrorAlert } from "components/Alerts";
 import { Loading } from "components/Loading";
+import { InfoPopover, usePopover } from "components/Popover";
+import { VoteWidget } from "components/VoteWidget";
 import { PageNav } from "components/Nav";
 import UiIcon from "components/ui/UiIcon";
 import DeckCover from "components/DeckCover";
@@ -265,6 +267,7 @@ export default function WordDeckSelector() {
                 deck={deck}
                 own={listType === "yours"}
                 deleting={deletingId === deck.id}
+                setDecks={setDecks}
                 onDel={onDelDeck}
               />
             ))}
@@ -287,14 +290,45 @@ function WordDeckRow(props) {
   const siteInfo = useContext(SiteInfoContext);
   const navigate = useNavigate();
   const [redirect, setRedirect] = useState(false);
+  const filterDetails = React.useCallback(
+    (data) => {
+      data.description = filterProfanity(data.description, user.settings);
+      if (Array.isArray(data.words)) {
+        data.words = data.words.map((word) => filterProfanity(word, user.settings));
+      }
+    },
+    [user.settings]
+  );
+  const popoverProps = usePopover({
+    path: `/api/wordDeck/${deck.id}`,
+    type: "wordDeck",
+    postprocessData: filterDetails,
+  });
 
-  const wordPreview = deck.wordPreview || deck.words || [];
+  const wordPreview = (deck.wordPreview || deck.words || [])
+    .slice(0, 5)
+    .map((word) => filterProfanity(word, user.settings));
   const wordCount =
     deck.wordCount != null ? deck.wordCount : (deck.words || []).length;
-  const previewText = wordPreview.slice(0, 5).join(", ");
+  const previewText = wordPreview.join(", ");
+  const displayName = filterProfanity(deck.name || "", user.settings);
   const canEdit = own && !deck.isDefault;
 
   if (redirect) return <Navigate to={redirect} />;
+
+  function onVote({ id, vote }) {
+    props.setDecks((current) =>
+      current.map((entry) =>
+        entry.id === id
+          ? {
+              ...entry,
+              vote,
+              voteCount: (entry.voteCount ?? 0) + vote - (entry.vote ?? 0),
+            }
+          : entry
+      )
+    );
+  }
 
   function onHost() {
     localStorage.setItem("hostOptions.wordDeck", deck.id);
@@ -318,65 +352,107 @@ function WordDeckRow(props) {
       >
         <Stack
           direction="row"
-          spacing={1.5}
+          spacing={1}
           sx={{ alignItems: "center", minWidth: 0, flex: 1 }}
         >
-          <DeckCover
-            coverPhoto={deck.coverPhoto}
-            cacheVal={siteInfo.cacheVal}
-            words={wordPreview}
+          {user.loggedIn && (
+            <VoteWidget
+              item={deck}
+              itemType="wordDeck"
+              setItemHolder={onVote}
+            />
+          )}
+          <InfoPopover
+            {...popoverProps}
+            title={displayName}
+            anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
+            transformOrigin={{ vertical: "top", horizontal: "left" }}
           />
-          <Box sx={{ minWidth: 0, flex: 1 }}>
-            <Typography
-              variant="subtitle1"
-              sx={{ fontWeight: 700, lineHeight: 1.35, overflowWrap: "anywhere" }}
-            >
-              {filterProfanity(deck.name || "", user.settings)}
-            </Typography>
-            {deck.description && (
-              <Typography
-                variant="body2"
-                color="text.secondary"
+          <Stack
+            direction="row"
+            spacing={1.5}
+            sx={{ alignItems: "center", minWidth: 0, flex: 1 }}
+          >
+            <DeckCover
+              coverPhoto={deck.coverPhoto}
+              cacheVal={siteInfo.cacheVal}
+              words={wordPreview}
+            />
+            <Box sx={{ minWidth: 0, flex: 1 }}>
+              <Box
+                component="button"
+                type="button"
+                {...popoverProps.interactiveProps}
+                aria-label={`View deck ${displayName}`}
                 sx={{
-                  fontStyle: "italic",
-                  display: "-webkit-box",
-                  WebkitLineClamp: 2,
-                  WebkitBoxOrient: "vertical",
-                  overflow: "hidden",
+                  display: "inline",
+                  m: 0,
+                  p: 0,
+                  border: 0,
+                  bgcolor: "transparent",
+                  color: "inherit",
+                  font: "inherit",
+                  textAlign: "left",
+                  overflowWrap: "anywhere",
+                  cursor: "pointer",
+                  "&:hover": { textDecoration: "underline" },
                 }}
               >
-                {filterProfanity(deck.description, user.settings)}
-              </Typography>
-            )}
-            <Stack
-              direction="row"
-              spacing={1}
-              useFlexGap
-              sx={{ alignItems: "center", flexWrap: "wrap", mt: 0.5 }}
-            >
-              <Typography
-                variant="body2"
-                color="text.secondary"
-                sx={{
-                  minWidth: 0,
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  whiteSpace: "nowrap",
-                }}
-                title={previewText}
-              >
-                {previewText || "No word preview"}
-              </Typography>
-              <Chip
-                size="small"
-                variant="outlined"
-                label={`${wordCount} ${wordCount === 1 ? "word" : "words"}`}
-              />
-              {deck.isDefault && (
-                <Chip size="small" label="Built-in" />
+                <Typography
+                  component="span"
+                  variant="subtitle1"
+                  sx={{
+                    fontWeight: 700,
+                    lineHeight: 1.35,
+                    overflowWrap: "anywhere",
+                  }}
+                >
+                  {displayName}
+                </Typography>
+              </Box>
+              {deck.description && (
+                <Typography
+                  variant="body2"
+                  color="text.secondary"
+                  sx={{
+                    fontStyle: "italic",
+                    display: "-webkit-box",
+                    WebkitLineClamp: 2,
+                    WebkitBoxOrient: "vertical",
+                    overflow: "hidden",
+                  }}
+                >
+                  {filterProfanity(deck.description, user.settings)}
+                </Typography>
               )}
-            </Stack>
-          </Box>
+              <Stack
+                direction="row"
+                spacing={1}
+                useFlexGap
+                sx={{ alignItems: "center", flexWrap: "wrap", mt: 0.5 }}
+              >
+                <Typography
+                  variant="body2"
+                  color="text.secondary"
+                  sx={{
+                    minWidth: 0,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                  title={previewText}
+                >
+                  {previewText || "No word preview"}
+                </Typography>
+                <Chip
+                  size="small"
+                  variant="outlined"
+                  label={`${wordCount} ${wordCount === 1 ? "word" : "words"}`}
+                />
+                {deck.isDefault && <Chip size="small" label="Built-in" />}
+              </Stack>
+            </Box>
+          </Stack>
         </Stack>
 
         {user.loggedIn && (

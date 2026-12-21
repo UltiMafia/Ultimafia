@@ -3605,8 +3605,9 @@ function ReplyReference(props) {
   const theme = useTheme();
   const accessibleNameColors = user.settings?.accessibleNameColors;
   const sender = reply.sender;
+  const senderAnonymous = sender?.anonId !== undefined;
 
-  let nameColor = sender && sender.anonId === undefined ? reply.nameColor : "";
+  let nameColor = sender && !senderAnonymous ? reply.nameColor : "";
   if (Object.keys(nameColor ?? {}).length === 2)
     nameColor = nameColor["darkTheme"];
   const rawNameColor = nameColor && nameColor !== "" ? nameColor : null;
@@ -3664,20 +3665,28 @@ function ReplyReference(props) {
       <span className="reply-reference-sender">
         {sender ? (
           <NameWithAvatar
-            id={sender.userId}
-            avatarId={sender.anonId === undefined ? sender.userId : sender.anonId}
+            id={senderAnonymous ? undefined : sender.userId}
+            avatarId={senderAnonymous ? sender.anonId : sender.userId}
             name={sender.name}
             avatar={sender.avatar}
-            isSquare={sender.avatarShape === "square"}
+            isSquare={!senderAnonymous && sender.avatarShape === "square"}
             color={color}
             nameColorSwatch={
               accessibleNameColors && rawNameColor ? rawNameColor : undefined
             }
-            nameFont={sender.nameFont}
-            animatedNameColor={sender.animatedNameColor}
-            nameGradientColorA={sender.nameGradientColorA}
-            nameGradientColorB={sender.nameGradientColorB}
-            nameGradientColorC={sender.nameGradientColorC}
+            nameFont={senderAnonymous ? undefined : sender.nameFont}
+            animatedNameColor={
+              senderAnonymous ? undefined : sender.animatedNameColor
+            }
+            nameGradientColorA={
+              senderAnonymous ? undefined : sender.nameGradientColorA
+            }
+            nameGradientColorB={
+              senderAnonymous ? undefined : sender.nameGradientColorB
+            }
+            nameGradientColorC={
+              senderAnonymous ? undefined : sender.nameGradientColorC
+            }
             noLink
             small
           />
@@ -3916,14 +3925,15 @@ const MessageRow = React.memo(function MessageRow(props) {
   let avatarId;
   let nameColor = message.nameColor;
   let textColor = message.textColor;
+  const playerAnonymous = player?.anonId !== undefined;
 
   if (player !== undefined) {
     if (Object.keys(textColor ?? {}).length === 2) {
       textColor = textColor["darkTheme"];
     }
 
-    avatarId = player.anonId === undefined ? player.userId : player.anonId;
-    if (player.anonId !== undefined) {
+    avatarId = playerAnonymous ? player.anonId : player.userId;
+    if (playerAnonymous) {
       nameColor = "";
     }
 
@@ -4091,11 +4101,11 @@ const MessageRow = React.memo(function MessageRow(props) {
               <NameWithAvatar
                 dead={playerDead && props.stateViewing > 0}
                 ripAvatar={isGraveyardMessage}
-                id={player.userId}
+                id={playerAnonymous ? undefined : player.userId}
                 avatarId={avatarId}
                 name={player.name}
                 avatar={player.avatar}
-                isSquare={player.avatarShape === "square"}
+                isSquare={!playerAnonymous && player.avatarShape === "square"}
                 color={resolveDisplayNameColor({
                   accessibleNameColors,
                   ignoreTextColor: user.settings?.ignoreTextColor,
@@ -4106,11 +4116,19 @@ const MessageRow = React.memo(function MessageRow(props) {
                 nameColorSwatch={
                   accessibleNameColors && rawNameColor ? rawNameColor : undefined
                 }
-                nameFont={player.nameFont}
-                animatedNameColor={player.animatedNameColor}
-                nameGradientColorA={player.nameGradientColorA}
-                nameGradientColorB={player.nameGradientColorB}
-                nameGradientColorC={player.nameGradientColorC}
+                nameFont={playerAnonymous ? undefined : player.nameFont}
+                animatedNameColor={
+                  playerAnonymous ? undefined : player.animatedNameColor
+                }
+                nameGradientColorA={
+                  playerAnonymous ? undefined : player.nameGradientColorA
+                }
+                nameGradientColorB={
+                  playerAnonymous ? undefined : player.nameGradientColorB
+                }
+                nameGradientColorC={
+                  playerAnonymous ? undefined : player.nameGradientColorC
+                }
                 noLink
                 small={smallAvatar}
                 absoluteLeftAvatarPx={absoluteLeftAvatarPx}

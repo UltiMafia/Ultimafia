@@ -73,6 +73,57 @@ const mime = { ".html": "text/html", ".js": "application/javascript", ".css": "t
           assert.ok(Math.abs(box.width / box.height - 16 / 9) < 0.05, `cover aspect ratio at ${width}px: ${JSON.stringify(box)}`);
           if (route === "/play/wordDecks") {
             assert.deepEqual(await cover.locator("> *").allInnerTexts(), ["Apple", "Banana", "Cherry", "Dragon"]);
+          } else {
+            assert.deepEqual(await cover.locator("> *").allInnerTexts(), ["P", "P", "P", "P"]);
+            assert.equal(
+              await page.locator('[data-deck-preview="profile0"]').innerText(),
+              "P",
+            );
+          }
+          const expectedPopover =
+            route === "/play/decks" ? "Profiles (5)" : "Words (20)";
+          const trigger = page.getByRole("button", { name: /^View deck / }).first();
+          if (width >= 900) {
+            await trigger.hover();
+            await page.waitForTimeout(400);
+            assert.equal(await page.getByText(expectedPopover, { exact: true }).count(), 0);
+            await page.locator("[data-deck-cover]").first().click();
+            await page.waitForTimeout(300);
+            assert.equal(await page.getByText(expectedPopover, { exact: true }).count(), 0);
+          }
+          const triggerBox = await trigger.boundingBox();
+          await trigger.click();
+          await page.getByText(expectedPopover, { exact: true }).last().waitFor();
+          if (width >= 900) {
+            const popoverBox = await page.locator(".MuiPopover-paper").last().boundingBox();
+            assert.ok(
+              popoverBox.x >= triggerBox.x - 16 &&
+                popoverBox.x <= triggerBox.x + triggerBox.width + 16,
+              `popover should align with the deck title at ${width}px: ` +
+                JSON.stringify({ triggerBox, popoverBox }),
+            );
+            assert.ok(
+              popoverBox.y >= triggerBox.y &&
+                popoverBox.y <= triggerBox.y + triggerBox.height + 40,
+              `popover should sit below the deck title at ${width}px: ` +
+                JSON.stringify({ triggerBox, popoverBox }),
+            );
+          }
+          await page.mouse.click(2, 2);
+          await page.getByText(expectedPopover, { exact: true }).last().waitFor({ state: "hidden" });
+          if (route === "/play/wordDecks") {
+            const wordRow = page.locator('[data-deck-id="word1"]').first();
+            await wordRow.getByRole("button", { name: "Upvote" }).click();
+            await page.waitForFunction(() =>
+              window.__deckFixture.posts.some(
+                (post) =>
+                  post.url === "/api/votes" &&
+                  post.body.itemType === "wordDeck" &&
+                  post.body.item === "word1" &&
+                  post.body.direction === 1,
+              ),
+            );
+            await wordRow.getByRole("button", { name: "Votes: 1" }).waitFor();
           }
         }
         if (route === "/policy/moderation") {
@@ -118,6 +169,31 @@ const mime = { ".html": "text/html", ".js": "application/javascript", ".css": "t
       page.once("dialog", (dialog) => dialog.dismiss());
       await page.getByRole("button", { name: "Delete deck" }).click();
       assert.equal(await page.evaluate(() => window.__deckFixture.posts.length), 0);
+      if (width === 1440 && palette === "dark") {
+        await page.goto(origin + "/play/wordDecks?delayVote=1");
+        await page.getByRole("button", { name: "Upvote" }).click();
+        await page.waitForFunction(() => !!window.__deckFixture.finishVote);
+        await page.getByRole("tab", { name: "Yours" }).click();
+        const mine = page.locator('[data-deck-id="mine"]');
+        await mine.waitFor();
+        await page.evaluate(() => window.__deckFixture.finishVote());
+        assert.equal(await mine.count(), 1, "late vote replaced the Yours list");
+        assert.equal(await page.locator('[data-deck-id="word1"]').count(), 0);
+
+        for (const uncensored of [false, true]) {
+          await page.goto(origin + "/play/wordDecks?filterTest=1" + (uncensored ? "&uncensored=1" : ""));
+          const row = page.locator('[data-deck-id="word1"]');
+          await row.getByRole("button", { name: "View deck Words" }).click();
+          const details = page.locator(".MuiPopover-paper").last();
+          await details.getByText("Words (20)").waitFor();
+          const description = await row.getByText(/^Example:/).innerText();
+          assert.equal(description === "Example: shit", uncensored);
+          assert.ok((await details.innerText()).includes(description));
+          const words = await details.getByText(/, wordb, wordc/).innerText();
+          assert.equal(words.startsWith("shit, "), uncensored);
+          assert.equal(/\bshit\b/i.test(await row.innerText()), uncensored);
+        }
+      }
       assert.deepEqual(errors, []);
       await page.close();
       console.log(`PASS deck and directory workflows ${palette} at ${width}px`);
