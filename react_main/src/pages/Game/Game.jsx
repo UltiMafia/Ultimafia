@@ -37,6 +37,7 @@ import Newspaper, {
 import { newspaperPlayer } from "../../utils/newspaperPlayers";
 import { legacyObituaryMessages } from "../../utils/legacyObituaries";
 import { gameUrlTarget } from "../../utils/gameUrlSync";
+import { pathSocketProtocol } from "../../utils/socketProtocol";
 import { classifyGameConnectError } from "../../utils/gameConnectError";
 import { gameIdAt } from "../../hooks/useHostedGameSession";
 import { pingSenderName } from "../../utils/pingSender";
@@ -1014,11 +1015,18 @@ export default function Game(props) {
     const pathSocketHost = usePageHost
       ? window.location.host
       : configuredSocketHost;
+    // A path-routed socket shares the page's scheme. https pages (such as a
+    // tailnet proxy) must use wss or the browser blocks the connection.
+    const pathProtocol = pathSocketProtocol({
+      locationProtocol: window.location.protocol,
+      usePageHost,
+      configuredProtocol: import.meta.env.REACT_APP_SOCKET_PROTOCOL,
+    });
 
     if (import.meta.env.REACT_APP_USE_PORT === "true")
       socketURL = `${import.meta.env.REACT_APP_SOCKET_PROTOCOL}://${socketHost}:${port}`;
     else
-      socketURL = `${import.meta.env.REACT_APP_SOCKET_PROTOCOL}://${
+      socketURL = `${pathProtocol}://${
         import.meta.env[`REACT_APP_SOCKET_URI_${port}`] || pathSocketHost
       }/${port}`;
 
