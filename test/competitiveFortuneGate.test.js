@@ -269,7 +269,7 @@ describe("Competitive fortune gate over HTTP", function () {
     const { competitiveFortune, models, redis } = fixture({ points: -1 });
     const source = fs.readFileSync(path.join(root, "Games/core/Game.js"), "utf8");
     const start = source.indexOf("  async seatBlockReason(user) {");
-    const end = source.indexOf("  async seatPlayer(user, isBot) {", start);
+    const end = source.indexOf("  async seatPlayer(user, isBot, outcome) {", start);
     assert.ok(start >= 0 && end > start);
     const game = vm.runInNewContext(`({${source.slice(start, end)}})`, {
       constants, models, redis, competitiveFortune,
