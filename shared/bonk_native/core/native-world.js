@@ -30,7 +30,8 @@ function shrunkExtent(shape, shapeIndex, physics) {
         return undefined;
     return nativeShapeExtent(shape, shapeIndex, physics.ss);
 }
-function createNativeWorld() {
+// Bounce: a world may override vertical gravity for a custom arena.
+function createNativeWorld(gravity = 20) {
     const B = (0, backend_1.createBackend)();
     const Vec2 = B.Common.Math.b2Vec2;
     const Body = B.Dynamics.b2Body;
@@ -41,7 +42,7 @@ function createNativeWorld() {
     const RevoluteJointDef = B.Dynamics.Joints.b2RevoluteJointDef;
     const PrismaticJointDef = B.Dynamics.Joints.b2PrismaticJointDef;
     const DistanceJointDef = B.Dynamics.Joints.b2DistanceJointDef;
-    let world = new B.Dynamics.b2World(new Vec2(0, 20));
+    let world = new B.Dynamics.b2World(new Vec2(0, gravity));
     world.SetWarmStarting(false);
     let disposed = false;
     function buildShapes(physics) {
@@ -392,8 +393,8 @@ function createNativeWorld() {
             }
         }
         world.novakReset();
-        if (world.GetGravity().y !== 20)
-            world.SetGravity(new Vec2(0, 20));
+        if (world.GetGravity().y !== gravity)
+            world.SetGravity(new Vec2(0, gravity));
         // Box2D unconditionally dispatches BeginContact when a listener slot is
         // present. A no-op native listener is required even for map-only contacts;
         // composed sessions may replace it in build() before the shared Step.

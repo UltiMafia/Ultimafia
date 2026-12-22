@@ -44,7 +44,7 @@ import HostBounce from "./gameTypeHostForms/HostBounce";
 import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
 import { getSetupBackgroundColor } from "pages/Play/LobbyBrowser/gameRowColors";
 
-export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck, defaultLobby }) {
+export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck, preSelectedMap, defaultLobby }) {
   const user = useContext(UserContext);
   const errorAlert = useErrorAlert();
   const [hostError, setHostError] = useState("");
@@ -108,7 +108,7 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
       case "Chess":
         return [...HostChess(), true];
       case "Bounce":
-        return [...HostBounce(), true];
+        return [...HostBounce(preSelectedMap), true];
     }
 
     console.error(`Failed to get form fields for game type: ${setup.gameType}`);
@@ -133,7 +133,7 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
       }
       updateFormFields({ type: "setFields", fields: newFormFields });
     },
-    [setup.gameType, preSelectedDeck, defaultLobby]
+    [setup.gameType, preSelectedDeck, preSelectedMap, defaultLobby]
   );
 
   function getFormFieldValue(ref) {
@@ -229,6 +229,7 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
         onClose={() => setOpen(false)}
         scroll="body"
         fullScreen={isPhoneDevice}
+        {...(setup.gameType === "Bounce" && { fullWidth: true, maxWidth: "xs" })}
       >
         <DialogContent
           sx={{

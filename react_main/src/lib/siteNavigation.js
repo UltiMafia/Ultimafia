@@ -23,6 +23,7 @@ export const SITE_NAVIGATION = [
       { id: "stock-market", label: "Stock Market", path: "/fame/stocks", icon: "chart-line" },
       { id: "character-decks", label: "Character Decks", path: "/play/decks", icon: "briefcase", access: "member" },
       { id: "word-decks", label: "Word Decks", path: "/play/wordDecks", icon: "notebook", access: "member" },
+      { id: "bounce-maps", label: "Bounce Maps", path: "/play/bounceMaps", icon: "location-pin", access: "member" },
     ],
   },
   {

@@ -70,6 +70,7 @@ const ARROW_FRICTION = 0.5;
 const ARROW_RESTITUTION = 1;
 const ARROW_FIRE_ENERGY = 500;
 const ARROW_ENERGY_RECHARGE = 8;
+exports.ARROW_ENERGY_RECHARGE = ARROW_ENERGY_RECHARGE;
 const FOOT_HALF_WIDTH = 0.3;
 const FOOT_HALF_HEIGHT = 0.2;
 const FOOT_OFFSET_X = -1;
@@ -474,8 +475,9 @@ const BASE_DENSITY = 1 / Math.PI;
 function canonicalRadius(balance) {
     return 1 + Math.max(Math.min((balance ?? 0) / 100, 1), -0.95);
 }
-function createNativeClassicWorld() {
-    const nativeWorld = (0, native_world_1.createNativeWorld)();
+// Bounce: custom editor arenas can resize the view and set map gravity.
+function createNativeClassicWorld({ gravity = 20, width = 730, height = 500 } = {}) {
+    const nativeWorld = (0, native_world_1.createNativeWorld)(gravity);
     let disposed = false;
     function step(rawPhysics, rawDiscs, rawInputs, rawOptions = {}, rawFrame) {
         if (disposed)
@@ -1144,10 +1146,10 @@ function createNativeClassicWorld() {
                     }
                 }
                 // OOB deliberately overwrites lethal/capture causes, as in native.
-                const centreX = 365 / context.physics.ppm;
-                const centreY = 250 / context.physics.ppm;
-                const floor = 500 / context.physics.ppm;
-                const radialLimit = 850 / context.physics.ppm;
+                const centreX = width / 2 / context.physics.ppm;
+                const centreY = height / 2 / context.physics.ppm;
+                const floor = height / context.physics.ppm;
+                const radialLimit = 850 * Math.max(width / 730, height / 500) / context.physics.ppm;
                 for (const disc of sorted) {
                     const body = carrier.bodies.get(disc.id);
                     if (!body)

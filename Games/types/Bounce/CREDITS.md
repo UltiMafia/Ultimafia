@@ -23,7 +23,8 @@ reverse-engineered and packaged by
   damping 3.4, arrow and grapple mechanics, lethal fixtures, radial out-of-bounds
   and shrink shapes.
 
-No custom gameplay physics constants are used by `shared/bouncePhysics.js`.
+The Bounce adapter allows custom map dimensions and gravity. Bundled maps use
+the native world defaults. The map editor playtest runs the same solver locally.
 
 ## Map format and map provenance
 

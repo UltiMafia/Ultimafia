@@ -811,6 +811,12 @@ export default function Game(props) {
     // leave dialog stays closed. The chat box has no Escape handler of its
     // own, so this is the one place Escape is handled.
     function handleKeyDown(e) {
+      if (bounceLiveRef.current && e.key === "Escape" &&
+          e.target?.id === "speechInput" && !replyTargetRef.current) {
+        e.preventDefault();
+        e.target.blur();
+        return;
+      }
       handleGameEscape(e, {
         replyPending: Boolean(replyTargetRef.current),
         cancelReply: () => setReplyTarget(null),
@@ -1109,6 +1115,9 @@ export default function Game(props) {
 
           setOptions({
             lobby: data.lobby,
+            // Reviews have no live bounceInit packet. Keep the played
+            // layout here even if its library entry has since changed.
+            ...(data.type === "Bounce" && { gameTypeOptions: JSON.parse(data.gameTypeOptions || "{}") }),
             ranked: data.ranked,
             competitive: data.competitive,
             spectating: data.spectating,

@@ -23,7 +23,7 @@ is the reverse-engineered native core from
 - `core/native-spawns.js` — bonk.io spawn dealing helpers.
 - `shared/units.js` — the native 30 TPS tick constant.
 
-Packaging changes only: the original TypeScript modules were compiled to
-CommonJS with the TypeScript compiler; the solver implementation and constants
-are unchanged. The physics module `shared/bouncePhysics.js` calls this core
-directly; no custom physics constants are used for gameplay.
+The original TypeScript modules were compiled to CommonJS. Bounce extends the
+two world constructors with optional arena dimensions and gravity for the map
+editor and exposes the arrow recharge rate to the HUD. The defaults are
+unchanged. The server and editor playtest both use `shared/bouncePhysics.js`.

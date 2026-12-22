@@ -6,19 +6,11 @@ import {
   sortInitialFormFields,
 } from "./DefaultValues";
 import { Lobbies } from "Constants";
-import { BOUNCE_MODES, DEFAULT_MAPS } from "shared/bounceMaps";
+import { BOUNCE_MODES, DEFAULT_MAP_IDS, decodeMapCode, encodeMapCode } from "shared/bounceMaps";
 
-export default function HostBounce() {
+export default function HostBounce(preSelectedMap) {
   const gameType = "Bounce";
   const defaults = getDefaults(gameType);
-
-  const mapOptions = [
-    ...DEFAULT_MAPS.map((map) => ({
-      label: `${map.name} — ${map.author}`,
-      value: map.id,
-    })),
-    { label: "Custom map code", value: "custom" },
-  ];
 
   const initialFormFields = [
     {
@@ -47,20 +39,19 @@ export default function HostBounce() {
     },
     {
       label: "Map",
-      ref: "mapId",
-      type: "select",
-      value: defaults.mapId,
-      options: mapOptions,
+      ref: "mapSelection",
+      type: "bounceMapPicker",
+      value: { id: preSelectedMap || defaults.mapId },
     },
     {
       label: "Custom Map Code",
       ref: "mapCode",
       type: "text",
+      textStyle: "large",
       value: defaults.mapCode,
       placeholder: "Paste a BNC1: map code from the Bounce editor",
       showIf: (_deps, fields) =>
-        (fields.find((field) => field.ref === "mapId")?.value ||
-          defaults.mapId) === "custom",
+        fields.find((field) => field.ref === "mapSelection")?.value.id === "custom",
     },
     {
       label: "Lobby",
@@ -134,7 +125,15 @@ export default function HostBounce() {
     const scheduled = getFormFieldValue("scheduled");
 
     if (setupId) {
-      const mapId = getFormFieldValue("mapId");
+      const { id: mapId, revision: mapRevision } = getFormFieldValue("mapSelection");
+      let mapCode = "";
+      if (mapId === "custom") {
+        const result = decodeMapCode(getFormFieldValue("mapCode"));
+        if (!result.ok) return Promise.reject(new Error(result.error));
+        mapCode = encodeMapCode(result.map);
+      } else if (!DEFAULT_MAP_IDS.includes(mapId) && !mapRevision) {
+        return Promise.reject(new Error("Wait for the map preview to load or choose another map."));
+      }
       const hostPromise = axios.post("/api/game/host", {
         gameType: gameType,
         setup: setupId,
@@ -150,17 +149,26 @@ export default function HostBounce() {
         roundsToWin: Number(getFormFieldValue("roundsToWin")) || 3,
         roundTime: Number(getFormFieldValue("roundTime")) || 0,
         mapId,
-        mapCode: mapId === "custom" ? getFormFieldValue("mapCode") : "",
+        mapRevision,
+        mapCode,
         anonymousGame: getFormFieldValue("anonymousGame"),
         anonymousDeckId: getFormFieldValue("anonymousDeckId"),
       });
 
-      Object.keys(defaults).forEach(function (key) {
-        const submittedValue = getFormFieldValue(key);
-        if (submittedValue) defaults[key] = submittedValue;
+      return hostPromise.then((response) => {
+        for (const key of Object.keys(defaults)) {
+          const value = getFormFieldValue(key);
+          if (value !== undefined) defaults[key] = value;
+        }
+        defaults.mapId = mapId;
+        defaults.mapCode = mapCode;
+        try {
+          persistDefaults(gameType, defaults);
+        } catch {
+          // A full or disabled localStorage must not hide a successful host.
+        }
+        return response;
       });
-      persistDefaults(gameType, defaults);
-      return hostPromise;
     } else {
       return null;
     }

@@ -17,7 +17,10 @@ const {
   encodeMapCode,
   decodeMapCode,
   normalizeMode,
+  toNativeMap,
+  getShapeTransform,
 } = require("../../../shared/bounceMaps");
+const { normalizeNativeMap } = require("../../../shared/bonk_native/core/native-map-state");
 const BounceGame = require("../../../Games/types/Bounce/Game");
 const db = require("../../../db/db");
 const redis = require("../../../modules/redis");
@@ -106,6 +109,7 @@ function arenaMap(overrides = {}) {
 
 function makeWorld(options = {}) {
   return new BounceWorld({
+    seed: options.seed ?? 0,
     map: options.map || flatMap(),
     mode: options.mode || "Classic",
     roundsToWin: options.roundsToWin || 2,
@@ -115,6 +119,18 @@ function makeWorld(options = {}) {
       { id: "b", name: "B" },
     ],
   });
+}
+
+function step(world, ticks) {
+  for (let i = 0; i < ticks; i++) world.step();
+}
+
+function drawRight(world) {
+  step(world, Math.ceil(world.snapshot().players[0].cooldown * 30));
+  world.setInput("a", { special: true, right: true });
+  step(world, 18);
+  world.setInput("a", { special: true });
+  step(world, 16);
 }
 
 describe("Games/Bounce", function () {
@@ -161,6 +177,51 @@ describe("Games/Bounce", function () {
         validateMap({ format: "bounce-map", version: 1, shapes: [], spawns: [] }).ok
       ).to.equal(false);
       expect(decodeMapCode("BNC1:not-valid-base64").ok).to.equal(false);
+    });
+
+    it("validates geometry before storage, sharing or simulation", function () {
+      const map = flatMap();
+      const shape = map.shapes[0];
+      const invalid = [
+        { shapes: [{ ...shape, type: "other" }] },
+        { shapes: [shape, { ...shape }] },
+        { shapes: [{ ...shape, id: "__proto__" }] },
+        { shapes: [{ ...shape, x: Infinity }] },
+        { shapes: [{ ...shape, moving: { period: 0, amplitude: 0 } }] },
+        { shapes: [{ ...shape, type: "poly", points: [[1, 2], [1, 2], [3, 4]] }] },
+        { shapes: [{ ...shape, type: "poly", points: [[0, 0], [40, 0], [15, 5], [0, 25]] }] },
+        { shapes: [{ ...shape, type: "poly", points: [[0, 0], [40, 40], [0, 40], [40, 0]] }] },
+        { spawns: Array(17).fill({ x: 90, y: 90 }) },
+        { spawns: [null] },
+        { spawns: [{ x: 600, y: 970 }] },
+        { nativeMap: { physics: { shapes: [] }, spawns: [], s: {} } },
+      ];
+      for (const override of invalid) {
+        expect(validateMap({ ...map, ...override }).ok, JSON.stringify(override)).to.equal(false);
+      }
+      const poly = { ...shape, type: "poly", points: [[0, 0], [0, 60], [80, 0]] };
+      expect(validateMap({ ...map, shapes: [poly] }).map.shapes[0].points)
+        .to.deep.equal([...poly.points].reverse());
+    });
+
+    it("round-trips every bundled map and preserves its native world when edited", function () {
+      for (const map of DEFAULT_MAPS) {
+        const copy = decodeMapCode(encodeMapCode(map)).map;
+        expect(copy).to.deep.equal(map);
+        if (!copy.nativeMap) continue;
+        const original = normalizeNativeMap(copy.nativeMap);
+        copy.name = "Edited";
+        copy.spawns[0].x += 5;
+        copy.shapes[0].color = "#ffdd00";
+        const updated = normalizeNativeMap(toNativeMap(copy));
+        expect(updated.bodies).to.deep.equal(original.bodies);
+        expect(updated.shapes).to.deep.equal(original.shapes);
+        expect(updated.joints).to.deep.equal(original.joints);
+        expect(updated.fixtures[0].f).to.equal(0xffdd00);
+        expect(updated.fixtures[0].sh).to.equal(original.fixtures[0].sh);
+        copy.nativeMap.physics.ppm = 0;
+        expect(validateMap(copy).ok).to.equal(false);
+      }
     });
 
     it("normalizes and clamps untrusted map values", function () {
@@ -303,11 +364,10 @@ describe("Games/Bounce", function () {
 
     it("charges and fires arrows that knock opponents back", function () {
       const world = makeWorld({ map: arenaMap(), mode: "Arrows" });
-      world.setInput("a", { special: true, aimX: 1, aimY: 0 });
-      for (let i = 0; i < 65; i++) world.step(1 / 30);
+      drawRight(world);
       expect(world.getPlayer("a").charge).to.be.greaterThan(0.2);
       world.drainEvents();
-      world.setInput("a", { special: false, aimX: 1, aimY: 0 });
+      world.setInput("a", {});
       world.step(1 / 30);
       const arrows = world.snapshot().arrows;
       expect(arrows.length).to.equal(1);
@@ -331,15 +391,165 @@ describe("Games/Bounce", function () {
         mode: "Death Arrows",
         roundsToWin: 1,
       });
-      world.setInput("a", { special: true, aimX: 1, aimY: 0 });
-      for (let i = 0; i < 65; i++) world.step(1 / 30);
-      world.setInput("a", { special: false, aimX: 1, aimY: 0 });
+      drawRight(world);
+      world.setInput("a", {});
       for (let i = 0; i < 90 && world.phase === "playing"; i++) {
         world.step(1 / 30);
       }
       expect(world.getPlayer("b").alive).to.equal(false);
       expect(world.winnerId).to.equal("a");
       expect(world.matchOver).to.equal(true);
+      world.dispose();
+    });
+
+    for (const mode of ["Arrows", "Death Arrows"]) {
+      it(`${mode}: only directional buttons rotate aim; cooldown, release and projectile agree`, function () {
+        const world = makeWorld({ map: arenaMap(), mode });
+        const player = () => world.snapshot().players[0];
+        const cooldown = mode === "Arrows" ? 32 : 63;
+        expect(player().cooldown).to.equal(cooldown / 30);
+        world.setInput("a", { special: true, aimX: 0, aimY: 1 });
+        step(world, cooldown - 1);
+        expect(player().charge).to.equal(0);
+        expect(player().special).to.equal(false);
+        expect(player().aim.y).to.equal(-1);
+        world.setInput("a", { special: true, left: true });
+        step(world, 4);
+        expect(world.discs[0].da).to.equal(250);
+        world.setInput("a", { special: true, right: true, aimX: -1, aimY: 0 });
+        step(world, 22);
+        expect(player().aim).to.deep.equal({ x: 1, y: 0 });
+        expect(player().energy).to.equal(1000);
+        expect(player().charge).to.equal(0.26);
+        world.setInput("a", {});
+        world.step();
+        const [shot] = world.snapshot().arrows;
+        expect(shot.vx).to.be.greaterThan(800);
+        expect(shot.vy).to.equal(0);
+        expect(player().charge).to.equal(0);
+        expect(player().cooldown).to.equal(63 / 30);
+        expect(player().energy).to.equal(500);
+        step(world, 5);
+        expect(world.snapshot().arrows.length).to.be.at.most(1);
+        world.dispose();
+      });
+    }
+
+    it("captures a quick special tap between server ticks", function () {
+      const world = makeWorld({ mode: "Arrows" });
+      step(world, 32);
+      world.setInput("a", { special: true });
+      world.setInput("a", {});
+      step(world, 2);
+      expect(world.snapshot().arrows[0].vy).to.be.lessThan(0);
+      world.dispose();
+    });
+
+    it("samples short movement, heavy and aim taps once, and lets a held direction take precedence", function () {
+      const world = makeWorld({ map: flatMap({ gravity: 0 }), mode: "Arrows" });
+      world.setInput("a", { left: true, heavy: true });
+      world.setInput("a", {});
+      world.step();
+      expect(world.getPlayer("a").vx).to.be.lessThan(0);
+      expect(world.getPlayer("a").heavy).to.equal(true);
+      step(world, 31);
+      expect(world.getPlayer("a").heavy).to.equal(false);
+      world.setInput("a", { special: true });
+      world.step();
+      world.setInput("a", { special: true, right: true });
+      world.setInput("a", { special: true });
+      step(world, 3);
+      expect(world.discs[0].da).to.equal(275);
+      world.setInput("a", { special: true, right: true });
+      world.setInput("a", { special: true, left: true });
+      world.step();
+      expect(world.discs[0].da).to.equal(270);
+      world.dispose();
+    });
+
+    it("deals FFA spawns using priority, velocity and native seeded tie breaking", function () {
+      const map = flatMap({ spawns: [
+        { x: 550, y: 300, priority: 0 },
+        { x: 900, y: 300, priority: 12, xv: -3 },
+        { x: 150, y: 300, priority: 12, xv: 3 },
+      ] });
+      const world = makeWorld({ map });
+      expect(world.getPlayer("a").x).to.be.closeTo(900, 0.01);
+      expect(world.discs[0].xv).to.equal(-3);
+      expect(world.discs[1].xv).to.equal(3);
+      const other = makeWorld({ map, seed: 4 });
+      expect(other.getPlayer("a").x).to.be.closeTo(150, 0.01);
+      world.dispose();
+      other.dispose();
+    });
+
+    it("uses custom gravity, bounds and kinematic motion in collisions and snapshots", function () {
+      const shape = { id: "lift", type: "rect", x: 600, y: 920, width: 950, height: 30,
+        moving: { axis: "y", period: 4, amplitude: 120, phase: Math.PI } };
+      const map = flatMap({ height: 1200, gravity: 0, shapes: [shape],
+        spawns: [{ x: 420, y: 850 }, { x: 780, y: 850 }] });
+      const world = makeWorld({ map });
+      step(world, 4);
+      expect(world.getPlayer("a").vy).to.equal(0);
+      step(world, 12);
+      expect(world.getPlayer("a").alive).to.equal(true);
+      expect(world.getPlayer("a").vy).to.be.lessThan(-20);
+      const pose = world.snapshot().shapes.lift;
+      expect(pose.y).to.be.closeTo(getShapeTransform(shape, 16 / 30).y, 0.01);
+      world.dispose();
+    });
+
+    it("keeps fast platforms and moving decorations on their editor paths without speeding up arrows", function () {
+      const map = flatMap({ gravity: 0, shapes: [
+        { id: "slide", type: "rect", x: 600, y: 670, width: 100, height: 28,
+          moving: { axis: "x", period: 0.5, amplitude: 600 } },
+        { id: "art", type: "rect", x: 600, y: 550, width: 100, height: 28, decorative: true,
+          moving: { axis: "rotate", period: 4, amplitude: 0.5, phase: 1 } },
+      ] });
+      const world = makeWorld({ map, mode: "Arrows" });
+      world.setInput("a", { special: true });
+      for (let i = 0; i <= 45; i++) {
+        const { shapes, players } = world.snapshot();
+        expect(shapes.slide.x).to.be.closeTo(getShapeTransform(map.shapes[0], i / 30).x, 0.01);
+        expect(shapes.art.angle).to.be.closeTo(getShapeTransform(map.shapes[1], i / 30).angle, 0.001);
+        expect(players[0].energy).to.equal(Math.min(1000, 750 + 8 * i));
+        expect(players[0].charge).to.equal(Math.max(0, i - 31) / 100);
+        world.step();
+      }
+      world.dispose();
+    });
+
+    it("matches shrinking collision geometry to the displayed frame and resets it after a timed draw", function () {
+      const sink = { speed: -50, shrink: 0.3 };
+      const map = flatMap({ gravity: 0, shapes: [
+        { id: "box", type: "rect", x: 200, y: 710, width: 200, height: 40, sink },
+        { id: "disc", type: "circle", x: 600, y: 710, radius: 40, sink },
+        { id: "ramp", type: "poly", x: 900, y: 710, points: [[-100, 0], [0, -100], [100, 0]], sink },
+      ] });
+      const world = makeWorld({ map, roundTime: 1 });
+      function check(tick) {
+        const scale = 1 - tick * 0.01;
+        const { shapes } = world.snapshot();
+        const [box, disc, ramp] = world.physics.shapes;
+        expect(box.w * world.displayScale).to.be.closeTo(200 * scale, 0.001);
+        expect(disc.r * world.displayScale).to.be.closeTo(40 * scale, 0.001);
+        expect(ramp.v[1][1] * world.displayScale).to.be.closeTo(-100 * scale, 0.001);
+        for (const pose of Object.values(shapes)) {
+          expect(pose.scale).to.be.closeTo(scale, 0.001);
+          expect(pose.y).to.be.closeTo(710 - 50 * tick / 30, 0.01);
+        }
+      }
+      check(0);
+      step(world, 29);
+      expect(world.phase).to.equal("playing");
+      check(29);
+      world.step();
+      expect(world.phase).to.equal("intermission");
+      expect(world.winnerId).to.equal(null);
+      check(30);
+      for (let i = 0; i < 90 && world.phase === "intermission"; i++) world.step();
+      expect(world.phase).to.equal("playing");
+      check(0);
       world.dispose();
     });
 
@@ -629,6 +839,7 @@ describe("Games/Bounce", function () {
           .filter((message) => message.eventName === "bounceInit")
           .pop();
         expect(lobbyInit.data.map.name).to.equal("Lobby Map");
+        expect(lobbyInit.data.appliedBy).to.equal(game.players.array()[0].id);
 
         await game.userJoin(users[1]);
         for (let i = 0; i < 100 && !game.started; i++) await sleep(10);
@@ -636,24 +847,33 @@ describe("Games/Bounce", function () {
         expect(game.getStateName()).to.equal("Match");
         expect(game.world).to.exist;
         expect(game.world.map.name).to.equal("Lobby Map");
+        expect(users[0].socket.clientMessages.filter((message) => message.eventName === "bounceInit")
+          .at(-1).data).not.to.have.property("appliedBy");
 
         game.stopMatchTicker();
         const hostPlayer = game.players.array()[0];
+        const previous = users[0].socket;
+        const lateInput = previous.listeners.bounceInput[0];
+        const lateDisconnect = previous.listeners.disconnected.at(-1);
+        previous.sendToServer("bounceInput", { left: true, special: true });
+        const disc = game.world.getPlayer(hostPlayer.id);
+        expect([...disc.pendingPresses]).to.have.members(["left", "special"]);
+        hostPlayer.setUser({ ...users[0], socket: new Socket() });
+        expect(disc.input.left).to.equal(false);
+        expect(disc.pendingPresses.size).to.equal(0);
         users[0].socket.sendToServer("bounceInput", {
           right: true,
           special: true,
-          aimX: 1,
-          aimY: 0,
         });
-        expect(game.world.getPlayer(hostPlayer.id).input.right).to.equal(true);
-        expect(game.world.getPlayer(hostPlayer.id).input.special).to.equal(true);
+        lateInput({ left: true });
+        lateDisconnect();
+        expect(disc.input).to.include({ right: true, left: false, special: true });
+        expect(game.history.states[0].extraInfo).not.to.have.property("finalSnapshot");
 
         for (let i = 0; i < 70; i++) game.tickMatch();
         users[0].socket.sendToServer("bounceInput", {
           right: true,
           special: false,
-          aimX: 1,
-          aimY: 0,
         });
         game.tickMatch();
         const lastState = users[0].socket.clientMessages
@@ -681,6 +901,12 @@ describe("Games/Bounce", function () {
           .filter((message) => message.eventName === "winners")
           .pop();
         expect(winnersMessage).to.exist;
+        const final = game.history.states[-2].extraInfo.finalSnapshot;
+        expect(final).to.include({ phase: "ended", mode: "Arrows", winnerId: hostPlayer.id });
+        expect(final.players.find((p) => p.id === hostPlayer.id).roundWins).to.equal(1);
+        expect(final.shapes).to.have.keys(lobbyMap.shapes.map((shape) => shape.id));
+        expect(game.spectatorHistory.states[-2].extraInfo.finalSnapshot).to.deep.equal(final);
+        expect(hostPlayer.history.states[-2].extraInfo.finalSnapshot).to.deep.equal(final);
       } finally {
         await game.cancel();
       }

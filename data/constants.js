@@ -358,6 +358,7 @@ module.exports = {
   maxFavRoles: 100,
   maxOwnedAnonymousDecks: 10,
   maxOwnedWordDecks: 5,
+  maxOwnedBounceMaps: 100,
   minWordDeckSize: 20,
   maxWordDeckSize: 500,
   maxWordLength: 30,

@@ -89,10 +89,10 @@ const protips = {
     "Castle early to ensure your king's safety.",
   ],
   Bounce: [
-    "Hold X or Space to go heavy just before a collision — heavy balls hit much harder but move slowly.",
-    "In Arrows mode, hold Z or left-click to charge your shot; a full charge knocks opponents much further.",
+    "Hold X, Shift or Space to go heavy just before a collision — heavy balls hit much harder but move slowly.",
+    "Hold Z or Y to draw an arrow, rotate with Left/Right or A/D and release to fire. A full charge knocks opponents much further.",
     "In Death Arrows mode, any arrow hit eliminates — keep moving and use platforms as cover.",
-    "In Grapple mode, hold Z or left-click near a wall to latch on and swing; touching another ball knocks you off.",
+    "In Grapple mode, hold Z or Y near a wall to latch on and swing; touching another ball knocks you off.",
   ],
 };
 

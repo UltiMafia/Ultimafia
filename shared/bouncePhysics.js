@@ -18,11 +18,17 @@ const {
   DISPLAY_SCALE,
   DISPLAY_CX,
   DISPLAY_CY,
+  RAW_WIDTH,
+  RAW_HEIGHT,
+  DEFAULT_GRAVITY,
+  getShapeTransform,
 } = require("./bounceMaps");
 const {
   createNativeClassicWorld,
   createNativeClassicCapZones,
+  ARROW_ENERGY_RECHARGE,
 } = require("./bonk_native/core/native-classic-world");
+const { dealNativeSpawns } = require("./bonk_native/core/native-spawns");
 const {
   normalizeNativeMap,
   cloneNativeMapPhysics,
@@ -30,6 +36,8 @@ const {
 
 const NATIVE_TPS = 30;
 const NATIVE_DT = 1 / NATIVE_TPS;
+// b2Settings.b2_maxTranslation, in metres per solver step.
+const MAX_TRANSLATION = 2;
 const GRAVITY = 20;
 const MOVE_FORCE = 12;
 const FLY_FORCE = 20;
@@ -40,14 +48,14 @@ const HEAVY_MASS = 1 + HEAVY_DENSITY_MULTIPLIER;
 const BASE_PLAYER_MASS = 1;
 const ROUND_INTERMISSION = 2.4;
 const PLAYER_COLORS = [
-  "#4dabf7",
-  "#ff6b6b",
-  "#51cf66",
-  "#ffd43b",
-  "#cc5de8",
-  "#ff922b",
-  "#20c997",
-  "#f783ac",
+  "#3b82f6",
+  "#e53935",
+  "#43a047",
+  "#facc15",
+  "#9c27b0",
+  "#fb8c00",
+  "#06b6d4",
+  "#ec4899",
 ];
 
 const MODE_TO_NATIVE = {
@@ -87,11 +95,6 @@ function nativeToDisplay(nx, ny, ppm) {
   };
 }
 
-function normalizePpm(rawPhysics) {
-  const number = Number(rawPhysics && rawPhysics.ppm);
-  return Number.isFinite(number) && number >= 2 && number <= 300 ? number : 15;
-}
-
 class BounceWorld {
   constructor(options = {}) {
     this.map = normalizeMap(options.map);
@@ -117,7 +120,12 @@ class BounceWorld {
     this.players = new Map();
     this.numericToId = new Map();
     this.idToNumeric = new Map();
-    this.world = createNativeClassicWorld();
+    this.spawnSeed = options.seed ?? Math.floor(Math.random() * 0x100000000);
+    this.world = createNativeClassicWorld({
+      gravity: GRAVITY * this.map.gravity / DEFAULT_GRAVITY,
+      width: RAW_WIDTH * this.map.width / (2 * DISPLAY_CX),
+      height: RAW_HEIGHT * this.map.height / (2 * DISPLAY_CY),
+    });
 
     this.rawNativeMap = toNativeMap(this.map);
     this.basePhysics = normalizeNativeMap(this.rawNativeMap, {
@@ -125,6 +133,15 @@ class BounceWorld {
     });
     this.ppm = this.basePhysics.ppm;
     this.displayScale = this.ppm * DISPLAY_SCALE;
+    this.spawns = this.rawNativeMap.spawns.map((spawn) => ({
+      x: (spawn.x + 365) / this.ppm,
+      y: (spawn.y + 250) / this.ppm,
+      xv: spawn.xv,
+      yv: spawn.yv,
+      priority: spawn.priority,
+      ffa: spawn.f, red: !!spawn.r, blue: !!spawn.b,
+      green: !!spawn.gr, yellow: !!spawn.ye,
+    }));
     this.nativeSettings = {
       respawn: Boolean(this.rawNativeMap.s && this.rawNativeMap.s.re),
       noCollision: Boolean(this.rawNativeMap.s && this.rawNativeMap.s.nc),
@@ -132,6 +149,10 @@ class BounceWorld {
       quality: this.rawNativeMap.s && this.rawNativeMap.s.pq === 2 ? 2 : 1,
     };
     this.shapeBindings = this.buildShapeBindings();
+    this.movingShapes = this.shapeBindings.filter(({ fixtureIndex }) => {
+      const shape = this.map.shapes[fixtureIndex];
+      return shape.moving || shape.sink;
+    });
     this.capZones = this.createCapZones();
 
     const roster = Array.isArray(options.players) ? options.players : [];
@@ -152,12 +173,11 @@ class BounceWorld {
         removed: false,
         heavy: false,
         charge: 0,
-        cooldown: 0,
         energy: 1000,
-        grounded: false,
+        aimDegrees: 270,
         grapple: null,
         roundWins: 0,
-        prevSpecial: false,
+        pendingPresses: new Set(),
         input: {
           up: false,
           down: false,
@@ -165,11 +185,7 @@ class BounceWorld {
           right: false,
           heavy: false,
           special: false,
-          aimX: 1,
-          aimY: 0,
         },
-        aimDirty: false,
-        lastAimAngle: 0,
       };
       this.players.set(id, player);
       this.numericToId.set(numericId, id);
@@ -190,7 +206,7 @@ class BounceWorld {
     const rawBodies = physics.bodies || [];
     const ownerByFixture = new Map();
     rawBodies.forEach((body, bodyIndex) => {
-      for (const fixtureIndex of body.fx || []) {
+      for (const fixtureIndex of body?.fx || []) {
         ownerByFixture.set(fixtureIndex, bodyIndex);
       }
     });
@@ -200,12 +216,7 @@ class BounceWorld {
       const shape = rawShapes[fixture.sh];
       const bodyIndex = ownerByFixture.get(fixtureIndex);
       if (!shape || bodyIndex === undefined) return;
-      let shapeId;
-      if (this.map.nativeMap) {
-        shapeId = `f${fixtureIndex}`;
-      } else {
-        shapeId = (this.map.shapes[fixtureIndex] || this.map.shapes[bindings.length] || {}).id;
-      }
+      const shapeId = this.map.shapes[fixtureIndex]?.id;
       if (!shapeId) return;
       bindings.push({
         shapeId,
@@ -233,29 +244,22 @@ class BounceWorld {
     const player = this.getPlayer(id);
     if (!player || !payload || typeof payload !== "object") return;
     const input = player.input;
-    input.up = Boolean(payload.up);
-    input.down = Boolean(payload.down);
-    input.left = Boolean(payload.left);
-    input.right = Boolean(payload.right);
-    input.heavy = Boolean(payload.heavy);
-    input.special = Boolean(payload.special);
-    const aimX = Number(payload.aimX);
-    const aimY = Number(payload.aimY);
-    if (Number.isFinite(aimX) && Number.isFinite(aimY)) {
-      const len = Math.hypot(aimX, aimY);
-      if (len > 1e-4) {
-        const nx = aimX / len;
-        const ny = aimY / len;
-        if (
-          Math.abs(nx - input.aimX) > 0.0001 ||
-          Math.abs(ny - input.aimY) > 0.0001
-        ) {
-          input.aimX = nx;
-          input.aimY = ny;
-          player.aimDirty = true;
-        }
+    // A complete tap can arrive between two ticks. Sample each new press at
+    // least once, including a single 5° adjustment while drawing an arrow.
+    for (const key of Object.keys(input)) {
+      const pressed = payload[key] === true;
+      if (pressed && !input[key] && player.alive && this.phase === "playing") {
+        player.pendingPresses.add(key);
       }
+      input[key] = pressed;
     }
+  }
+
+  clearInput(id) {
+    const player = this.getPlayer(id);
+    if (!player) return;
+    this.setInput(id, {});
+    player.pendingPresses.clear();
   }
 
   removePlayer(id) {
@@ -277,63 +281,55 @@ class BounceWorld {
     return events;
   }
 
-  spawnFor(index) {
-    const spawns = this.map.spawns.length
-      ? this.map.spawns
-      : [{ x: this.map.width / 2, y: this.map.height / 3 }];
-    return spawns[index % spawns.length];
-  }
-
   startRound() {
     this.phase = "playing";
     this.winnerId = null;
     this.roundTimeLeft = this.roundTime || Infinity;
     this.roundClock = 0;
+    this.roundStartTick = this.tick;
     this.projectiles = [];
     this.events = [];
 
     this.physics = cloneNativeMapPhysics(this.basePhysics);
     // Active-round native state: ftu === -1 enables simulation and shrink.
     this.physics.ftu = -1;
+    this.setPlatformMotion(0, 0);
     this.capZones = this.createCapZones();
 
     const initialEnergy =
       this.nativeMode === "ar" ? 750 : this.nativeMode === "ard" ? 500 : 1000;
     this.discs = new Array(this.maxNumericId + 1);
 
-    let spawnIndex = 0;
-    for (const player of this.players.values()) {
+    const roster = Array.from(this.players.values());
+    if (!roster.length) return;
+    const { assignments, seed } = dealNativeSpawns({
+      spawns: this.spawns,
+      players: roster.map(({ numericId }) => ({ id: numericId, team: 1 })),
+      seed: this.spawnSeed,
+    });
+    this.spawnSeed = seed;
+    for (const spawn of assignments) {
+      const player = this.players.get(this.numericToId.get(spawn.playerId));
       player.alive = !player.removed;
       player.removed = false;
       player.heavy = false;
       player.charge = 0;
-      player.cooldown = 0;
       player.energy = initialEnergy;
-      player.grounded = false;
       player.grapple = null;
-      player.prevSpecial = false;
-      player.input.special = false;
-
-      const spawn = this.spawnFor(spawnIndex++);
-      const nativePos = displayToNative(spawn.x, spawn.y, this.ppm);
-      player.x = spawn.x;
-      player.y = spawn.y;
-      player.vx = 0;
-      player.vy = 0;
-
-      const aimDegrees =
-        ((Math.atan2(player.input.aimY, player.input.aimX) * 180) / Math.PI +
-          360) %
-        360;
-      player.aimDirty = false;
-      player.lastAimAngle = aimDegrees;
+      player.pendingPresses.clear();
+      player.aimDegrees = 270;
+      const position = nativeToDisplay(spawn.x, spawn.y, this.ppm);
+      player.x = position.x;
+      player.y = position.y;
+      player.vx = spawn.xv * this.displayScale;
+      player.vy = spawn.yv * this.displayScale;
 
       this.discs[player.numericId] = {
         id: player.numericId,
-        x: nativePos.x,
-        y: nativePos.y,
-        xv: 0,
-        yv: 0,
+        x: spawn.x,
+        y: spawn.y,
+        xv: spawn.xv,
+        yv: spawn.yv,
         angle: 0,
         angularVelocity: 0,
         radius: PLAYER_RADIUS,
@@ -342,13 +338,13 @@ class BounceWorld {
         alive: true,
         lhid: -1,
         lht: 0,
-        sx: nativePos.x,
-        sy: nativePos.y,
-        sxv: 0,
-        syv: 0,
+        sx: spawn.x,
+        sy: spawn.y,
+        sxv: spawn.xv,
+        syv: spawn.yv,
         ni: false,
         ds: 0,
-        da: aimDegrees,
+        da: player.aimDegrees,
         vt: 0,
       };
     }
@@ -396,38 +392,69 @@ class BounceWorld {
       if (!playerAlive) continue;
       const disc = this.discs[player.numericId];
       if (!disc) continue;
-      const input = player.input;
+      const { input, pendingPresses } = player;
+      // When direction changes in the same tick, prefer the held direction.
+      // Simultaneous held buttons still go to the native solver together.
       let bits = 0;
-      if (input.left) bits |= 1;
-      if (input.right) bits |= 2;
-      if (input.up) bits |= 4;
-      if (input.down) bits |= 8;
-      if (input.heavy) bits |= 16;
+      if (input.left || (!input.right && pendingPresses.has("left"))) bits |= 1;
+      if (input.right || (!input.left && pendingPresses.has("right"))) bits |= 2;
+      if (input.up || (!input.down && pendingPresses.has("up"))) bits |= 4;
+      if (input.down || (!input.up && pendingPresses.has("down"))) bits |= 8;
+      if (input.heavy || pendingPresses.has("heavy")) bits |= 16;
       if (
-        input.special &&
+        (input.special || pendingPresses.has("special")) &&
         (this.nativeMode === "sp" ||
           this.nativeMode === "ar" ||
           this.nativeMode === "ard")
       ) {
         bits |= 32;
       }
-      if (
-        (this.nativeMode === "ar" || this.nativeMode === "ard") &&
-        player.aimDirty
-      ) {
-        const degrees =
-          ((Math.atan2(input.aimY, input.aimX) * 180) / Math.PI + 360) % 360;
-        disc.da = degrees;
-        player.lastAimAngle = degrees;
-        player.aimDirty = false;
-      }
+      pendingPresses.clear();
       bitsByPlayer[player.numericId] = bits;
     }
     return bitsByPlayer;
   }
 
+  // Kinematic bodies need a velocity so contact impulses and grapples follow
+  // the platform. Use consecutive poses to land on the editor path each tick.
+  setPlatformMotion(time, nextTime) {
+    let stepScale = 1;
+    for (const binding of this.movingShapes) {
+      const { fixtureIndex, bodyIndex, shapeIndex } = binding;
+      const shape = this.map.shapes[fixtureIndex];
+      if (shape.decorative) continue;
+      const body = this.physics.bodies[bodyIndex];
+      const current = getShapeTransform(shape, time);
+      const next = getShapeTransform(shape, nextTime);
+      const pos = displayToNative(current.x, current.y, this.ppm);
+      body.p = [pos.x, pos.y];
+      body.a = current.angle;
+      const dx = (next.x - current.x) / this.displayScale;
+      const dy = (next.y - current.y) / this.displayScale;
+      // Otherwise Box2D clips fast slides, teleporting the fixture through
+      // players at the start of the next tick. The game clock, controls and
+      // recharge still advance once per 30 Hz tick.
+      stepScale = Math.max(stepScale, Math.ceil(Math.hypot(dx, dy) / MAX_TRANSLATION));
+      body.lv = [dx / NATIVE_DT, dy / NATIVE_DT];
+      body.av = (next.angle - current.angle) / NATIVE_DT;
+      if (!shape.sink?.shrink) continue;
+      const source = this.basePhysics.shapes[shapeIndex];
+      const target = this.physics.shapes[shapeIndex];
+      // Unlike position, fixture dimensions don't advance inside Box2D.
+      // Build them at the scale that will be shown in the resulting frame.
+      if (source.type === "ci") target.r = source.r * next.scale;
+      else if (source.type === "bx") {
+        target.w = source.w * next.scale;
+        target.h = source.h * next.scale;
+      } else {
+        target.v = source.v.map(([x, y]) => [x * next.scale, y * next.scale]);
+      }
+    }
+    return stepScale;
+  }
+
   snapshotShapeTransforms() {
-    const shapes = {};
+    const shapes = Object.create(null);
     if (!this.physics) return shapes;
     const bodies = this.physics.bodies || [];
     const physicsShapes = this.physics.shapes || [];
@@ -444,9 +471,13 @@ class BounceWorld {
       const sin = Math.sin(body.a || 0);
       const wx = body.p[0] + c[0] * cos - c[1] * sin;
       const wy = body.p[1] + c[0] * sin + c[1] * cos;
-      const display = nativeToDisplay(wx, wy, this.ppm);
-      let scaleX = 1;
-      let scaleY = 1;
+      const authored = this.map.shapes[binding.fixtureIndex];
+      // A no-physics fixture has no moving Box2D body. Animate its decoration
+      // at the same instant as the solved bodies, including during pauses.
+      const animated = authored.decorative && (authored.moving || authored.sink);
+      const display = animated ? getShapeTransform(authored, this.roundClock) : nativeToDisplay(wx, wy, this.ppm);
+      let scaleX = display.scale ?? (authored.sink?.shrink ? getShapeTransform(authored, this.roundClock).scale : 1);
+      let scaleY = scaleX;
       if (shape.sk && shape.type !== "po") {
         const extent = shrinkByShape.get(binding.shapeIndex);
         if (extent !== undefined) {
@@ -460,7 +491,7 @@ class BounceWorld {
       shapes[binding.shapeId] = {
         x: round2(display.x),
         y: round2(display.y),
-        angle: round3((body.a || 0) + (shape.a || 0)),
+        angle: round3(display.angle ?? ((body.a || 0) + (shape.a || 0))),
         scale: round3(scaleX),
         scaleX: round3(scaleX),
         scaleY: round3(scaleY),
@@ -484,18 +515,6 @@ class BounceWorld {
     }
     if (this.phase !== "playing") return;
 
-    this.tick += 1;
-    this.time = this.tick * NATIVE_DT;
-    this.roundClock += NATIVE_DT;
-
-    if (this.roundTime && Number.isFinite(this.roundTimeLeft)) {
-      this.roundTimeLeft -= NATIVE_DT;
-      if (this.roundTimeLeft <= 0) {
-        this.endRound(null);
-        return;
-      }
-    }
-
     const alivePlayers = Array.from(this.players.values()).filter(
       (player) => !player.removed && player.alive
     );
@@ -503,6 +522,13 @@ class BounceWorld {
       this.endRound(alivePlayers.length === 1 ? alivePlayers[0].id : null);
       return;
     }
+
+    this.tick += 1;
+    this.time = this.tick * NATIVE_DT;
+    const nextTime = (this.tick - this.roundStartTick) * NATIVE_DT;
+    const stepScale = this.setPlatformMotion(this.roundClock, nextTime);
+    this.roundClock = nextTime;
+    if (this.roundTime) this.roundTimeLeft = this.roundTime - this.roundClock;
 
     const inputBits = this.buildInputBits();
     const frame = { capZones: this.capZones };
@@ -518,6 +544,7 @@ class BounceWorld {
       inputBits,
       {
         quality: this.nativeSettings.quality,
+        stepScale,
         fly: this.nativeSettings.fly,
         noCollision: this.nativeSettings.noCollision,
         mode: this.nativeMode,
@@ -569,6 +596,7 @@ class BounceWorld {
         player.vy = disc.yv * this.displayScale;
         player.alive = true;
         player.heavy = Boolean(disc.heavy);
+        player.aimDegrees = disc.da;
         player.charge =
           this.nativeMode === "ar" || this.nativeMode === "ard"
             ? clamp(disc.ds / 100, 0, 1)
@@ -624,6 +652,8 @@ class BounceWorld {
     );
     if (this.phase === "playing" && alive.length <= 1) {
       this.endRound(alive.length === 1 ? alive[0].id : null);
+    } else if (this.roundTimeLeft <= 0) {
+      this.endRound(null);
     }
   }
 
@@ -688,7 +718,9 @@ class BounceWorld {
         const speed = Math.hypot(arrow.xv, arrow.yv);
         const ownerId = this.numericToId.get(arrow.did);
         arrows.push({
-          id: index + 1,
+          // A native projectile slot is reused after a hit. Include its birth
+          // tick to prevent interpolation across unrelated shots.
+          id: `${arrow.did}:${this.tick + arrow.fte}`,
           ownerId: ownerId || null,
           x: round2(display.x),
           y: round2(display.y),
@@ -738,9 +770,15 @@ class BounceWorld {
               ropeLen: round2(player.grapple.ropeLen),
             }
           : null,
-        aim: { x: player.input.aimX, y: player.input.aimY },
-        special: Boolean(player.input.special),
-        cooldown: 0,
+        aim: {
+          x: round3(Math.cos(player.aimDegrees * Math.PI / 180)),
+          y: round3(Math.sin(player.aimDegrees * Math.PI / 180)),
+        },
+        special: player.charge > 0 || !!player.grapple,
+        energy: player.energy,
+        cooldown: this.nativeMode === "ar" || this.nativeMode === "ard"
+          ? Math.ceil((1000 - player.energy) / ARROW_ENERGY_RECHARGE) / NATIVE_TPS
+          : 0,
         roundWins: player.roundWins,
       })),
       arrows,

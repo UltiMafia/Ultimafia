@@ -1,958 +1,409 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState,
+} from "react";
 import {
-  Button,
-  Checkbox,
-  FormControlLabel,
-  MenuItem,
-  Stack,
-  TextField,
-  Typography,
+  Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle,
+  MenuItem, Stack, TextField, Typography,
 } from "@mui/material";
-import {
-  DEFAULT_MAPS,
-  encodeMapCode,
-  decodeMapCode,
-  normalizeMap,
-} from "shared/bounceMaps";
-import { getShapeTransform } from "shared/bounceMaps";
+import { UserContext } from "Contexts";
+import { Loading } from "components/Loading";
+import { MAX_SHAPES, MAX_SPAWNS, getShapeTransform, normalizeMap, validateMap } from "shared/bounceMaps";
 import { drawMap } from "./BounceRenderer";
+import {
+  addObject, blankMap, dragObject, editorHistory, hitObject, moveObject, shapeNames,
+} from "./bounceEditor";
+import { MapProperties, ShapeProperties, SpawnProperties } from "./BounceProperties";
+import BounceMapFiles from "./BounceMapFiles";
 
-const STORAGE_KEY = "bounce_saved_maps_v1";
+const BouncePlaytest = lazy(() => import("./BouncePlaytest"));
 
-function cloneMap(map) {
-  return JSON.parse(JSON.stringify(map));
-}
-
-function blankMap() {
-  return normalizeMap({
-    name: "My Bounce Map",
-    author: "Anonymous",
-    description: "",
-    width: 1200,
-    height: 800,
-    gravity: 380,
-    spawns: [
-      { x: 420, y: 480 },
-      { x: 780, y: 480 },
-    ],
-    shapes: [
-      {
-        id: "floor",
-        type: "rect",
-        x: 600,
-        y: 620,
-        width: 760,
-        height: 34,
-        bounce: 0.3,
-        friction: 0.5,
-        color: "#5c7cfa",
-      },
-      {
-        id: "left-wall",
-        type: "rect",
-        x: 140,
-        y: 430,
-        width: 28,
-        height: 380,
-        bounce: 0.4,
-        friction: 0.5,
-        color: "#868e96",
-      },
-      {
-        id: "right-wall",
-        type: "rect",
-        x: 1060,
-        y: 430,
-        width: 28,
-        height: 380,
-        bounce: 0.4,
-        friction: 0.5,
-        color: "#868e96",
-      },
-    ],
-  });
-}
-
-function loadSavedMaps() {
+function readDraft(key) {
   try {
-    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
-    if (!Array.isArray(raw)) return [];
-    return raw.map((entry) => normalizeMap(entry));
-  } catch (e) {
-    return [];
+    const raw = localStorage.getItem(key);
+    if (!raw) return { raw };
+    const { map, revision } = JSON.parse(raw);
+    if (!Array.isArray(map?.shapes) || !Array.isArray(map?.spawns)) throw new Error();
+    // A draft can have a temporarily invalid polygon. Bound the geometry here
+    // and run full validation before allowing any test, save or lobby use.
+    return { raw, revision, map: normalizeMap(map) };
+  } catch {
+    return { error: "Draft recovery is unavailable. Save a copy before leaving." };
   }
 }
 
-function pointInPolygon(x, y, points) {
-  let inside = false;
-  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
-    const [xi, yi] = points[i];
-    const [xj, yj] = points[j];
-    if (
-      ((yi > y) !== (yj > y)) &&
-      x < ((xj - xi) * (y - yi)) / (yj - yi || 1e-9) + xi
-    ) {
-      inside = !inside;
+function useDraft(key, map, dirty, revision) {
+  const [initial] = useState(() => readDraft(key));
+  const lastWrite = useRef(initial.raw);
+  const [draft, setDraft] = useState(initial.map ? initial : null);
+  const [warning, setWarning] = useState(initial.error);
+
+  function write(raw) {
+    if (raw === lastWrite.current) return;
+    try {
+      if (localStorage.getItem(key) !== lastWrite.current) {
+        setWarning("Another editor changed this draft. Save a copy before leaving.");
+        return;
+      }
+      if (raw == null) localStorage.removeItem(key);
+      else localStorage.setItem(key, raw);
+      lastWrite.current = raw;
+      setWarning("");
+    } catch {
+      setWarning("Could not save the draft in this browser. Save a copy before leaving.");
     }
   }
-  return inside;
+
+  useEffect(() => {
+    if (!draft && !initial.error) write(dirty ? JSON.stringify({ map, revision }) : null);
+  }, [draft, dirty, map, revision, initial.error]);
+
+  useEffect(() => {
+    if (!dirty || !warning) return;
+    function beforeUnload(event) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+    window.addEventListener("beforeunload", beforeUnload);
+    return () => window.removeEventListener("beforeunload", beforeUnload);
+  }, [dirty, warning]);
+
+  return {
+    draft, warning,
+    dismiss: () => setDraft(null),
+    clear: () => { write(null); setDraft(null); },
+  };
 }
 
-function hitShape(shape, px, py, time = 0) {
-  const tf = getShapeTransform(shape, time);
-  const cos = Math.cos(-tf.angle);
-  const sin = Math.sin(-tf.angle);
-  const dx = px - tf.x;
-  const dy = py - tf.y;
-  const lx = dx * cos - dy * sin;
-  const ly = dx * sin + dy * cos;
-  if (shape.type === "rect") {
-    return (
-      Math.abs(lx) <= shape.width / 2 + 6 &&
-      Math.abs(ly) <= shape.height / 2 + 6
-    );
-  }
-  if (shape.type === "circle") {
-    return Math.hypot(lx, ly) <= shape.radius + 6;
-  }
-  if (shape.type === "poly") {
-    return pointInPolygon(lx, ly, shape.points);
-  }
-  return false;
+function pointerPosition(event) {
+  const canvas = event.currentTarget;
+  const rect = canvas.getBoundingClientRect();
+  const unit = canvas.width / rect.width;
+  return {
+    x: (event.clientX - rect.left) * unit,
+    y: (event.clientY - rect.top) * canvas.height / rect.height,
+    unit,
+  };
 }
 
-function round(value, digits = 2) {
-  const factor = 10 ** digits;
-  return Math.round(Number(value) * factor) / factor;
+function EditorCanvas({ map, selection, shape, snap, zoom, dispatch, active }) {
+  const canvas = useRef(null);
+  const drag = useRef(null);
+  const lastZoom = useRef(zoom);
+  useLayoutEffect(() => {
+    if (!active) {
+      drag.current = null;
+      return;
+    }
+    const element = canvas.current;
+    function draw() {
+      drawMap(element.getContext("2d"), map, {
+        editor: true, selected: selection, grid: snap, unit: map.width / (element.clientWidth || map.width),
+      });
+    }
+    draw();
+    if (lastZoom.current !== zoom) {
+      lastZoom.current = zoom;
+      const viewport = element.parentElement;
+      const center = shape ? getShapeTransform(shape, 0) : map.spawns[selection?.index];
+      viewport.scrollLeft = element.clientWidth * ((center?.x ?? map.width / 2) / map.width) - viewport.clientWidth / 2;
+      viewport.scrollTop = element.clientHeight * ((center?.y ?? map.height / 2) / map.height) - viewport.clientHeight / 2;
+    }
+    const observer = new ResizeObserver(draw);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [map, selection, snap, zoom, active]);
+
+  function down(event) {
+    if (!active || (event.button !== 0 && event.button !== 1)) return;
+    const viewport = event.currentTarget.parentElement;
+    const scrollable = viewport.scrollWidth > viewport.clientWidth || viewport.scrollHeight > viewport.clientHeight;
+    const pan = event.button === 1 || (event.pointerType === "touch" && !event.isPrimary);
+    if (pan ? !scrollable : drag.current) return;
+    event.preventDefault();
+    event.currentTarget.focus({ preventScroll: true });
+    const point = pointerPosition(event);
+    const hit = hitObject(map, shape, point, point.unit);
+    // Canvas dragging owns touch input. Let empty space, a second finger or
+    // the middle mouse button scroll the zoomed view without editing the map.
+    if (pan || (!hit && scrollable)) {
+      event.currentTarget.setPointerCapture(event.pointerId);
+      drag.current = {
+        pointer: event.pointerId, viewport, deselectOnClick: !pan,
+        x: event.clientX, y: event.clientY, left: viewport.scrollLeft, top: viewport.scrollTop,
+      };
+      return;
+    }
+    dispatch({ type: "select", selection: hit?.selection || null });
+    if (!hit) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    drag.current = { ...hit, point, map, pointer: event.pointerId };
+  }
+
+  function move(event) {
+    const origin = drag.current;
+    if (!active || origin?.pointer !== event.pointerId) return;
+    if (origin.viewport) {
+      const dx = event.clientX - origin.x;
+      const dy = event.clientY - origin.y;
+      if (!origin.moved && Math.hypot(dx, dy) < 3) return;
+      origin.moved = true;
+      origin.viewport.scrollLeft = origin.left - dx;
+      origin.viewport.scrollTop = origin.top - dy;
+      return;
+    }
+    const cursor = pointerPosition(event);
+    if (!origin.moved && Math.hypot(cursor.x - origin.point.x, cursor.y - origin.point.y) < 2 * cursor.unit) return;
+    origin.moved = true;
+    dispatch({ type: "edit", map: dragObject(origin, cursor, snap), group: origin });
+  }
+
+  function end(event) {
+    const origin = drag.current;
+    if (origin?.pointer !== event.pointerId) return;
+    drag.current = null;
+    if (active && event.type === "pointerup" && origin.deselectOnClick && !origin.moved) {
+      dispatch({ type: "select", selection: null });
+    }
+  }
+
+  return (
+    <div className="bounce-editor-viewport">
+      <canvas className="bounce-editor-canvas" ref={canvas} tabIndex={0}
+        aria-label="Map editor canvas" style={{ width: `${zoom}%` }}
+        onPointerDown={down} onPointerMove={move} onPointerUp={end}
+        onPointerCancel={end} onLostPointerCapture={end} />
+    </div>
+  );
 }
 
 export default function BounceMapEditor({
-  initialMap,
-  canUseInLobby,
-  onUseInLobby,
-  onClose,
-  hostName,
+  initialMap, saved, active = true, draftKey, onClose, onSaved,
+  onUseInLobby, canUseInLobby, applying, initialMode = "Classic",
 }) {
-  const [map, setMap] = useState(() => cloneMap(initialMap || blankMap()));
-  const [selection, setSelection] = useState(null);
-  const [savedMaps, setSavedMaps] = useState(loadSavedMaps);
-  const [loadDefaultId, setLoadDefaultId] = useState("");
-  const [loadSavedIndex, setLoadSavedIndex] = useState("");
-  const [importCodeInput, setImportCodeInput] = useState("");
-  const [shareCode, setShareCode] = useState("");
-  const [status, setStatus] = useState("");
+  const user = useContext(UserContext);
+  const [clean, setClean] = useState(() => initialMap || blankMap(user.name));
+  const [state, dispatch] = useReducer(editorHistory, { map: clean, selection: null, past: [], future: [] });
+  const { map, selection } = state;
+  const [record, setRecord] = useState(saved);
+  const [files, setFiles] = useState(null);
+  const [closing, setClosing] = useState(false);
+  const [notice, setNotice] = useState("");
   const [snap, setSnap] = useState(10);
-  const canvasRef = useRef(null);
-  const mapRef = useRef(map);
-  const dragRef = useRef(null);
-  const shapeCounter = useRef(1);
-  mapRef.current = map;
-
-  const selectedShape = useMemo(() => {
-    if (!selection || selection.kind !== "shape") return null;
-    return map.shapes.find((shape) => shape.id === selection.id) || null;
-  }, [map, selection]);
-  const selectedSpawn =
-    selection && selection.kind === "spawn"
-      ? map.spawns[selection.index] || null
-      : null;
-
-  const redraw = useCallback(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    drawMap(ctx, map, { time: 0, editor: true, selected: selection });
-  }, [map, selection]);
+  const [zoom, setZoom] = useState(100);
+  const [test, setTest] = useState(null);
+  const dirty = map !== clean;
+  const recovery = useDraft(`bounce_draft_v2:${user.id || "guest"}:${draftKey}`, map, dirty, record?.revision);
+  const validation = useMemo(() => validateMap(map), [map]);
+  const index = selection?.kind === "shape" ? map.shapes.findIndex((s) => s.id === selection.id) : -1;
+  const shape = map.shapes[index];
+  const spawn = selection?.kind === "spawn" ? map.spawns[selection.index] : null;
+  const value = shape ? `shape:${shape.id}` : spawn ? `spawn:${selection.index}` : "map";
+  const full = map.shapes.length >= MAX_SHAPES;
+  const spawnsFull = map.spawns.length >= MAX_SPAWNS;
+  const canRemove = !!shape || (spawn && map.spawns.length > 1);
+  const editing = active && !test && !applying && !files && !closing && !recovery.draft;
 
   useEffect(() => {
-    redraw();
-  }, [redraw]);
+    if (!active) setClosing(false);
+  }, [active]);
 
-  useEffect(() => {
-    if (!initialMap) return;
-    // Keep the editor's current draft unless it is still the untouched blank
-    // map, so opening the lobby map reflects the host's selected map.
-    setMap((current) => {
-      if (current && current.name === "My Bounce Map") {
-        return cloneMap(initialMap);
-      }
-      return current;
-    });
-  }, [initialMap]);
-
-  useEffect(() => {
-    function onKeyDown(event) {
-      const tag = event.target?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      if ((event.key === "Delete" || event.key === "Backspace") && selection) {
-        event.preventDefault();
-        deleteSelected();
-      }
+  function edit(next, nextSelection, group) {
+    setNotice("");
+    dispatch({ type: "edit", map: next, selection: nextSelection, group });
+  }
+  function patchMap(patch, group) {
+    edit({ ...map, ...patch }, undefined, group);
+  }
+  function patchObject(patch, group) {
+    edit(moveObject(map, selection, patch), undefined, group);
+  }
+  function select(next) {
+    dispatch({ type: "select", selection: next });
+  }
+  function add(type, source) {
+    if (type === "spawn" ? spawnsFull : full) return;
+    const next = addObject(map, type, source);
+    edit(next.map, next.selection);
+  }
+  function remove() {
+    if (!canRemove) return;
+    if (shape) edit({ ...map, shapes: map.shapes.filter((item) => item !== shape) }, null);
+    else edit({ ...map, spawns: map.spawns.filter((item) => item !== spawn) }, null);
+  }
+  function changeLayer(direction) {
+    const shapes = map.shapes.slice();
+    shapes.splice(index, 1);
+    shapes.splice(index + direction, 0, shape);
+    patchMap({ shapes });
+  }
+  function load(next) {
+    edit(next, null);
+    setFiles(null);
+    setZoom(100);
+  }
+  function finishSave(next, item) {
+    setClean(next);
+    edit(next, null);
+    setFiles(null);
+    recovery.clear();
+    if (item) {
+      setRecord(item);
+      onSaved?.(item);
     }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  });
-
-  function updateMap(updater) {
-    setMap((current) => {
-      let next = typeof updater === "function" ? updater(current) : updater;
-      // Editing geometry or spawns invalidates the exact decoded bonk map;
-      // unchanged bundled maps keep their native map for identical physics.
-      const geometryChanged =
-        next &&
-        current &&
-        (next.shapes !== current.shapes ||
-          next.spawns !== current.spawns ||
-          next.width !== current.width ||
-          next.height !== current.height);
-      if (geometryChanged && next.nativeMap) {
-        const { nativeMap: _nativeMap, ...withoutNative } = next;
-        next = withoutNative;
-      }
-      return next;
-    });
+    setNotice(item ? "Map saved to your account." : "Map saved in this browser.");
   }
-
-  function patchMap(patch) {
-    updateMap((current) => ({ ...current, ...patch }));
-  }
-
-  function updateShape(id, patch) {
-    updateMap((current) => ({
-      ...current,
-      shapes: current.shapes.map((shape) => {
-        if (shape.id !== id) return shape;
-        const next = { ...shape, ...patch };
-        if (
-          shape.pivot &&
-          shape.pivot.x === shape.x &&
-          shape.pivot.y === shape.y &&
-          (patch.x !== undefined || patch.y !== undefined)
-        ) {
-          next.pivot = { x: next.x, y: next.y };
-        }
-        return next;
-      }),
-    }));
-  }
-
-  function updateSpawn(index, patch) {
-    updateMap((current) => ({
-      ...current,
-      spawns: current.spawns.map((spawn, i) =>
-        i === index ? { ...spawn, ...patch } : spawn
-      ),
-    }));
-  }
-
-  function newShapeId(prefix) {
-    shapeCounter.current += 1;
-    return `${prefix}-${Date.now().toString(36)}-${shapeCounter.current}`;
-  }
-
-  function addShape(type) {
-    const id = newShapeId(type);
-    const base = {
-      id,
-      type,
-      x: 600,
-      y: 360,
-      angle: 0,
-      bounce: 0.4,
-      friction: 0.5,
-      death: false,
-      grapple: true,
-      color: type === "circle" ? "#f08c00" : "#5c7cfa",
-    };
-    let shape;
-    if (type === "rect") {
-      shape = { ...base, width: 260, height: 28 };
-    } else if (type === "circle") {
-      shape = { ...base, radius: 60 };
-    } else {
-      shape = {
-        ...base,
-        points: [
-          [-80, 60],
-          [0, -70],
-          [80, 60],
-        ],
-      };
-    }
-    updateMap((current) => ({ ...current, shapes: [...current.shapes, shape] }));
-    setSelection({ kind: "shape", id });
-  }
-
-  function addSpawn() {
-    if (map.spawns.length >= 16) {
-      setStatus("Maps support up to 16 spawn points.");
-      return;
-    }
-    const index = map.spawns.length;
-    updateMap((current) => ({
-      ...current,
-      spawns: [
-        ...current.spawns,
-        { x: 600 + (index % 2 ? 70 : -70), y: 300 + index * 12 },
-      ],
-    }));
-    setSelection({ kind: "spawn", index });
-  }
-
-  function deleteSelected() {
-    if (!selection) return;
-    if (selection.kind === "shape") {
-      updateMap((current) => ({
-        ...current,
-        shapes: current.shapes.filter((shape) => shape.id !== selection.id),
-      }));
-      setSelection(null);
-    } else if (selection.kind === "spawn") {
-      if (map.spawns.length <= 1) {
-        setStatus("A map needs at least one spawn point.");
-        return;
-      }
-      updateMap((current) => ({
-        ...current,
-        spawns: current.spawns.filter((_, i) => i !== selection.index),
-      }));
-      setSelection(null);
-    }
-  }
-
-  function duplicateSelected() {
-    if (!selectedShape) return;
-    const copy = {
-      ...cloneMap(selectedShape),
-      id: newShapeId(selectedShape.type),
-      x: selectedShape.x + 40,
-      y: selectedShape.y - 40,
-    };
-    updateMap((current) => ({ ...current, shapes: [...current.shapes, copy] }));
-    setSelection({ kind: "shape", id: copy.id });
-  }
-
-  function moveLayer(direction) {
-    if (!selectedShape) return;
-    updateMap((current) => {
-      const index = current.shapes.findIndex((s) => s.id === selectedShape.id);
-      if (index === -1) return current;
-      const nextIndex = index + direction;
-      if (nextIndex < 0 || nextIndex >= current.shapes.length) return current;
-      const shapes = [...current.shapes];
-      const [item] = shapes.splice(index, 1);
-      shapes.splice(nextIndex, 0, item);
-      return { ...current, shapes };
-    });
-  }
-
-  function eventPoint(event) {
-    const canvas = canvasRef.current;
-    const rect = canvas.getBoundingClientRect();
-    const current = mapRef.current;
-    return {
-      x: ((event.clientX - rect.left) / rect.width) * current.width,
-      y: ((event.clientY - rect.top) / rect.height) * current.height,
-    };
-  }
-
-  function onPointerDown(event) {
-    if (event.button !== undefined && event.button !== 0) return;
+  function keyboard(event) {
+    if (!editing || event.isComposing || event.target.isContentEditable ||
+        event.target.closest("input,textarea,select,[role=combobox],[role=menu],[role=dialog]")) return;
+    const key = event.key.toLowerCase();
+    if (event.metaKey || event.ctrlKey) {
+      if (key === "z" || key === "y") {
+        dispatch({ type: key === "y" || event.shiftKey ? "redo" : "undo" });
+      } else if (key === "d" && (shape || spawn)) add(shape?.type || "spawn", shape || spawn);
+      else if (key === "s") setFiles("save");
+      else return;
+    } else if (shape || spawn) {
+      if (key === "delete" || key === "backspace") remove();
+      else if (key === "escape") select(null);
+      else if (["arrowleft", "arrowright", "arrowup", "arrowdown"].includes(key)) {
+        const step = event.shiftKey ? snap || 10 : 1;
+        const axis = key === "arrowleft" || key === "arrowright" ? "x" : "y";
+        const direction = key === "arrowleft" || key === "arrowup" ? -1 : 1;
+        patchObject({ [axis]: (shape || spawn)[axis] + direction * step });
+      } else return;
+    } else return;
     event.preventDefault();
-    const point = eventPoint(event);
-    const current = mapRef.current;
-
-    let spawnIndex = -1;
-    let bestSpawnDist = 22;
-    current.spawns.forEach((spawn, index) => {
-      const dist = Math.hypot(spawn.x - point.x, spawn.y - point.y);
-      if (dist < bestSpawnDist) {
-        bestSpawnDist = dist;
-        spawnIndex = index;
-      }
-    });
-
-    if (spawnIndex !== -1) {
-      setSelection({ kind: "spawn", index: spawnIndex });
-      dragRef.current = {
-        kind: "spawn",
-        index: spawnIndex,
-        offsetX: current.spawns[spawnIndex].x - point.x,
-        offsetY: current.spawns[spawnIndex].y - point.y,
-      };
-      event.currentTarget.setPointerCapture?.(event.pointerId);
-      return;
-    }
-
-    let hit = null;
-    for (let i = current.shapes.length - 1; i >= 0; i--) {
-      if (hitShape(current.shapes[i], point.x, point.y, 0)) {
-        hit = current.shapes[i];
-        break;
-      }
-    }
-    if (hit) {
-      setSelection({ kind: "shape", id: hit.id });
-      dragRef.current = {
-        kind: "shape",
-        id: hit.id,
-        offsetX: hit.x - point.x,
-        offsetY: hit.y - point.y,
-      };
-      event.currentTarget.setPointerCapture?.(event.pointerId);
-    } else {
-      setSelection(null);
-      dragRef.current = null;
-    }
+    event.stopPropagation();
   }
 
-  function onPointerMove(event) {
-    if (!dragRef.current) return;
-    const point = eventPoint(event);
-    const drag = dragRef.current;
-    const step = snap > 0 ? snap : 1;
-    const snapValue = (value) => Math.round(value / step) * step;
-
-    if (drag.kind === "spawn") {
-      const x = Math.max(10, Math.min(mapRef.current.width - 10, snapValue(point.x + drag.offsetX)));
-      const y = Math.max(10, Math.min(mapRef.current.height - 10, snapValue(point.y + drag.offsetY)));
-      updateSpawn(drag.index, { x, y });
-    } else {
-      const x = Math.max(-200, Math.min(mapRef.current.width + 200, snapValue(point.x + drag.offsetX)));
-      const y = Math.max(-200, Math.min(mapRef.current.height + 200, snapValue(point.y + drag.offsetY)));
-      updateShape(drag.id, { x, y });
-    }
+  if (test) {
+    return (
+      <Suspense fallback={<Loading small />}>
+        <BouncePlaytest map={test} active={active} initialMode={initialMode} onClose={() => setTest(null)} />
+      </Suspense>
+    );
   }
-
-  function onPointerUp(event) {
-    dragRef.current = null;
-    event.currentTarget.releasePointerCapture?.(event.pointerId);
-  }
-
-  function doImportCode() {
-    const result = decodeMapCode(importCodeInput);
-    if (!result.ok) {
-      setStatus(result.error || "Could not read map code.");
-      return;
-    }
-    setMap(result.map);
-    setSelection(null);
-    setStatus(`Loaded ${result.map.name} by ${result.map.author}.`);
-  }
-
-  function copyCode() {
-    const code = encodeMapCode(map);
-    setShareCode(code);
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard
-        .writeText(code)
-        .then(() => setStatus("Map code copied to clipboard."))
-        .catch(() => setStatus("Map code generated below — copy it manually."));
-    } else {
-      setStatus("Map code generated below — copy it manually.");
-    }
-  }
-
-  function saveMap() {
-    const normalized = normalizeMap(map);
-    if (!normalized.name) {
-      setStatus("Give your map a name before saving.");
-      return;
-    }
-    setMap(normalized);
-    setSavedMaps((prev) => {
-      const next = prev.filter(
-        (entry) =>
-          !(
-            entry.name === normalized.name &&
-            entry.author === normalized.author
-          )
-      );
-      next.unshift(normalized);
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-      } catch (e) {
-        setStatus("Browser storage is full; could not save.");
-      }
-      return next;
-    });
-    setStatus(`Saved "${normalized.name}" in this browser.`);
-  }
-
-  function loadSaved() {
-    if (loadSavedIndex === "") return;
-    const saved = savedMaps[Number(loadSavedIndex)];
-    if (!saved) return;
-    setMap(cloneMap(saved));
-    setSelection(null);
-    setStatus(`Loaded "${saved.name}" from browser storage.`);
-  }
-
-  function loadDefault() {
-    const builtin = DEFAULT_MAPS.find((m) => m.id === loadDefaultId);
-    if (!builtin) return;
-    setMap(normalizeMap(builtin));
-    setSelection(null);
-    setStatus(`Loaded default map "${builtin.name}" by ${builtin.author}.`);
-  }
-
-  function deleteSaved() {
-    if (loadSavedIndex === "") return;
-    const index = Number(loadSavedIndex);
-    const target = savedMaps[index];
-    const next = savedMaps.filter((_, i) => i !== index);
-    setSavedMaps(next);
-    setLoadSavedIndex("");
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch (e) {
-      // ignore quota errors
-    }
-    setStatus(`Deleted saved map "${target?.name || ""}".`);
-  }
-
-  function useInLobby() {
-    if (!canUseInLobby) return;
-    const result = decodeMapCode(encodeMapCode(map));
-    if (!result.ok) {
-      setStatus(result.error || "Fix the map before using it.");
-      return;
-    }
-    onUseInLobby?.(result.map);
-    setStatus("Sent map to the lobby.");
-  }
-
-  const moving = selectedShape?.moving;
-  const updateMoving = (patch) => {
-    if (!selectedShape) return;
-    if (patch.axis === "none") {
-      updateMap((currentMap) => ({
-        ...currentMap,
-        shapes: currentMap.shapes.map((shape) => {
-          if (shape.id !== selectedShape.id) return shape;
-          const { moving: _moving, ...rest } = shape;
-          return rest;
-        }),
-      }));
-      return;
-    }
-    const current = selectedShape.moving || {
-      axis: "x",
-      amplitude: 100,
-      period: 6,
-      phase: 0,
-    };
-    updateShape(selectedShape.id, { moving: { ...current, ...patch } });
-  };
-
   return (
-    <div className="bounce-editor">
+    <div className="bounce-editor" onKeyDown={keyboard}
+      onBlur={() => { if (state.group) dispatch({ type: "finishEdit" }); }}>
       <div className="bounce-editor-header">
-        <Typography variant="h5">Bounce Map Editor</Typography>
-        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-          <Button variant="contained" size="small" onClick={useInLobby} disabled={!canUseInLobby}>
-            Use in lobby
-          </Button>
-          <Button variant="outlined" size="small" onClick={onClose}>
-            Close editor
-          </Button>
+        <Typography variant={onUseInLobby ? "h5" : "h2"}>Bounce Map Editor</Typography>
+        <Stack className="bounce-file-actions" direction="row" spacing={0.75} useFlexGap flexWrap="wrap">
+          <Button size="small" disabled={applying} onClick={() => dirty ? setClosing(true) : onClose()}>Close</Button>
+          <Button size="small" variant="outlined" disabled={applying} onClick={() => setFiles("open")}>Open</Button>
+          <Button size="small" variant="contained" disabled={applying} onClick={() => setFiles("save")}>Save and share</Button>
+          {canUseInLobby && <Button size="small" variant="contained" disabled={applying || !validation.ok}
+            onClick={() => onUseInLobby(validation.map, recovery.clear)}>
+            {applying ? "Applying…" : "Use in lobby"}
+          </Button>}
         </Stack>
       </div>
-      <Typography variant="body2" className="bounce-editor-hint">
-        Click a platform or spawn to select it, drag to move, and use the
-        properties panel to edit it. Host can send the map to the lobby.
-      </Typography>
-
-      <div className="bounce-editor-body">
+      {recovery.warning && <Alert severity="warning">{recovery.warning}</Alert>}
+      {notice && !dirty && <Alert severity="success" onClose={() => setNotice("")}>{notice}</Alert>}
+      {!validation.ok && <Alert severity="warning">{validation.error}</Alert>}
+      <div className="bounce-editor-body" inert={applying ? "" : undefined}>
         <div className="bounce-editor-canvas-wrap">
-          <canvas
-            ref={canvasRef}
-            className="bounce-editor-canvas"
-            onPointerDown={onPointerDown}
-            onPointerMove={onPointerMove}
-            onPointerUp={onPointerUp}
-            onPointerCancel={onPointerUp}
-          />
-          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap className="bounce-editor-tools">
-            <Button size="small" variant="outlined" onClick={() => addShape("rect")}>
-              + Rectangle
-            </Button>
-            <Button size="small" variant="outlined" onClick={() => addShape("circle")}>
-              + Circle
-            </Button>
-            <Button size="small" variant="outlined" onClick={() => addShape("poly")}>
-              + Polygon
-            </Button>
-            <Button size="small" variant="outlined" onClick={addSpawn}>
-              + Spawn
-            </Button>
-            <Button size="small" color="error" variant="outlined" onClick={deleteSelected} disabled={!selection}>
-              Delete
-            </Button>
-            <Button size="small" variant="outlined" onClick={duplicateSelected} disabled={!selectedShape}>
-              Duplicate
-            </Button>
-            <Button size="small" variant="outlined" onClick={() => moveLayer(1)} disabled={!selectedShape}>
-              Layer up
-            </Button>
-            <Button size="small" variant="outlined" onClick={() => moveLayer(-1)} disabled={!selectedShape}>
-              Layer down
-            </Button>
-            <TextField
-              select
-              size="small"
-              label="Snap"
-              value={snap}
-              onChange={(e) => setSnap(Number(e.target.value))}
-              sx={{ minWidth: 92 }}
-            >
-              <MenuItem value={1}>1 px</MenuItem>
-              <MenuItem value={5}>5 px</MenuItem>
-              <MenuItem value={10}>10 px</MenuItem>
-              <MenuItem value={25}>25 px</MenuItem>
-            </TextField>
-          </Stack>
-        </div>
-
-        <div className="bounce-editor-side">
-          <Typography variant="subtitle1">Map</Typography>
-          <Stack spacing={1}>
-            <TextField
-              size="small"
-              label="Map Name"
-              value={map.name}
-              onChange={(e) => patchMap({ name: e.target.value })}
-            />
-            <TextField
-              size="small"
-              label="Author"
-              value={map.author}
-              onChange={(e) => patchMap({ author: e.target.value })}
-            />
-            <Stack direction="row" spacing={1}>
-              <TextField
-                size="small"
-                type="number"
-                label="Width"
-                value={map.width}
-                onChange={(e) => patchMap({ width: Math.max(480, Math.min(2400, Number(e.target.value) || 1200)) })}
-              />
-              <TextField
-                size="small"
-                type="number"
-                label="Height"
-                value={map.height}
-                onChange={(e) => patchMap({ height: Math.max(360, Math.min(1600, Number(e.target.value) || 800)) })}
-              />
+          <div className="bounce-editor-toolbar">
+            <Stack className="bounce-edit-tools" direction="row" spacing={0.75} useFlexGap flexWrap="wrap" alignItems="center">
+              <Button size="small" variant="contained" color="primary" onClick={() => setTest(validation.map)} disabled={!validation.ok || applying}>
+                Test map
+              </Button>
+              <Button size="small" variant="outlined" title="Undo (Ctrl+Z)" disabled={!state.past.length} onClick={() => dispatch({ type: "undo" })}>Undo</Button>
+              <Button size="small" variant="outlined" title="Redo (Ctrl+Shift+Z)" disabled={!state.future.length} onClick={() => dispatch({ type: "redo" })}>Redo</Button>
+              <TextField select size="small" label="Grid" value={snap} onChange={(e) => setSnap(e.target.value)} sx={{ minWidth: 86 }}>
+                {[0, 1, 5, 10, 25, 50].map((n) => <MenuItem key={n} value={n}>{n ? `${n} px` : "Off"}</MenuItem>)}
+              </TextField>
+              <TextField select size="small" label="Zoom" value={zoom} onChange={(e) => setZoom(e.target.value)} sx={{ minWidth: 86 }}>
+                {[100, 150, 200, 300].map((n) => <MenuItem key={n} value={n}>{n === 100 ? "Fit" : `${n}%`}</MenuItem>)}
+              </TextField>
             </Stack>
-            <TextField
-              size="small"
-              type="number"
-              label="Gravity"
-              value={map.gravity}
-              onChange={(e) => patchMap({ gravity: Math.max(0, Math.min(900, Number(e.target.value) || 0)) })}
-            />
-          </Stack>
-
-          <Typography variant="subtitle1" sx={{ mt: 1.5 }}>
-            Properties
-          </Typography>
-          {!selection && (
-            <Typography variant="body2" color="text.secondary">
-              Nothing selected. Click a platform or spawn point on the canvas.
+          </div>
+          <EditorCanvas map={map} selection={selection} shape={shape} snap={snap} zoom={zoom}
+            dispatch={dispatch} active={editing} />
+          <div className="bounce-editor-footer">
+            <Stack className="bounce-add-tools" direction="row" spacing={0.75} useFlexGap flexWrap="wrap">
+              {Object.entries(shapeNames).map(([type, label]) => (
+                <Button size="small" key={type} variant="outlined" disabled={full} onClick={() => add(type)}>+ {label}</Button>
+              ))}
+              <Button size="small" variant="outlined" disabled={spawnsFull} onClick={() => add("spawn")}>+ Spawn</Button>
+            </Stack>
+            <Typography variant="caption" color="text.secondary" className="bounce-editor-status">
+              {map.shapes.length}/{MAX_SHAPES} shapes · {map.spawns.length}/{MAX_SPAWNS} spawns
+              {dirty && !recovery.warning && " · Draft saved"}
             </Typography>
-          )}
-          {selectedSpawn && (
-            <Stack spacing={1}>
-              <Typography variant="body2">
-                Spawn #{selection.index + 1}
-              </Typography>
-              <Stack direction="row" spacing={1}>
-                <TextField
-                  size="small"
-                  type="number"
-                  label="X"
-                  value={round(selectedSpawn.x)}
-                  onChange={(e) => updateSpawn(selection.index, { x: Number(e.target.value) || 0 })}
-                />
-                <TextField
-                  size="small"
-                  type="number"
-                  label="Y"
-                  value={round(selectedSpawn.y)}
-                  onChange={(e) => updateSpawn(selection.index, { y: Number(e.target.value) || 0 })}
-                />
-              </Stack>
-            </Stack>
-          )}
-          {selectedShape && (
-            <Stack spacing={1}>
-              <Stack direction="row" spacing={1}>
-                <TextField
-                  size="small"
-                  label="ID"
-                  value={selectedShape.id}
-                  onChange={(e) => updateShape(selectedShape.id, { id: e.target.value })}
-                />
-                <TextField
-                  size="small"
-                  select
-                  label="Type"
-                  value={selectedShape.type}
-                  onChange={(e) => {
-                    const type = e.target.value;
-                    const patch = { type };
-                    if (type === "rect") {
-                      patch.width = selectedShape.width || 220;
-                      patch.height = selectedShape.height || 28;
-                    } else if (type === "circle") {
-                      patch.radius = selectedShape.radius || 60;
-                    } else {
-                      patch.points = selectedShape.points || [
-                        [-80, 60],
-                        [0, -70],
-                        [80, 60],
-                      ];
-                    }
-                    updateShape(selectedShape.id, patch);
-                  }}
-                >
-                  <MenuItem value="rect">Rectangle</MenuItem>
-                  <MenuItem value="circle">Circle</MenuItem>
-                  <MenuItem value="poly">Polygon</MenuItem>
-                </TextField>
-              </Stack>
-              <Stack direction="row" spacing={1}>
-                <TextField
-                  size="small"
-                  type="number"
-                  label="X"
-                  value={round(selectedShape.x)}
-                  onChange={(e) => updateShape(selectedShape.id, { x: Number(e.target.value) || 0 })}
-                />
-                <TextField
-                  size="small"
-                  type="number"
-                  label="Y"
-                  value={round(selectedShape.y)}
-                  onChange={(e) => updateShape(selectedShape.id, { y: Number(e.target.value) || 0 })}
-                />
-              </Stack>
-              {selectedShape.type === "rect" && (
-                <Stack direction="row" spacing={1}>
-                  <TextField
-                    size="small"
-                    type="number"
-                    label="Width"
-                    value={round(selectedShape.width)}
-                    onChange={(e) => updateShape(selectedShape.id, { width: Math.max(8, Number(e.target.value) || 8) })}
-                  />
-                  <TextField
-                    size="small"
-                    type="number"
-                    label="Height"
-                    value={round(selectedShape.height)}
-                    onChange={(e) => updateShape(selectedShape.id, { height: Math.max(8, Number(e.target.value) || 8) })}
-                  />
-                </Stack>
-              )}
-              {selectedShape.type === "circle" && (
-                <TextField
-                  size="small"
-                  type="number"
-                  label="Radius"
-                  value={round(selectedShape.radius)}
-                  onChange={(e) => updateShape(selectedShape.id, { radius: Math.max(8, Number(e.target.value) || 8) })}
-                />
-              )}
-              <Stack direction="row" spacing={1}>
-                <TextField
-                  size="small"
-                  type="number"
-                  label="Angle (rad)"
-                  inputProps={{ step: 0.05 }}
-                  value={round(selectedShape.angle || 0, 3)}
-                  onChange={(e) => updateShape(selectedShape.id, { angle: Number(e.target.value) || 0 })}
-                />
-                <TextField
-                  size="small"
-                  type="number"
-                  label="Bounce"
-                  inputProps={{ step: 0.05, min: 0, max: 1 }}
-                  value={round(selectedShape.bounce ?? 0.4)}
-                  onChange={(e) => updateShape(selectedShape.id, { bounce: Math.max(0, Math.min(1, Number(e.target.value) || 0)) })}
-                />
-              </Stack>
-              <Stack direction="row" spacing={1}>
-                <TextField
-                  size="small"
-                  type="number"
-                  label="Friction"
-                  inputProps={{ step: 0.05, min: 0, max: 1 }}
-                  value={round(selectedShape.friction ?? 0.4)}
-                  onChange={(e) => updateShape(selectedShape.id, { friction: Math.max(0, Math.min(1, Number(e.target.value) || 0)) })}
-                />
-                <TextField
-                  size="small"
-                  type="color"
-                  label="Color"
-                  value={selectedShape.color || "#5c7cfa"}
-                  onChange={(e) => updateShape(selectedShape.id, { color: e.target.value })}
-                />
-              </Stack>
-              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      checked={!!selectedShape.death}
-                      onChange={(e) => updateShape(selectedShape.id, { death: e.target.checked })}
-                    />
-                  }
-                  label="Hazard (kills on touch)"
-                />
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      checked={selectedShape.grapple !== false}
-                      onChange={(e) => updateShape(selectedShape.id, { grapple: e.target.checked })}
-                    />
-                  }
-                  label="Grapple-able"
-                />
-              </Stack>
-              <TextField
-                size="small"
-                select
-                label="Moving"
-                value={moving?.axis || "none"}
-                onChange={(e) => updateMoving({ axis: e.target.value })}
-              >
-                <MenuItem value="none">Stationary</MenuItem>
-                <MenuItem value="x">Slide X</MenuItem>
-                <MenuItem value="y">Slide Y</MenuItem>
-                <MenuItem value="rotate">Rotate</MenuItem>
-              </TextField>
-              {moving && (
-                <Stack spacing={1}>
-                  <Stack direction="row" spacing={1}>
-                    <TextField
-                      size="small"
-                      type="number"
-                      label={moving.axis === "rotate" ? "Amplitude (rad)" : "Amplitude (px)"}
-                      inputProps={{ step: moving.axis === "rotate" ? 0.1 : 10 }}
-                      value={round(moving.amplitude ?? 80, moving.axis === "rotate" ? 2 : 1)}
-                      onChange={(e) => updateMoving({ amplitude: Number(e.target.value) || 0 })}
-                    />
-                    <TextField
-                      size="small"
-                      type="number"
-                      label="Period (s)"
-                      inputProps={{ step: 0.5, min: 0.5 }}
-                      value={round(moving.period ?? 6)}
-                      onChange={(e) => updateMoving({ period: Math.max(0.5, Number(e.target.value) || 0.5) })}
-                    />
-                  </Stack>
-                  <TextField
-                    size="small"
-                    type="number"
-                    label="Phase"
-                    inputProps={{ step: 0.1 }}
-                    value={round(moving.phase ?? 0)}
-                    onChange={(e) => updateMoving({ phase: Number(e.target.value) || 0 })}
-                  />
-                </Stack>
-              )}
-            </Stack>
-          )}
-
-          <Typography variant="subtitle1" sx={{ mt: 1.5 }}>
-            Save &amp; share
+          </div>
+          <Typography variant="caption" color="text.secondary" className="bounce-editor-hint">
+            Drag to move or resize handles · Drag empty space to pan · Arrows nudge 1 px (Shift for grid) · Ctrl+D duplicate · Del remove
           </Typography>
-          <Stack spacing={1}>
-            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-              <Button size="small" variant="contained" onClick={saveMap}>
-                Save to browser
-              </Button>
-              <Button size="small" variant="outlined" onClick={copyCode}>
-                Generate map code
-              </Button>
-            </Stack>
-            <Stack direction="row" spacing={1}>
-              <TextField
-                size="small"
-                select
-                label="Saved maps"
-                value={loadSavedIndex}
-                onChange={(e) => setLoadSavedIndex(e.target.value)}
-                sx={{ flex: 1 }}
-              >
-                {savedMaps.length === 0 && (
-                  <MenuItem value="">No saved maps</MenuItem>
-                )}
-                {savedMaps.map((saved, index) => (
-                  <MenuItem key={`${saved.name}-${index}`} value={index}>
-                    {saved.name} — {saved.author}
-                  </MenuItem>
-                ))}
-              </TextField>
-              <Button size="small" variant="outlined" onClick={loadSaved} disabled={loadSavedIndex === ""}>
-                Load
-              </Button>
-              <Button size="small" color="error" variant="outlined" onClick={deleteSaved} disabled={loadSavedIndex === ""}>
-                Delete
-              </Button>
-            </Stack>
-            <Stack direction="row" spacing={1}>
-              <TextField
-                size="small"
-                select
-                label="Bundled maps"
-                value={loadDefaultId}
-                onChange={(e) => setLoadDefaultId(e.target.value)}
-                sx={{ flex: 1 }}
-              >
-                {DEFAULT_MAPS.map((builtin) => (
-                  <MenuItem key={builtin.id} value={builtin.id}>
-                    {builtin.name} — {builtin.author}
-                  </MenuItem>
-                ))}
-              </TextField>
-              <Button size="small" variant="outlined" onClick={loadDefault} disabled={!loadDefaultId}>
-                Load
-              </Button>
-            </Stack>
-            <Stack direction="row" spacing={1}>
-              <TextField
-                size="small"
-                label="Import map code"
-                value={importCodeInput}
-                onChange={(e) => setImportCodeInput(e.target.value)}
-                sx={{ flex: 1 }}
-              />
-              <Button size="small" variant="outlined" onClick={doImportCode}>
-                Import
-              </Button>
-            </Stack>
-            {shareCode && (
-              <TextField
-                size="small"
-                multiline
-                minRows={2}
-                maxRows={4}
-                label="Shareable map code"
-                value={shareCode}
-                InputProps={{ readOnly: true }}
-                onFocus={(e) => e.target.select()}
-              />
-            )}
-            {status && (
-              <Typography variant="body2" className="bounce-editor-status">
-                {status}
-              </Typography>
-            )}
-          </Stack>
         </div>
+        <Stack spacing={1.5} className="bounce-editor-side">
+          <Stack direction="row" spacing={1} alignItems="center">
+            <TextField select size="small" label="Object" value={value} fullWidth
+              onChange={(event) => {
+                const choice = event.target.value;
+                select(choice === "map" ? null : choice.startsWith("shape:")
+                  ? { kind: "shape", id: choice.slice(6) } : { kind: "spawn", index: Number(choice.slice(6)) });
+              }}>
+              <MenuItem value="map">Map settings</MenuItem>
+              {map.spawns.map((_, i) => <MenuItem value={`spawn:${i}`} key={i}>Spawn {i + 1}</MenuItem>)}
+              {map.shapes.map((item, i) => (
+                <MenuItem key={item.id} value={`shape:${item.id}`}>
+                  <span className="bounce-object-item">
+                    <span className="bounce-object-dot" style={{ backgroundColor: item.color }} />
+                    <span>{i + 1}. {shapeNames[item.type]} · {item.id}</span>
+                  </span>
+                </MenuItem>
+              ))}
+            </TextField>
+            {selection && <Button size="small" onClick={() => select(null)}>Map</Button>}
+          </Stack>
+          {selection && (
+            <Stack className="bounce-object-tools" direction="row" spacing={0.5} useFlexGap flexWrap="wrap">
+              <Button size="small" variant="outlined" title="Duplicate (Ctrl+D)" disabled={shape ? full : spawnsFull}
+                onClick={() => add(shape?.type || "spawn", shape || spawn)}>Duplicate</Button>
+              <Button size="small" variant="outlined" title="Delete (Del)" disabled={!canRemove} color="error" onClick={remove}>Delete</Button>
+              {shape && (
+                <>
+                  <Button size="small" variant="outlined" disabled={index === map.shapes.length - 1}
+                    onClick={() => changeLayer(1)}>Layer up</Button>
+                  <Button size="small" variant="outlined" disabled={index === 0}
+                    onClick={() => changeLayer(-1)}>Layer down</Button>
+                </>
+              )}
+            </Stack>
+          )}
+          {!selection && <MapProperties map={map} patch={patchMap} />}
+          {shape && <ShapeProperties key={value} map={map} shape={shape} patch={patchObject}
+            rename={(id) => edit(moveObject(map, selection, { id }), { ...selection, id })} />}
+          {spawn && <SpawnProperties key={value} map={map} spawn={spawn} patch={patchObject} />}
+        </Stack>
       </div>
+      {files && <BounceMapFiles action={files} active={active} saved={record} map={map}
+        onClose={() => setFiles(null)} onLoad={load} onSaved={finishSave} />}
+      <Dialog open={active && closing} onClose={() => setClosing(false)}>
+        <DialogTitle>Discard changes?</DialogTitle>
+        <DialogContent>The current draft will be removed. Your saved maps will stay unchanged.</DialogContent>
+        <DialogActions>
+          <Button onClick={() => setClosing(false)}>Keep editing</Button>
+          <Button color="error" onClick={() => { recovery.clear(); onClose(); }}>Discard</Button>
+        </DialogActions>
+      </Dialog>
+      <Dialog open={active && !!recovery.draft}>
+        <DialogTitle>Restore draft?</DialogTitle>
+        <DialogContent sx={{ overflowWrap: "anywhere" }}>
+          This browser has unsaved changes to “{recovery.draft?.map.name}”.
+          {record && record.revision !== recovery.draft?.revision &&
+            " The saved map has changed. Save the restored draft as a copy to keep both."}
+        </DialogContent>
+        <DialogActions>
+          <Button color="error" onClick={recovery.clear}>Discard draft</Button>
+          <Button variant="contained" onClick={() => {
+            if (record && record.revision !== recovery.draft.revision) setRecord(null);
+            load(recovery.draft.map);
+            recovery.dismiss();
+          }}>Restore draft</Button>
+        </DialogActions>
+      </Dialog>
     </div>
   );
 }

@@ -56,7 +56,8 @@ export default function HostBrowser(props) {
   const maxSlots = 50;
 
   const params = new URLSearchParams(location.search);
-  const preSelectedDeck = new URLSearchParams(location.search).get("deck");
+  const preSelectedDeck = params.get("deck");
+  const preSelectedMap = params.get("map");
 
   const [filters, dispatchFilters] = useReducer(
     (state, action) => {
@@ -518,6 +519,7 @@ export default function HostBrowser(props) {
             setOpen={setIshostGameDialogueOpen}
             setup={selSetup}
             preSelectedDeck={preSelectedDeck}
+            preSelectedMap={gameType === "Bounce" ? preSelectedMap : null}
           />
         )}
       </Stack>

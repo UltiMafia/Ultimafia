@@ -445,11 +445,11 @@ const learnGameDescriptions = [
           },
           {
             strong: "Go heavy",
-            text: " — Hold X or Space. Heavy balls gain up to 3.7x extra density at full energy (4.7x mass) and hit far harder, but move and accelerate much more slowly.",
+            text: " — Hold X, Shift or Space. Heavy balls gain up to 3.7x extra density at full energy (4.7x mass) and hit far harder, but move and accelerate much more slowly.",
           },
           {
             strong: "Special",
-            text: " — Hold Z or left-click (and aim with the mouse) in Arrows, Death Arrows and Grapple modes.",
+            text: " — Hold Z or Y to draw an arrow or grapple. While drawing, use Left/Right or A/D to rotate, then release Z or Y to fire. Wait for the meter to refill before the next shot.",
           },
         ],
       },
@@ -479,7 +479,7 @@ const learnGameDescriptions = [
       {
         type: "paragraph",
         content:
-          "The lobby includes a map editor. Place platforms (rectangles, circles and polygons), hazards, bouncy pads and spawn points, then save maps in your browser, copy a map code, or send the map straight to the lobby as host. Modes, round goal and round time are host settings.",
+          "Open Bounce Maps under Play to create, test, save and share a map before hosting. The lobby uses the same editor. Place platforms, hazards and spawn points, adjust their properties, then save to your account or browser, copy a map code, or apply the map as the lobby host.",
       },
       { type: "subheading", content: "Credits" },
       {

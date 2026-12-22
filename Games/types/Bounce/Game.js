@@ -8,13 +8,13 @@ const {
 const {
   normalizeMode,
   resolveMap,
-  encodeMapCode,
-  decodeMapCode,
-  validateMap,
+  isSavedMapId,
   DEFAULT_MAPS,
   MAP_FORMAT,
   MAP_VERSION,
 } = require("../../../shared/bounceMaps");
+const { resolveSelection } = require("../../../modules/bounceMap");
+const redis = require("../../../modules/redis");
 const logger = require("../../../modules/logging")("games");
 
 const MIN_PLAYERS = 2;
@@ -48,6 +48,7 @@ module.exports = class BounceGame extends Game {
     this.roundTime = this.parseRoundTime(this.settings.roundTime);
     this.mapId = String(this.settings.mapId || DEFAULT_MAP_ID);
     this.mapCode = this.settings.mapCode ? String(this.settings.mapCode) : "";
+    this.mapRequest = 0;
     this.activeMap = this.resolveConfiguredMap();
     this.world = null;
     this.matchInterval = null;
@@ -68,15 +69,9 @@ module.exports = class BounceGame extends Game {
   }
 
   resolveConfiguredMap() {
-    const candidates = [];
-    if (this.mapId && this.mapId !== "custom") candidates.push(this.mapId);
-    if (this.mapCode) candidates.push(this.mapCode);
-    for (const candidate of candidates) {
-      const result = resolveMap(candidate);
-      if (result.ok) return result.map;
-    }
-    const fallback = resolveMap(DEFAULT_MAP_ID);
-    return fallback.ok ? fallback.map : DEFAULT_MAPS[0];
+    const result = resolveMap(this.mapId === "custom" || isSavedMapId(this.mapId)
+      ? this.mapCode : this.mapId);
+    return result.ok ? result.map : DEFAULT_MAPS[0];
   }
 
   getPlayerTotal() {
@@ -249,6 +244,11 @@ module.exports = class BounceGame extends Game {
       nextTickScheduled = true;
     } catch (e) {
       logger.error(e);
+      // A failed simulation cannot be resumed safely. Don't strand the
+      // players indefinitely in a Match with a stopped timer.
+      this.stopMatchTicker();
+      this.sendAlert("Bounce stopped because the map could not be simulated.");
+      this.cancel().catch((error) => logger.error(error));
     }
     if (nextTickScheduled && this._matchRunning) this._scheduleMatchTick();
   }
@@ -272,11 +272,13 @@ module.exports = class BounceGame extends Game {
 
   async endGame(winners) {
     this.stopMatchTicker();
+    this.world?.dispose();
     return super.endGame(winners);
   }
 
   async cancel() {
     this.stopMatchTicker();
+    this.world?.dispose();
     return super.cancel();
   }
 
@@ -300,7 +302,7 @@ module.exports = class BounceGame extends Game {
         physics:
           "Server physics runs bonk.io's modified Box2DWeb solver (github.com/bonk-io/bonk1-box2d, a port of Box2DFlash by Boris the Brave) at bonk.io's exact 30 Hz/original constants.",
         maps: "Bundled maps are decoded from the original bonk.io map records; original creators are credited per map.",
-        map: `${map.name} — original bonk.io map by ${map.author}`,
+        map: `${map.name} by ${map.author}`,
       },
     };
   }
@@ -311,9 +313,18 @@ module.exports = class BounceGame extends Game {
       roundsToWin: this.roundsToWin,
       roundTime: this.roundTime,
       mapId: this.mapId,
+      ...(this.mapCode ? { mapCode: this.mapCode } : {}),
       mapName: this.activeMap.name,
       mapAuthor: this.activeMap.author,
     };
+  }
+
+  getOptionsPayload() {
+    const options = super.getOptionsPayload();
+    // Clients already get the playable layout in bounceInit. Rehosting uses
+    // the server's snapshot, not an extra copy in the generic options table.
+    delete options.gameTypeOptions.mapCode;
+    return options;
   }
 
   getStateInfo(state) {
@@ -327,6 +338,7 @@ module.exports = class BounceGame extends Game {
       round: snapshot ? snapshot.round : 0,
       phase: snapshot ? snapshot.phase : "lobby",
       roundTime: this.roundTime,
+      ...(this.finished && snapshot ? { finalSnapshot: snapshot } : {}),
     };
     return info;
   }
@@ -348,53 +360,38 @@ module.exports = class BounceGame extends Game {
     this.world.setInput(player.id, payload);
   }
 
-  setLobbyMap(player, payload) {
-    if (this.started || this.finished) {
-      if (player && player.sendAlert) {
-        player.sendAlert("The map can only be changed in the lobby.");
-      }
-      return;
-    }
-    const isHost =
-      player &&
-      (player.user?.id === this.hostId || player.user?.id === this.originalHostId);
-    if (!isHost) {
-      if (player && player.sendAlert) {
-        player.sendAlert("Only the host can change the map.");
-      }
-      return;
-    }
-    if (!payload || typeof payload !== "object") return;
-
+  async setLobbyMap(player, payload) {
+    const reject = (message) => player?.send?.("bounceMapError", message);
+    if (this.started || this.finished) return reject("The map can only be changed in the lobby.");
+    if (!player?.user || player.user.id !== this.hostId) return reject("Only the host can change the map.");
+    if (!payload || typeof payload !== "object") return reject("Select a map.");
+    const request = ++this.mapRequest;
+    const socket = player.socket;
     let result;
-    if (payload.mapId) {
-      result = resolveMap(String(payload.mapId));
-    } else if (payload.mapCode) {
-      result = decodeMapCode(String(payload.mapCode));
-    } else if (payload.map) {
-      result = validateMap(payload.map);
-    } else {
-      result = { ok: false, error: "No map was provided." };
-    }
-
-    if (!result.ok) {
-      if (player.sendAlert) {
-        player.sendAlert(result.error || "Invalid map.");
+    try {
+      result = resolveSelection(payload, player.user.id);
+      if (isSavedMapId(payload.mapId)) result = await result;
+    } catch (error) {
+      logger.error(error);
+      if (request === this.mapRequest && socket === player.socket) {
+        reject("Could not load that map. Please try again.");
       }
       return;
     }
-
-    this.activeMap = result.map;
-    if (payload.mapId && (!payload.mapCode || payload.mapId !== "custom")) {
-      this.mapId = String(payload.mapId);
-      this.mapCode = "";
-    } else {
-      this.mapId = "custom";
-      this.mapCode = encodeMapCode(result.map);
+    if (request !== this.mapRequest || socket !== player.socket) return;
+    if (this.started || this.finished || player.user.id !== this.hostId ||
+        this.players[player.id] !== player) {
+      return reject("The lobby or host changed. The map was not applied.");
     }
+    if (!result.ok) return reject(result.error);
+    this.activeMap = result.map;
+    this.mapId = result.mapId;
+    this.mapCode = result.mapCode;
     this.settings.mapId = this.mapId;
     this.settings.mapCode = this.mapCode;
-    this.broadcast("bounceInit", this.getInitPayload());
+    // Joining, reconnecting and starting a match also send the current map.
+    // Mark only a successful lobby edit as an acknowledgment for its author.
+    this.broadcast("bounceInit", { ...this.getInitPayload(), appliedBy: player.id });
     this.broadcastOptions();
     this.sendAlert(
       `${player.name} set the map to ${this.activeMap.name} by ${this.activeMap.author}.`,
@@ -402,6 +399,7 @@ module.exports = class BounceGame extends Game {
       undefined,
       ["info"]
     );
+    await redis.setGameTypeOptions(this.id, this.getGameTypeOptions());
   }
 };
 
