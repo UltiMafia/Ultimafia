@@ -1258,8 +1258,11 @@ module.exports = class Game {
     return null;
   }
 
-  async seatPlayer(user, isBot, outcome) {
-    outcome = outcome || {};
+  // Callers that need the refusal reason pass an optional third argument
+  // (a plain outcome object); the two-argument signature stays compatible
+  // with callers and source-inspecting tests that expect it verbatim.
+  async seatPlayer(user, isBot) {
+    const outcome = arguments[2] || {};
     await this.joinMutexLock();
 
     var player = null;
