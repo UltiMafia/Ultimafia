@@ -1,5 +1,5 @@
 import React, { useCallback, useContext, useEffect, useState } from "react";
-import { ViewNavigate as Navigate } from "hooks/useViewActivity";
+import { Link } from "react-router-dom";
 import axios from "axios";
 import {
   Button,
@@ -19,6 +19,8 @@ import {
 import { UserContext, SiteInfoContext } from "../../Contexts";
 import { useErrorAlert } from "components/Alerts";
 import { ListSkeleton, PageSkeleton } from "components/Skeletons";
+import SignInRequired from "components/SignInRequired";
+import StatusPage from "components/StatusPage";
 import { NameWithAvatar } from "pages/User/UserWidgets";
 
 function userIsOwner(user) {
@@ -88,8 +90,27 @@ export default function Invoices() {
   }
 
   if (!user.loaded) return <PageSkeleton />;
-  if (!user.loggedIn || !userIsOwner(user)) {
-    return <Navigate to="/policy/rules" replace />;
+  if (!user.loggedIn) {
+    return (
+      <SignInRequired
+        title="Log in to view invoices"
+        message="Crypto donation invoices are only available to site owners."
+      />
+    );
+  }
+  if (!userIsOwner(user)) {
+    return (
+      <StatusPage
+        icon="lock"
+        title="Owner access required"
+        message="This page is only available to site owners."
+        actions={
+          <Button component={Link} to="/policy/rules" variant="outlined">
+            View site rules
+          </Button>
+        }
+      />
+    );
   }
 
   const invoices = data?.invoices || [];

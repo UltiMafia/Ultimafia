@@ -931,10 +931,6 @@ html[data-keyboard="open"] .game .meeting-tabs {
   font-weight: bold;
 }
 
-.game .action .btn {
-  margin-top: 10px;
-}
-
 .game .action .votes {
   display: flex;
   flex-flow: column;

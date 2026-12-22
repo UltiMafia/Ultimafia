@@ -15,6 +15,177 @@ const path = require("node:path");
 const BAN_TYPES = ["forum", "chat", "game", "ranked", "competitive", "site"];
 const SCOPES = ["linked", "single"];
 
+function watchPage(page, errors) {
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.text().includes("Blocked aria-hidden")) errors.push("hidden focus");
+  });
+  return page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.protocol === "data:" || (url.hostname === "127.0.0.1" && !url.pathname.startsWith("/api/"))) {
+      return route.continue();
+    }
+    errors.push(`unexpected request ${url.origin}${url.pathname}`);
+    return route.abort();
+  });
+}
+
+async function checkDrawers(browser, origin, errors) {
+  for (const [title, label, route] of [
+    ["Moderation commands", "Open moderation commands", "/?"],
+    ["Game type", "Choose game type", "/play/create?game=Chess&"],
+  ]) {
+    for (const [width, height, palette, offset] of [
+      [1440, 900, "dark", 240],
+      [1440, 900, "light", 64],
+      [390, 844, "dark", 0],
+      [320, 700, "light", 0],
+    ]) {
+      const page = await browser.newPage({ viewport: { width, height } });
+      page.setDefaultTimeout(5000);
+      await watchPage(page, errors);
+      try {
+        await page.goto(new URL(`${route}palette=${palette}`, origin).href);
+        if (offset === 64) await page.getByRole("button", { name: "Collapse sidebar" }).click();
+
+        const trigger = page.getByRole("button", { name: label });
+        const edge = await page.locator(".contextual-drawer-edge").boundingBox();
+        assert.equal(edge.x, offset);
+        assert.equal(edge.width, 10);
+        assert.equal(edge.height, height);
+        const { x, width: buttonWidth, height: buttonHeight } = await trigger.boundingBox();
+        assert.deepEqual([x, buttonWidth, buttonHeight], [offset + 8, 44, 44]);
+        const { width: iconWidth, height: iconHeight } = await trigger.locator("img").boundingBox();
+        assert.deepEqual([iconWidth, iconHeight], [24, 24]);
+        const fill = await trigger.evaluate((node) => getComputedStyle(node).backgroundColor);
+        await trigger.hover();
+        await page.waitForFunction(({ label, fill }) => {
+          const button = document.querySelector(`button[aria-label="${label}"]`);
+          const color = getComputedStyle(button).backgroundColor;
+          if (color === fill) return false;
+          const canvas = document.createElement("canvas").getContext("2d");
+          canvas.fillStyle = color;
+          canvas.fillRect(0, 0, 1, 1);
+          return canvas.getImageData(0, 0, 1, 1).data[3] === 255;
+        }, { label, fill });
+
+        const screenshots = process.env.SIDEBAR_SCREENSHOTS;
+        const screenshotName = `${title.toLowerCase().replaceAll(" ", "-")}-${width}-${palette}`;
+        if (screenshots) {
+          await page.screenshot({ path: path.join(screenshots, `after-${screenshotName}-hover.png`), animations: "disabled" });
+        }
+
+        const panel = page.getByRole("dialog", { name: title, exact: true });
+        if (offset && screenshots) {
+          const session = await page.context().newCDPSession(page);
+          await session.send("Animation.setPlaybackRate", { playbackRate: 0.2 });
+          await trigger.press("Enter");
+          await page.waitForFunction(({ title, offset }) => {
+            const panel = document.querySelector(`[role="dialog"][aria-label="${title}"]`);
+            const left = panel?.getBoundingClientRect().left;
+            return left > offset - 160 && left < offset - 60;
+          }, { title, offset });
+          await page.screenshot({ path: path.join(screenshots, `after-${screenshotName}-sliding.png`) });
+          await session.send("Animation.setPlaybackRate", { playbackRate: 1 });
+        } else {
+          await trigger.press("Enter");
+        }
+        await panel.getByRole("heading", { name: title }).waitFor();
+        await page.waitForFunction(({ title, offset }) => {
+          const panel = document.querySelector(`[role="dialog"][aria-label="${title}"]`);
+          return Math.abs(panel.getBoundingClientRect().left - offset) < 1;
+        }, { title, offset });
+        assert.equal(Math.round((await panel.boundingBox()).width), 240);
+        if (offset) {
+          const rail = await page.locator("aside").boundingBox();
+          assert.equal(rail.x + rail.width, offset);
+          const backdrop = await page.locator(".MuiDrawer-root .MuiBackdrop-root").boundingBox();
+          assert.equal(backdrop.x, offset);
+          const mask = await page.locator(".MuiDrawer-root:visible").evaluate((node) => getComputedStyle(node).maskImage);
+          assert.match(mask, new RegExp(`transparent ${offset}px|rgba\\(0, 0, 0, 0\\) ${offset}px`));
+        }
+        if (screenshots) {
+          await page.screenshot({ path: path.join(screenshots, `after-${screenshotName}-open.png`), animations: "disabled" });
+        }
+        if (title === "Game type" && width <= 390) {
+          await panel.getByText("Chess", { exact: true }).scrollIntoViewIfNeeded();
+          const heading = await panel.getByRole("heading").boundingBox();
+          assert.ok(heading.y >= 0 && heading.y + heading.height <= 40);
+          if (screenshots) {
+            await page.screenshot({ path: path.join(screenshots, `after-${screenshotName}-bottom.png`), animations: "disabled" });
+          }
+        }
+        const captureExit = screenshots && title === "Moderation commands" && offset === 240;
+        const exitSession = captureExit ? await page.context().newCDPSession(page) : null;
+        if (exitSession) await exitSession.send("Animation.setPlaybackRate", { playbackRate: 0.2 });
+        await panel.getByRole("button", { name: "Close", exact: true }).click();
+        // Use the DOM while the exiting dialog is leaving the accessibility tree.
+        await page.waitForFunction(({ title, offset }) => {
+          const panel = document.querySelector(`[role="dialog"][aria-label="${title}"]`);
+          const left = panel?.getBoundingClientRect().left;
+          return left > offset - 200 && left < offset - 10;
+        }, { title, offset });
+        if (exitSession) {
+          await page.screenshot({ path: path.join(screenshots, `after-${screenshotName}-closing.png`) });
+          await exitSession.send("Animation.setPlaybackRate", { playbackRate: 1 });
+        }
+        await panel.waitFor({ state: "hidden" });
+        if (title === "Moderation commands") {
+          await page.locator('[role="dialog"][aria-label="Moderation commands"]').waitFor({ state: "detached" });
+        }
+        await trigger.evaluate((node) => {
+          if (node !== document.activeElement) throw new Error("Close did not restore trigger focus");
+        });
+
+        const historyLength = await page.evaluate(() => history.length);
+        await page.waitForFunction(({ offset, height }) => {
+          const hit = document.elementFromPoint(offset + 4, height / 3);
+          return hit?.matches(".contextual-drawer-edge, .PrivateSwipeArea-root");
+        }, { offset, height });
+        await page.mouse.click(offset + 4, height / 3);
+        if (title === "Game type") {
+          await panel.getByText("Battleship", { exact: true }).click();
+          await panel.waitFor({ state: "hidden" });
+          assert.equal(new URL(page.url()).searchParams.get("game"), "Battleship");
+          assert.equal(await page.evaluate(() => history.length), historyLength);
+        } else {
+          await panel.waitFor();
+          await page.mouse.click(width - 10, height / 2);
+          await panel.waitFor({ state: "hidden" });
+        }
+
+        if (title === "Game type" && width === 390) {
+          const session = await page.context().newCDPSession(page);
+          await session.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+          const y = Math.round(height / 3);
+          await page.waitForFunction((y) => document.elementFromPoint(2, y)?.classList.contains("PrivateSwipeArea-root"), y);
+          await page.evaluate(() => {
+            window.touchTrace = [];
+            for (const event of ["touchstart", "touchmove", "touchend", "touchcancel"]) {
+              document.addEventListener(event, (event) => window.touchTrace.push([event.type, event.changedTouches[0]?.clientX]), { passive: true });
+            }
+          });
+          await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 2, y }] });
+          for (const x of [20, 80, 150, 220]) {
+            await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y }] });
+          }
+          await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+          await panel.waitFor().catch(async (error) => {
+            throw new Error(`Swipe did not open drawer: ${JSON.stringify(await page.evaluate(() => window.touchTrace))}`, { cause: error });
+          });
+          await panel.getByRole("button", { name: "Close", exact: true }).click();
+          await panel.waitFor({ state: "hidden" });
+        }
+      } catch (error) {
+        throw new Error(`${title} at ${width}px (${palette}): ${errors.join("; ") || error.message}`, { cause: error });
+      } finally {
+        await page.close();
+      }
+    }
+    console.log(`PASS ${title}: shared controls on expanded desktop, collapsed desktop and phones`);
+  }
+}
+
 async function main() {
   if (!process.env.PLAYWRIGHT_MODULE)
     throw new Error("Set PLAYWRIGHT_MODULE to an isolated Playwright installation.");
@@ -50,16 +221,7 @@ async function main() {
     });
     const page = await browser.newPage();
     const errors = [];
-    page.on("pageerror", (e) => errors.push(e.message));
-    page.on("console", (message) => {
-      if (message.text().includes("Blocked aria-hidden")) errors.push("hidden focus");
-    });
-    await page.route("**/*", (route) => {
-      const u = new URL(route.request().url());
-      if (u.protocol === "data:" || u.hostname === "127.0.0.1") return route.continue();
-      errors.push("blocked external request " + u.origin);
-      return route.abort();
-    });
+    await watchPage(page, errors);
     await page.goto(url);
     await page.waitForFunction(() => window.__modCommandsReady && window.__modCommands, null, { timeout: 10000 });
     const { Ban, Unban } = await page.evaluate(() => window.__modCommands);
@@ -91,7 +253,7 @@ async function main() {
         "1 admin: accept 0 of 1 needed, deny 1 of 1 needed",
         "0 admins: nobody can vote",
       ]));
-    const trigger = page.getByRole("button", { name: "menu", exact: true });
+    const trigger = page.getByRole("button", { name: "Open moderation commands", exact: true });
     await trigger.press("Enter");
     const search = page.getByPlaceholder(/Command Name/);
     const ban = page.getByRole("button", { name: "Ban", exact: true });
@@ -102,15 +264,17 @@ async function main() {
     check("empty command search stays open", () => assert.ok(searchVisible));
     await search.fill("");
     await ban.press("Enter");
-    await page.getByRole("dialog").waitFor({ timeout: 5000 });
+    const command = page.getByRole("dialog", { name: "", exact: true });
+    await command.waitFor({ timeout: 5000 });
     await page.keyboard.press("Escape");
-    await page.getByRole("dialog").waitFor({ state: "hidden", timeout: 5000 });
+    await command.waitFor({ state: "hidden", timeout: 5000 });
     await page.waitForFunction(() => document.activeElement.textContent === "Ban");
     await page.keyboard.press("Escape");
-    await page.waitForFunction(() => document.activeElement.getAttribute("aria-label") === "menu");
+    await page.waitForFunction(() => document.activeElement.getAttribute("aria-label") === "Open moderation commands");
     const focused = await trigger.evaluate((node) => node === document.activeElement);
     check("Escape restores focus to the profile trigger", () => assert.ok(focused));
-    check("no page errors or external requests", () => assert.deepEqual(errors, []));
+    await checkDrawers(browser, url, errors);
+    check("no page errors or unexpected requests", () => assert.deepEqual(errors, []));
   } finally {
     if (browser) await browser.close();
     server.close();

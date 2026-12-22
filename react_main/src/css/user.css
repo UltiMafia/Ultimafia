@@ -814,11 +814,6 @@ iframe {
   margin-bottom: 0px;
 }
 
-.profile .game-row .btn {
-  width: auto;
-  margin: 0px;
-}
-
 .profile .recent-games .setup {
   overflow-x: auto;
 }
@@ -906,19 +901,6 @@ iframe {
 
 .profile .bio.edit:hover {
   box-shadow: 0px 0px 5px #62a0db;
-}
-
-.profile .bio .buttons {
-  display: flex;
-  flex-flow: row nowrap;
-
-  margin-top: 10px;
-}
-
-.profile .bio .btn {
-  align-self: flex-start;
-
-  margin-right: 10px;
 }
 
 .MuiPopover-root .miniprofile {

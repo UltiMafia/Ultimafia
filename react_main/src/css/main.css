@@ -377,45 +377,6 @@ input:focus:not(:focus-visible) {
   outline: none;
 }
 
-.btn:focus:not(:focus-visible) {
-  box-shadow: none;
-}
-
-.btn {
-  display: flex;
-  flex-flow: row nowrap;
-  align-items: center;
-  justify-content: center;
-
-  padding: 5px;
-  border: none;
-
-  background-color: var(--scheme-color-sec);
-  outline: none;
-  text-decoration: none;
-  cursor: pointer;
-  transition: var(--hoverTransition);
-}
-
-.btn:hover {
-  opacity: 0.8;
-}
-
-.btn[disabled] {
-  opacity: 0.5;
-  cursor: default;
-  pointer-events: none;
-}
-
-.btn-theme {
-  background-color: #ac2222;
-  color: white;
-}
-
-.btn-theme-sec {
-  background-color: var(--scheme-color-sec);
-}
-
 .popover hr {
   margin: 5px 0px;
 }

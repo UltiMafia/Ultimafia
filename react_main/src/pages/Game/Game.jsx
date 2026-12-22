@@ -6735,17 +6735,6 @@ function ActionImageButtons(props) {
   for (let playerId in votes)
     votes[playerId] = getTargetDisplay(votes[playerId], meeting, props.players);
 
-  const selectedStyle = {
-    border: "2px solid #999",
-    backgroundColor: "#f0f0f0",
-    boxSizing: "border-box",
-  };
-
-  const unselectedStyle = {
-    border: "2px solid transparent",
-    boxSizing: "border-box",
-  };
-
   const imgContainerStyle = {
     width: "30px",
     height: "30px",
@@ -6764,13 +6753,23 @@ function ActionImageButtons(props) {
     var targetDisplay = getTargetDisplay(target, meeting, props.players);
     const isSelected = selectedTarget === target;
     return (
-      <button
-        type="button"
-        className="btn btn-theme"
+      <Button
+        variant="contained"
+        color="primary"
         key={target}
         onClick={() => handleClick(target)}
         aria-pressed={isSelected}
-        style={isSelected ? selectedStyle : unselectedStyle}
+        sx={{
+          mt: "10px",
+          p: "5px",
+          minWidth: 0,
+          border: "2px solid",
+          borderColor: isSelected ? "#999" : "transparent",
+          backgroundColor: isSelected ? "#f0f0f0" : undefined,
+          "&:hover": isSelected
+            ? { backgroundColor: "#f0f0f0" }
+            : undefined,
+        }}
       >
         <div style={imgContainerStyle}>
           <img
@@ -6779,7 +6778,7 @@ function ActionImageButtons(props) {
             className="action-icon pixel-art"
           />
         </div>
-      </button>
+      </Button>
     );
   });
 
@@ -6804,17 +6803,6 @@ function PlayingCardButtons(props) {
   for (let playerId in votes)
     votes[playerId] = getTargetDisplay(votes[playerId], meeting, props.players);
 
-  const selectedStyle = {
-    border: "2px solid #999",
-    backgroundColor: "#f0f0f0",
-    boxSizing: "border-box",
-  };
-
-  const unselectedStyle = {
-    border: "2px solid transparent",
-    boxSizing: "border-box",
-  };
-
   const imgContainerStyle = {
     width: "43px",
     height: "59px",
@@ -6836,18 +6824,28 @@ function PlayingCardButtons(props) {
       (votes[meeting.members[0].id] &&
         votes[meeting.members[0].id].includes(target));
     return (
-      <button
-        type="button"
-        className="btn btn-theme"
+      <Button
+        variant="contained"
+        color="primary"
         key={target}
         onClick={() => handleClick(target)}
         aria-pressed={isSelected}
-        style={isSelected ? selectedStyle : unselectedStyle}
+        sx={{
+          mt: "10px",
+          p: "5px",
+          minWidth: 0,
+          border: "2px solid",
+          borderColor: isSelected ? "#999" : "transparent",
+          backgroundColor: isSelected ? "#f0f0f0" : undefined,
+          "&:hover": isSelected
+            ? { backgroundColor: "#f0f0f0" }
+            : undefined,
+        }}
       >
         <div style={imgContainerStyle}>
           <div className={`card ${`c${targetDisplay}`}`}></div>
         </div>
-      </button>
+      </Button>
     );
   });
 
@@ -7537,9 +7535,9 @@ function FirstGameModal(props) {
   );
 
   const modalFooter = (
-    <button type="button" className="btn btn-theme" onClick={cancel}>
+    <Button type="button" variant="contained" onClick={cancel}>
       Close
-    </button>
+    </Button>
   );
 
   function cancel() {

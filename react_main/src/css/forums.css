@@ -1,6 +1,5 @@
-.forums .deleted {
-  background-color: var(--scheme-color-sec);
-  border: 1px solid var(--scheme-color-border);
+.deleted {
+  background-color: #9b4c4c !important;
 }
 
 .forums {
@@ -13,11 +12,6 @@
 
 .forums .span-panel {
   background-color: var(--scheme-color-background);
-}
-
-.forums .btn-theme {
-  background-color: var(--mui-palette-primary-main);
-  color: var(--mui-palette-primary-contrastText);
 }
 
 .forums .forum-nav {

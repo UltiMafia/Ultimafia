@@ -55,7 +55,7 @@ import { RoleCount } from "components/Roles";
 import AdminVisuals from "./AdminVisuals";
 import ProfileTrophies from "./ProfileTrophies";
 import { ProfileSkeleton } from "components/Skeletons";
-import ModerationSideDrawerTrigger from "components/ModerationSideDrawerTrigger";
+import ProfileModerationDrawer from "components/ProfileModerationDrawer";
 import { hasProfileModCommands } from "lib/profileModCommands";
 import { TIER_ICONS, getConservativeRank } from "utils/skillRating";
 import { GameRow } from "pages/Play/LobbyBrowser/GameRow";
@@ -106,11 +106,8 @@ export {
 
 
 
-// Each of these renders only behind a flag, but importing them statically put
-// their whole dependency tree in the chunk every profile view downloads:
-// ModerationSideDrawer drags in the Moderation page (commands.js alone is 40KB)
-// and RapSheet, and PieChart drags in d3.
-const ModerationSideDrawer = lazy(() => import("components/ModerationSideDrawer"));
+// Load the report dialog and chart only when rendered; their dependencies
+// include RapSheet and D3.
 const ReportDialog = lazy(() => import("../../components/ReportDialog"));
 const PieChart = lazy(() =>
   import("./PieChart").then((m) => ({ default: m.PieChart }))
@@ -248,7 +245,6 @@ export default function Profile() {
   const [autoplay, setAutoplay] = useState(false);
   const [collapseMedia, setCollapseMedia] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [moderationDrawerOpen, setModerationDrawerOpen] = useState(false);
   const [reportDialogOpen, setReportDialogOpen] = useState(false);
   const [currentUserLove, setCurrentUserLove] = useState({});
   const [status, setStatus] = useState("offline");
@@ -1676,20 +1672,7 @@ export default function Profile() {
         />
       )}
       {canUseProfileModCommands && (
-        <ModerationSideDrawerTrigger
-          open={moderationDrawerOpen}
-          onOpen={() => setModerationDrawerOpen(true)}
-        />
-      )}
-      {moderationDrawerOpen && (
-        <Suspense fallback={null}>
-          <ModerationSideDrawer
-            open={moderationDrawerOpen}
-            setOpen={setModerationDrawerOpen}
-            prefilledArgs={{ userId: profileUserId }}
-            showTrigger={false}
-          />
-        </Suspense>
+        <ProfileModerationDrawer userId={profileUserId} />
       )}
       <Grid
         container
@@ -1760,17 +1743,14 @@ export default function Profile() {
                 {editingBio && (
                   <>
                     <TextEditor value={bio} onChange={setBio} />
-                    <div className="buttons">
-                      <div className="btn btn-theme" onClick={onEditBio}>
+                    <Stack direction="row" spacing={1} sx={{ mt: 1.25 }}>
+                      <Button variant="contained" onClick={onEditBio}>
                         Submit
-                      </div>
-                      <div
-                        className="btn btn-theme-sec"
-                        onClick={onCancelEditBio}
-                      >
+                      </Button>
+                      <Button variant="text" onClick={onCancelEditBio}>
                         Cancel
-                      </div>
-                    </div>
+                      </Button>
+                    </Stack>
                   </>
                 )}
               </div>
@@ -2545,9 +2525,13 @@ function StatsModal(props) {
 
   const footer = (
     <div className="control">
-      <div className="post btn btn-theme" onClick={() => props.setShow(false)}>
+      <Button
+        className="post"
+        variant="contained"
+        onClick={() => props.setShow(false)}
+      >
         Close
-      </div>
+      </Button>
     </div>
   );
 
