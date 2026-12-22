@@ -49,6 +49,10 @@ async function checkDrawers(browser, origin, errors) {
         if (offset === 64) await page.getByRole("button", { name: "Collapse sidebar" }).click();
 
         const trigger = page.getByRole("button", { name: label });
+        const edge = await page.locator(".contextual-drawer-edge").boundingBox();
+        assert.equal(edge.x, offset);
+        assert.equal(edge.width, 10);
+        assert.equal(edge.height, height);
         const { x, width: buttonWidth, height: buttonHeight } = await trigger.boundingBox();
         assert.deepEqual([x, buttonWidth, buttonHeight], [offset + 8, 44, 44]);
         const { width: iconWidth, height: iconHeight } = await trigger.locator("img").boundingBox();
@@ -71,8 +75,21 @@ async function checkDrawers(browser, origin, errors) {
           await page.screenshot({ path: path.join(screenshots, `after-${screenshotName}-hover.png`), animations: "disabled" });
         }
 
-        await trigger.press("Enter");
         const panel = page.getByRole("dialog", { name: title, exact: true });
+        if (offset && screenshots) {
+          const session = await page.context().newCDPSession(page);
+          await session.send("Animation.setPlaybackRate", { playbackRate: 0.2 });
+          await trigger.press("Enter");
+          await page.waitForFunction(({ title, offset }) => {
+            const panel = document.querySelector(`[role="dialog"][aria-label="${title}"]`);
+            const left = panel?.getBoundingClientRect().left;
+            return left > offset - 160 && left < offset - 60;
+          }, { title, offset });
+          await page.screenshot({ path: path.join(screenshots, `after-${screenshotName}-sliding.png`) });
+          await session.send("Animation.setPlaybackRate", { playbackRate: 1 });
+        } else {
+          await trigger.press("Enter");
+        }
         await panel.getByRole("heading", { name: title }).waitFor();
         await page.waitForFunction(({ title, offset }) => {
           const panel = document.querySelector(`[role="dialog"][aria-label="${title}"]`);
@@ -84,6 +101,8 @@ async function checkDrawers(browser, origin, errors) {
           assert.equal(rail.x + rail.width, offset);
           const backdrop = await page.locator(".MuiDrawer-root .MuiBackdrop-root").boundingBox();
           assert.equal(backdrop.x, offset);
+          const mask = await page.locator(".MuiDrawer-root:visible").evaluate((node) => getComputedStyle(node).maskImage);
+          assert.match(mask, new RegExp(`transparent ${offset}px|rgba\\(0, 0, 0, 0\\) ${offset}px`));
         }
         if (screenshots) {
           await page.screenshot({ path: path.join(screenshots, `after-${screenshotName}-open.png`), animations: "disabled" });
@@ -102,15 +121,18 @@ async function checkDrawers(browser, origin, errors) {
           if (node !== document.activeElement) throw new Error("Close did not restore trigger focus");
         });
 
+        const historyLength = await page.evaluate(() => history.length);
+        await page.waitForFunction(({ offset, height }) => {
+          const hit = document.elementFromPoint(offset + 4, height / 3);
+          return hit?.matches(".contextual-drawer-edge, .PrivateSwipeArea-root");
+        }, { offset, height });
+        await page.mouse.click(offset + 4, height / 3);
         if (title === "Game type") {
-          const historyLength = await page.evaluate(() => history.length);
-          await trigger.click();
           await panel.getByText("Battleship", { exact: true }).click();
           await panel.waitFor({ state: "hidden" });
           assert.equal(new URL(page.url()).searchParams.get("game"), "Battleship");
           assert.equal(await page.evaluate(() => history.length), historyLength);
         } else {
-          await trigger.click();
           await panel.waitFor();
           await page.mouse.click(width - 10, height / 2);
           await panel.waitFor({ state: "hidden" });
