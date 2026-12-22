@@ -752,8 +752,15 @@ function onAddTag(targetUserId) {
           <div className="reply-image-preview">
             {replyImagePreview && <img src={replyImagePreview} alt="Pasted attachment preview"
               style={{ maxWidth: "100%", maxHeight: 240 }} />}
-            <button type="button" className="btn btn-theme-sec" disabled={postingReply}
-              onClick={() => setReplyImage(null)}>Remove image</button>
+            <Button
+              type="button"
+              variant="text"
+              size="small"
+              disabled={postingReply}
+              onClick={() => setReplyImage(null)}
+            >
+              Remove image
+            </Button>
           </div>
         )}
         <div className="post-btn-wrapper">
@@ -997,12 +1004,14 @@ function onAddTag(targetUserId) {
                           value={newTagColor}
                           onChange={(e) => setNewTagColor(e.target.value)}
                         />
-                        <div
-                          className="btn btn-theme-sec"
+                        <Button
+                          size="small"
+                          variant="outlined"
                           onClick={() => onAddTag(entry.user.id)}
+                          sx={{ minWidth: 0 }}
                         >
                           Add
-                        </div>
+                        </Button>
                         <div
                           className="preset-save-btn"
                           onClick={onSavePreset}
@@ -1026,9 +1035,14 @@ function onAddTag(targetUserId) {
                   onKeyDown={(e) => e.key === "Enter" && onAddRosterEntry()}
                   placeholder="Add username..."
                 />
-                <div className="btn btn-theme-sec" onClick={onAddRosterEntry}>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={onAddRosterEntry}
+                  sx={{ minWidth: 0 }}
+                >
                   Add
-                </div>
+                </Button>
               </div>
             )}
           </div>
@@ -1073,12 +1087,12 @@ function onAddTag(targetUserId) {
                   rows={4}
                 />
                 <div className="petition-edit-buttons">
-                  <div className="btn btn-theme" onClick={onSavePetition}>
+                  <Button size="small" variant="contained" onClick={onSavePetition}>
                     Save
-                  </div>
-                  <div className="btn btn-theme-sec" onClick={onCancelEditPetition}>
+                  </Button>
+                  <Button size="small" variant="text" onClick={onCancelEditPetition}>
                     Cancel
-                  </div>
+                  </Button>
                 </div>
               </div>
             ) : (
@@ -1110,10 +1124,12 @@ function onAddTag(targetUserId) {
                   ))}
                 </div>
                 {user.loggedIn && (
-                  <div
-                    className={`petition-sign-btn btn ${
-                      threadInfo.petition.hasSigned ? "btn-theme-sec" : "btn-theme"
-                    }`}
+                  <Button
+                    className="petition-sign-btn"
+                    size="small"
+                    variant={
+                      threadInfo.petition.hasSigned ? "outlined" : "contained"
+                    }
                     onClick={onSignPetition}
                   >
                     <i
@@ -1122,7 +1138,7 @@ function onAddTag(targetUserId) {
                       }`}
                     />
                     {threadInfo.petition.hasSigned ? "Signed" : "Sign"}
-                  </div>
+                  </Button>
                 )}
               </>
             )}
@@ -1510,15 +1526,16 @@ const Post = React.memo(function Post(props) {
           <div className="edit-wrapper">
             <TextEditor value={editContent} onChange={setEditContent} />
             <div className="post-btn-wrapper">
-              <div
-                className="post-reply btn btn-theme-sec"
+              <Button
+                variant="contained"
+                className="post-reply"
                 onClick={onEditSave}
               >
                 Save
-              </div>
-              <div className="btn btn-theme-sec" onClick={onEditCancel}>
+              </Button>
+              <Button variant="text" onClick={onEditCancel}>
                 Cancel
-              </div>
+              </Button>
             </div>
           </div>
         )}
