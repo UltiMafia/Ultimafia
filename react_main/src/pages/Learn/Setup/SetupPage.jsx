@@ -1134,7 +1134,7 @@ export function SetupPage() {
             The night order resolves from the lowest priority to the highest. Ties
             in priority are resolved by the player list
           </Typography>
-          <Box className="paragraph">
+          <Box>
             <TableContainer>
               <Table aria-label="night order">
                 <TableHead>
