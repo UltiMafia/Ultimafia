@@ -1,14 +1,16 @@
 // Bounce maps: schema, validation, codec and the bundled default maps.
 //
 // Bounce is UltiMafia's recreation of bonk.io. The bundled layouts are
-// simplified adaptations inspired by well-known community maps; the original
-// map creators are credited on each map and in the game UI.
+// reconstructed from the classic bonk.io maps and their original Flash map
+// data; original creators are credited on each map and in the game UI.
 //
-// Map format reference: https://github.com/UnmatchedBracket/DemystifyBonk
-// (MAPFORMAT.md) and https://github.com/PixelMelt/bonk-map.
+// Map format references:
+// - https://github.com/UnmatchedBracket/DemystifyBonk (MAPFORMAT.md)
+// - https://github.com/PixelMelt/bonk-map
+// - https://github.com/Varuu-0/bonk-rl-env (legacy Flash map structure)
 //
-// This module is intentionally dependency-free so both the Node game server
-// and the React client can import it.
+// This module is dependency-free so both the Node game server and the React
+// client can import it.
 
 const MAP_FORMAT = "bounce-map";
 const MAP_VERSION = 1;
@@ -44,8 +46,7 @@ function normalizeMode(value) {
   for (const mode of BOUNCE_MODES) {
     if (mode.toLowerCase() === raw) return mode;
   }
-  if (raw === "deatharrows" || raw === "deatharrows") return "Death Arrows";
-  if (raw === "death arrows") return "Death Arrows";
+  if (raw === "deatharrows" || raw === "death arrows") return "Death Arrows";
   if (raw === "classic") return "Classic";
   if (raw === "arrows") return "Arrows";
   if (raw === "grapple") return "Grapple";
@@ -87,9 +88,7 @@ function normalizePoint(point, fallback) {
 
 function sanitizeMoving(moving) {
   if (!moving || typeof moving !== "object") return undefined;
-  const axis = ["x", "y", "rotate"].includes(moving.axis)
-    ? moving.axis
-    : "x";
+  const axis = ["x", "y", "rotate"].includes(moving.axis) ? moving.axis : "x";
   return {
     axis,
     amplitude:
@@ -112,18 +111,18 @@ function sanitizeShape(raw, index) {
     x: finite(raw.x, 0),
     y: finite(raw.y, 0),
     angle: finite(raw.angle, 0),
-    bounce: clamp(finite(raw.bounce, 0.35), 0, 1),
-    friction: clamp(finite(raw.friction, 0.4), 0, 1),
+    bounce: clamp(finite(raw.bounce, 0.8), 0, 1),
+    friction: clamp(finite(raw.friction, 0.5), 0, 1),
     death: Boolean(raw.death),
     grapple: raw.grapple !== false,
-    color: cleanColor(raw.color, type === "circle" ? "#f08c00" : "#5c7cfa"),
+    color: cleanColor(raw.color, type === "circle" ? "#f08c00" : "#8bc34a"),
   };
 
   if (type === "rect") {
-    shape.width = clamp(finite(raw.width, 200), 8, 2000);
-    shape.height = clamp(finite(raw.height, 28), 8, 2000);
+    shape.width = clamp(finite(raw.width, 200), 4, 4000);
+    shape.height = clamp(finite(raw.height, 28), 4, 4000);
   } else if (type === "circle") {
-    shape.radius = clamp(finite(raw.radius, 60), 8, 1000);
+    shape.radius = clamp(finite(raw.radius, 60), 4, 2000);
   } else if (type === "poly") {
     const vertices = Array.isArray(raw.points) ? raw.points.slice(0, 16) : [];
     if (vertices.length < 3) return null;
@@ -134,6 +133,33 @@ function sanitizeShape(raw, index) {
 
   const moving = sanitizeMoving(raw.moving);
   if (moving) shape.moving = moving;
+
+  if (raw.sink && typeof raw.sink === "object") {
+    shape.sink = {
+      speed: clamp(finite(raw.sink.speed, 40), -400, 500),
+      shrink: clamp(finite(raw.sink.shrink, 0), 0, 0.5),
+    };
+  }
+
+  if (raw.bodyId || raw.dynamic) {
+    shape.bodyId = cleanText(raw.bodyId || raw.id, shape.id, 32);
+    const pivot = raw.pivot || { x: shape.x, y: shape.y };
+    shape.pivot = {
+      x: finite(Array.isArray(pivot) ? pivot[0] : pivot.x, shape.x),
+      y: finite(Array.isArray(pivot) ? pivot[1] : pivot.y, shape.y),
+    };
+    shape.angularVelocity = finite(raw.angularVelocity, 0);
+    shape.angularDamping = clamp(finite(raw.angularDamping, 0), 0, 30);
+    shape.angularStiffness = clamp(finite(raw.angularStiffness, 0), 0, 50);
+    shape.gravityScale = clamp(finite(raw.gravityScale, 1), -5, 5);
+    shape.density = clamp(finite(raw.density, 0.3), 0.001, 2000);
+    if (Array.isArray(raw.boundsX) && raw.boundsX.length === 2) {
+      const a = finite(raw.boundsX[0], -1e6);
+      const b = finite(raw.boundsX[1], 1e6);
+      shape.boundsX = [Math.min(a, b), Math.max(a, b)];
+    }
+  }
+
   return shape;
 }
 
@@ -143,7 +169,7 @@ function sanitizeShape(raw, index) {
  */
 function normalizeMap(raw) {
   const width = clamp(finite(raw && raw.width, 1200), 480, 2400);
-  const height = clamp(finite(raw && raw.height, 800), 360, 1600);
+  const height = clamp(finite(raw && raw.height, 820), 360, 1600);
   const spawns = Array.isArray(raw && raw.spawns)
     ? raw.spawns
         .slice(0, 16)
@@ -170,7 +196,7 @@ function normalizeMap(raw) {
     description: cleanText(raw && raw.description, "", 160),
     width,
     height,
-    gravity: clamp(finite(raw && raw.gravity, 380), 0, 900),
+    gravity: clamp(finite(raw && raw.gravity, 620), 0, 1200),
     spawns,
     shapes,
   };
@@ -253,6 +279,7 @@ function getShapeTransform(shape, time) {
   let x = shape.x;
   let y = shape.y;
   let angle = shape.angle || 0;
+  let scale = 1;
   if (shape.moving) {
     const w = (Math.PI * 2) / Math.max(0.5, shape.moving.period || 6);
     const s = Math.sin(w * time + (shape.moving.phase || 0));
@@ -260,31 +287,61 @@ function getShapeTransform(shape, time) {
     else if (shape.moving.axis === "y") y += shape.moving.amplitude * s;
     else if (shape.moving.axis === "rotate") angle += shape.moving.amplitude * s;
   }
-  return { x, y, angle };
+  if (shape.sink) {
+    y += (shape.sink.speed || 0) * time;
+    if (shape.sink.shrink) {
+      scale = Math.max(0.05, 1 - shape.sink.shrink * time);
+    }
+  }
+  return { x, y, angle, scale };
 }
 
 function getShapeVelocity(shape, time) {
-  if (!shape.moving) return { x: 0, y: 0, angular: 0 };
-  const w = (Math.PI * 2) / Math.max(0.5, shape.moving.period || 6);
-  const c = Math.cos(w * time + (shape.moving.phase || 0));
-  if (shape.moving.axis === "x") {
-    return { x: shape.moving.amplitude * w * c, y: 0, angular: 0 };
+  let x = 0;
+  let y = 0;
+  let angular = 0;
+  if (shape.moving) {
+    const w = (Math.PI * 2) / Math.max(0.5, shape.moving.period || 6);
+    const c = Math.cos(w * time + (shape.moving.phase || 0));
+    if (shape.moving.axis === "x") x = shape.moving.amplitude * w * c;
+    else if (shape.moving.axis === "y") y = shape.moving.amplitude * w * c;
+    else if (shape.moving.axis === "rotate")
+      angular = shape.moving.amplitude * w * c;
   }
-  if (shape.moving.axis === "y") {
-    return { x: 0, y: shape.moving.amplitude * w * c, angular: 0 };
-  }
-  return { x: 0, y: 0, angular: shape.moving.amplitude * w * c };
+  if (shape.sink) y += shape.sink.speed || 0;
+  return { x, y, angular };
 }
 
+// --- bundled maps -----------------------------------------------------------
+
 const MAP_WIDTH = 1200;
-const MAP_HEIGHT = 800;
+const MAP_HEIGHT = 820;
+
+// The classic Flash bonk maps were authored in a ~730-unit wide view. Scale
+// the decoded native geometry by 1200 / 730 around the map centre.
+const S = 1200 / 730;
+const CX = 600;
+const CY = 410;
+function xN(nativeX) {
+  return Math.round((CX + nativeX * S) * 100) / 100;
+}
+function yN(nativeY) {
+  return Math.round((CY + nativeY * S) * 100) / 100;
+}
+function sz(native) {
+  return Math.round(native * S * 100) / 100;
+}
+
+const CLASSIC_COLOR = "#8bc34a";
+const TAN_COLOR = "#aea975";
+const RED_COLOR = "#c93c3e";
+const DARK_RED_COLOR = "#5a1b1c";
+const GREEN_COLOR = "#58b173";
+const MERIDIAN_RED = "#c44d58";
+const MERIDIAN_TAN = "#cdb380";
 
 function rect(id, x, y, width, height, extra = {}) {
   return { id, type: "rect", x, y, width, height, ...extra };
-}
-
-function circle(id, x, y, radius, extra = {}) {
-  return { id, type: "circle", x, y, radius, ...extra };
 }
 
 const DEFAULT_MAPS = [
@@ -295,49 +352,31 @@ const DEFAULT_MAPS = [
     name: "Classic",
     author: "Chaz (bonk.io)",
     description:
-      "Adapted from the default bonk.io map Classic by Chaz. A broad central stage with bouncy angled wings.",
+      "bonk.io's default map. One bouncy lime-green platform that tips and rotates around its centre when players push it.",
     width: MAP_WIDTH,
     height: MAP_HEIGHT,
-    gravity: 380,
+    gravity: 620,
     spawns: [
-      { x: 420, y: 470 },
-      { x: 780, y: 470 },
-      { x: 600, y: 430 },
-      { x: 330, y: 470 },
-      { x: 870, y: 470 },
-      { x: 510, y: 470 },
-      { x: 690, y: 470 },
-      { x: 600, y: 360 },
+      { x: 508, y: 409 },
+      { x: 689, y: 409 },
+      { x: 442, y: 409 },
+      { x: 755, y: 409 },
+      { x: 376, y: 409 },
+      { x: 821, y: 409 },
+      { x: 310, y: 409 },
+      { x: 888, y: 409 },
     ],
     shapes: [
-      rect("floor", 600, 560, 820, 36, { bounce: 0.25, color: "#5c7cfa" }),
-      rect("left-wing", 250, 470, 260, 24, {
-        angle: -0.35,
-        bounce: 0.95,
-        color: "#38d9a9",
-      }),
-      rect("right-wing", 950, 470, 260, 24, {
-        angle: 0.35,
-        bounce: 0.95,
-        color: "#38d9a9",
-      }),
-      rect("left-wall", 95, 330, 28, 340, { bounce: 0.4, color: "#868e96" }),
-      rect("right-wall", 1105, 330, 28, 340, { bounce: 0.4, color: "#868e96" }),
-      circle("center-bumper", 600, 470, 58, {
-        bounce: 0.85,
-        color: "#f08c00",
-      }),
-      rect("spike-floor", 600, 785, 1200, 30, {
-        death: true,
-        color: "#fa5252",
-      }),
-      circle("left-bumper", 360, 300, 34, {
-        bounce: 0.9,
-        color: "#f08c00",
-      }),
-      circle("right-bumper", 840, 300, 34, {
-        bounce: 0.9,
-        color: "#f08c00",
+      rect("classic-platform", 597, 491, 646, 22, {
+        color: CLASSIC_COLOR,
+        bounce: 0.8,
+        friction: 0.5,
+        density: 0.3,
+        bodyId: "classic-platform",
+        pivot: { x: 597, y: 491 },
+        angularDamping: 0.25,
+        angularStiffness: 0.35,
+        gravityScale: 0,
       }),
     ],
   },
@@ -346,36 +385,35 @@ const DEFAULT_MAPS = [
     format: MAP_FORMAT,
     version: MAP_VERSION,
     name: "Overhead",
-    author: "Chaz (bonk.io)",
+    author: "Chaz (Official)",
     description:
-      "Adapted from Overhead by Chaz. Fight underneath a low ceiling with open side lanes.",
+      "bonk.io map by Official/Chaz. A static green stage with a tall lime sweeper balanced over a pivot; knock it over and it swings around the stage.",
     width: MAP_WIDTH,
     height: MAP_HEIGHT,
-    gravity: 380,
+    gravity: 620,
     spawns: [
-      { x: 400, y: 580 },
-      { x: 800, y: 580 },
-      { x: 600, y: 580 },
-      { x: 300, y: 580 },
-      { x: 900, y: 580 },
-      { x: 500, y: 580 },
-      { x: 700, y: 580 },
-      { x: 600, y: 520 },
+      { x: xN(-80), y: yN(0) },
+      { x: xN(80), y: yN(0) },
+      { x: xN(-130), y: yN(0) },
+      { x: xN(130), y: yN(0) },
+      { x: xN(-180), y: yN(0) },
+      { x: xN(180), y: yN(0) },
     ],
     shapes: [
-      rect("floor", 600, 680, 900, 40, { bounce: 0.3, color: "#5c7cfa" }),
-      rect("ceiling", 600, 260, 760, 40, { bounce: 0.3, color: "#748ffc" }),
-      rect("left-wall", 150, 470, 32, 380, { bounce: 0.5, color: "#868e96" }),
-      rect("right-wall", 1050, 470, 32, 380, { bounce: 0.5, color: "#868e96" }),
-      rect("left-ledge", 270, 430, 220, 24, { color: "#38d9a9" }),
-      rect("right-ledge", 930, 430, 220, 24, { color: "#38d9a9" }),
-      rect("ceiling-bumper", 600, 282, 240, 18, {
-        bounce: 0.95,
-        color: "#f08c00",
+      rect("stage", xN(0), yN(220), sz(400), sz(20), {
+        color: GREEN_COLOR,
+        bounce: 0.8,
+        friction: 0.5,
       }),
-      rect("spike-pit", 600, 785, 1200, 30, {
-        death: true,
-        color: "#fa5252",
+      rect("sweeper", xN(0), yN(-135), sz(30), sz(180), {
+        color: CLASSIC_COLOR,
+        bounce: 0.8,
+        friction: 0.5,
+        density: 0.3,
+        bodyId: "sweeper",
+        pivot: { x: xN(0), y: yN(-10) },
+        angularDamping: 0.18,
+        gravityScale: 1,
       }),
     ],
   },
@@ -386,40 +424,42 @@ const DEFAULT_MAPS = [
     name: "Twin Spin",
     author: "Chaz (bonk.io)",
     description:
-      "Adapted from Twin Spin by Chaz. Two rotating bars sweep the arena around a central pillar.",
+      "bonk.io map by Chaz. Two separate spinning platforms — a light yellow-green one and a tan one — with four spawns above each.",
     width: MAP_WIDTH,
     height: MAP_HEIGHT,
-    gravity: 380,
+    gravity: 620,
     spawns: [
-      { x: 260, y: 600 },
-      { x: 940, y: 600 },
-      { x: 260, y: 330 },
-      { x: 940, y: 330 },
-      { x: 600, y: 680 },
-      { x: 600, y: 170 },
-      { x: 420, y: 600 },
-      { x: 780, y: 600 },
+      { x: 352, y: 326 },
+      { x: 846, y: 326 },
+      { x: 352, y: 193 },
+      { x: 846, y: 193 },
+      { x: 187, y: 326 },
+      { x: 1011, y: 325 },
+      { x: 517, y: 326 },
+      { x: 681, y: 325 },
     ],
     shapes: [
-      rect("floor", 600, 690, 980, 34, { bounce: 0.25, color: "#5c7cfa" }),
-      rect("left-wall", 130, 430, 28, 420, { color: "#868e96" }),
-      rect("right-wall", 1070, 430, 28, 420, { color: "#868e96" }),
-      circle("hub", 600, 430, 68, { bounce: 0.5, color: "#495057" }),
-      rect("left-arm", 600, 430, 360, 22, {
-        angle: 0,
-        moving: { axis: "rotate", amplitude: 1.35, period: 7, phase: 0 },
-        bounce: 0.55,
-        color: "#38d9a9",
+      rect("twin-left", 351, 488, 461, 24, {
+        color: "#cff0a1",
+        bounce: 0.8,
+        friction: 0.5,
+        density: 0.3,
+        bodyId: "twin-left",
+        pivot: { x: 351, y: 488 },
+        angularDamping: 0.5,
+        angularStiffness: 1.2,
+        gravityScale: 0,
       }),
-      rect("right-arm", 600, 430, 360, 22, {
-        angle: 0,
-        moving: { axis: "rotate", amplitude: 1.35, period: 7, phase: Math.PI },
-        bounce: 0.55,
-        color: "#38d9a9",
-      }),
-      rect("spike-pit", 600, 785, 1200, 30, {
-        death: true,
-        color: "#fa5252",
+      rect("twin-right", 847, 488, 458, 24, {
+        color: "#ceb482",
+        bounce: 0.8,
+        friction: 0.5,
+        density: 0.3,
+        bodyId: "twin-right",
+        pivot: { x: 847, y: 488 },
+        angularDamping: 0.5,
+        angularStiffness: 1.2,
+        gravityScale: 0,
       }),
     ],
   },
@@ -430,33 +470,79 @@ const DEFAULT_MAPS = [
     name: "Duck and Cover",
     author: "JonesReal (bonk.io)",
     description:
-      "Adapted from Duck and Cover by JonesReal. Duck behind the cover blocks or take the high ground.",
+      "bonk.io map by JonesReal. Hide behind cover while the red 'bus' sweeps across on a huge rotating arm every few seconds.",
     width: MAP_WIDTH,
     height: MAP_HEIGHT,
-    gravity: 380,
+    gravity: 620,
     spawns: [
-      { x: 280, y: 480 },
-      { x: 920, y: 480 },
-      { x: 600, y: 360 },
-      { x: 390, y: 360 },
-      { x: 810, y: 360 },
-      { x: 600, y: 620 },
-      { x: 480, y: 480 },
-      { x: 720, y: 480 },
+      { x: xN(-30), y: yN(208) },
+      { x: xN(30), y: yN(208) },
+      { x: xN(-100), y: yN(208) },
+      { x: xN(100), y: yN(208) },
+      { x: xN(-200), y: yN(208) },
+      { x: xN(200), y: yN(208) },
+      { x: xN(-300), y: yN(208) },
+      { x: xN(300), y: yN(208) },
     ],
     shapes: [
-      rect("floor", 600, 660, 900, 36, { bounce: 0.3, color: "#5c7cfa" }),
-      rect("left-wall", 170, 430, 30, 420, { color: "#868e96" }),
-      rect("right-wall", 1030, 430, 30, 420, { color: "#868e96" }),
-      rect("left-cover", 390, 540, 34, 200, { bounce: 0.4, color: "#38d9a9" }),
-      rect("right-cover", 810, 540, 34, 200, { bounce: 0.4, color: "#38d9a9" }),
-      rect("top-catwalk", 600, 380, 420, 28, { color: "#748ffc" }),
-      rect("catwalk-gap-left", 330, 380, 120, 22, { color: "#748ffc" }),
-      rect("catwalk-gap-right", 870, 380, 120, 22, { color: "#748ffc" }),
-      circle("top-bumper", 600, 240, 40, { bounce: 0.9, color: "#f08c00" }),
-      rect("spike-pit", 600, 785, 1200, 30, {
-        death: true,
-        color: "#fa5252",
+      // The bus: a small red rectangle on a 9930-unit rotating arm below.
+      rect("bus", xN(0), yN(120), sz(60), sz(120), {
+        color: RED_COLOR,
+        bounce: 1,
+        friction: 0.5,
+        density: 0.3,
+        bodyId: "bus",
+        pivot: { x: xN(0), y: yN(10050) },
+        angularVelocity: 500 / 9930,
+        angularDamping: 0,
+        gravityScale: 0,
+        boundsX: [xN(-959), xN(2182)],
+      }),
+      // Long cover bar across the middle of the screen.
+      rect("cover", xN(0), yN(30), sz(1600), sz(20), {
+        color: TAN_COLOR,
+        bounce: 0.8,
+        friction: 0.5,
+      }),
+      // Bottom floor and its darker underside.
+      rect("floor", xN(0), yN(230), sz(800), sz(20), {
+        color: TAN_COLOR,
+        bounce: 0.8,
+        friction: 0.5,
+      }),
+      rect("floor-base", xN(0), yN(251), sz(800), sz(20), {
+        color: DARK_RED_COLOR,
+        bounce: 0.8,
+        friction: 0.5,
+      }),
+      // The red "duck and cover" T structure.
+      rect("t-bar", xN(-5), yN(-152), sz(10), sz(110), {
+        color: "#c93b3e",
+        angle: Math.PI / 2,
+        bounce: 0.8,
+        friction: 0.5,
+      }),
+      rect("t-foot", xN(-25), yN(-50), sz(10), sz(40), {
+        color: "#c93b3e",
+        angle: Math.PI / 2,
+        bounce: 0.8,
+        friction: 0.5,
+      }),
+      rect("t-stem", xN(0), yN(-100), sz(10), sz(110), {
+        color: "#c93b3e",
+        bounce: 0.8,
+        friction: 0.5,
+      }),
+      // Off-screen left/right walls that the bus bounces between.
+      rect("left-wall", xN(-999), yN(100), sz(20), sz(400), {
+        color: GREEN_COLOR,
+        bounce: 1,
+        friction: 0.5,
+      }),
+      rect("right-wall", xN(2222), yN(0), sz(20), sz(1998), {
+        color: GREEN_COLOR,
+        bounce: 1,
+        friction: 0.5,
       }),
     ],
   },
@@ -467,39 +553,92 @@ const DEFAULT_MAPS = [
     name: "Meridian",
     author: "Fantao (bonk.io)",
     description:
-      "Adapted from Meridian by Fantao. A tall divider splits the arena with openings at the top and bottom.",
+      "bonk.io map by Fantao. Two tan centre bars spin together while red slanted walls and a bowl-shaped floor funnel players to the gaps.",
     width: MAP_WIDTH,
     height: MAP_HEIGHT,
-    gravity: 380,
+    gravity: 620,
     spawns: [
-      { x: 330, y: 600 },
-      { x: 870, y: 600 },
-      { x: 330, y: 360 },
-      { x: 870, y: 360 },
-      { x: 600, y: 230 },
-      { x: 600, y: 700 },
-      { x: 330, y: 480 },
-      { x: 870, y: 480 },
+      { x: xN(-80), y: yN(-100) },
+      { x: xN(80), y: yN(-100) },
+      { x: xN(-150), y: yN(-100) },
+      { x: xN(150), y: yN(-100) },
+      { x: xN(-115), y: yN(-150) },
+      { x: xN(115), y: yN(-150) },
+      { x: xN(-100), y: yN(100) },
+      { x: xN(100), y: yN(100) },
+      { x: xN(-35), y: yN(100) },
+      { x: xN(35), y: yN(100) },
     ],
     shapes: [
-      rect("floor", 600, 710, 980, 34, { bounce: 0.25, color: "#5c7cfa" }),
-      rect("left-wall", 140, 450, 28, 440, { color: "#868e96" }),
-      rect("right-wall", 1060, 450, 28, 440, { color: "#868e96" }),
-      rect("meridian-top", 600, 360, 30, 300, { bounce: 0.3, color: "#495057" }),
-      rect("meridian-bottom", 600, 610, 30, 120, { bounce: 0.3, color: "#495057" }),
-      rect("left-ramp", 290, 520, 230, 22, {
-        angle: -0.28,
-        color: "#38d9a9",
+      rect("rotate-left", xN(-120), yN(0), sz(180), sz(14), {
+        color: MERIDIAN_TAN,
+        bounce: 0.8,
+        friction: 0.5,
+        density: 0.3,
+        bodyId: "meridian-rotate",
+        pivot: { x: xN(0), y: yN(0) },
+        angularDamping: 0.2,
+        angularStiffness: 0.25,
+        gravityScale: 0,
       }),
-      rect("right-ramp", 910, 520, 230, 22, {
-        angle: 0.28,
-        color: "#38d9a9",
+      rect("rotate-right", xN(120), yN(0), sz(180), sz(14), {
+        color: MERIDIAN_TAN,
+        bounce: 0.8,
+        friction: 0.5,
+        density: 0.3,
+        bodyId: "meridian-rotate",
+        pivot: { x: xN(0), y: yN(0) },
+        angularDamping: 0.2,
+        angularStiffness: 0.25,
+        gravityScale: 0,
       }),
-      rect("top-bridge", 600, 200, 360, 24, { color: "#748ffc" }),
-      rect("spike-pit", 600, 785, 1200, 30, {
-        death: true,
-        color: "#fa5252",
+      rect("left-wall", xN(-625), yN(-555), sz(1600), sz(240), {
+        color: MERIDIAN_RED,
+        angle: 1.1344640137963142,
+        bounce: 0.8,
+        friction: 0.5,
       }),
+      rect("right-wall", xN(625), yN(-555), sz(1600), sz(240), {
+        color: MERIDIAN_RED,
+        angle: -4.276056667386108,
+        bounce: 0.8,
+        friction: 0.5,
+      }),
+      rect("bowl-bottom", xN(0), yN(240), sz(244), sz(56), {
+        color: MERIDIAN_RED,
+        bounce: 0.8,
+        friction: 0.5,
+      }),
+      {
+        id: "bowl-left",
+        type: "poly",
+        x: xN(-70),
+        y: yN(255),
+        angle: -0.08726646259971647,
+        points: [
+          [sz(100), 0],
+          [sz(-50), sz(87)],
+          [sz(-50), sz(-87)],
+        ],
+        color: MERIDIAN_RED,
+        bounce: 0.8,
+        friction: 0.5,
+      },
+      {
+        id: "bowl-right",
+        type: "poly",
+        x: xN(70),
+        y: yN(255),
+        angle: 3.2288591161895095,
+        points: [
+          [sz(100), 0],
+          [sz(-50), sz(87)],
+          [sz(-50), sz(-87)],
+        ],
+        color: MERIDIAN_RED,
+        bounce: 0.8,
+        friction: 0.5,
+      },
     ],
   },
   {
@@ -509,32 +648,72 @@ const DEFAULT_MAPS = [
     name: "Climb",
     author: "Fantao (bonk.io)",
     description:
-      "Adapted from Climb by Fantao. A staggered staircase where height is everything.",
+      "bonk.io map by Fantao. The lime floor sinks and shrinks away while small lime platforms fall through the arena; bounce upward to survive.",
     width: MAP_WIDTH,
     height: MAP_HEIGHT,
-    gravity: 380,
-    spawns: [
-      { x: 250, y: 650 },
-      { x: 950, y: 650 },
-      { x: 400, y: 520 },
-      { x: 800, y: 520 },
-      { x: 600, y: 370 },
-      { x: 600, y: 630 },
-      { x: 250, y: 470 },
-      { x: 950, y: 470 },
-    ],
+    gravity: 620,
+    spawns: [-50, 50, -100, 100, -150, 150, -200, 200, 0].map((nativeX) => ({
+      x: xN(nativeX),
+      y: yN(100),
+    })),
     shapes: [
-      rect("step-1", 240, 700, 380, 30, { bounce: 0.3, color: "#5c7cfa" }),
-      rect("step-2", 430, 590, 320, 26, { color: "#748ffc" }),
-      rect("step-3", 600, 490, 320, 26, { color: "#748ffc" }),
-      rect("step-4", 790, 390, 320, 26, { color: "#748ffc" }),
-      rect("step-5", 960, 700, 380, 30, { bounce: 0.3, color: "#5c7cfa" }),
-      rect("top-perch", 870, 240, 300, 26, { color: "#38d9a9" }),
-      rect("left-wall", 90, 470, 26, 460, { color: "#868e96" }),
-      rect("right-wall", 1110, 470, 26, 460, { color: "#868e96" }),
-      rect("spike-valley", 600, 785, 1200, 30, {
-        death: true,
-        color: "#fa5252",
+      rect("sinking-floor", xN(0), yN(210), sz(600), sz(120), {
+        color: CLASSIC_COLOR,
+        bounce: 0.8,
+        friction: 0.5,
+        sink: { speed: 18, shrink: 0.016 },
+      }),
+      rect("fall-1", xN(60), yN(-350), sz(40), sz(20), {
+        color: CLASSIC_COLOR,
+        bounce: 0.8,
+        friction: 0.5,
+        sink: { speed: 65, shrink: 0 },
+      }),
+      rect("fall-2", xN(-180), yN(-450), sz(40), sz(20), {
+        color: CLASSIC_COLOR,
+        bounce: 0.8,
+        friction: 0.5,
+        sink: { speed: 65, shrink: 0 },
+      }),
+      rect("fall-3", xN(200), yN(-550), sz(40), sz(20), {
+        color: CLASSIC_COLOR,
+        bounce: 0.8,
+        friction: 0.5,
+        sink: { speed: 65, shrink: 0 },
+      }),
+      rect("fall-4", xN(0), yN(-680), sz(100), sz(20), {
+        color: CLASSIC_COLOR,
+        bounce: 0.8,
+        friction: 0.5,
+        sink: { speed: 65, shrink: 0 },
+      }),
+      rect("fall-5", xN(-180), yN(-850), sz(40), sz(20), {
+        color: CLASSIC_COLOR,
+        bounce: 0.8,
+        friction: 0.5,
+        sink: { speed: 65, shrink: 0 },
+      }),
+      rect("fall-6", xN(-1), yN(-999), sz(100), sz(20), {
+        color: CLASSIC_COLOR,
+        bounce: 0.8,
+        friction: 0.5,
+        sink: { speed: 65, shrink: 0 },
+      }),
+      rect("fall-7", xN(250), yN(-800), sz(40), sz(20), {
+        color: CLASSIC_COLOR,
+        bounce: 0.8,
+        friction: 0.5,
+        sink: { speed: 65, shrink: 0 },
+      }),
+      rect("left-wall", xN(-365), yN(0), sz(20), sz(1800), {
+        color: GREEN_COLOR,
+        bounce: 0.8,
+        friction: 0.5,
+      }),
+      rect("right-wall", xN(365), yN(0), sz(20), sz(1800), {
+        color: GREEN_COLOR,
+        bounce: 0.8,
+        friction: 0.5,
       }),
     ],
   },

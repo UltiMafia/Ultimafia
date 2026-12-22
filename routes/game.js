@@ -1705,10 +1705,10 @@ const settingsChecks = {
     const roundsToWin = Number.isFinite(roundsRaw)
       ? Math.max(1, Math.min(20, Math.floor(roundsRaw)))
       : 3;
-    const timeRaw = Number(settings.roundTime ?? setup.roundTime ?? 120);
+    const timeRaw = Number(settings.roundTime ?? setup.roundTime ?? 0);
     const roundTime = Number.isFinite(timeRaw)
       ? Math.max(0, Math.min(900, Math.floor(timeRaw)))
-      : 120;
+      : 0;
 
     const mapId = String(settings.mapId || setup.mapId || "classic-chaz");
     let mapCode = "";

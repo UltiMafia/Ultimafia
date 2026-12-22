@@ -22,7 +22,7 @@ const HOST_OPTIONS_VERSIONS = {
   "Spot It": 1,
   "Dice Wars": 2,
   Chess: 1,
-  Bounce: 1,
+  Bounce: 2,
 };
 
 // Associate all of the existing saved options per game type into a map
@@ -194,7 +194,7 @@ var defaultOptions = {
     lobby: "Games",
     mode: "Classic",
     roundsToWin: 3,
-    roundTime: 120,
+    roundTime: 0,
     mapId: "classic-chaz",
     mapCode: "",
   },

@@ -46,11 +46,17 @@ function drawHazard(ctx, shape) {
   ctx.stroke();
 }
 
-function drawPlatform(ctx, shape, time) {
-  const tf = getShapeTransform(shape, time);
+function drawPlatform(ctx, shape, time, shapeTransforms) {
+  let tf = getShapeTransform(shape, time);
+  if (shapeTransforms && shapeTransforms[shape.id]) {
+    const o = shapeTransforms[shape.id];
+    tf = { x: o.x, y: o.y, angle: o.angle || 0, scale: o.scale == null ? 1 : o.scale };
+  }
   ctx.save();
   ctx.translate(tf.x, tf.y);
   ctx.rotate(tf.angle || 0);
+  const scale = tf.scale == null ? 1 : tf.scale;
+  if (scale !== 1) ctx.scale(scale, scale);
 
   if (shape.death) {
     drawHazard(ctx, shape);
@@ -110,6 +116,7 @@ export function drawMap(ctx, map, options = {}) {
     selected,
     editor = false,
     grid = true,
+    shapeTransforms,
   } = options;
   const canvas = ctx.canvas;
   if (canvas.width !== map.width) canvas.width = map.width;
@@ -117,8 +124,8 @@ export function drawMap(ctx, map, options = {}) {
 
   // Background.
   const gradient = ctx.createLinearGradient(0, 0, 0, map.height);
-  gradient.addColorStop(0, "#111827");
-  gradient.addColorStop(1, "#0b1020");
+  gradient.addColorStop(0, "#2b4152");
+  gradient.addColorStop(1, "#243846");
   ctx.fillStyle = gradient;
   ctx.fillRect(0, 0, map.width, map.height);
 
@@ -147,7 +154,7 @@ export function drawMap(ctx, map, options = {}) {
   ctx.strokeRect(2, 2, map.width - 4, map.height - 4);
 
   for (const shape of map.shapes) {
-    drawPlatform(ctx, shape, time);
+    drawPlatform(ctx, shape, time, shapeTransforms);
   }
 
   if (showSpawns || editor) {
@@ -155,7 +162,7 @@ export function drawMap(ctx, map, options = {}) {
       ctx.save();
       ctx.translate(spawn.x, spawn.y);
       ctx.beginPath();
-      ctx.arc(0, 0, 17, 0, Math.PI * 2);
+      ctx.arc(0, 0, 20, 0, Math.PI * 2);
       ctx.fillStyle = "rgba(255, 255, 255, 0.12)";
       ctx.fill();
       ctx.setLineDash([6, 5]);
@@ -204,7 +211,12 @@ export function drawMap(ctx, map, options = {}) {
 export function drawScene(ctx, map, snapshot, options = {}) {
   if (!map) return;
   const { selfId, showSpawns = false } = options;
-  drawMap(ctx, map, { time: snapshot ? snapshot.t : 0, showSpawns, grid: true });
+  drawMap(ctx, map, {
+    time: snapshot ? snapshot.t : 0,
+    showSpawns,
+    grid: false,
+    shapeTransforms: snapshot ? snapshot.shapes : null,
+  });
   if (!snapshot) return;
 
   // Grapple ropes.

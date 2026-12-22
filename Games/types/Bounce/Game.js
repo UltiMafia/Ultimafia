@@ -19,7 +19,8 @@ const logger = require("../../../modules/logging")("games");
 
 const MIN_PLAYERS = 2;
 const MAX_PLAYERS = 8;
-const TICK_MS = 1000 / 30;
+const TICK_MS = 1000 / 60;
+const TICK_DT = 1 / 60;
 const DEFAULT_MAP_ID = "classic-chaz";
 
 function clampInt(value, min, max, fallback) {
@@ -44,19 +45,26 @@ module.exports = class BounceGame extends Game {
 
     this.mode = normalizeMode(this.settings.mode);
     this.roundsToWin = clampInt(this.settings.roundsToWin, 1, 20, 3);
-    this.roundTime = Math.max(
-      0,
-      Math.min(900, Number(this.settings.roundTime) || 120)
-    );
+    this.roundTime = this.parseRoundTime(this.settings.roundTime);
     this.mapId = String(this.settings.mapId || DEFAULT_MAP_ID);
     this.mapCode = this.settings.mapCode ? String(this.settings.mapCode) : "";
     this.activeMap = this.resolveConfiguredMap();
     this.world = null;
     this.matchInterval = null;
+    this._matchTimer = null;
+    this._matchRunning = false;
+    this._matchNextTickAt = 0;
     this._matchEnded = false;
     this._matchStartedAt = null;
 
     this.events.on("aboutToFinish", () => this.stopMatchTicker());
+  }
+
+  parseRoundTime(value, fallback = 0) {
+    if (value === undefined || value === null || value === "") return fallback;
+    const number = Number(value);
+    if (!Number.isFinite(number)) return fallback;
+    return Math.max(0, Math.min(900, Math.round(number)));
   }
 
   resolveConfiguredMap() {
@@ -91,10 +99,7 @@ module.exports = class BounceGame extends Game {
 
     this.mode = normalizeMode(this.settings.mode);
     this.roundsToWin = clampInt(this.settings.roundsToWin, 1, 20, 3);
-    this.roundTime = Math.max(
-      0,
-      Math.min(900, Number(this.settings.roundTime) || 120)
-    );
+    this.roundTime = this.parseRoundTime(this.settings.roundTime);
     this.activeMap = this.resolveConfiguredMap();
     this._matchEnded = false;
 
@@ -150,17 +155,30 @@ module.exports = class BounceGame extends Game {
       ["info"]
     );
     this.queueAlert(
-      "Bounce is inspired by bonk.io by Chaz; map layouts are adapted from community maps credited above.",
+      "Bounce is inspired by bonk.io by Chaz; bundled maps are reconstructed from the original bonk.io maps by Chaz, JonesReal and Fantao.",
       undefined,
       undefined,
       ["info"]
     );
 
-    this.matchInterval = setInterval(() => this.tickMatch(), TICK_MS);
-    if (this.matchInterval.unref) this.matchInterval.unref();
+    this._matchRunning = true;
+    this._matchNextTickAt = performance.now() + TICK_MS;
+    this._scheduleMatchTick();
+  }
+
+  _scheduleMatchTick() {
+    if (!this._matchRunning) return;
+    const delay = Math.max(0, this._matchNextTickAt - performance.now());
+    this._matchTimer = setTimeout(() => this.tickMatch(), delay);
+    if (this._matchTimer.unref) this._matchTimer.unref();
   }
 
   stopMatchTicker() {
+    this._matchRunning = false;
+    if (this._matchTimer) {
+      clearTimeout(this._matchTimer);
+      this._matchTimer = null;
+    }
     if (this.matchInterval) {
       clearInterval(this.matchInterval);
       this.matchInterval = null;
@@ -174,8 +192,29 @@ module.exports = class BounceGame extends Game {
     }
     if (this.getStateName() !== "Match") return;
 
+    let nextTickScheduled = false;
     try {
-      this.world.step(1 / 30);
+      const now = performance.now();
+      let steps = 0;
+      if (this._matchRunning) {
+        while (now >= this._matchNextTickAt && steps < 4) {
+          this.world.step(TICK_DT);
+          this._matchNextTickAt += TICK_MS;
+          steps += 1;
+        }
+        if (now - this._matchNextTickAt > 250) {
+          this._matchNextTickAt = now + TICK_MS;
+        }
+      } else {
+        // Manually driven ticks (tests / dev tooling).
+        this.world.step(TICK_DT);
+        steps = 1;
+      }
+      if (steps === 0) {
+        if (this._matchRunning) this._scheduleMatchTick();
+        return;
+      }
+
       const events = this.world.drainEvents();
       for (const event of events) {
         if (event.type === "roundEnd") {
@@ -203,11 +242,15 @@ module.exports = class BounceGame extends Game {
 
       if (snapshot.phase === "ended" && !this._matchEnded) {
         this._matchEnded = true;
+        this.stopMatchTicker();
         this.finishMatch();
+        return;
       }
+      nextTickScheduled = true;
     } catch (e) {
       logger.error(e);
     }
+    if (nextTickScheduled && this._matchRunning) this._scheduleMatchTick();
   }
 
   finishMatch() {
@@ -256,7 +299,7 @@ module.exports = class BounceGame extends Game {
         bonk: "Inspired by bonk.io, created and developed by Chaz.",
         physics:
           "Physics model based on bonk.io's Box2DWeb build (github.com/bonk-io/bonk1-box2d), a port of Box2DFlash by Boris the Brave.",
-        maps: "Bundled map layouts are simplified adaptations of community maps; original creators are credited per map.",
+        maps: "Bundled map layouts are reconstructed from the original bonk.io maps; original creators are credited per map.",
         map: `${map.name} — original bonk.io map by ${map.author}`,
       },
     };

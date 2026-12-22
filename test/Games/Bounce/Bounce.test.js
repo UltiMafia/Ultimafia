@@ -119,10 +119,10 @@ describe("Games/Bounce", function () {
       });
       expect(map.width).to.equal(2400);
       expect(map.height).to.equal(360);
-      expect(map.gravity).to.equal(900);
+      expect(map.gravity).to.equal(1200);
       expect(map.shapes.length).to.equal(1);
-      expect(map.shapes[0].width).to.equal(2000);
-      expect(map.shapes[0].height).to.equal(8);
+      expect(map.shapes[0].width).to.equal(4000);
+      expect(map.shapes[0].height).to.equal(4);
       expect(map.shapes[0].bounce).to.equal(1);
       expect(map.shapes[0].friction).to.equal(0);
     });
@@ -297,6 +297,114 @@ describe("Games/Bounce", function () {
       world.getPlayer("b").y = world.getPlayer("a").y;
       world.step(1 / 30);
       expect(world.getPlayer("a").grapple).to.equal(null);
+    });
+
+    it("keeps a dynamic platform still when untouched, then rotates it when pushed", function () {
+      const map = DEFAULT_MAPS.find((m) => m.id === "classic-chaz");
+      expect(map).to.exist;
+      const world = makeWorld({
+        map,
+        roundsToWin: 1,
+        players: [
+          { id: "a", name: "A" },
+          { id: "b", name: "B" },
+        ],
+      });
+      const body = world.bodies.get("classic-platform");
+      expect(body).to.exist;
+      expect(body.theta).to.equal(0);
+      // Drop a player onto the far right end of the platform.
+      world.getPlayer("a").x = 840;
+      world.getPlayer("a").y = 300;
+      world.getPlayer("a").vy = 280;
+      for (let i = 0; i < 45; i++) world.step(1 / 60);
+      expect(Math.abs(body.theta)).to.be.greaterThan(0.01);
+    });
+
+    it("sweeps the Duck and Cover bus across the arena and bounces it at the walls", function () {
+      const map = DEFAULT_MAPS.find(
+        (m) => m.id === "duck-and-cover-jonesreal"
+      );
+      expect(map).to.exist;
+      const world = makeWorld({
+        map,
+        roundsToWin: 1,
+        players: [
+          { id: "a", name: "A" },
+          { id: "b", name: "B" },
+        ],
+      });
+      const startX = world.snapshot().shapes.bus.x;
+      for (let i = 0; i < 60; i++) world.step(1 / 60);
+      const movedX = world.snapshot().shapes.bus.x;
+      expect(movedX).to.be.greaterThan(startX + 500);
+      const body = world.bodies.get("bus");
+      expect(body.omega).to.be.greaterThan(0);
+      // Run long enough for the bus to reach the off-screen wall and reverse.
+      for (let i = 0; i < 60 * 8; i++) world.step(1 / 60);
+      expect(body.omega).to.be.lessThan(0);
+    });
+
+    it("swings the Overhead sweeper after it is tipped over", function () {
+      const map = DEFAULT_MAPS.find((m) => m.id === "overhead-chaz");
+      const world = makeWorld({
+        map,
+        roundsToWin: 1,
+        players: [
+          { id: "a", name: "A" },
+          { id: "b", name: "B" },
+        ],
+      });
+      const body = world.bodies.get("sweeper");
+      expect(body).to.exist;
+      for (let i = 0; i < 30; i++) world.step(1 / 60);
+      expect(Math.abs(body.theta)).to.be.lessThan(1e-6);
+      body.theta = 0.2;
+      for (let i = 0; i < 30; i++) world.step(1 / 60);
+      expect(body.theta).to.be.greaterThan(0.2);
+      expect(Math.abs(body.omega)).to.be.greaterThan(0.05);
+    });
+
+    it("rotates both Meridian bars as one body and sinks Climb platforms", function () {
+      const meridian = DEFAULT_MAPS.find((m) => m.id === "meridian-fantao");
+      const mw = makeWorld({
+        map: meridian,
+        roundsToWin: 1,
+        players: [
+          { id: "a", name: "A" },
+          { id: "b", name: "B" },
+        ],
+      });
+      const rotate = mw.bodies.get("meridian-rotate");
+      expect(rotate.shapes.length).to.equal(2);
+      mw.getPlayer("a").x = 300;
+      mw.getPlayer("a").y = 380;
+      mw.getPlayer("a").vy = 250;
+      for (let i = 0; i < 45; i++) mw.step(1 / 60);
+      expect(Math.abs(rotate.theta)).to.be.greaterThan(0.005);
+      const left = mw.dynamicTransform(rotate.shapes[0]);
+      const right = mw.dynamicTransform(rotate.shapes[1]);
+      expect(
+        Math.hypot(left.x - 600, left.y - 410)
+      ).to.be.closeTo(Math.hypot(right.x - 600, right.y - 410), 1);
+
+      const climb = DEFAULT_MAPS.find((m) => m.id === "climb-fantao");
+      const cw = makeWorld({
+        map: climb,
+        roundsToWin: 1,
+        players: [
+          { id: "a", name: "A" },
+          { id: "b", name: "B" },
+        ],
+      });
+      const before = cw.snapshot().shapes;
+      for (let i = 0; i < 120; i++) cw.step(1 / 60);
+      const after = cw.snapshot().shapes;
+      expect(after["sinking-floor"].y).to.be.greaterThan(
+        before["sinking-floor"].y + 20
+      );
+      expect(after["sinking-floor"].scale).to.be.lessThan(1);
+      expect(after["fall-1"].y).to.be.greaterThan(before["fall-1"].y + 100);
     });
 
     it("advances rounds and ends the match at the round goal", function () {
@@ -493,7 +601,7 @@ describe("Games/Bounce", function () {
           game.world.getPlayer(otherPlayer.id),
           "test"
         );
-        for (let i = 0; i < 120 && !game.finished; i++) {
+        for (let i = 0; i < 220 && !game.finished; i++) {
           game.tickMatch();
           await sleep(2);
         }

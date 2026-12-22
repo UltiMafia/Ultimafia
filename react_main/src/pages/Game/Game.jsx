@@ -527,6 +527,12 @@ export default function Game(props) {
   // `active` from when they were registered.
   const activeRef = useRef(active);
   activeRef.current = active;
+  // Bounce is a real-time keyboard game: never steal WASD/arrow keys into the
+  // chat box during a live match. Clicking chat (or Escape from it) still
+  // focuses/blurs it through the game's own handlers.
+  const bounceLiveRef = useRef(false);
+  bounceLiveRef.current =
+    gameType === "Bounce" && !finished && history.currentState >= 0;
   const connectionRequests = useRef(new LatestRequest());
   const registeredSocketRef = useRef(null);
   useEffect(() => () => connectionRequests.current.invalidate(), []);
@@ -1067,6 +1073,7 @@ export default function Game(props) {
 
       function onKeydown(e) {
         if (!activeRef.current) return;
+        if (bounceLiveRef.current) return;
         redirectTypingToChat(e);
       }
 

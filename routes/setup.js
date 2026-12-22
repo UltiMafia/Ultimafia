@@ -1829,7 +1829,7 @@ const optionsChecks = {
         : 3,
       roundTime: Number.isFinite(roundTime)
         ? Math.max(0, Math.min(900, Math.floor(roundTime)))
-        : 120,
+        : 0,
     };
   },
 };

@@ -35,11 +35,11 @@ export default function CreateBounceSetup() {
       max: 20,
     },
     {
-      label: "Round Time (seconds)",
+      label: "Round Time (seconds, 0 = no limit)",
       ref: "roundTime",
       type: "number",
-      value: 120,
-      min: 30,
+      value: 0,
+      min: 0,
       max: 900,
       step: 10,
     },
@@ -58,8 +58,8 @@ export default function CreateBounceSetup() {
       Math.min(20, Math.floor(Number(formFields[2].value) || 3))
     );
     const roundTime = Math.max(
-      30,
-      Math.min(900, Math.floor(Number(formFields[3].value) || 120))
+      0,
+      Math.min(900, Math.floor(Number(formFields[3].value) || 0))
     );
 
     axios

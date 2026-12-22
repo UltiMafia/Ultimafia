@@ -39,6 +39,105 @@ const KEY_BINDINGS = {
   KeyZ: "special",
 };
 
+const INTERP_DELAY = 0.045;
+const MAX_EXTRAPOLATION = 0.05;
+
+function isTypingTarget(target) {
+  if (!target) return false;
+  const tag = target.tagName;
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    target.isContentEditable === true
+  );
+}
+
+function lerp(a, b, t) {
+  return a + (b - a) * t;
+}
+
+function lerpAngle(a, b, t) {
+  let diff = b - a;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return a + diff * t;
+}
+
+function interpolateSnapshots(prev, next, alpha, renderT) {
+  const out = {
+    ...next,
+    t: renderT,
+    shapes: {},
+    players: [],
+    arrows: [],
+  };
+  const dt = renderT - next.t;
+  const extrapolate = dt > 0 ? Math.min(MAX_EXTRAPOLATION, dt) : 0;
+
+  const shapeIds = new Set([
+    ...Object.keys(prev.shapes || {}),
+    ...Object.keys(next.shapes || {}),
+  ]);
+  for (const id of shapeIds) {
+    const a = prev.shapes?.[id];
+    const b = next.shapes?.[id];
+    if (a && b) {
+      out.shapes[id] = {
+        x: lerp(a.x, b.x, alpha),
+        y: lerp(a.y, b.y, alpha),
+        angle: lerpAngle(a.angle || 0, b.angle || 0, alpha),
+        scale: lerp(a.scale ?? 1, b.scale ?? 1, alpha),
+      };
+    } else {
+      out.shapes[id] = b || a;
+    }
+  }
+
+  const prevPlayers = new Map((prev.players || []).map((p) => [p.id, p]));
+  for (const p of next.players || []) {
+    const a = prevPlayers.get(p.id) || p;
+    const x = lerp(a.x, p.x, alpha) + (p.alive ? p.vx * extrapolate : 0);
+    const y = lerp(a.y, p.y, alpha) + (p.alive ? p.vy * extrapolate : 0);
+    const grapple =
+      a.grapple && p.grapple
+        ? {
+            x: lerp(a.grapple.x, p.grapple.x, alpha),
+            y: lerp(a.grapple.y, p.grapple.y, alpha),
+            ropeLen: lerp(a.grapple.ropeLen, p.grapple.ropeLen, alpha),
+          }
+        : p.grapple || a.grapple || null;
+    out.players.push({
+      ...p,
+      x,
+      y,
+      vx: lerp(a.vx || 0, p.vx || 0, alpha),
+      vy: lerp(a.vy || 0, p.vy || 0, alpha),
+      charge: lerp(a.charge || 0, p.charge || 0, alpha),
+      grapple,
+      heavy: p.heavy,
+      special: p.special,
+      aim: p.aim || a.aim,
+    });
+  }
+
+  const prevArrows = new Map((prev.arrows || []).map((a) => [a.id, a]));
+  for (const arrow of next.arrows || []) {
+    const a = prevArrows.get(arrow.id);
+    if (a) {
+      out.arrows.push({
+        ...arrow,
+        x: lerp(a.x, arrow.x, alpha) + arrow.vx * extrapolate,
+        y: lerp(a.y, arrow.y, alpha) + arrow.vy * extrapolate,
+    });
+    } else {
+      out.arrows.push({ ...arrow });
+    }
+  }
+
+  return out;
+}
+
 function BounceHoldButton({ action, label, className, onHold }) {
   return (
     <button
@@ -57,17 +156,6 @@ function BounceHoldButton({ action, label, className, onHold }) {
     >
       {label}
     </button>
-  );
-}
-
-function isTypingTarget(target) {
-  if (!target) return false;
-  const tag = target.tagName;
-  return (
-    tag === "INPUT" ||
-    tag === "TEXTAREA" ||
-    tag === "SELECT" ||
-    target.isContentEditable === true
   );
 }
 
@@ -91,6 +179,11 @@ export default function BounceGame() {
   const history = game.history;
   const updateStateViewing = game.updateStateViewing;
   const currentStateInfo = history?.states?.[history.currentState];
+  const extraInfo = currentStateInfo?.extraInfo || {};
+  const finished = Boolean(game.finished);
+  const inMatch = history.currentState >= 0 && !finished;
+  const isHost =
+    game.isParticipant && game.players?.[game.self]?.userId === game.hostId;
 
   useEffect(() => {
     updateStateViewing({ type: "current" });
@@ -99,17 +192,11 @@ export default function BounceGame() {
   useEffect(() => {
     if (game.review) updateStateViewing({ type: "current" });
   }, []);
-  const extraInfo = currentStateInfo?.extraInfo || {};
-  const finished = Boolean(game.finished);
-  const inMatch = history.currentState >= 0 && !finished;
-  const isHost =
-    game.isParticipant &&
-    game.players?.[game.self]?.userId === game.hostId;
 
   const map = init?.map || DEFAULT_MAPS[0];
   const mode = init?.mode || extraInfo.mode || "Classic";
   const roundsToWin = init?.roundsToWin || extraInfo.roundsToWin || 3;
-  const roundTime = init?.roundTime || extraInfo.roundTime || 120;
+  const roundTime = init?.roundTime ?? extraInfo.roundTime ?? 0;
 
   const openEditor = () => setEditorOpen(true);
   const closeEditor = () => setEditorOpen(false);
@@ -138,7 +225,6 @@ export default function BounceGame() {
           roundTime={roundTime}
           finished={finished}
           inMatch={inMatch}
-          isHost={isHost}
           canEdit={!inMatch && !finished && !game.review}
           onOpenEditor={openEditor}
           isPhoneDevice={isPhoneDevice}
@@ -196,19 +282,57 @@ function BounceLiveCenter({
   roundTime,
   finished,
   inMatch,
-  isHost,
   canEdit,
   onOpenEditor,
   isPhoneDevice,
 }) {
-  const [snapshot, setSnapshot] = useState(null);
+  const snapshotsRef = useRef([]);
+  const [uiSnapshot, setUiSnapshot] = useState(null);
+  const uiKeyRef = useRef("");
   const socket = game.socket;
+
+  const pushSnapshot = useCallback((payload) => {
+    if (!payload || typeof payload !== "object") return;
+    const now = performance.now() / 1000;
+    const entry = {
+      t: Number(payload.t) || 0,
+      arrival: now,
+      data: payload,
+    };
+    const history = snapshotsRef.current;
+    history.push(entry);
+    if (history.length > 180) history.splice(0, history.length - 120);
+
+    const ui = {
+      phase: payload.phase,
+      round: payload.round,
+      roundsToWin: payload.roundsToWin,
+      matchOver: payload.matchOver,
+      roundTimeLeft:
+        payload.roundTimeLeft != null ? Math.ceil(payload.roundTimeLeft) : null,
+      intermissionTimeLeft:
+        payload.phase === "intermission"
+          ? Math.ceil(payload.intermissionTimeLeft || 0)
+          : 0,
+      winnerId: payload.winnerId,
+      players: (payload.players || []).map((p) => ({
+        id: p.id,
+        name: p.name,
+        color: p.color,
+        roundWins: p.roundWins,
+        alive: p.alive,
+      })),
+    };
+    const key = JSON.stringify(ui);
+    if (key !== uiKeyRef.current) {
+      uiKeyRef.current = key;
+      setUiSnapshot(ui);
+    }
+  }, []);
 
   useSocketListeners(
     (socket) => {
-      socket.on("bounceState", (payload) => {
-        if (payload) setSnapshot(payload);
-      });
+      socket.on("bounceState", pushSnapshot);
     },
     socket
   );
@@ -223,17 +347,16 @@ function BounceLiveCenter({
         mode={mode}
         roundsToWin={roundsToWin}
         roundTime={roundTime}
-        snapshot={snapshot}
+        snapshot={uiSnapshot}
         finished={finished}
         inMatch={inMatch}
-        isHost={isHost}
         canEdit={canEdit}
         onOpenEditor={onOpenEditor}
       />
       <div className="bounce-canvas-wrap">
         <BounceCanvasStage
           map={map}
-          snapshot={snapshot}
+          snapshotsRef={snapshotsRef}
           mode={mode}
           selfId={game.self}
           canControl={canControl}
@@ -258,13 +381,14 @@ function BounceLiveCenter({
         <Typography variant="caption" className="bounce-controls-hint">
           {isPhoneDevice
             ? "Use the on-screen controls; drag on the arena to aim. Z / special charges arrows or fires the grapple."
-            : "Move: Arrow keys / WASD · Heavy: X or Space · Special: hold Z or left-click (aim with mouse) · In Classic only movement and heavy apply."}
+            : "Move: Arrow keys / WASD · Heavy: X or Space · Special: hold Z or left-click (aim with mouse) · Click chat to talk, Esc returns to the arena."}
         </Typography>
       )}
       <Typography variant="caption" className="bounce-credits">
         Inspired by bonk.io by Chaz. Physics based on bonk.io's Box2DWeb build
         (github.com/bonk-io/bonk1-box2d, Box2DFlash by Boris the Brave).
-        Bundled maps adapted from layouts by Chaz, JonesReal and Fantao.
+        Bundled maps reconstructed from the original bonk.io maps by Chaz,
+        JonesReal and Fantao.
       </Typography>
     </>
   );
@@ -278,7 +402,6 @@ function BounceHeader({
   snapshot,
   finished,
   inMatch,
-  isHost,
   canEdit,
   onOpenEditor,
 }) {
@@ -288,7 +411,7 @@ function BounceHeader({
   );
   const timeLeft =
     snapshot && snapshot.roundTimeLeft != null && inMatch
-      ? Math.ceil(snapshot.roundTimeLeft)
+      ? snapshot.roundTimeLeft
       : null;
 
   return (
@@ -344,7 +467,7 @@ function BounceHeader({
 
 function BounceCanvasStage({
   map,
-  snapshot,
+  snapshotsRef,
   mode,
   selfId,
   canControl,
@@ -354,8 +477,6 @@ function BounceCanvasStage({
   isPhoneDevice,
 }) {
   const canvasRef = useRef(null);
-  const snapshotRef = useRef(snapshot);
-  snapshotRef.current = snapshot;
 
   const inputRef = useRef({
     up: false,
@@ -370,6 +491,8 @@ function BounceCanvasStage({
   const lastSentRef = useRef("");
   const lastAimSentRef = useRef(0);
   const pointerDownRef = useRef(false);
+  const chatIntentRef = useRef(false);
+  const smoothOffsetRef = useRef(null);
 
   const sendInput = useCallback(
     (force = false) => {
@@ -383,22 +506,161 @@ function BounceCanvasStage({
     [canControl, socket]
   );
 
-  // Draw the scene whenever a snapshot or map arrives.
+  // Smooth 60 FPS render loop with snapshot interpolation.
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (snapshot) drawScene(ctx, map, snapshot, { selfId, showSpawns });
-    else drawMap(ctx, map, { time: 0, showSpawns: true, grid: true });
-  }, [map, snapshot, selfId, showSpawns]);
+    let raf = 0;
+    let disposed = false;
 
-  // Aim at the pointer relative to our ball.
+    const render = () => {
+      if (disposed) return;
+      raf = requestAnimationFrame(render);
+      const ctx = canvas.getContext("2d");
+      const history = snapshotsRef.current;
+      if (!history || history.length === 0) {
+        drawMap(ctx, map, { time: 0, showSpawns: true, grid: true });
+        return;
+      }
+
+      const latest = history[history.length - 1];
+      const now = performance.now() / 1000;
+      const offset = latest.t - latest.arrival;
+      if (smoothOffsetRef.current == null) {
+        smoothOffsetRef.current = offset;
+      } else {
+        const diff = offset - smoothOffsetRef.current;
+        if (Math.abs(diff) > 0.25) smoothOffsetRef.current = offset;
+        else smoothOffsetRef.current += diff * 0.08;
+      }
+      const renderT = now + smoothOffsetRef.current - INTERP_DELAY;
+
+      let prev = history[0];
+      let next = history[history.length - 1];
+      if (renderT <= prev.t) {
+        next = prev;
+      } else if (renderT < next.t) {
+        for (let i = history.length - 1; i > 0; i--) {
+          if (history[i - 1].t <= renderT) {
+            prev = history[i - 1];
+            next = history[i];
+            break;
+          }
+        }
+      } else {
+        prev =
+          history.length > 1 ? history[history.length - 2] : history[0];
+      }
+
+      const span = next.t - prev.t;
+      const alpha = span > 0 ? Math.max(0, Math.min(1, (renderT - prev.t) / span)) : 0;
+      const scene = interpolateSnapshots(prev.data, next.data, alpha, renderT);
+      drawScene(ctx, map, scene, { selfId, showSpawns });
+    };
+
+    raf = requestAnimationFrame(render);
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(raf);
+    };
+  }, [map, selfId, showSpawns, snapshotsRef]);
+
+  // Pull the latest authoritative snapshot for aiming / self position.
+  const getLatest = useCallback(() => {
+    const history = snapshotsRef.current;
+    if (!history || history.length === 0) return null;
+    return history[history.length - 1].data;
+  }, [snapshotsRef]);
+
   useEffect(() => {
     if (!canControl) return;
+
+    function onDocumentPointerDown(event) {
+      const isChat =
+        event.target &&
+        event.target.closest &&
+        !!event.target.closest(".speech-input-wrapper");
+      chatIntentRef.current = isChat;
+      if (!isChat) {
+        const speech = document.getElementById("speechInput");
+        if (speech && document.activeElement === speech) speech.blur();
+      }
+    }
+
+    document.addEventListener("pointerdown", onDocumentPointerDown, true);
+    return () =>
+      document.removeEventListener("pointerdown", onDocumentPointerDown, true);
+  }, [canControl]);
+
+  // Ensure the chat box never steals WASD when a match begins.
+  useEffect(() => {
+    if (!canControl) return;
+    chatIntentRef.current = false;
+    const speech = document.getElementById("speechInput");
+    if (speech && document.activeElement === speech) speech.blur();
+  }, [canControl]);
+
+  useEffect(() => {
+    if (!canControl) return;
+
+    function onKeyDown(event) {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target;
+      const speech = document.getElementById("speechInput");
+      const isSpeechTarget =
+        target === speech ||
+        (target && target.id === "speechInput") ||
+        (target &&
+          target.closest &&
+          !!target.closest(".speech-input-wrapper"));
+
+      if (isSpeechTarget && chatIntentRef.current) {
+        if (event.code === "Escape") {
+          event.preventDefault();
+          speech?.blur();
+          chatIntentRef.current = false;
+        }
+        return;
+      }
+      if (isTypingTarget(target) && !isSpeechTarget) return;
+
+      const action = KEY_BINDINGS[event.code] || KEY_BINDINGS[event.key];
+      if (!action) return;
+      event.preventDefault();
+      if (isSpeechTarget && speech) {
+        // Focus ended up in chat without the user clicking it (page autofocus
+        // or lobby focus carry-over): return keyboard control to the arena.
+        speech.blur();
+      }
+      if (inputRef.current[action]) return;
+      inputRef.current[action] = true;
+      sendInput(true);
+    }
+
+    function onKeyUp(event) {
+      const action = KEY_BINDINGS[event.code] || KEY_BINDINGS[event.key];
+      if (!action) return;
+      if (!inputRef.current[action]) return;
+      event.preventDefault();
+      inputRef.current[action] = false;
+      sendInput(true);
+    }
+
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keyup", onKeyUp, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keyup", onKeyUp, true);
+    };
+  }, [canControl, sendInput]);
+
+  useEffect(() => {
+    if (!canControl) return;
+
     function onPointerMove(event) {
       if (!pointerDownRef.current && event.pointerType === "touch") return;
       const canvas = canvasRef.current;
-      const snap = snapshotRef.current;
+      const snap = getLatest();
       if (!canvas || !snap) return;
       const self = snap.players?.find((player) => player.id === selfId);
       if (!self) return;
@@ -412,66 +674,33 @@ function BounceCanvasStage({
         inputRef.current.aimX = dx / len;
         inputRef.current.aimY = dy / len;
         const now = Date.now();
-        if (now - lastAimSentRef.current > 33) {
+        if (now - lastAimSentRef.current > 20) {
           lastAimSentRef.current = now;
-          sendInput();
+          sendInput(true);
         }
       }
     }
-    window.addEventListener("pointermove", onPointerMove, { passive: true });
-    return () => window.removeEventListener("pointermove", onPointerMove);
-  }, [canControl, selfId, map.width, map.height, sendInput]);
 
-  useEffect(() => {
-    if (!canControl) return;
-
-    function onKeyDown(event) {
-      if (isTypingTarget(event.target)) return;
-      if (event.ctrlKey || event.metaKey || event.altKey) return;
-      const action = KEY_BINDINGS[event.code] || KEY_BINDINGS[event.key];
-      if (!action) return;
-      event.preventDefault();
-      if (inputRef.current[action]) return;
-      inputRef.current[action] = true;
-      sendInput(true);
-    }
-
-    function onKeyUp(event) {
-      if (isTypingTarget(event.target)) return;
-      const action = KEY_BINDINGS[event.code] || KEY_BINDINGS[event.key];
-      if (!action) return;
-      event.preventDefault();
-      if (!inputRef.current[action]) return;
-      inputRef.current[action] = false;
-      sendInput(true);
-    }
-
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("keyup", onKeyUp);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("keyup", onKeyUp);
-    };
-  }, [canControl, sendInput]);
-
-  // Release special if the canvas/pointer-up happens outside the arena.
-  useEffect(() => {
-    if (!canControl) return;
     function onPointerUp() {
-      if (!inputRef.current.special) return;
+      if (!inputRef.current.special) {
+        pointerDownRef.current = false;
+        return;
+      }
       pointerDownRef.current = false;
       inputRef.current.special = false;
       sendInput(true);
     }
+
+    window.addEventListener("pointermove", onPointerMove, { passive: true });
     window.addEventListener("pointerup", onPointerUp);
     window.addEventListener("pointercancel", onPointerUp);
     return () => {
+      window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerUp);
     };
-  }, [canControl, sendInput]);
+  }, [canControl, selfId, map.width, map.height, sendInput, getLatest]);
 
-  // Reset client-side input when control is lost or mode resets.
   useEffect(() => {
     if (canControl) return;
     inputRef.current.up = false;
@@ -486,13 +715,15 @@ function BounceCanvasStage({
     if (!canControl) return;
     if (event.button !== undefined && event.button !== 0) return;
     event.preventDefault();
+    const speech = document.getElementById("speechInput");
+    if (speech && document.activeElement === speech) speech.blur();
+    chatIntentRef.current = false;
     pointerDownRef.current = true;
-    const canvas = canvasRef.current;
-    const snap = snapshotRef.current;
-    if (canvas && snap) {
+    const snap = getLatest();
+    if (snap) {
       const self = snap.players?.find((player) => player.id === selfId);
       if (self) {
-        const rect = canvas.getBoundingClientRect();
+        const rect = event.currentTarget.getBoundingClientRect();
         const x = ((event.clientX - rect.left) / rect.width) * map.width;
         const y = ((event.clientY - rect.top) / rect.height) * map.height;
         const dx = x - self.x;
@@ -521,6 +752,7 @@ function BounceCanvasStage({
       <canvas
         ref={canvasRef}
         className="bounce-canvas"
+        tabIndex={-1}
         onPointerDown={onCanvasPointerDown}
       />
       {isPhoneDevice && (
@@ -565,8 +797,10 @@ function BounceCanvasStage({
           </div>
         </div>
       )}
-      {canControl && !snapshot && (
-        <div className="bounce-waiting">{modeInfo.description}</div>
+      {canControl && (
+        <div className="bounce-waiting bounce-waiting-hidden">
+          {modeInfo.description}
+        </div>
       )}
     </div>
   );

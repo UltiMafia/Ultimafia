@@ -485,7 +485,7 @@ const learnGameDescriptions = [
       {
         type: "paragraph",
         content:
-          "Inspired by bonk.io, created and developed by Chaz. Physics model based on bonk.io's Box2DWeb build (github.com/bonk-io/bonk1-box2d, a port of Box2DFlash by Boris the Brave). Bundled maps are adapted from layouts by Chaz, JonesReal and Fantao, credited individually in the map browser.",
+          "Inspired by bonk.io, created and developed by Chaz. Physics model based on bonk.io's Box2DWeb build (github.com/bonk-io/bonk1-box2d, a port of Box2DFlash by Boris the Brave). Bundled maps are reconstructed from the original bonk.io maps by Chaz, JonesReal and Fantao, credited individually in the map browser.",
       },
     ],
   },

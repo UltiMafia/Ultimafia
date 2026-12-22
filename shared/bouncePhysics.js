@@ -1,13 +1,13 @@
 // Deterministic 2D physics for UltiMafia's Bounce game type.
 //
-// Bonk.io's original physics is a modified Box2DWeb build
+// bonk.io's original physics is a modified Box2DWeb build
 // (https://github.com/bonk-io/bonk1-box2d, based on Box2DFlash by Boris the
 // Brave). Its maps are Box2D rigid bodies (rectangles, circles and polygons)
-// with density, friction, restitution and drag. This module implements a
-// compact circle-vs-body physics simulation tuned to the constants measured
-// from bonk.io gameplay (gravity ~380 px/s^2, ~30 physics steps/second, heavy
-// mode mass multiplier and slower acceleration), and adds the game rules:
-// heavy mode, arrows, death arrows, grapple and last-ball-standing rounds.
+// with density, friction, restitution, joints and drag. This module implements
+// a compact circle-vs-body physics simulation tuned to measured bonk.io
+// constants (gravity, heavy mass/acceleration, speed cap, grip/slide and
+// restitution) and adds the game rules: heavy mode, rotating platforms,
+// arrows, death arrows, grapple and last-ball-standing rounds.
 //
 // The simulation is a pure function of state + inputs + fixed dt, so it can
 // also be unit tested without sockets or a database.
@@ -19,26 +19,32 @@ const {
   getShapeVelocity,
 } = require("./bounceMaps");
 
-const PLAYER_RADIUS = 18;
-const GRAVITY = 380;
-const MOVE_ACCEL = 1250;
-const MAX_SPEED = 365;
+const PLAYER_RADIUS = 20;
+const GRAVITY = 620;
+const MOVE_ACCEL = 1800;
+const MAX_SPEED = 820;
 const HEAVY_MASS = 5;
-const HEAVY_ACCEL_MULT = 0.28;
-const HEAVY_SPEED = 155;
-const GROUND_GRIP = 9;
-const AIR_DAMPING = 0.06;
+const BASE_PLAYER_MASS = Math.PI * PLAYER_RADIUS * PLAYER_RADIUS;
+const HEAVY_ACCEL_MULT = 1.0;
+const SLIDE_SPEED = 500;
+const GRIP = 150;
+const GRIP_RUNNING = 30;
+const FRICTION_SCALE = 0.2;
 const PLAYER_RESTITUTION = 0.95;
-const ARROW_RADIUS = 6;
-const ARROW_MIN_SPEED = 460;
-const ARROW_MAX_SPEED = 920;
+const ARROW_RADIUS = 7;
+const ARROW_MIN_SPEED = 900;
+const ARROW_MAX_SPEED = 1550;
 const ARROW_LIFETIME = 6;
 const ARROW_CHARGE_TIME = 1.0;
 const ARROW_MIN_CHARGE = 0.12;
-const GRAPPLE_RANGE = 300;
+const GRAPPLE_RANGE = 420;
 const GRAPPLE_COOLDOWN = 0.45;
 const ROUND_INTERMISSION = 2.4;
-const MAX_SPEED_HARD_CAP = 1100;
+const MAX_SPEED_HARD_CAP = 1500;
+const MAX_ANGULAR_SPEED = 24;
+const KILL_MARGIN_SIDE = 160;
+const KILL_MARGIN_BOTTOM = 80;
+const KILL_TOP = -260;
 const PLAYER_COLORS = [
   "#4dabf7",
   "#ff6b6b",
@@ -102,18 +108,58 @@ function closestPointOnSegment(px, py, ax, ay, bx, by) {
   return { x: cx, y: cy, dx, dy, dist: Math.hypot(dx, dy) };
 }
 
+function shapeArea(shape) {
+  if (shape.type === "rect") return shape.width * shape.height;
+  if (shape.type === "circle") return Math.PI * shape.radius * shape.radius;
+  if (shape.type === "poly") {
+    let sum = 0;
+    const pts = shape.points;
+    for (let i = 0; i < pts.length; i++) {
+      const [x1, y1] = pts[i];
+      const [x2, y2] = pts[(i + 1) % pts.length];
+      sum += x1 * y2 - x2 * y1;
+    }
+    return Math.abs(sum) / 2;
+  }
+  return 0;
+}
+
+function shapeInertiaAboutCenter(shape, mass) {
+  if (shape.type === "rect") {
+    return (mass * (shape.width * shape.width + shape.height * shape.height)) / 12;
+  }
+  if (shape.type === "circle") {
+    return (mass * shape.radius * shape.radius) / 2;
+  }
+  if (shape.type === "poly") {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const [x, y] of shape.points) {
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
+    }
+    return (mass * ((maxX - minX) ** 2 + (maxY - minY) ** 2)) / 12;
+  }
+  return mass;
+}
+
 /**
- * Circle vs shape contact in the shape's local frame.
+ * Circle vs shape contact. tf has { x, y, angle, scale }.
  * Returns { nx, ny, pen } with normal pointing from shape to circle center.
  */
 function circleShapeContact(cx, cy, radius, shape, tf) {
   const [lx, ly] = worldToLocal(cx, cy, tf.x, tf.y, tf.angle);
+  const scale = tf.scale == null ? 1 : tf.scale;
 
   if (shape.type === "circle") {
     const dx = lx;
     const dy = ly;
     const dist = Math.hypot(dx, dy);
-    const minDist = radius + shape.radius;
+    const minDist = radius + shape.radius * scale;
     if (dist >= minDist) return null;
     let nx;
     let ny;
@@ -129,8 +175,8 @@ function circleShapeContact(cx, cy, radius, shape, tf) {
   }
 
   if (shape.type === "rect") {
-    const hx = shape.width / 2;
-    const hy = shape.height / 2;
+    const hx = (shape.width * scale) / 2;
+    const hy = (shape.height * scale) / 2;
     const clx = clamp(lx, -hx, hx);
     const cly = clamp(ly, -hy, hy);
     const dx = lx - clx;
@@ -148,7 +194,6 @@ function circleShapeContact(cx, cy, radius, shape, tf) {
       nly = dy / dist;
       pen = radius - dist;
     } else {
-      // Center is inside the rectangle: push out through the nearest edge.
       const toLeft = lx + hx;
       const toRight = hx - lx;
       const toTop = ly + hy;
@@ -174,7 +219,7 @@ function circleShapeContact(cx, cy, radius, shape, tf) {
   }
 
   if (shape.type === "poly") {
-    const vertices = shape.points;
+    const vertices = shape.points.map(([x, y]) => [x * scale, y * scale]);
     const inside = pointInPolygon(lx, ly, vertices);
     let best = null;
     let centroidX = 0;
@@ -196,7 +241,6 @@ function circleShapeContact(cx, cy, radius, shape, tf) {
         const len = Math.hypot(ex, ey) || 1;
         let nxEdge = -ey / len;
         let nyEdge = ex / len;
-        // Make the edge normal point away from the polygon interior.
         const mx = (ax + bx) / 2;
         const my = (ay + by) / 2;
         if ((mx - centroidX) * nxEdge + (my - centroidY) * nyEdge < 0) {
@@ -234,14 +278,16 @@ function circleShapeContact(cx, cy, radius, shape, tf) {
 
 function closestSurfacePoint(cx, cy, shape, tf) {
   const [lx, ly] = worldToLocal(cx, cy, tf.x, tf.y, tf.angle);
+  const scale = tf.scale == null ? 1 : tf.scale;
 
   if (shape.type === "circle") {
+    const radius = shape.radius * scale;
     const dist = Math.hypot(lx, ly);
     if (dist < 1e-6) {
-      const [wx, wy] = localToWorld(0, shape.radius, tf.x, tf.y, tf.angle);
-      return { x: wx, y: wy, dist: shape.radius };
+      const [wx, wy] = localToWorld(0, radius, tf.x, tf.y, tf.angle);
+      return { x: wx, y: wy, dist: radius };
     }
-    const ratio = shape.radius / dist;
+    const ratio = radius / dist;
     const [wx, wy] = localToWorld(
       lx * ratio,
       ly * ratio,
@@ -249,20 +295,17 @@ function closestSurfacePoint(cx, cy, shape, tf) {
       tf.y,
       tf.angle
     );
-    return { x: wx, y: wy, dist: Math.abs(dist - shape.radius) };
+    return { x: wx, y: wy, dist: Math.abs(dist - radius) };
   }
 
   if (shape.type === "rect") {
-    const hx = shape.width / 2;
-    const hy = shape.height / 2;
+    const hx = (shape.width * scale) / 2;
+    const hy = (shape.height * scale) / 2;
     const clx = clamp(lx, -hx, hx);
     const cly = clamp(ly, -hy, hy);
     let px = clx;
     let py = cly;
-    let intX = lx;
-    let intY = ly;
     if (lx === clx && ly === cly) {
-      // Player center is inside the platform: nearest edge point.
       const options = [
         [-hx, cly],
         [hx, cly],
@@ -278,11 +321,11 @@ function closestSurfacePoint(cx, cy, shape, tf) {
       py = best.y;
     }
     const [wx, wy] = localToWorld(px, py, tf.x, tf.y, tf.angle);
-    return { x: wx, y: wy, dist: Math.hypot(px - intX, py - intY) };
+    return { x: wx, y: wy, dist: Math.hypot(px - lx, py - ly) };
   }
 
   if (shape.type === "poly") {
-    const vertices = shape.points;
+    const vertices = shape.points.map(([x, y]) => [x * scale, y * scale]);
     let best = null;
     for (let i = 0; i < vertices.length; i++) {
       const [ax, ay] = vertices[i];
@@ -308,6 +351,7 @@ class BounceWorld {
     );
     this.roundTime = Math.max(0, Number(options.roundTime) || 0);
     this.time = 0;
+    this.roundClock = 0;
     this.round = 1;
     this.phase = "playing";
     this.winnerId = null;
@@ -318,6 +362,45 @@ class BounceWorld {
     this.arrows = [];
     this.nextArrowId = 1;
     this.players = new Map();
+    this.bodies = new Map();
+
+    // Group shape fixtures that share a dynamic body into a single rigid body.
+    for (const shape of this.map.shapes) {
+      if (!shape.bodyId) continue;
+      let body = this.bodies.get(shape.bodyId);
+      if (!body) {
+        body = {
+          id: shape.bodyId,
+          pivot: { x: shape.pivot.x, y: shape.pivot.y },
+          theta: 0,
+          omega: shape.angularVelocity || 0,
+          initialOmega: shape.angularVelocity || 0,
+          angularDamping: shape.angularDamping || 0,
+          angularStiffness: shape.angularStiffness || 0,
+          gravityScale: shape.gravityScale == null ? 1 : shape.gravityScale,
+          boundsX: shape.boundsX || null,
+          shapes: [],
+          mass: 0,
+          inertia: 0,
+        };
+        this.bodies.set(shape.bodyId, body);
+      }
+      const density = shape.density == null ? 0.3 : shape.density;
+      const mass = shapeArea(shape) * density;
+      const rx = shape.x - body.pivot.x;
+      const ry = shape.y - body.pivot.y;
+      body.mass += mass;
+      body.inertia +=
+        shapeInertiaAboutCenter(shape, mass) + mass * (rx * rx + ry * ry);
+      body.shapes.push(shape);
+      // The body stores the first-defined initial velocity/damping.
+      if (shape.pivot) body.pivot = { ...body.pivot };
+    }
+    for (const body of this.bodies.values()) {
+      if (!body.inertia || !Number.isFinite(body.inertia)) {
+        body.inertia = Math.max(1, body.mass * 100);
+      }
+    }
 
     const roster = Array.isArray(options.players) ? options.players : [];
     roster.forEach((entry, index) => {
@@ -336,7 +419,7 @@ class BounceWorld {
         charge: 0,
         cooldown: 0,
         grounded: false,
-        groundFriction: 0.4,
+        groundContact: null,
         grapple: null,
         roundWins: 0,
         prevSpecial: false,
@@ -411,8 +494,14 @@ class BounceWorld {
     this.phase = "playing";
     this.winnerId = null;
     this.roundTimeLeft = this.roundTime || Infinity;
+    this.roundClock = 0;
     this.arrows = [];
     this.events = [];
+
+    for (const body of this.bodies.values()) {
+      body.theta = 0;
+      body.omega = body.initialOmega;
+    }
 
     let index = 0;
     for (const player of this.players.values()) {
@@ -426,6 +515,7 @@ class BounceWorld {
       player.charge = 0;
       player.cooldown = 0;
       player.grounded = false;
+      player.groundContact = null;
       player.grapple = null;
       player.prevSpecial = false;
       player.input.special = false;
@@ -456,6 +546,46 @@ class BounceWorld {
     player.cooldown = Math.max(player.cooldown || 0, cooldown);
   }
 
+  dynamicTransform(shape, body = this.bodies.get(shape.bodyId)) {
+    if (!body) return { x: shape.x, y: shape.y, angle: shape.angle || 0, scale: 1 };
+    const c = Math.cos(body.theta);
+    const s = Math.sin(body.theta);
+    const rx = shape.x - body.pivot.x;
+    const ry = shape.y - body.pivot.y;
+    return {
+      x: body.pivot.x + rx * c - ry * s,
+      y: body.pivot.y + rx * s + ry * c,
+      angle: (shape.angle || 0) + body.theta,
+      scale: 1,
+    };
+  }
+
+  shapeTransform(shape, time) {
+    if (shape.bodyId) return this.dynamicTransform(shape);
+    return getShapeTransform(shape, time);
+  }
+
+  // Velocity of the material point of a shape at world point (wx, wy).
+  shapePointVelocity(shape, tf, wx, wy, time) {
+    if (shape.bodyId) {
+      const body = this.bodies.get(shape.bodyId);
+      if (!body) return { x: 0, y: 0 };
+      const rx = wx - body.pivot.x;
+      const ry = wy - body.pivot.y;
+      return { x: -body.omega * ry, y: body.omega * rx };
+    }
+    const lv = getShapeVelocity(shape, time);
+    let vx = lv.x || 0;
+    let vy = lv.y || 0;
+    if (lv.angular) {
+      const rx = wx - tf.x;
+      const ry = wy - tf.y;
+      vx += -lv.angular * ry;
+      vy += lv.angular * rx;
+    }
+    return { x: vx, y: vy };
+  }
+
   updateGrapple(player) {
     if (this.mode !== "Grapple") {
       player.grapple = null;
@@ -471,18 +601,18 @@ class BounceWorld {
     let best = null;
     for (const shape of this.map.shapes) {
       if (shape.death || shape.grapple === false) continue;
-      const tf = getShapeTransform(shape, this.time);
+      const tf = this.shapeTransform(shape, this.roundClock);
       const point = closestSurfacePoint(player.x, player.y, shape, tf);
       if (!point) continue;
       const dist = Math.hypot(point.x - player.x, point.y - player.y);
-      if (dist < 20 || dist > GRAPPLE_RANGE) continue;
+      if (dist < 24 || dist > GRAPPLE_RANGE) continue;
       if (!best || dist < best.dist) best = { ...point, dist };
     }
     if (best) {
       player.grapple = {
         x: best.x,
         y: best.y,
-        ropeLen: Math.max(52, best.dist),
+        ropeLen: Math.max(56, best.dist),
       };
       this.events.push({ type: "grapple", playerId: player.id });
     }
@@ -517,8 +647,144 @@ class BounceWorld {
     });
   }
 
+  integrateBodies(h) {
+    for (const body of this.bodies.values()) {
+      if (body.angularDamping) {
+        body.omega *= Math.exp(-body.angularDamping * h);
+      }
+      if (body.gravityScale && this.map.gravity) {
+        let torque = 0;
+        for (const shape of body.shapes) {
+          const tf = this.dynamicTransform(shape, body);
+          const rx = tf.x - body.pivot.x;
+          const density = shape.density == null ? 0.3 : shape.density;
+          const mass = shapeArea(shape) * density;
+          torque += rx * mass * this.map.gravity * body.gravityScale;
+        }
+        if (body.inertia > 0) body.omega += (torque / body.inertia) * h;
+      }
+      body.omega = clamp(body.omega, -MAX_ANGULAR_SPEED, MAX_ANGULAR_SPEED);
+      const prevTheta = body.theta;
+      body.theta += body.omega * h;
+      if (body.boundsX) {
+        const mainShape = body.shapes[0];
+        const center = this.dynamicTransform(mainShape, body);
+        if (center.x < body.boundsX[0] || center.x > body.boundsX[1]) {
+          body.theta = prevTheta;
+          body.omega = -body.omega;
+        }
+      }
+      if (body.angularStiffness > 0) {
+        const maxDelta = body.angularStiffness * h;
+        if (Math.abs(body.omega) <= maxDelta) body.omega = 0;
+        else body.omega -= Math.sign(body.omega) * maxDelta;
+      }
+    }
+  }
+
+  applyGroundGrip(player, h) {
+    const contact = player.groundContact;
+    if (!contact || !player.alive) return;
+    const { shape, nx, ny, cx, cy } = contact;
+    const tx = -ny;
+    const ty = nx;
+    const sv = this.shapePointVelocity(shape, contact.tf, cx, cy, this.roundClock);
+    const vt = (player.vx - sv.x) * tx + (player.vy - sv.y) * ty;
+    const runDir = (player.input.right ? 1 : 0) - (player.input.left ? 1 : 0);
+    const gripMode =
+      runDir * tx * vt > 0 || Math.abs(vt) > SLIDE_SPEED
+        ? GRIP_RUNNING
+        : GRIP;
+    const friction = shape.friction == null ? 0.5 : shape.friction;
+    const factor = 1 - Math.exp(-friction * FRICTION_SCALE * gripMode * h);
+    const dv = vt * factor;
+    player.vx -= dv * tx;
+    player.vy -= dv * ty;
+
+    if (shape.bodyId) {
+      const body = this.bodies.get(shape.bodyId);
+      if (body && body.inertia > 0) {
+        const playerMass =
+          BASE_PLAYER_MASS * (player.input.heavy ? HEAVY_MASS : 1);
+        const jx = playerMass * dv * tx;
+        const jy = playerMass * dv * ty;
+        const rx = cx - body.pivot.x;
+        const ry = cy - body.pivot.y;
+        const torque = rx * jy - ry * jx;
+        body.omega = clamp(
+          body.omega + torque / body.inertia,
+          -MAX_ANGULAR_SPEED,
+          MAX_ANGULAR_SPEED
+        );
+      }
+    }
+  }
+
+  resolveShapeCollision(player, shape, tf, subTime) {
+    const contact = circleShapeContact(player.x, player.y, player.r, shape, tf);
+    if (!contact) return;
+
+    if (shape.death) {
+      this.killPlayer(player, "hazard");
+      return;
+    }
+
+    const { nx, ny, pen } = contact;
+    player.x += nx * pen;
+    player.y += ny * pen;
+
+    // Contact point on the shape surface.
+    const cx = player.x - nx * player.r;
+    const cy = player.y - ny * player.r;
+    const sv = this.shapePointVelocity(shape, tf, cx, cy, subTime);
+    const rvx = player.vx - sv.x;
+    const rvy = player.vy - sv.y;
+    const vn = rvx * nx + rvy * ny;
+    const playerMass =
+      BASE_PLAYER_MASS * (player.input.heavy ? HEAVY_MASS : 1);
+    const bounce = shape.bounce == null ? 0.8 : shape.bounce;
+    // Box2D rests below a restitution threshold; without this a bouncy map
+    // never lets balls settle or get ground grip.
+    const e = Math.abs(vn) < 60 ? 0 : bounce;
+
+    if (vn < 0) {
+      if (shape.bodyId) {
+        const body = this.bodies.get(shape.bodyId);
+        const rx = cx - body.pivot.x;
+        const ry = cy - body.pivot.y;
+        const cross = rx * ny - ry * nx;
+        const denom =
+          1 / playerMass + (body.inertia > 0 ? (cross * cross) / body.inertia : 0);
+        const j = (-(1 + e) * vn) / denom;
+        player.vx += (j / playerMass) * nx;
+        player.vy += (j / playerMass) * ny;
+        if (body.inertia > 0) {
+          body.omega = clamp(
+            body.omega - (j * cross) / body.inertia,
+            -MAX_ANGULAR_SPEED,
+            MAX_ANGULAR_SPEED
+          );
+        }
+      } else {
+        const j = -(1 + e) * vn;
+        player.vx += j * nx;
+        player.vy += j * ny;
+      }
+    }
+
+    if (ny < -0.35) {
+      if (
+        !player.groundContact ||
+        (shape.friction || 0.5) >
+          (player.groundContact.shape.friction || 0.5)
+      ) {
+        player.groundContact = { shape, tf, nx, ny, cx, cy };
+      }
+    }
+  }
+
   step(dt) {
-    const delta = clamp(Number(dt) || 1 / 30, 0.001, 0.1);
+    const delta = clamp(Number(dt) || 1 / 60, 0.001, 0.1);
 
     if (this.phase === "intermission") {
       this.intermissionTimer -= delta;
@@ -535,6 +801,7 @@ class BounceWorld {
     if (this.phase !== "playing") return;
 
     this.time += delta;
+    this.roundClock += delta;
 
     if (this.roundTime && Number.isFinite(this.roundTimeLeft)) {
       this.roundTimeLeft -= delta;
@@ -546,15 +813,12 @@ class BounceWorld {
 
     const substeps = 4;
     const h = delta / substeps;
-    const modesWithSpecial =
-      this.mode === "Arrows" ||
-      this.mode === "Death Arrows" ||
-      this.mode === "Grapple";
 
-    // Per-tick special handling (charge and release).
+    // Per-tick special handling (charge and release / grapple).
     for (const player of this.players.values()) {
       if (!player.alive) continue;
-      if (player.cooldown > 0) player.cooldown = Math.max(0, player.cooldown - delta);
+      if (player.cooldown > 0)
+        player.cooldown = Math.max(0, player.cooldown - delta);
       player.heavy = Boolean(player.input.heavy);
       if (this.mode === "Arrows" || this.mode === "Death Arrows") {
         if (player.input.special) {
@@ -566,7 +830,7 @@ class BounceWorld {
           player.charge = 0;
         }
         player.prevSpecial = player.input.special;
-      } else if (modesWithSpecial) {
+      } else if (this.mode === "Grapple") {
         player.charge = 0;
         player.prevSpecial = player.input.special;
         this.updateGrapple(player);
@@ -577,15 +841,13 @@ class BounceWorld {
     }
 
     for (let substep = 0; substep < substeps; substep++) {
-      const subTime = this.time - delta + h * (substep + 1);
+      const subTime = this.roundClock - delta + delta * ((substep + 1) / substeps);
+
+      this.integrateBodies(h);
 
       // Integrate players.
       for (const player of this.players.values()) {
         if (!player.alive) continue;
-
-        if (player.cooldown > 0) {
-          player.cooldown = Math.max(0, player.cooldown - h);
-        }
 
         const input = player.input;
         let dx = (input.right ? 1 : 0) - (input.left ? 1 : 0);
@@ -596,38 +858,17 @@ class BounceWorld {
         }
 
         const heavy = Boolean(input.heavy);
-        const accel = MOVE_ACCEL * (heavy ? HEAVY_ACCEL_MULT : 1);
-        const maxSpeed = heavy ? HEAVY_SPEED : MAX_SPEED;
-        const oldVx = player.vx;
-        const oldVy = player.vy;
-        const oldSpeed = Math.hypot(oldVx, oldVy);
+        const mass = heavy ? HEAVY_MASS : 1;
+        const accel = (MOVE_ACCEL * (heavy ? HEAVY_ACCEL_MULT : 1)) / mass;
 
-        if (dx !== 0 || dy !== 0) {
-          player.vx += dx * accel * h;
-          player.vy += dy * accel * h;
-          const newSpeed = Math.hypot(player.vx, player.vy);
-          if (oldSpeed <= maxSpeed * 1.05 && newSpeed > maxSpeed) {
-            const scale = maxSpeed / newSpeed;
-            player.vx *= scale;
-            player.vy *= scale;
-          }
-        }
-
+        if (dx !== 0) player.vx += dx * accel * h;
+        if (dy !== 0) player.vy += dy * accel * h;
         if (this.map.gravity > 0) {
           player.vy += this.map.gravity * h;
         }
 
-        if (player.grounded) {
-          const friction = player.groundFriction;
-          const damping = (dx !== 0 ? 2.2 : GROUND_GRIP) * friction;
-          const factor = Math.exp(-damping * h);
-          player.vx *= factor;
-        } else {
-          const factor = Math.exp(-AIR_DAMPING * h);
-          player.vx *= factor;
-          player.vy *= factor;
-        }
-
+        player.vx = clamp(player.vx, -MAX_SPEED, MAX_SPEED);
+        player.vy = clamp(player.vy, -MAX_SPEED, MAX_SPEED);
         const speed = Math.hypot(player.vx, player.vy);
         if (speed > MAX_SPEED_HARD_CAP) {
           const scale = MAX_SPEED_HARD_CAP / speed;
@@ -659,63 +900,22 @@ class BounceWorld {
         }
 
         player.grounded = false;
-        player.groundFriction = 0.4;
+        player.groundContact = null;
 
-        // Circle vs map shapes.
         for (const shape of this.map.shapes) {
-          const tf = getShapeTransform(shape, subTime);
-          const contact = circleShapeContact(
-            player.x,
-            player.y,
-            player.r,
-            shape,
-            tf
-          );
-          if (!contact) continue;
-
-          if (shape.death) {
-            this.killPlayer(player, "hazard");
-            break;
-          }
-
-          player.x += contact.nx * contact.pen;
-          player.y += contact.ny * contact.pen;
-
-          const sv = getShapeVelocity(shape, subTime);
-          let svx = sv.x;
-          let svy = sv.y;
-          if (sv.angular) {
-            const rx = player.x - tf.x;
-            const ry = player.y - tf.y;
-            svx += -sv.angular * ry;
-            svy += sv.angular * rx;
-          }
-
-          const rvx = player.vx - svx;
-          const rvy = player.vy - svy;
-          const vn = rvx * contact.nx + rvy * contact.ny;
-          if (vn < 0) {
-            const impulse = -(1 + shape.bounce) * vn;
-            player.vx += impulse * contact.nx;
-            player.vy += impulse * contact.ny;
-          }
-
-          if (contact.ny < -0.35) {
-            player.grounded = true;
-            player.groundFriction = Math.max(
-              player.groundFriction,
-              shape.friction || 0.4
-            );
-          }
+          if (!player.alive) break;
+          const tf = this.shapeTransform(shape, subTime);
+          this.resolveShapeCollision(player, shape, tf, subTime);
         }
 
-        // Bounds.
+        if (player.groundContact) player.grounded = true;
+
         if (
           player.alive &&
-          (player.x < -260 ||
-            player.x > this.map.width + 260 ||
-            player.y > this.map.height + 240 ||
-            player.y < -this.map.height * 2.5)
+          (player.x < -KILL_MARGIN_SIDE ||
+            player.x > this.map.width + KILL_MARGIN_SIDE ||
+            player.y > this.map.height + KILL_MARGIN_BOTTOM ||
+            player.y < KILL_TOP)
         ) {
           this.killPlayer(player, "fall");
         }
@@ -744,8 +944,10 @@ class BounceWorld {
             ny = 0;
           }
           const pen = minDist - dist;
-          const massA = a.heavy ? HEAVY_MASS : 1;
-          const massB = b.heavy ? HEAVY_MASS : 1;
+          const massA =
+            BASE_PLAYER_MASS * (a.input.heavy ? HEAVY_MASS : 1);
+          const massB =
+            BASE_PLAYER_MASS * (b.input.heavy ? HEAVY_MASS : 1);
           const invA = 1 / massA;
           const invB = 1 / massB;
           const totalInv = invA + invB;
@@ -773,6 +975,11 @@ class BounceWorld {
         }
       }
 
+      // Grip against the surface each player is standing on.
+      for (const player of this.players.values()) {
+        if (player.alive) this.applyGroundGrip(player, h);
+      }
+
       // Arrows.
       for (let i = this.arrows.length - 1; i >= 0; i--) {
         const arrow = this.arrows[i];
@@ -782,17 +989,16 @@ class BounceWorld {
           continue;
         }
         if (this.map.gravity > 0) {
-          arrow.vy += this.map.gravity * 0.1 * h;
+          arrow.vy += this.map.gravity * 0.08 * h;
         }
         arrow.x += arrow.vx * h;
         arrow.y += arrow.vy * h;
 
         if (
-          arrow.age > ARROW_LIFETIME ||
           arrow.x < -200 ||
           arrow.x > this.map.width + 200 ||
           arrow.y > this.map.height + 200 ||
-          arrow.y < -this.map.height * 2
+          arrow.y < -400
         ) {
           this.arrows.splice(i, 1);
           continue;
@@ -800,7 +1006,7 @@ class BounceWorld {
 
         let hitShape = false;
         for (const shape of this.map.shapes) {
-          const tf = getShapeTransform(shape, subTime);
+          const tf = this.shapeTransform(shape, subTime);
           const contact = circleShapeContact(
             arrow.x,
             arrow.y,
@@ -835,10 +1041,11 @@ class BounceWorld {
             const speed = Math.hypot(arrow.vx, arrow.vy) || 1;
             const nx = arrow.vx / speed;
             const ny = arrow.vy / speed;
-            const mass = hitPlayer.heavy ? HEAVY_MASS : 1;
-            const knock = (300 + 520 * arrow.charge) / Math.sqrt(mass);
+            const massFactor = hitPlayer.input.heavy ? HEAVY_MASS : 1;
+            const knock =
+              (460 + 900 * arrow.charge) / Math.sqrt(massFactor);
             hitPlayer.vx += nx * knock;
-            hitPlayer.vy += ny * knock - 70;
+            hitPlayer.vy += ny * knock - 90;
             this.events.push({
               type: "arrowHit",
               playerId: hitPlayer.id,
@@ -898,6 +1105,18 @@ class BounceWorld {
   }
 
   snapshot() {
+    const shapes = {};
+    for (const shape of this.map.shapes) {
+      if (shape.bodyId || shape.moving || shape.sink) {
+        const tf = this.shapeTransform(shape, this.roundClock);
+        shapes[shape.id] = {
+          x: Math.round(tf.x * 100) / 100,
+          y: Math.round(tf.y * 100) / 100,
+          angle: Math.round(tf.angle * 1000) / 1000,
+          scale: Math.round((tf.scale == null ? 1 : tf.scale) * 1000) / 1000,
+        };
+      }
+    }
     return {
       t: this.time,
       mode: this.mode,
@@ -914,6 +1133,7 @@ class BounceWorld {
           ? Math.max(0, Math.round(this.intermissionTimer * 10) / 10)
           : 0,
       winnerId: this.winnerId,
+      shapes,
       players: Array.from(this.players.values()).map((player) => ({
         id: player.id,
         name: player.name,
@@ -959,13 +1179,15 @@ module.exports = {
   MOVE_ACCEL,
   MAX_SPEED,
   HEAVY_MASS,
+  BASE_PLAYER_MASS,
   HEAVY_ACCEL_MULT,
-  HEAVY_SPEED,
+  SLIDE_SPEED,
+  GRIP,
+  GRIP_RUNNING,
   GRAPPLE_RANGE,
   ROUND_INTERMISSION,
   ARROW_RADIUS,
   PLAYER_COLORS,
-  // Exported for tests and the map editor renderer.
   circleShapeContact,
   closestSurfacePoint,
   worldToLocal,

@@ -207,9 +207,19 @@ export default function BounceMapEditor({
   function updateShape(id, patch) {
     updateMap((current) => ({
       ...current,
-      shapes: current.shapes.map((shape) =>
-        shape.id === id ? { ...shape, ...patch } : shape
-      ),
+      shapes: current.shapes.map((shape) => {
+        if (shape.id !== id) return shape;
+        const next = { ...shape, ...patch };
+        if (
+          shape.pivot &&
+          shape.pivot.x === shape.x &&
+          shape.pivot.y === shape.y &&
+          (patch.x !== undefined || patch.y !== undefined)
+        ) {
+          next.pivot = { x: next.x, y: next.y };
+        }
+        return next;
+      }),
     }));
   }
 

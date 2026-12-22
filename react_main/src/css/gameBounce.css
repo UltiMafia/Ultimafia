@@ -135,6 +135,10 @@
   pointer-events: none;
 }
 
+.bounce-waiting-hidden {
+  display: none;
+}
+
 .bounce-touch-controls {
   position: absolute;
   inset: auto 0 6px 0;
