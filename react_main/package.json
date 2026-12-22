@@ -70,6 +70,7 @@
     "test:lobby-count:browser": "rsbuild build --config rsbuild.lobby-count-test.config.ts && node test/run-lobby-count.cjs",
     "test:site-scroll:browser": "node test/run-site-scroll.cjs",
     "test:mobile-header:browser": "rsbuild build --config rsbuild.mobile-header-test.config.ts && node test/run-mobile-header.cjs",
+    "test:host-mobile:browser": "rsbuild build --config rsbuild.host-mobile-test.config.ts && node test/run-host-mobile.cjs",
     "test:user-search:browser": "rsbuild build --config rsbuild.user-search-test.config.ts && node test/run-user-search.cjs",
     "test:ready-check:browser": "rsbuild build --config rsbuild.ready-check-test.config.ts && node test/run-ready-check.cjs",
     "test:banned:browser": "rsbuild build --config rsbuild.banned-test.config.ts && node test/run-banned.cjs",

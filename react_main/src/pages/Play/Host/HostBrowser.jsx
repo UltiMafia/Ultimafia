@@ -19,10 +19,7 @@ import {
   Button,
   Divider,
   FormControl,
-  IconButton,
   InputLabel,
-  List,
-  ListItem,
   ListItemButton,
   ListItemIcon,
   ListItemText,
@@ -30,11 +27,9 @@ import {
   Paper,
   Select,
   Stack,
-  SwipeableDrawer,
   Tab,
   Tabs,
-  useTheme,
-  Grid,
+  TextField,
 } from "@mui/material";
 
 import GameIcon from "components/GameIcon";
@@ -47,15 +42,12 @@ export default function HostBrowser(props) {
 
   const [selSetup, setSelSetup] = useState(null);
   const [ishostGameDialogueOpen, setIshostGameDialogueOpen] = useState(false);
-  const [drawerOpen, setDrawerOpen] = useState(false);
-
   const [hostNavLabel, setHostNavLabel] = useState(defaultNavLabel);
   const [pageCount, setPageCount] = useState(1);
   const [setups, setSetups] = useState([]);
   const isMountedRef = useRef(true);
 
   const isPhoneDevice = useIsPhoneDevice();
-  const theme = useTheme();
   const errorAlert = useErrorAlert();
   const location = useLocation();
   const navigate = useNavigate();
@@ -142,18 +134,6 @@ export default function HostBrowser(props) {
         game: newValue,
       }).toString(),
     });
-    setDrawerOpen(false);
-  };
-
-  const toggleDrawer = (open) => (event) => {
-    if (
-      event &&
-      event.type === "keydown" &&
-      (event.key === "Tab" || event.key === "Shift")
-    ) {
-      return;
-    }
-    setDrawerOpen(open);
   };
 
   useEffect(() => {
@@ -294,6 +274,21 @@ export default function HostBrowser(props) {
     <Tabs
       value={hostNavLabel}
       onChange={(_, newValue) => onHostNavClick(newValue)}
+      variant="scrollable"
+      scrollButtons={isPhoneDevice ? false : "auto"}
+      allowScrollButtonsMobile={false}
+      aria-label="Setup lists"
+      sx={
+        isPhoneDevice
+          ? {
+              "& .MuiTab-root": {
+                minWidth: 0,
+                px: 1,
+                fontSize: "0.75rem",
+              },
+            }
+          : undefined
+      }
     >
       {hostButtonLabels.map((label) => (
         <Tab key={label} label={<div>{label}</div>} value={label} />
@@ -317,69 +312,6 @@ export default function HostBrowser(props) {
 
   return (
     <>
-      {isPhoneDevice && (
-        <>
-          <IconButton
-            edge="start"
-            color="inherit"
-            aria-label="menu"
-            onClick={toggleDrawer(true)}
-            sx={{
-              position: "fixed",
-              top: "50%",
-              left: 0,
-              zIndex: 1201,
-              visibility: drawerOpen ? "hidden" : "visible",
-              backgroundColor: theme.palette.secondary.main,
-              padding: "8px",
-              borderRadius: "50%",
-              boxShadow: "0px 2px 4px rgba(0, 0, 0, 0.2)",
-            }}
-          >
-            <GameIcon gameType={gameType} size={30} />
-          </IconButton>
-          <Paper
-            onClick={toggleDrawer(true)}
-            sx={{
-              position: "fixed",
-              top: 0,
-              left: 0,
-              height: "100%",
-              width: "10px",
-              backgroundColor: "transparent",
-              zIndex: 1200,
-              cursor: "pointer",
-            }}
-          />
-          <SwipeableDrawer
-            anchor="left"
-            open={drawerOpen}
-            onClose={toggleDrawer(false)}
-            onOpen={toggleDrawer(true)}
-            sx={{
-              width: 240,
-              flexShrink: 0,
-              [`& .MuiDrawer-paper`]: { width: 240, boxSizing: "border-box" },
-            }}
-          >
-            <List>
-              {ActiveGameTypes.map((game) => (
-                <ListItem key={game} disablePadding>
-                  <ListItemButton
-                    selected={gameType === game}
-                    onClick={() => handleListItemClick(game)}
-                  >
-                    <ListItemIcon aria-hidden="true">
-                      <GameIcon gameType={game} size={24} />
-                    </ListItemIcon>
-                    <ListItemText primary={game} />
-                  </ListItemButton>
-                </ListItem>
-              ))}
-            </List>
-          </SwipeableDrawer>
-        </>
-      )}
       <Stack
         direction="column"
         className="host"
@@ -387,50 +319,101 @@ export default function HostBrowser(props) {
           alignItems: "center",
         }}
       >
-        <Grid container spacing={1} sx={{ my: 1 }}>
-          <Grid item xs={6} md={4}>
-            <Paper sx={{ height: "100%" }}>
-              <div className="range-wrapper-slots">
-                <i className="fas fa-filter" />
-                Min slots
-                <input
-                  type="number"
-                  min={minSlots}
-                  max={Math.min(filters.maxSlots, maxSlots)}
-                  step={1}
-                  value={filters.minSlots}
-                  onChange={onMinSlotsChange}
-                />
-              </div>
-            </Paper>
-          </Grid>
-          <Grid item xs={6} md={4}>
-            <Paper sx={{ height: "100%" }}>
-              <div className="range-wrapper-slots">
-                Max slots
-                <input
-                  type="number"
-                  min={Math.max(filters.minSlots, minSlots)}
-                  max={maxSlots}
-                  step={1}
-                  value={filters.maxSlots}
-                  onChange={onMaxSlotsChange}
-                />
-              </div>
-            </Paper>
-          </Grid>
-          <Grid item xs={12} md={4}>
-            <Paper>
+        <Paper sx={{ p: 1.5, width: "100%" }}>
+          <Box
+            sx={{
+              display: "grid",
+              gridTemplateColumns: {
+                xs: "repeat(2, minmax(0, 1fr))",
+                md: "repeat(3, minmax(0, 1fr))",
+              },
+              gap: 1,
+            }}
+          >
+            {isPhoneDevice && (
+              <FormControl
+                size="small"
+                sx={{
+                  gridColumn: "1 / -1",
+                  "& .game-icon": { width: 22, height: 22 },
+                }}
+              >
+                <InputLabel id="host-game-label">Game</InputLabel>
+                <Select
+                  labelId="host-game-label"
+                  label="Game"
+                  value={gameType}
+                  onChange={(event) => handleListItemClick(event.target.value)}
+                  renderValue={(value) => (
+                    <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                      <GameIcon gameType={value} size={22} />
+                      <span>{value}</span>
+                    </Stack>
+                  )}
+                >
+                  {ActiveGameTypes.map((game) => (
+                    <MenuItem key={game} value={game}>
+                      <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                        <GameIcon gameType={game} size={22} />
+                        <span>{game}</span>
+                      </Stack>
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            )}
+            <TextField
+              label="Min slots"
+              type="number"
+              size="small"
+              value={filters.minSlots}
+              onChange={onMinSlotsChange}
+              slotProps={{
+                htmlInput: {
+                  min: minSlots,
+                  max: Math.min(filters.maxSlots, maxSlots),
+                  step: 1,
+                },
+              }}
+            />
+            <TextField
+              label="Max slots"
+              type="number"
+              size="small"
+              value={filters.maxSlots}
+              onChange={onMaxSlotsChange}
+              slotProps={{
+                htmlInput: {
+                  min: Math.max(filters.minSlots, minSlots),
+                  max: maxSlots,
+                  step: 1,
+                },
+              }}
+            />
+            <Box
+              sx={{
+                gridColumn: { xs: "1 / -1", md: "auto" },
+                minWidth: 0,
+              }}
+            >
               <SearchBar
                 value={filters.query}
                 placeholder="🔎 Setup Name or Role"
                 onInput={onSearchInput}
               />
-            </Paper>
-          </Grid>
-          <Grid item xs={12}>
-            <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap">
-              <FormControl size="small" sx={{ minWidth: 220 }}>
+            </Box>
+            <Stack
+              direction={{ xs: "column", md: "row" }}
+              spacing={1}
+              sx={{
+                gridColumn: "1 / -1",
+                alignItems: { md: "center" },
+              }}
+            >
+              <FormControl
+                size="small"
+                sx={{ width: { xs: "100%", md: 220 }, flexShrink: 0 }}
+              >
                 <InputLabel id="host-sort-by-label">Sort by</InputLabel>
                 <Select
                   labelId="host-sort-by-label"
@@ -447,19 +430,19 @@ export default function HostBrowser(props) {
                   ))}
                 </Select>
               </FormControl>
-              <FormControl size="small" sx={{ minWidth: 220 }}>
+              <Box sx={{ width: { xs: "100%", md: 220 }, minWidth: 0 }}>
                 <UserSearchSelect
                   value={filters.creatorName ?? ""}
                   onChange={onCreatorSelect}
                   placeholder="Filter by creator"
                 />
-              </FormControl>
+              </Box>
             </Stack>
-          </Grid>
-        </Grid>
+          </Box>
+        </Paper>
         <Box
           sx={{
-            alignSelf: "normal",
+            alignSelf: "stretch",
           }}
         >
           {hostNavTabs}
@@ -546,8 +529,6 @@ function SetupRow(props) {
   const user = useContext(UserContext);
   const isPhoneDevice = useIsPhoneDevice();
 
-  const favIconFormat = props.setup.favorite ? "fas" : "far";
-
   return (
     <Stack
       direction={isPhoneDevice ? "column-reverse" : "row"}
@@ -572,18 +553,22 @@ function SetupRow(props) {
       >
         <Setup setup={props.setup} />
       </Box>
-      <Stack
-        direction="row"
-        sx={{
-          alignItems: "center",
-          alignSelf: "stretch",
-          ml: isPhoneDevice ? undefined : "auto !important",
-        }}
-      >
-        {isPhoneDevice && user.loggedIn && (
-          <Button size="small" onClick={() => props.onSelect(props.setup)}>Host</Button>
-        )}
-        {user.loggedIn && (
+      {user.loggedIn && (
+        <Stack
+          direction="row"
+          sx={{
+            alignItems: "center",
+            justifyContent: isPhoneDevice ? "space-between" : undefined,
+            alignSelf: "stretch",
+            width: isPhoneDevice ? "100%" : undefined,
+            ml: isPhoneDevice ? undefined : "auto !important",
+          }}
+        >
+          {isPhoneDevice && (
+            <Button size="small" onClick={() => props.onSelect(props.setup)}>
+              Host
+            </Button>
+          )}
           <Box sx={{ ml: isPhoneDevice ? undefined : "auto" }}>
             <SetupManipulationButtons
               setup={props.setup}
@@ -593,8 +578,8 @@ function SetupRow(props) {
               onDel={props.onDel}
             />
           </Box>
-        )}
-      </Stack>
+        </Stack>
+      )}
     </Stack>
   );
 }
