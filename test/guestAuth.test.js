@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const Module = require("node:module");
+const { createHash } = require("node:crypto");
 const schemas = require("../db/schemas");
 const { createFingerprintMongo } = require("./helpers/fingerprintMongo");
 
@@ -7,7 +8,7 @@ const FP = { platform: "web", stable: "v2:gueststable", unstable: "v2:guestunsta
 
 describe("Guest sessions and conversion", function () {
   this.timeout(30000);
-  let database, models, router, guestHandler, authHandler;
+  let database, models, router, guestHandler, authHandler, diagnostics;
   let allowSignIn = true;
   const cacheUserInfoCalls = [];
   let identity = { uid: "new-uid", email: "new@example.test" };
@@ -117,7 +118,7 @@ describe("Guest sessions and conversion", function () {
     replace("passport-discord", { Strategy: class {} });
 
     reload("../modules/fingerprintBan");
-    reload("../modules/fingerprintDiagnostics");
+    diagnostics = reload("../modules/fingerprintDiagnostics");
     reload("../modules/fingerprintLogin");
     reload("../modules/userEvidence");
     reload("../modules/siteSettings");
@@ -198,6 +199,13 @@ describe("Guest sessions and conversion", function () {
     };
   }
 
+  function componentFingerprint({ canvas = "data:image/png;base64,AA==", userAgent = "test-agent", timeZone = "UTC", language = "en" } = {}) {
+    const stable = JSON.stringify({ platform: "Win32", hardwareConcurrency: 8, fonts: ["Arial"], canvas, webgl: null, screenSize: [1920, 1080], navigatorKeyCount: 72 });
+    const unstable = JSON.stringify({ userAgent, timeZone, timezoneOffset: 0, language, languages: [language] });
+    const hash = (value) => "v2:" + createHash("sha256").update(value).digest("hex");
+    return { platform: "web", stable: hash(stable), unstable: hash(unstable), components: { version: "web-v2", stable, unstable } };
+  }
+
   async function createGuest({ ip = "198.51.100.40", fingerprint = FP, session = {}, name } = {}) {
     const body = { fingerprint };
     if (name !== undefined) body.name = name;
@@ -229,6 +237,57 @@ describe("Guest sessions and conversion", function () {
     }).lean();
     assert.ok(diagnostic);
     assert.equal(diagnostic.expiresAt, undefined);
+  });
+
+  it("stores the restrict digest when a guest supplies a verified component snapshot", async function () {
+    const raw = componentFingerprint();
+    const { res } = await createGuest({ fingerprint: raw });
+    assert.equal(res.statusCode, 200);
+    const user = await models.User.findOne({ id: res.body.id }).lean();
+    assert.match(user.fingerprints[0].restrictDigest, /^v1:[0-9a-f]{64}$/);
+    const diagnostic = await models.FingerprintDiagnostic.findOne({ userId: res.body.id, source: "guest" }).select("+components").lean();
+    assert.ok(diagnostic.components);
+    assert.equal(diagnostic.components.stable.canvas, undefined);
+  });
+
+  it("allows only one concurrent guest for the same network and device evidence", async function () {
+    const [first, second] = await Promise.all([createGuest(), createGuest()]);
+    assert.deepEqual([first.res.statusCode, second.res.statusCode].sort(), [200, 403]);
+    assert.equal(await models.User.countDocuments({ guest: true }), 1);
+  });
+
+  it("allows only one concurrent guest for the same requested name", async function () {
+    const rawA = componentFingerprint({ canvas: "data:image/png;base64,AQ==", userAgent: "name-a" });
+    const rawB = componentFingerprint({ canvas: "data:image/png;base64,Ag==", userAgent: "name-b", timeZone: "America/New_York", language: "fr" });
+    const [first, second] = await Promise.all([
+      createGuest({ ip: "198.51.100.50", fingerprint: rawA, name: "SameName" }),
+      createGuest({ ip: "198.51.100.51", fingerprint: rawB, name: "SameName" }),
+    ]);
+    assert.deepEqual([first.res.statusCode, second.res.statusCode].sort(), [200, 422]);
+    const winner = first.res.statusCode === 200 ? first : second;
+    const loser = winner === first ? second : first;
+    assert.match(loser.res.body.nameError, /taken/i);
+    const user = await models.User.findOne({ id: winner.res.body.id }).select("+accountClaims").lean();
+    assert.ok(user.accountClaims.includes("name"));
+    assert.equal(await models.User.countDocuments({ guest: true }), 1);
+  });
+
+  it("records components for denied guest attempts without creating a user", async function () {
+    await models.User.create({
+      id: "existing",
+      name: "Existing",
+      ip: ["198.51.100.60"],
+    });
+    const raw = componentFingerprint({ canvas: "data:image/png;base64,BB==", userAgent: "denied-guest" });
+    const { res } = await createGuest({ ip: "198.51.100.60", fingerprint: raw });
+    assert.equal(res.statusCode, 403);
+    assert.equal(await models.User.countDocuments({ guest: true }), 0);
+    const row = await models.FingerprintDiagnostic.findOne({ source: "guest", outcome: "blocked-ip" })
+      .select("+components").lean();
+    assert.ok(row);
+    assert.equal(row.userId, undefined);
+    assert.ok(row.components);
+    assert.equal(row.components.stable.canvas, undefined);
   });
 
   it("lets a guest pick a name", async function () {
@@ -292,12 +351,50 @@ describe("Guest sessions and conversion", function () {
     const exact = await createGuest();
     assert.equal(exact.res.statusCode, 403);
     assert.match(exact.res.body, /not available on this device/);
-    // Stable-only match (different unstable) is still a banned device.
+    // A legacy stable-only record without a locale-bound digest is not a match.
     const partial = await createGuest({
       fingerprint: { ...FP, unstable: "v2:otherunstable" },
     });
-    assert.equal(partial.res.statusCode, 403);
+    assert.equal(partial.res.statusCode, 200);
     assert.equal(await models.User.countDocuments({ banned: true }), 1);
+  });
+
+  it("refuses a guest whose IP is used by another user", async function () {
+    await models.User.create({ id: "clean-ip", name: "CleanIP", ip: ["198.51.100.40"] });
+    const { res } = await createGuest();
+    assert.equal(res.statusCode, 403);
+    assert.match(res.body, /not available from this network/);
+    assert.equal(await models.User.countDocuments({ guest: true }), 0);
+  });
+
+  it("refuses a guest whose exact fingerprint matches another user", async function () {
+    await models.User.create({ id: "clean-fp", name: "CleanFP", fingerprints: [FP] });
+    const { res } = await createGuest();
+    assert.equal(res.statusCode, 403);
+    assert.match(res.body, /not available on this device/);
+    assert.equal(await models.User.countDocuments({ guest: true }), 0);
+  });
+
+  it("refuses a guest whose locale-bound core matches another user", async function () {
+    const reference = componentFingerprint({ canvas: "data:image/png;base64,AA==", userAgent: "reference-agent" });
+    const candidate = componentFingerprint({ canvas: "data:image/png;base64,BB==", userAgent: "candidate-agent" });
+    const inspected = diagnostics.inspectComponents(reference.components, reference);
+    assert.equal(inspected.componentStatus, "verified");
+    assert.ok(inspected.restrictDigest);
+    await models.User.create({
+      id: "clean-digest",
+      name: "CleanDigest",
+      fingerprints: [{
+        platform: reference.platform,
+        stable: reference.stable,
+        unstable: reference.unstable,
+        restrictDigest: inspected.restrictDigest,
+      }],
+    });
+    const { res } = await createGuest({ fingerprint: candidate });
+    assert.equal(res.statusCode, 403);
+    assert.match(res.body, /not available on this device/);
+    assert.equal(await models.User.countDocuments({ guest: true }), 0);
   });
 
   it("refuses a network used by a banned account", async function () {

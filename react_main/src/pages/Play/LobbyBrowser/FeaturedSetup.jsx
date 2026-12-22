@@ -39,7 +39,7 @@ export const FeaturedSetup = ({ featuredCategory, glowingHostButton }) => {
       )}
       <Paper>
         <Stack direction="row" spacing={0.5} padding={1}>
-          {user.loggedIn && !user.guest && (
+          {user.loggedIn && (
             <Button
               color="primary"
               sx={{ maxWidth: "4em" }}

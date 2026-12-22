@@ -16,6 +16,8 @@ const gameContext = require("../modules/gameContext");
 const pushNotifications = require("../modules/pushNotifications");
 const gameEventLog = require("../modules/gameEventLog");
 const { devApiEnabled } = require("../modules/devApi/policy");
+const guestPolicy = require("../modules/guestPolicy");
+const { isBlockedIP } = require("../modules/blockedIpRange");
 
 const serverId = Number(process.env.NODE_APP_INSTANCE) || 0;
 const port = Number(process.env.GAME_PORT || "3010") + serverId;
@@ -153,10 +155,13 @@ var retiring = false;
             user.socket = socket;
             user.settings = user.settings || {};
             // Connection evidence comes from the HTTP /connect call that minted
-            // this token. It drives the guest-vs-account seat priority rule.
+            // this token. It drives the guest-vs-account seat priority rule and
+            // binds this token to the one game/mode that /connect authorized.
             user.guest = !!user.guest;
             user.ip = evidence.ip || null;
             user.fingerprint = evidence.fingerprint || null;
+            user.authGameId = typeof evidence.gameId === "string" ? evidence.gameId : null;
+            user.joinMode = typeof evidence.joinMode === "string" ? evidence.joinMode : null;
             utils.remapCustomEmotes(user, userId);
             utils.remapCustomStickers(user, userId);
 
@@ -188,12 +193,53 @@ var retiring = false;
             // and authenticate with a token exactly like full accounts, so the
             // old unauthenticated guest-id join path is gone.
             if (!user || !user.id) return;
-            var isBot = !!(user.dev && info.isBot);
+            const wantsSpectate = info.spectate === true || info.spectate === "true";
+            const wantsBot = !!(user.dev && info.isBot);
+            const allowedModes = ["play", "spectate", "reconnect", "bot"];
+            if (user.authGameId !== gameId || !allowedModes.includes(user.joinMode)) {
+              socket.send("error", "Unable to join game.");
+              return;
+            }
+            if (wantsBot) {
+              if (user.joinMode !== "bot") {
+                socket.send("error", "Unable to join game.");
+                return;
+              }
+            } else if (user.joinMode === "play" && wantsSpectate) {
+              socket.send("error", "Unable to join game.");
+              return;
+            } else if (user.joinMode === "spectate" && !wantsSpectate) {
+              socket.send("error", "Unable to join game.");
+              return;
+            }
+            var isBot = wantsBot;
 
             if (isBot) {
               user.id = shortid.generate();
               user.name = null;
               user.avatar = false;
+            }
+
+            if (user.guest && !isBot) {
+              const currentGameId = await redis.inGame(user.id);
+              if (currentGameId !== gameId && !guestPolicy.guestsAllowedInGame(game)) {
+                socket.send(
+                  "error",
+                  game.settings && game.settings.competitive
+                    ? "Competitive games require an account. Sign in to play."
+                    : "You cannot join this game as a guest."
+                );
+                return;
+              }
+              const network = await guestPolicy.checkGuestNetwork(user.ip);
+              if (network.blocked) {
+                socket.send("error", guestPolicy.guestNetworkBlockMessage(network));
+                return;
+              }
+              if (user.ip && isBlockedIP(user.ip)) {
+                socket.send("error", "Guest play is not available from this network. Please sign in.");
+                return;
+              }
             }
 
             if (game.scheduled) {
@@ -224,7 +270,7 @@ var retiring = false;
             socket.logUserId = user.id;
             game.userJoin(user, {
               isBot: isBot,
-              spectate: info.spectate === true || info.spectate === "true",
+              spectate: wantsSpectate,
             });
           } catch (e) {
             logger.error(e);

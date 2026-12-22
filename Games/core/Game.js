@@ -1009,6 +1009,17 @@ module.exports = class Game {
         this.currentState == -1 &&
         !this.banned[user.id]
       ) {
+        // Direct initial seating must re-check guest eligibility and
+        // competitive rules even when a token reached the worker without the
+        // HTTP connect flow (other gates stay in seatBlockReason/takeSeat and
+        // the HTTP /connect route, which now issues game-bound tokens).
+        if (!isBot && (user.guest || this.competitive)) {
+          const reason = await this.seatBlockReason(user);
+          if (reason) {
+            user.send("error", reason);
+            return;
+          }
+        }
         const priority = await this.guestSeatPriority(user, isBot);
         if (!priority.allowed) {
           user.send("error", priority.reason);
@@ -5893,7 +5904,7 @@ module.exports = class Game {
       const userId = player.userId || player.user.id;
       if (userId) userIds.add(userId);
     }
-    let ok = true;
+    const failedIds = new Set();
     for (const userId of userIds) {
       try {
         await models.User.updateOne(
@@ -5901,11 +5912,12 @@ module.exports = class Game {
           { $inc: { guestGamesPlayed: 1 } }
         ).exec();
       } catch (e) {
-        ok = false;
+        failedIds.add(userId);
         logger.warn(`recordGuestGamesPlayed failed for ${userId}: ${e.message}`);
       }
     }
-    this._guestGamesRecorded = ok;
+    this._guestGamesFailedIds = failedIds;
+    this._guestGamesRecorded = failedIds.size === 0;
   }
 
   async endPostgame() {
@@ -6165,7 +6177,8 @@ module.exports = class Game {
               player.user.guest &&
               !this.isTutorial() &&
               countsForRankings &&
-              !this._guestGamesRecorded
+              !this._guestGamesRecorded &&
+              (!this._guestGamesFailedIds || this._guestGamesFailedIds.has(player.user.id))
                 ? 1
                 : 0,
             ...statIncrements,

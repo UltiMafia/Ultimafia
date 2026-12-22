@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useContext } from "react";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { ViewNavigate as Navigate, useViewNavigate as useNavigate } from "hooks/useViewActivity";
 import {
@@ -10,6 +10,7 @@ import {
   IconButton,
   Box,
   Paper,
+  Typography,
   useTheme,
   ListItemButton,
 } from "@mui/material";
@@ -32,9 +33,11 @@ import CreateBattleshipSetup from "./CreateBattleshipSetup";
 import CreateChessSetup from "./CreateChessSetup";
 
 import { ActiveGameTypes, DisabledGameTypes } from "Constants";
+import { UserContext } from "Contexts";
 import GameIcon from "components/GameIcon";
 
 export default function CreateSetup(props) {
+  const user = useContext(UserContext);
   const theme = useTheme();
   const defaultGameType = "Mafia";
   const location = useLocation();
@@ -70,6 +73,20 @@ export default function CreateSetup(props) {
     );
     setDrawerOpen(false);
   };
+
+  if (user.guest) {
+    return (
+      <Paper sx={{ p: 3, maxWidth: 560, mx: "auto", mt: 4 }}>
+        <Typography variant="h6" gutterBottom>
+          Setups are for accounts
+        </Typography>
+        <Typography variant="body2" color="text.secondary">
+          Guests can host games using existing setups, but creating or editing
+          setups requires an account.
+        </Typography>
+      </Paper>
+    );
+  }
 
   const toggleDrawer = (open) => (event) => {
     if (

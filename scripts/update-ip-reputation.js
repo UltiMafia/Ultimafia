@@ -12,6 +12,7 @@ const path = require("node:path");
 const { Readable } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
 const zlib = require("node:zlib");
+const { _internals: { parsePrefix } } = require("../modules/ipReputation");
 
 const DEFAULT_DIR = path.join(__dirname, "..", "data", "ip-reputation");
 const REQUEST_TIMEOUT_MS = 5 * 60 * 1000;
@@ -136,6 +137,22 @@ async function main() {
       }
       const stat = await fsp.stat(tmpPath);
       if (!stat.size) throw new Error(`Downloaded file is empty: ${job.name}`);
+      if (job.kind === "plain") {
+        const family = job.name.includes("ipv6") ? 6 : 4;
+        const content = await fsp.readFile(tmpPath, "utf8");
+        let valid = 0;
+        let invalid = 0;
+        for (const rawLine of content.split(/\r?\n/)) {
+          const line = rawLine.trim();
+          if (!line || line.startsWith("#")) continue;
+          const parsed = parsePrefix(line);
+          if (parsed && parsed.family === family) valid++;
+          else invalid++;
+        }
+        if (!valid || invalid) {
+          throw new Error(`Downloaded prefix list is malformed: ${job.name} (${valid} valid, ${invalid} invalid)`);
+        }
+      }
       results.push({ ...job, url, tmpPath, bytes: stat.size });
       console.log(`  downloaded ${job.name} (${stat.size} bytes)`);
     }

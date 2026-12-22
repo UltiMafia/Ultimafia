@@ -661,7 +661,8 @@ export default function Game(props) {
   // same settings. The server lets only the first click create it; anyone
   // whose click lands after that gets the existing lobby back and joins it.
   function onRehostClick() {
-    if (rehostPending || review || user.guest) return;
+    if (rehostPending || review) return;
+    if (tutorialGameRef.current && user.guest) return;
     setRehostPending(true);
 
     // A tutorial is rehosted exactly like Play again: the server closes this
@@ -2043,7 +2044,6 @@ export default function Game(props) {
       onJoinRehostClick: onJoinRehostClick,
       onRehostClick: onRehostClick,
       rehostPending: rehostPending,
-      isGuest: user.guest,
       rehostInviteSlots: rehostInviteSlots,
       setRehostInviteSlots: setRehostInviteSlots,
       dev: dev,
@@ -2234,7 +2234,7 @@ function RehostInvite({ priority = 0 }) {
           size="large"
           fullWidth
           data-testid="rehost-start"
-          disabled={game.rehostPending || game.isGuest}
+          disabled={game.rehostPending}
           onClick={game.onRehostClick}
           startIcon={<i className="fas fa-redo" />}
           sx={{ minHeight: 48, fontWeight: 700 }}
@@ -2247,9 +2247,7 @@ function RehostInvite({ priority = 0 }) {
           ? invite.hostName
             ? `Rehosted by ${invite.hostName}`
             : "This game was rehosted"
-          : game.isGuest
-            ? "Create an account to host games."
-            : "Same setup and settings. The first to click hosts the new lobby."}
+          : "Same setup and settings. The first to click hosts the new lobby."}
       </Typography>
     </Stack>
   );

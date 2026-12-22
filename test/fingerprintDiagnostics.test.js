@@ -26,14 +26,54 @@ describe("fingerprint diagnostics", function () {
     diagnostics?.restore();
     if (db) await db.close();
   });
-  it("matches a new client's unchanged v2 keys against a hash-only account", async function () {
+  it("matches exact and locale-bound restrict tiers against legacy and digest records", async function () {
     const raw = fixture();
     const fp = matcher.loaded.normalizeFingerprint(raw);
     const { components, ...keys } = raw;
     assert.deepEqual(fp, keys);
     await db.models.User.create({ id: "legacy", banned: true, fingerprints: [keys] });
     assert.equal(await matcher.loaded.checkFingerprintBan(fp), "block");
-    assert.equal(await matcher.loaded.checkFingerprintBan({ ...fp, unstable: "different" }), "restrict");
+    // Stable-only legacy records no longer restrict without a locale-bound digest.
+    assert.equal(await matcher.loaded.checkFingerprintBan({ ...fp, unstable: "different" }), null);
+
+    const inspected = diagnostics.loaded.inspectComponents(raw.components, fp);
+    assert.equal(inspected.componentStatus, "verified");
+    assert.match(inspected.restrictDigest, /^v1:[0-9a-f]{64}$/);
+    await db.models.User.create({ id: "digest", banned: true, fingerprints: [{ ...keys, restrictDigest: inspected.restrictDigest }] });
+    assert.equal(
+      await matcher.loaded.checkFingerprintBan({ ...fp, stable: "other", unstable: "different" }, inspected.restrictDigest),
+      "restrict"
+    );
+  });
+
+  it("derives the locale-bound restrict digest without canvas, userAgent or timezoneOffset", function () {
+    const raw = fixture();
+    const fp = matcher.loaded.normalizeFingerprint(raw);
+    const inspected = diagnostics.loaded.inspectComponents(raw.components, fp);
+    assert.equal(inspected.componentStatus, "verified");
+    const base = inspected.restrictDigest;
+    const components = inspected.components;
+    const changedExcluded = JSON.parse(JSON.stringify(components));
+    changedExcluded.stable.canvasDigest = "a".repeat(64);
+    changedExcluded.unstable.userAgent = "other-agent";
+    changedExcluded.unstable.timezoneOffset = 120;
+    assert.equal(diagnostics.loaded.restrictDigestFor(changedExcluded), base);
+    const sortA = JSON.parse(JSON.stringify(components));
+    sortA.stable.fonts = ["B", "A"];
+    sortA.stable.screenSize = [768, 1024];
+    const sortB = JSON.parse(JSON.stringify(components));
+    sortB.stable.fonts = ["A", "B"];
+    sortB.stable.screenSize = [1024, 768];
+    assert.equal(diagnostics.loaded.restrictDigestFor(sortA), diagnostics.loaded.restrictDigestFor(sortB));
+    const changedLocale = JSON.parse(JSON.stringify(components));
+    changedLocale.unstable.timeZone = "America/New_York";
+    assert.notEqual(diagnostics.loaded.restrictDigestFor(changedLocale), base);
+    const missingLanguages = JSON.parse(JSON.stringify(components));
+    missingLanguages.unstable.languages = [];
+    assert.equal(diagnostics.loaded.restrictDigestFor(missingLanguages), null);
+    const emptyLanguage = JSON.parse(JSON.stringify(components));
+    emptyLanguage.unstable.language = "";
+    assert.equal(diagnostics.loaded.restrictDigestFor(emptyLanguage), null);
   });
   it("rejects malformed, oversized, unsupported, and key-mismatched components", function () {
     const raw = fixture();
@@ -44,7 +84,7 @@ describe("fingerprint diagnostics", function () {
     assert.equal(check({ unstable: raw.components.unstable + " " }), "mismatch");
     assert.equal(diagnostics.loaded.inspectComponents(undefined, raw).componentStatus, "absent");
   });
-  it("stores timestamped login/signup decisions without retaining the raw canvas or denied payload", async function () {
+  it("stores timestamped login/signup decisions and components without the raw canvas image", async function () {
     const raw = fixture(), fp = matcher.loaded.normalizeFingerprint(raw);
     const { recordFingerprintDiagnostic } = diagnostics.loaded;
     await recordFingerprintDiagnostic({ userId: "new", source: "signup", outcome: "allowed", raw, fp, checks: { fingerprint: "no-match" } });
@@ -60,12 +100,13 @@ describe("fingerprint diagnostics", function () {
     assert.ok(allowed.at instanceof Date);
     const denied = rows.find((row) => row.outcome === "blocked-fingerprint");
     assert.equal(denied.userId, undefined);
-    assert.equal(denied.components, undefined);
-    assert.equal(denied.fingerprint, undefined);
+    assert.equal(denied.components.stable.canvas, undefined);
+    assert.match(denied.components.stable.canvasDigest, /^[0-9a-f]{64}$/);
+    assert.deepEqual(denied.fingerprint, fp);
     assert.equal(rows.filter((row) => row.source === "login").length, 1);
   });
 
-  it("writes non-expiring component records for logout, game, and guest when enabled", async function () {
+  it("always writes non-expiring component records for logout, game, and guest", async function () {
     const raw = fixture(), fp = matcher.loaded.normalizeFingerprint(raw);
     const { FingerprintDiagnostic } = db.models;
     const sources = ["logout", "game", "guest"];
@@ -81,12 +122,8 @@ describe("fingerprint diagnostics", function () {
         userId: "permanent", source, raw, fp,
       });
       process.env.FINGERPRINT_DIAGNOSTICS = "false";
-      await record("guest");
-      assert.equal(submitted.length, 0);
-      process.env.FINGERPRINT_DIAGNOSTICS = "true";
       for (const source of sources) await record(source);
     } finally {
-      process.env.FINGERPRINT_DIAGNOSTICS = "true";
       FingerprintDiagnostic.create = create;
     }
 

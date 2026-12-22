@@ -103,7 +103,7 @@ router.post("/leave", async function (req, res) {
   try {
     var userId;
 
-    if (req.body.key == process.env.BOT_KEY) userId = req.body.userId;
+    if (process.env.BOT_KEY && req.body.key == process.env.BOT_KEY) userId = req.body.userId;
     else userId = await routeUtils.verifyLoggedIn(req);
 
     try {
@@ -733,6 +733,8 @@ async function connectGameRoute(req, res) {
       ip,
       fingerprint: joinFingerprint,
       guest: isGuest,
+      gameId,
+      joinMode: userInThisGame ? "reconnect" : isSpectating ? "spectate" : "play",
     });
 
     if (type && !isNaN(port))
@@ -926,7 +928,7 @@ router.post("/host", async function (req, res) {
   try {
     var userId;
 
-    if (req.body.key == process.env.BOT_KEY) userId = req.body.userId;
+    if (process.env.BOT_KEY && req.body.key == process.env.BOT_KEY) userId = req.body.userId;
     else userId = await routeUtils.verifyLoggedIn(req);
 
     if (!(await routeUtils.verifyPermission(userId, "playGame"))) {
@@ -934,14 +936,8 @@ router.post("/host", async function (req, res) {
       return;
     }
 
-    // Guests play, they do not host.
-    const hostAccount = await models.User.findOne({ id: userId })
-      .select("guest")
-      .lean();
-    if (hostAccount && hostAccount.guest) {
-      errors.forbidden(res, "Create an account to host games.");
-      return;
-    }
+    // Guests may host games they can play; setup creation/editing stays
+    // account-only in routes/setup.js.
 
     // Tutorial setups only run through hostTutorial. Rehost on a finished
     // tutorial acts like Play again: a fresh tutorial of the same storyline.

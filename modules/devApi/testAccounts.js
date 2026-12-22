@@ -157,7 +157,10 @@ function open(developerId, game) {
     account.onFrame = async (event, data) => {
       if (event == "connected") {
         account.ws.send(stringifyMessage("enableSeq", true));
-        account.ws.send(stringifyMessage("auth", await redis.createAuthToken(developerId)));
+        account.ws.send(stringifyMessage("auth", await redis.createAuthToken(developerId, {
+          gameId: game.id,
+          joinMode: "bot",
+        })));
       } else if (event == "authSuccess") {
         account.ws.send(stringifyMessage("join", { gameId: game.id, isBot: true }));
       } else if (event == "loaded") finish("joined");

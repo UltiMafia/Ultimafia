@@ -1,5 +1,6 @@
 const models = require("../db/models");
 const { normalizeFingerprint } = require("./fingerprintBan");
+const { prepareFingerprint, storeFingerprintRecord } = require("./fingerprintRecords");
 const { recordFingerprintDiagnostic } = require("./fingerprintDiagnostics");
 
 // Records the IP and device fingerprint a user was seen with. Used on login,
@@ -11,20 +12,21 @@ async function recordUserEvidence(userId, options = {}) {
 
   const normalized = normalizeFingerprint(fingerprint || rawFingerprint);
   const cleanIp = typeof ip === "string" && ip.trim().length ? ip.trim() : null;
+  const raw = rawFingerprint !== undefined ? rawFingerprint : fingerprint;
 
-  const add = {};
-  if (cleanIp) add.ip = cleanIp;
-  if (normalized) add.fingerprints = normalized;
-  if (Object.keys(add).length > 0) {
-    try {
-      await models.User.updateOne({ id: userId }, { $addToSet: add }).exec();
-    } catch (e) {
-      // Evidence recording must never break the request that triggered it.
+  try {
+    if (cleanIp) {
+      await models.User.updateOne({ id: userId }, { $addToSet: { ip: cleanIp } }).exec();
     }
+    if (raw !== undefined || normalized) {
+      const prepared = prepareFingerprint(raw !== undefined ? raw : normalized);
+      if (prepared) await storeFingerprintRecord(userId, prepared.record);
+    }
+  } catch (e) {
+    // Evidence recording must never break the request that triggered it.
   }
 
-  const raw = rawFingerprint !== undefined ? rawFingerprint : fingerprint;
-  if (source && (raw !== undefined || normalized)) {
+  if (source) {
     await recordFingerprintDiagnostic({ userId, source, raw, fp: normalized, checks, outcome });
   }
 

@@ -2566,7 +2566,7 @@ router.get("/fingerprintDiagnostics", async (req, res) => {
     // Records are kept forever (no expiry filter).
     const rows = await models.FingerprintDiagnostic.find({ userId })
       .select(`-_id +checks${includeComponents ? " +components" : ""}`)
-      .sort({ at: -1 }).limit(20).lean();
+      .sort({ at: -1 }).lean();
     res.json(rows);
   } catch (_) {
     errors.serverError(res, "Could not read fingerprint diagnostics.");

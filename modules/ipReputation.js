@@ -318,6 +318,9 @@ async function loadState(dir) {
     next.dcV4 = buildIntervals(dcV4Text, 4);
     next.vpnV6 = buildIntervals(vpnV6Text, 6);
     next.dcV6 = buildIntervals(dcV6Text, 6);
+    if (!next.vpnV4.length || !next.dcV4.length || !next.vpnV6.length || !next.dcV6.length) {
+      throw new Error("IP reputation prefix data is empty or malformed");
+    }
 
     try {
       const meta = JSON.parse(metaText);

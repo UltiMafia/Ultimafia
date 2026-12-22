@@ -194,6 +194,24 @@ describe("modules/ipReputation", function () {
       expect(classified.source).to.equal("unavailable");
       expect(classified.isVpnOrHosting).to.equal(false);
     });
+
+    it("treats empty or malformed prefix files as unavailable even with valid MMDBs", async function () {
+      const badDir = path.join(tempRoot, "bad-prefixes");
+      fs.mkdirSync(badDir, { recursive: true });
+      for (const name of ["dbip-city-lite.mmdb", "dbip-asn-lite.mmdb", "meta.json"]) {
+        const source = path.join(DATA_DIR, name);
+        if (fs.existsSync(source)) fs.copyFileSync(source, path.join(badDir, name));
+      }
+      fs.writeFileSync(path.join(badDir, "x4vpn-ipv4.txt"), "not-a-prefix\n");
+      fs.writeFileSync(path.join(badDir, "x4datacenter-ipv4.txt"), "");
+      fs.writeFileSync(path.join(badDir, "x4vpn-ipv6.txt"), "not-a-prefix\n");
+      fs.writeFileSync(path.join(badDir, "x4datacenter-ipv6.txt"), "2001:db8::/32\n");
+      const result = await ipReputation.init({ dir: badDir });
+      expect(result.available).to.equal(false);
+      const classified = await ipReputation.classify("1.1.1.1");
+      expect(classified.source).to.equal("unavailable");
+      expect(classified.isVpnOrHosting).to.equal(false);
+    });
   });
 
   describe("cache bounds", function () {

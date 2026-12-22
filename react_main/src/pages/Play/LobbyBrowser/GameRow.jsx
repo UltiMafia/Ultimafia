@@ -242,7 +242,7 @@ export const GameRow = (props) => {
   const showGameState = props.showGameState;
   const showGameTypeIcon = props.showGameTypeIcon;
   const showRedoButton = !props.small && props.game.status === "Finished" &&
-    user.loggedIn && !user.guest;
+    user.loggedIn;
   const lobbyName = props.game.lobbyName;
 
   if (!props.game.setup) return <></>;

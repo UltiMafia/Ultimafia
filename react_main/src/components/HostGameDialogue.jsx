@@ -138,7 +138,7 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
   }
 
   const onHostGameWrapper = () => {
-    if (hosting || !user.loggedIn || user.guest) return;
+    if (hosting || !user.loggedIn) return;
     setHostError("");
     if (!supportsGameType) {
       setHostError("This setup cannot be hosted right now. Please refresh and try again.");
@@ -203,7 +203,7 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
     }
   }, [isRanked, isCompetitive]);
 
-  const canHost = user.loggedIn && !user.guest;
+  const canHost = user.loggedIn;
   var alertText = "";
 
   const fortune = Number(user.points) || 0;
@@ -266,7 +266,7 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
                 true
               )}
             />
-            {!canHost && <Alert severity="info">Create an account to host games.</Alert>}
+            {!user.loggedIn && <Alert severity="info">Log in to host games.</Alert>}
             {hostError && <Alert severity="error">{hostError}</Alert>}
             {alertText && <Alert severity="warning">{alertText}</Alert>}
             {isCompetitive && !alertText && fortuneRequirement === 0 && (

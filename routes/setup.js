@@ -943,9 +943,17 @@ router.post("/create", async function (req, res) {
     const userId = await routeUtils.verifyLoggedIn(req);
 
     var user = await models.User.findOne({ id: userId, deleted: false }).select(
-      "_id setups"
+      "_id setups guest"
     );
     user = user.toJSON();
+
+    if (user.guest) {
+      errors.forbidden(
+        res,
+        "Guests cannot create or edit setups. Create an account to start making setups."
+      );
+      return;
+    }
 
     if (user.setups.length >= constants.maxOwnedSetups) {
       errors.conflict(

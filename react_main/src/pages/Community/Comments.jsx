@@ -220,11 +220,13 @@ export default function Comments(props) {
     : location === "lobby" || String(location || "").startsWith("lobby-");
   const canLock =
     isLobbyWall && user.loggedIn && user.perms && user.perms.lockLobbyWall;
+  const guestPostBlocked = Boolean(user.guest && props.guestCannotPost);
   const canPost =
     Boolean(postLocation) &&
     user.loggedIn &&
     user.perms.postReply &&
-    !locked;
+    !locked &&
+    !guestPostBlocked;
 
   const topBar = (
     <Paper sx={{ p: 1 }}>
@@ -245,6 +247,10 @@ export default function Comments(props) {
             >
               Post Comment
             </Button>
+          ) : guestPostBlocked ? (
+            <Typography variant="caption" color="text.secondary">
+              Create an account to post here.
+            </Typography>
           ) : (
             !canLock && <Box />
           )}

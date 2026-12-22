@@ -282,7 +282,7 @@ export function SetupPage() {
   if (!setup || !user.loaded) return <PageSkeleton />;
 
   let commentLocation = `setup/${setupId}`;
-  const isSetupCreator = user.loggedIn && setup?.creator && user.id === setup.creator.id;
+  const isSetupCreator = user.loggedIn && !user.guest && setup?.creator && user.id === setup.creator.id;
 
   function onSaveDescription() {
     axios
@@ -628,7 +628,6 @@ export function SetupPage() {
               }
             />
             <IconButton
-              disabled={user.guest}
               onClick={() => setIshostGameDialogueOpen(true)}
               sx={{
                 p: isPhoneDevice ? 1 : 2,
@@ -732,16 +731,12 @@ export function SetupPage() {
             spacing={1}
             alignItems={{ xs: "flex-start", md: "flex-end" }}
           >
-            {user.guest ? (
-              <Typography variant="caption">Create an account to host games.</Typography>
-            ) : (
-              <Button
-                onClick={() => setIshostGameDialogueOpen(true)}
-                sx={{ textShadow: "none" }}
-              >
-                Host
-              </Button>
-            )}
+            <Button
+              onClick={() => setIshostGameDialogueOpen(true)}
+              sx={{ textShadow: "none" }}
+            >
+              Host
+            </Button>
             {shouldDisplayStats && (
               <Stack
                 direction="column"

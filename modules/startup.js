@@ -11,7 +11,15 @@ module.exports = async function () {
   try {
     await models.FingerprintDiagnostic.collection.dropIndex("expiresAt_1");
   } catch (e) {
-    // No such index is the normal case after the first run.
+    // Missing index/collection is the normal case after the first run; any
+    // other failure can leave the legacy TTL expiring records, so do not hide it.
+    if (!e || (e.code !== 26 && e.code !== 27)) {
+      console.error(
+        "[startup] Could not remove legacy fingerprint diagnostics TTL index:",
+        e && e.message ? e.message : e
+      );
+      throw e;
+    }
   }
 
   // Load offline IP intelligence (guest VPN/hosting gate) at boot so the

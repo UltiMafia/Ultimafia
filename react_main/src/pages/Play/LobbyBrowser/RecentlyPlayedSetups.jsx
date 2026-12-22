@@ -65,7 +65,7 @@ export const RecentlyPlayedSetups = ({ lobby }) => {
   }
 
   const setupRows = setups.map((setup) => {
-    const showRedoButton = !user.guest && (!isPhoneDevice || user.loggedIn);
+    const showRedoButton = !isPhoneDevice || user.loggedIn;
 
     return (
       <Box

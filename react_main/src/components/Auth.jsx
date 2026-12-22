@@ -304,6 +304,17 @@ export const Auth = ({ defaultTab = 0, open, onClose, asDialog = false }) => {
     setLoading(false);
   };
 
+  const stashDiscordFingerprint = async () => {
+    try {
+      const fingerprint = await collectFingerprint();
+      const { data } = await axios.post("/api/auth/discord/fingerprint", { fingerprint });
+      return data && typeof data.attemptId === "string" ? data.attemptId : null;
+    } catch (err) {
+      console.error(err);
+      return null;
+    }
+  };
+
   const loginDiscord = async () => {
     setLoading(true);
     try {
@@ -314,6 +325,8 @@ export const Auth = ({ defaultTab = 0, open, onClose, asDialog = false }) => {
       } else {
         hrefUrl = "/api/auth/discord";
       }
+      const attemptId = await stashDiscordFingerprint();
+      if (attemptId) hrefUrl += `?attempt=${encodeURIComponent(attemptId)}`;
       window.location.href = hrefUrl;
     } catch (err) {
       if (err.message.includes("(auth/too-many-requests)")) {
@@ -419,6 +432,8 @@ export const Auth = ({ defaultTab = 0, open, onClose, asDialog = false }) => {
         import.meta.env.MODE !== "development"
           ? `${window.location.origin}/auth/discord`
           : "/api/auth/discord";
+      const attemptId = await stashDiscordFingerprint();
+      if (attemptId) hrefUrl += `?attempt=${encodeURIComponent(attemptId)}`;
       window.location.href = hrefUrl;
     } catch (err) {
       if (!err?.message) return;

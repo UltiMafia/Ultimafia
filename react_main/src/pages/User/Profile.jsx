@@ -1793,7 +1793,7 @@ export default function Profile() {
                   px: 2,
                 }}
               >
-                <Comments fullWidth location={profileUserId} />
+                <Comments fullWidth location={profileUserId} guestCannotPost />
               </Box>
             )}
           </Stack>
@@ -2283,7 +2283,7 @@ export default function Profile() {
         </Grid>
         {isPhoneDevice && (
           <Grid item xs={12} sx={{ mt: 1 }}>
-            <Comments fullWidth location={profileUserId} />
+            <Comments fullWidth location={profileUserId} guestCannotPost />
           </Grid>
         )}
       </Grid>
