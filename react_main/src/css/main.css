@@ -408,8 +408,8 @@ input:focus:not(:focus-visible) {
 }
 
 .btn-theme {
-  background-color: #ac2222;
-  color: white;
+  background-color: var(--mui-palette-primary-main);
+  color: var(--mui-palette-primary-contrastText);
 }
 
 .btn-theme-sec {
