@@ -175,3 +175,7 @@
   background-image: url("/src/images/game_icons/Chess.png");
 }
 
+.game-icon.Bounce {
+  background-image: url("/src/images/game_icons/Bounce.png");
+}
+

@@ -22,6 +22,12 @@ const FINISHED_DEDUPE_SLACK = 5;
 const axios = require("axios");
 const { devApiEnabled } = require("../modules/devApi/policy");
 const errors = require("../lib/errors");
+const {
+  normalizeMode,
+  resolveMap,
+  decodeMapCode,
+  encodeMapCode,
+} = require("../shared/bounceMaps");
 
 const isTestingLobby = (lobby) => lobby == constants.testingLobby;
 const canUseTesting = (userId) =>
@@ -1692,6 +1698,32 @@ const settingsChecks = {
   },
   Chess: (settings, setup) => {
     return {};
+  },
+  Bounce: (settings, setup) => {
+    const mode = normalizeMode(settings.mode || setup.mode);
+    const roundsRaw = Number(settings.roundsToWin ?? setup.roundsToWin ?? 3);
+    const roundsToWin = Number.isFinite(roundsRaw)
+      ? Math.max(1, Math.min(20, Math.floor(roundsRaw)))
+      : 3;
+    const timeRaw = Number(settings.roundTime ?? setup.roundTime ?? 120);
+    const roundTime = Number.isFinite(timeRaw)
+      ? Math.max(0, Math.min(900, Math.floor(timeRaw)))
+      : 120;
+
+    const mapId = String(settings.mapId || setup.mapId || "classic-chaz");
+    let mapCode = "";
+    if (mapId === "custom") {
+      const rawCode = settings.mapCode || setup.mapCode;
+      if (!rawCode) return "Custom map requires a map code.";
+      const result = decodeMapCode(String(rawCode));
+      if (!result.ok) return result.error || "Invalid custom map code.";
+      mapCode = encodeMapCode(result.map);
+    } else {
+      const resolved = resolveMap(mapId);
+      if (!resolved.ok) return "Invalid map selection.";
+    }
+
+    return { mode, roundsToWin, roundTime, mapId, mapCode };
   },
 };
 

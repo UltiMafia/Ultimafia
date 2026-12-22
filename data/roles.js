@@ -6279,6 +6279,16 @@ const roleData = {
       description: ["Draws words on their turn and guesses words on others' turns."],
     },
   },
+  Bounce: {
+    Bouncer: {
+      alignment: "Town",
+      tags: ["None"],
+      description: [
+        "Bounces around a physics arena and tries to knock every other ball off the map.",
+        "Each round won earns a point; the first to the round goal wins the match.",
+      ],
+    },
+  },
   "Liars Dice": {
     Liar: {
       alignment: "Liars",

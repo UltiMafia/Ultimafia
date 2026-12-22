@@ -420,6 +420,75 @@ const learnGameDescriptions = [
       },
     ],
   },
+  {
+    gameType: "Bounce",
+    description: [
+      {
+        type: "paragraph",
+        parts: [
+          { type: "text", content: "Bounce is a real-time 2D physics brawler inspired by " },
+          { type: "link", href: "https://bonk.io", label: "bonk.io" },
+          {
+            type: "text",
+            content:
+              " by Chaz. Up to eight balls bounce around a shared arena, trying to knock each other off the map or into hazards. Last ball standing wins the round; first to the round goal wins the match.",
+          },
+        ],
+      },
+      { type: "subheading", content: "Controls" },
+      {
+        type: "list",
+        items: [
+          {
+            strong: "Move",
+            text: " — Arrow keys or WASD.",
+          },
+          {
+            strong: "Go heavy",
+            text: " — Hold X or Space. Heavy balls have five times the mass and hit far harder, but accelerate and move much more slowly.",
+          },
+          {
+            strong: "Special",
+            text: " — Hold Z or left-click (and aim with the mouse) in Arrows, Death Arrows and Grapple modes.",
+          },
+        ],
+      },
+      { type: "subheading", content: "Modes" },
+      {
+        type: "list",
+        items: [
+          {
+            strong: "Classic",
+            text: " — Pure physics knockout. Last ball standing takes the round.",
+          },
+          {
+            strong: "Arrows",
+            text: " — Charge and fire arrows that knock opponents back. You cannot aim and move at the same time.",
+          },
+          {
+            strong: "Death Arrows",
+            text: " — Like Arrows, but any arrow hit instantly eliminates the target.",
+          },
+          {
+            strong: "Grapple",
+            text: " — Hold special near a surface to latch a grapple and swing around. Touching an opponent while latched knocks you off.",
+          },
+        ],
+      },
+      { type: "subheading", content: "Map editor" },
+      {
+        type: "paragraph",
+        content:
+          "The lobby includes a map editor. Place platforms (rectangles, circles and polygons), hazards, bouncy pads and spawn points, then save maps in your browser, copy a map code, or send the map straight to the lobby as host. Modes, round goal and round time are host settings.",
+      },
+      { type: "subheading", content: "Credits" },
+      {
+        type: "paragraph",
+        content:
+          "Inspired by bonk.io, created and developed by Chaz. Physics model based on bonk.io's Box2DWeb build (github.com/bonk-io/bonk1-box2d, a port of Box2DFlash by Boris the Brave). Bundled maps are adapted from layouts by Chaz, JonesReal and Fantao, credited individually in the map browser.",
+      },
+    ],
+  },
 ];
 
 const learnGameDescriptionByType = learnGameDescriptions.reduce(

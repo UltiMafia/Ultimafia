@@ -57,6 +57,7 @@ import ConnectFourGame from "./ConnectFourGame";
 import BattleshipGame from "./BattleshipGame";
 import SpotItGame from "./SpotItGame";
 import ChessGame from "./ChessGame";
+import BounceGame from "./BounceGame";
 import { GameContext, SiteInfoContext, UserContext } from "Contexts";
 import { mobileInfoTabSx } from "./mobileInfoTab";
 import Dropdown from "../../components/Dropdown";
@@ -1993,6 +1994,7 @@ export default function Game(props) {
               {gameType === "Spot It" && <SpotItGame />}
               {gameType === "Battleship" && <BattleshipGame />}
               {gameType === "Chess" && <ChessGame />}
+              {gameType === "Bounce" && <BounceGame />}
             </RosterTypingProvider>
           </Box>
         </Stack>
