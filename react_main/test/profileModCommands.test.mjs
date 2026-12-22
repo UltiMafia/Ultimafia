@@ -45,23 +45,20 @@ test("profile mod access requires a profile command permission", () => {
 
 test("profile keeps the moderation trigger lightweight and lazy-loads the drawer", () => {
   const profile = read("../src/pages/User/Profile.jsx");
+  const drawer = read("../src/components/ProfileModerationDrawer.jsx");
   const trigger = read("../src/components/ModerationSideDrawerTrigger.jsx");
 
   assert.match(
     profile,
-    /import ModerationSideDrawerTrigger from "components\/ModerationSideDrawerTrigger"/
+    /\{canUseProfileModCommands && \(\s*<ProfileModerationDrawer userId=\{profileUserId\}/
   );
   assert.match(
-    profile,
+    drawer,
     /const ModerationSideDrawer = lazy\(\(\) => import\("components\/ModerationSideDrawer"\)\)/
   );
   assert.match(
-    profile,
-    /\{canUseProfileModCommands && \([\s\S]*?<ModerationSideDrawerTrigger[\s\S]*?onOpen=\{\(\) => setModerationDrawerOpen\(true\)\}/
-  );
-  assert.match(
-    profile,
-    /\{moderationDrawerOpen && \([\s\S]*?<ModerationSideDrawer[\s\S]*?showTrigger=\{false\}/
+    drawer,
+    /\{mounted && \([\s\S]*?<ModerationSideDrawer[\s\S]*?showTrigger=\{false\}/
   );
   const triggerImports = [...trigger.matchAll(/^import .*$/gm)]
     .map((match) => match[0])

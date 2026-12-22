@@ -22,6 +22,7 @@ import { resolveFontFamilySetting } from "./constants/fontFamilies";
 export const UserContext = React.createContext();
 export const SiteInfoContext = React.createContext();
 export const GameContext = React.createContext();
+export const SiteSidebarContext = React.createContext({ pageOffset: "0px" });
 
 // Whether a game session currently has the screen. Main keeps the site shell
 // mounted but hidden behind the game, so a component in the shell cannot tell

@@ -1,18 +1,7 @@
 import React, { useState, useEffect } from "react";
-import { Route, Routes, useLocation } from "react-router-dom";
-import { ViewNavigate as Navigate, useViewNavigate as useNavigate } from "hooks/useViewActivity";
-import {
-  SwipeableDrawer,
-  List,
-  ListItem,
-  ListItemText,
-  ListItemIcon,
-  IconButton,
-  Box,
-  Paper,
-  useTheme,
-  ListItemButton,
-} from "@mui/material";
+import { useLocation } from "react-router-dom";
+import { useViewNavigate as useNavigate } from "hooks/useViewActivity";
+import { List, ListItemText, ListItemIcon, Box, ListItemButton } from "@mui/material";
 
 import CreateMafiaSetup from "./CreateMafiaSetup";
 import CreateJottoSetup from "./CreateJottoSetup";
@@ -33,9 +22,9 @@ import CreateChessSetup from "./CreateChessSetup";
 
 import { ActiveGameTypes, DisabledGameTypes } from "Constants";
 import GameIcon from "components/GameIcon";
+import ContextualDrawer, { ContextualDrawerTrigger } from "components/ui/ContextualDrawer";
 
-export default function CreateSetup(props) {
-  const theme = useTheme();
+export default function CreateSetup() {
   const defaultGameType = "Mafia";
   const location = useLocation();
   const params = new URLSearchParams(location.search);
@@ -71,16 +60,8 @@ export default function CreateSetup(props) {
     setDrawerOpen(false);
   };
 
-  const toggleDrawer = (open) => (event) => {
-    if (
-      event &&
-      event.type === "keydown" &&
-      (event.key === "Tab" || event.key === "Shift")
-    ) {
-      return;
-    }
-    setDrawerOpen(open);
-  };
+  const openDrawer = () => setDrawerOpen(true);
+  const closeDrawer = () => setDrawerOpen(false);
 
   function CreatePage() {
     switch (gameType) {
@@ -124,48 +105,18 @@ export default function CreateSetup(props) {
 
   return (
     <>
-      <IconButton
-        edge="start"
-        color="inherit"
-        aria-label="menu"
-        onClick={toggleDrawer(true)}
-        sx={{
-          position: "fixed",
-          top: "50%",
-          left: 0,
-          zIndex: 1201,
-          visibility: drawerOpen ? "hidden" : "visible",
-          backgroundColor: theme.palette.secondary.main,
-          padding: "8px",
-          borderRadius: "50%",
-          boxShadow: "0px 2px 4px rgba(0, 0, 0, 0.2)",
-        }}
-      >
-        <GameIcon gameType={gameType} size={30} />
-      </IconButton>
-      <Paper
-        onClick={toggleDrawer(true)}
-        sx={{
-          position: "fixed",
-          top: 0,
-          left: 0,
-          height: "100%",
-          width: "10px",
-          backgroundColor: "transparent",
-          zIndex: 1200,
-          cursor: "pointer",
-        }}
-      />
-      <SwipeableDrawer
-        anchor="left"
+      <ContextualDrawerTrigger
+        label="Choose game type"
         open={drawerOpen}
-        onClose={toggleDrawer(false)}
-        onOpen={toggleDrawer(true)}
-        sx={{
-          width: 240,
-          flexShrink: 0,
-          [`& .MuiDrawer-paper`]: { width: 240, boxSizing: "border-box" },
-        }}
+        onOpen={openDrawer}
+      >
+        <GameIcon gameType={gameType} size={24} />
+      </ContextualDrawerTrigger>
+      <ContextualDrawer
+        title="Game type"
+        open={drawerOpen}
+        onClose={closeDrawer}
+        onOpen={openDrawer}
       >
         <List>
           {ActiveGameTypes.map((game) => (
@@ -181,7 +132,7 @@ export default function CreateSetup(props) {
             </ListItemButton>
           ))}
         </List>
-      </SwipeableDrawer>
+      </ContextualDrawer>
       <Box>{CreatePage()}</Box>
     </>
   );

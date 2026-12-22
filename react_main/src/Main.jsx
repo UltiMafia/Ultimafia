@@ -22,6 +22,7 @@ import {
   UserContext,
   SiteInfoContext,
   SiteInfoProvider,
+  SiteSidebarContext,
   UserProvider,
   InGameContext,
 } from "./Contexts";
@@ -451,10 +452,8 @@ function Main(props) {
   );
 }
 
-const SidebarContext = React.createContext(null);
-
-// Keep the page children stable on toggle. Only the shell, sidebar and
-// portaled game warning need the width; inheriting it from :root restyles the page.
+// Keep the page children stable on toggle. Share the width with the sidebar
+// and overlays without inheriting it from :root and restyling the page.
 export function AppShell({ isPhoneDevice, hidden, children }) {
   const narrowDesktop = useMediaQuery("(max-width: 1199px)");
   const [preference, setPreference] = useState(() => {
@@ -463,13 +462,14 @@ export function AppShell({ isPhoneDevice, hidden, children }) {
   });
   const collapsed = preference ?? narrowDesktop;
   const width = collapsed ? "64px" : "240px";
+  const pageOffset = isPhoneDevice ? "0px" : width;
   const onToggle = () => {
     setPreference(!collapsed);
     localStorage.setItem("sidebarCollapsed", String(!collapsed));
   };
 
   return (
-    <SidebarContext.Provider value={{ collapsed, width, onToggle }}>
+    <SiteSidebarContext.Provider value={{ collapsed, width, pageOffset, onToggle }}>
       <Stack
         className="app-shell"
         sx={{
@@ -484,17 +484,17 @@ export function AppShell({ isPhoneDevice, hidden, children }) {
                 inset: 0,
                 overflow: "hidden",
               }
-            : { minHeight: "100dvh", paddingLeft: width }),
+            : { minHeight: "100dvh", paddingLeft: pageOffset }),
         }}
       >
         {children}
       </Stack>
-    </SidebarContext.Provider>
+    </SiteSidebarContext.Provider>
   );
 }
 
 export function Header({ setShowAnnouncementTemporarily }) {
-  const { collapsed, width, onToggle } = useContext(SidebarContext);
+  const { collapsed, width, onToggle } = useContext(SiteSidebarContext);
   const user = useContext(UserContext);
   const isPhoneDevice = useIsPhoneDevice();
   const location = useLocation();
@@ -569,7 +569,7 @@ export function Header({ setShowAnnouncementTemporarily }) {
 }
 
 function InGameWarning() {
-  const { width } = useContext(SidebarContext);
+  const { width } = useContext(SiteSidebarContext);
   const user = useContext(UserContext);
   const errorAlert = useErrorAlert();
   const isPhoneDevice = useIsPhoneDevice();

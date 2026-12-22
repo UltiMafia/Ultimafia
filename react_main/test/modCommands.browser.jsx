@@ -3,11 +3,14 @@
 import React from "react";
 import ReactDOM from "react-dom";
 import { BrowserRouter } from "react-router-dom";
-import { ThemeProvider, createTheme } from "@mui/material";
+import { Box, CssBaseline, ThemeProvider } from "@mui/material";
 import { SiteInfoContext, UserContext } from "../src/Contexts";
-import ModerationSideDrawer from "../src/components/ModerationSideDrawer";
-import ModerationSideDrawerTrigger from "../src/components/ModerationSideDrawerTrigger";
+import ProfileModerationDrawer from "../src/components/ProfileModerationDrawer";
 import ViewOverlayBoundary from "../src/components/ViewOverlayBoundary";
+import { AppShell, Header } from "../src/Main";
+import { useIsPhoneDevice } from "../src/hooks/useIsPhoneDevice";
+import { getSiteTheme } from "../src/constants/themes";
+import CreateSetup from "../src/pages/Play/CreateSetup/CreateSetup";
 import {
   formatAppealTally,
   useModCommands,
@@ -38,29 +41,38 @@ function Probe() {
   return <div>ready</div>;
 }
 
-// Profile mounts the drawer on demand, unlike forums where it is already mounted.
-function ProfileDrawer() {
-  const [open, setOpen] = React.useState(false);
+function FixturePage() {
+  const isPhoneDevice = useIsPhoneDevice();
+  const isSetup = location.pathname === "/play/create";
   return (
     <ViewOverlayBoundary active>
-      <div className="app-shell">
-        <ModerationSideDrawerTrigger open={open} onOpen={() => setOpen(true)} />
-        {open && (
-          <ModerationSideDrawer open setOpen={setOpen} showTrigger={false}
-            prefilledArgs={{ userId: "fixture" }} />
-        )}
-      </div>
+      <AppShell isPhoneDevice={isPhoneDevice}>
+        <Header />
+        <Box sx={{ width: "1080px", maxWidth: "100%", mx: "auto", px: { xs: 1, md: 3 }, py: 1 }}>
+          {isSetup ? <CreateSetup /> : <ProfileModerationDrawer userId="fixture" />}
+        </Box>
+      </AppShell>
     </ViewOverlayBoundary>
   );
 }
 
+const palette = new URLSearchParams(location.search).get("palette") === "light" ? "light" : "dark";
+document.documentElement.classList.add(`${palette}-mode`);
+const siteInfo = {
+  showAlert() {},
+  gamesettings: { Chess: [], Battleship: [] },
+  rolesRaw: { Chess: {}, Battleship: {} },
+  modifiers: { Chess: [], Battleship: [] },
+};
+
 ReactDOM.render(
   <BrowserRouter>
-    <ThemeProvider theme={createTheme()}>
-      <SiteInfoContext.Provider value={{ showAlert() {} }}>
+    <ThemeProvider theme={getSiteTheme(null, palette)} noSsr defaultMode={palette}>
+      <CssBaseline />
+      <SiteInfoContext.Provider value={siteInfo}>
         <UserContext.Provider value={{ perms: { ban: true }, settings: {} }}>
           <Probe />
-          <ProfileDrawer />
+          <FixturePage />
         </UserContext.Provider>
       </SiteInfoContext.Provider>
     </ThemeProvider>
