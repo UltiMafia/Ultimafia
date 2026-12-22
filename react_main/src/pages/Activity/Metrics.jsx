@@ -13,7 +13,7 @@ import {
 } from "@mui/material";
 import { UserContext } from "Contexts";
 import { PageSkeleton } from "components/Skeletons";
-import { ViewNavigate } from "hooks/useViewActivity";
+import SignInRequired from "components/SignInRequired";
 
 const counters = [
   ["gamesHosted", "Games hosted"],
@@ -193,7 +193,14 @@ function Results({ summary, games }) {
 
 export default function Metrics() {
   const user = useContext(UserContext);
-  if (!user.loaded) return null;
-  if (!user.loggedIn) return <ViewNavigate to="/play" replace />;
+  if (!user.loaded) return <PageSkeleton />;
+  if (!user.loggedIn) {
+    return (
+      <SignInRequired
+        title="Log in to view site metrics"
+        message="Site activity metrics are only available to signed-in users."
+      />
+    );
+  }
   return <MetricsPage />;
 }

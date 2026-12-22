@@ -52,6 +52,10 @@ export function VoteWidget(props) {
   }
 
   function onVote(itemId, direction) {
+    if (!user.loggedIn) {
+      errorAlert("You must be logged in to vote.");
+      return;
+    }
     if (!user.perms?.vote) return;
 
     axios
@@ -93,6 +97,10 @@ export function VoteWidget(props) {
   }
 
   function getVotes(e, itemId) {
+    if (!user.loggedIn) {
+      errorAlert("You must be logged in to see who voted.");
+      return;
+    }
     if (!user.perms?.viewVotes) return;
     handleClick(e);
     axios.get(`/api/votes/${itemId}`).then((res) => {

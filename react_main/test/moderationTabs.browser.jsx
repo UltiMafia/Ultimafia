@@ -8,7 +8,9 @@ import Moderation from "../src/pages/Policy/Moderation";
 import { UserContext } from "../src/Contexts";
 
 const params = new URLSearchParams(window.location.search);
-const fullPermissions = params.get("perms") !== "public";
+const permsParam = params.get("perms") || "full";
+const fullPermissions = permsParam === "full";
+const loggedIn = fullPermissions || permsParam === "loggedin";
 const perms = fullPermissions
   ? {
       viewModActions: true,
@@ -18,6 +20,7 @@ const perms = fullPermissions
       unban: true,
     }
   : {};
+const user = { loaded: true, loggedIn, perms };
 
 const theme = createTheme({ palette: { mode: "dark" } });
 
@@ -27,7 +30,7 @@ function Section({ name }) {
 
 ReactDOM.render(
   <ThemeProvider theme={theme}>
-    <UserContext.Provider value={{ loaded: true, perms }}>
+    <UserContext.Provider value={user}>
       <BrowserRouter>
         <Paper sx={{ p: 2, m: 2 }}>
           <Routes>

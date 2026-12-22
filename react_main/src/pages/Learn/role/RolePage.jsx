@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useContext } from "react";
-import { useParams } from "react-router-dom";
-import { ViewNavigate as Navigate, useViewNavigate as useNavigate } from "hooks/useViewActivity";
+import { Link as RouterLink, useParams } from "react-router-dom";
+import { useViewNavigate as useNavigate } from "hooks/useViewActivity";
 import { NameWithAvatar } from "../../User/UserWidgets";
 import {
   Box,
@@ -29,6 +29,7 @@ import "css/setupPage.css";
 
 import { useErrorAlert } from "../../../components/Alerts";
 import { PageSkeleton } from "../../../components/Skeletons";
+import StatusPage from "components/StatusPage";
 import { RoleCount } from "../../../components/Roles";
 import { getAlignmentColor } from "../../../components/Setup";
 import { ExtraRoleData } from "../../../constants/ExtraRoleData";
@@ -71,10 +72,12 @@ export function RoleThings() {
     },
   ]);
 
-  const role =
+  const roleExists = Boolean(
     RoleName && siteInfo.rolesRaw?.["Mafia"]?.[RoleName]
-      ? [RoleName, siteInfo.rolesRaw["Mafia"][RoleName]]
-      : null;
+  );
+  const role = roleExists
+    ? [RoleName, siteInfo.rolesRaw["Mafia"][RoleName]]
+    : null;
 
   useEffect(() => {
     if (!user?.id) return;
@@ -153,8 +156,10 @@ export function RoleThings() {
   }, []);
 
   useEffect(() => {
-    document.title = `${RoleName || "Role"} | UltiMafia`;
-  }, [RoleName]);
+    document.title = roleExists
+      ? `${RoleName} | UltiMafia`
+      : "Role not found | UltiMafia";
+  }, [RoleName, roleExists]);
 
   useEffect(() => {
     if (!RoleName) return;
@@ -191,9 +196,22 @@ export function RoleThings() {
     setSelectedRoleSkin((previous) => previous === nextRoleSkin ? previous : nextRoleSkin);
   }, [RoleName, roleSkinField, roleSkinOptions, user?.settings?.roleSkins]);
 
-  if (user.loaded && !user.loggedIn) return <Navigate to="/play" />;
+  if (!user.loaded) return <PageSkeleton />;
 
-  if (!role || !user.loaded) return <PageSkeleton />;
+  if (!role) {
+    return (
+      <StatusPage
+        icon="question-circle"
+        title="Role not found"
+        message={`We couldn't find a role named “${RoleName}”. It may have been renamed, or the link may be wrong.`}
+        actions={
+          <Button component={RouterLink} to="/learn/games?game=Mafia">
+            Browse roles
+          </Button>
+        }
+      />
+    );
+  }
 
   let commentLocation = `role/${RoleName}`;
   let temproleSkins;
@@ -472,24 +490,25 @@ export function RoleThings() {
                 />
               ))}
             </Stack>
-            <Stack
-              direction="row"
-              spacing={1}
-              alignItems="center"
-              flexWrap="wrap"
-              useFlexGap
-            >
-              <Typography
-                variant="overline"
-                sx={{
-                  fontSize: "0.65rem",
-                  letterSpacing: "0.12em",
-                  opacity: 0.7,
-                  lineHeight: 1,
-                }}
+            {user.loggedIn && (
+              <Stack
+                direction="row"
+                spacing={1}
+                alignItems="center"
+                flexWrap="wrap"
+                useFlexGap
               >
-                Skin
-              </Typography>
+                <Typography
+                  variant="overline"
+                  sx={{
+                    fontSize: "0.65rem",
+                    letterSpacing: "0.12em",
+                    opacity: 0.7,
+                    lineHeight: 1,
+                  }}
+                >
+                  Skin
+                </Typography>
               <Select
                 value={activeRoleSkin}
                 onChange={(e) => {
@@ -548,9 +567,10 @@ export function RoleThings() {
                   <MenuItem key={opt.value} value={opt.value}>
                     {opt.label}
                   </MenuItem>
-                ))}
-              </Select>
-            </Stack>
+                  ))}
+                </Select>
+              </Stack>
+            )}
           </Stack>
 
           {artists.length > 0 && (
@@ -652,6 +672,7 @@ function SetupRowInfo(props) {
 }
 
 function onRoleSkinChange(action, role, update, user, roleSkins) {
+  if (!user?.loggedIn) return;
   if (action.prop === "value" && !action.localOnly) {
     let roleformated = `${role}:${action.value}`;
     if (roleSkins == null) {

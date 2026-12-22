@@ -6,7 +6,7 @@ import React, {
   useCallback,
   useRef,
 } from "react";
-import { useLocation } from "react-router-dom";
+import { Link as RouterLink, useLocation } from "react-router-dom";
 import { ViewNavigate as Navigate } from "hooks/useViewActivity";
 import update from "immutability-helper";
 import axios from "axios";
@@ -43,6 +43,10 @@ import {
 } from "components/Roles";
 import { Cell } from "components/CellSearch";
 import Form from "components/Form";
+import { PageSkeleton } from "components/Skeletons";
+import StatusPage from "components/StatusPage";
+import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
+import "css/createSetup.css";
 
 function setupHasEvent(roles, rolesRaw) {
   if (!Array.isArray(roles) || !rolesRaw) return false;
@@ -55,11 +59,6 @@ function setupHasEvent(roles, rolesRaw) {
   }
   return false;
 }
-import { useErrorAlert } from "components/Alerts";
-
-import "css/createSetup.css";
-import { PageSkeleton } from "components/Skeletons";
-import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
 
 function StickyStateViewer(props) {
   const isSticky = props.isSticky;
@@ -135,10 +134,11 @@ export default function CreateSetup(props) {
   const fixedPlayerTotal = props.fixedPlayerTotal;
   const useFixedRoles = Boolean(fixedRoles?.length);
 
-  const errorAlert = useErrorAlert();
   const [selRoleSet, setSelRoleSet] = useState(0);
   const [redirect, setRedirect] = useState("");
   const [editing, setEditing] = useState(false);
+  const [setupLoadProblem, setSetupLoadProblem] = useState(null);
+  const [setupLoadAttempt, setSetupLoadAttempt] = useState(0);
   const [modifiers, setModifiers] = useState([]);
   const [activeStep, setActiveStep] = useState(0);
   const [selectedRole, setSelectedRole] = useState(null);
@@ -147,6 +147,8 @@ export default function CreateSetup(props) {
 
   const location = useLocation();
   const params = new URLSearchParams(location.search);
+  const editParam = params.get("edit");
+  const copyParam = params.get("copy");
   const siteInfo = useContext(SiteInfoContext);
   const theme = useTheme();
   const isPhoneDevice = useIsPhoneDevice();
@@ -450,16 +452,15 @@ export default function CreateSetup(props) {
   }, [closedField.value]);
 
   useEffect(() => {
-    const editSetup = params.get("edit");
-    const copySetup = params.get("copy");
-
-    if (editSetup || copySetup) {
+    if (editParam || copyParam) {
+      setSetupLoadProblem(null);
       axios
-        .get(`/api/setup/${editSetup || copySetup}`)
+        .get(`/api/setup/${editParam || copyParam}`)
         .then((res) => {
           var setup = res.data;
 
-          setEditing(Boolean(editSetup));
+          setSetupLoadProblem(null);
+          setEditing(Boolean(editParam));
 
           updateRoleData({
             type: "setFromSetup",
@@ -502,9 +503,16 @@ export default function CreateSetup(props) {
 
           updateFormFields(formFieldChanges);
         })
-        .catch(errorAlert);
+        .catch((e) => {
+          const kind = e?.response?.status === 404 ? "not-found" : "retry";
+          setSetupLoadProblem(kind);
+          document.title =
+            kind === "not-found"
+              ? "Setup not found | UltiMafia"
+              : "Couldn't load setup | UltiMafia";
+        });
     }
-  }, []);
+  }, [editParam, copyParam, setupLoadAttempt]);
 
   const onAddRole = useCallback(
     function (role) {
@@ -647,7 +655,7 @@ export default function CreateSetup(props) {
     }, 0);
   }
 
-  if (editing && !params.get("edit")) {
+  if (editing && !editParam) {
     setEditing(false);
     resetFormFields();
     updateRoleData({ type: "reset" });
@@ -951,7 +959,41 @@ export default function CreateSetup(props) {
     return modifierOptions;
   }
 
-  if (params.get("edit") && !editing) return <PageSkeleton />;
+  if ((editParam || copyParam) && setupLoadProblem) {
+    if (setupLoadProblem === "not-found") {
+      return (
+        <StatusPage
+          icon="question-circle"
+          title="Setup not found"
+          message="We couldn't find this setup. It may have been removed, or the link may be wrong."
+          actions={
+            <Button component={RouterLink} to="/learn/games">
+              Browse games
+            </Button>
+          }
+        />
+      );
+    }
+    return (
+      <StatusPage
+        icon="exclamation-triangle"
+        title="Couldn't load this setup"
+        message="Something went wrong while loading this setup. Check your connection and try again."
+        actions={
+          <>
+            <Button onClick={() => setSetupLoadAttempt((n) => n + 1)}>
+              Retry
+            </Button>
+            <Button component={RouterLink} to="/learn/games" variant="outlined">
+              Browse games
+            </Button>
+          </>
+        }
+      />
+    );
+  }
+
+  if (editParam && !editing) return <PageSkeleton />;
 
   const innerContentHeight = "calc(1.2 * 2em)";
   const iconLength = isPhoneDevice ? "1em" : innerContentHeight;
