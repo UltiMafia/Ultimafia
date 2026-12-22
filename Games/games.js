@@ -222,7 +222,8 @@ var retiring = false;
 
             if (user.guest && !isBot) {
               const currentGameId = await redis.inGame(user.id);
-              if (currentGameId !== gameId && !guestPolicy.guestsAllowedInGame(game)) {
+              const rejoiningSameGame = currentGameId === gameId;
+              if (!rejoiningSameGame && !guestPolicy.guestsAllowedInGame(game)) {
                 socket.send(
                   "error",
                   game.settings && game.settings.competitive
@@ -231,12 +232,29 @@ var retiring = false;
                 );
                 return;
               }
+              if (!rejoiningSameGame) {
+                const guestDoc = await models.User.findOne({
+                  id: user.id,
+                  deleted: false,
+                })
+                  .select("guestGamesPlayed")
+                  .lean();
+                if (
+                  guestDoc &&
+                  Number(guestDoc.guestGamesPlayed || 0) >= constants.guestGameLimit
+                ) {
+                  socket.send("error", guestPolicy.guestLimitMessage());
+                  return;
+                }
+              }
+              // VPN/hosting refusal always applies; the blocked mobile carrier
+              // range only blocks new joins, not a guest already in this game.
               const network = await guestPolicy.checkGuestNetwork(user.ip);
               if (network.blocked) {
                 socket.send("error", guestPolicy.guestNetworkBlockMessage(network));
                 return;
               }
-              if (user.ip && isBlockedIP(user.ip)) {
+              if (!rejoiningSameGame && user.ip && isBlockedIP(user.ip)) {
                 socket.send("error", "Guest play is not available from this network. Please sign in.");
                 return;
               }
@@ -283,7 +301,7 @@ var retiring = false;
         // cross-process lookup, nothing to persist.
         socket.on("pushSubscribe", (subscription) => {
           try {
-            if (!user || !user.id || user.guestId || user.guest) return;
+            if (!user || !user.id || user.guestId) return;
 
             const accepted = pushNotifications.register(user.id, subscription);
             socket.send("pushSubscribeResult", { accepted });

@@ -18,6 +18,7 @@ const {
   addAccountLink,
   removeAccountLink,
   removeSharedLinkEvidence,
+  recordAccountUnlink,
 } = require("../modules/accountLinkage");
 const redis = require("../modules/redis");
 const roleIconCreditUtils = require("../modules/roleIconCreditUtils");
@@ -2662,6 +2663,9 @@ router.post("/unlinkAccounts", async (req, res) => {
       res.send("One or both users do not exist.");
       return;
     }
+    // Even when evidence clearing is skipped (one side soft-deleted), a
+    // successful manual unlink must stay permanent once the account returns.
+    await recordAccountUnlink(userId1, userId2, modId);
     const removed = evidence || { ips: [], fingerprintCount: 0 };
 
     await routeUtils.createModAction(modId, "Unlink Accounts", [userId1, userId2]);

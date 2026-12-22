@@ -75,6 +75,7 @@ import UiIcon from "./components/ui/UiIcon";
 import { useIsPhoneDevice } from "./hooks/useIsPhoneDevice";
 import { useSnowstorm } from "./hooks/useSnowstorm";
 import { GuestAuthButtons } from "./components/GuestAuthButtons";
+import FirebaseRedirectHandler from "./components/FirebaseRedirectHandler";
 import { guestAtLimit } from "./utils/guest";
 import { lobbiesFor } from "./constants/lobbies";
 import { visibleSiteNavigation } from "./lib/siteNavigation";
@@ -449,6 +450,7 @@ function Main(props) {
             setSiteTheme={setSiteTheme}
           >
             <SnowstormController />
+            <FirebaseRedirectHandler />
             <Routes>
               {/* Full page, outside the site shell: a site-banned user can
                   see why and appeal, and nothing else. */}

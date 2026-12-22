@@ -1255,16 +1255,28 @@ module.exports = class Player {
   }
 
   setUser(user) {
+    if (this.user) {
+      this.user.socket = user.socket;
+      this.user.guest = !!user.guest;
+      this.user.guestId = user.guestId;
+      this.user.ip = user.ip || null;
+      this.user.fingerprint = user.fingerprint || null;
+      this.user.dev = user.dev;
+    } else {
+      this.user = user;
+    }
+    this.connectionAccountId = user.id;
+    this.connectionGuestId = user.guestId;
+    this.connectionIp = user.ip || null;
+    this.connectionFingerprint = user.fingerprint || null;
+    this.isGuestAccount = !!(user.guest || user.guestId);
     if (this.socket !== user.socket) {
       this.stopTyping();
-      this.socket.send("left");
-      this.socket.terminate();
-
-      if (this.user) this.user.socket = user.socket;
-      else this.user = user;
-
+      if (this.socket) {
+        this.socket.send("left");
+        this.socket.terminate();
+      }
       this.socket = user.socket;
-
       this.socketListeners();
     }
     return this;

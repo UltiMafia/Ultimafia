@@ -363,7 +363,7 @@ router.post("/guest", async function (req, res) {
       let user = null;
       for (let attempt = 0; attempt < 4 && !user; attempt++) {
         try {
-          user = new models.User({
+          const candidate = new models.User({
             id,
             name,
             nameChanged: true,
@@ -376,7 +376,8 @@ router.post("/guest", async function (req, res) {
             ip: ip ? [ip] : [],
             fingerprints: preparedFingerprint ? [preparedFingerprint.record] : [],
           });
-          await user.save();
+          await candidate.save();
+          user = candidate;
         } catch (err) {
           const duplicateName = err && err.code === 11000 && (
             (err.keyPattern && err.keyPattern.name) ||

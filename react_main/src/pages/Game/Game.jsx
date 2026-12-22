@@ -518,7 +518,6 @@ export default function Game(props) {
     !loaded &&
     !leave &&
     active &&
-    needsSignIn &&
     initialIdentity.current === null &&
     Boolean(user.id) &&
     gameIdAt(window.location.pathname) === gameId;
@@ -1279,7 +1278,19 @@ export default function Game(props) {
           return;
         }
         if (data.settings?.competitive) {
-          setSignupRedirect(true);
+          setGuestPromptOpen(false);
+          setGameProblem({
+            kind: "sign-in",
+            message: "Competitive games require an account. Sign in to play.",
+          });
+          return;
+        }
+        if (user.guestSignupsEnabled === false) {
+          setGuestPromptOpen(false);
+          setGameProblem({
+            kind: "sign-in",
+            message: "Guest play is currently unavailable. Please sign in to continue.",
+          });
           return;
         }
         acceptingGuestRef.current = true;
@@ -1297,7 +1308,7 @@ export default function Game(props) {
         }
       });
     return () => request.abort();
-  }, [active, user.loaded, user.loggedIn, leave, review, signupRedirect, gameId, locationGameId, errorAlert]);
+  }, [active, user.loaded, user.loggedIn, user.guestSignupsEnabled, leave, review, signupRedirect, gameId, locationGameId, errorAlert]);
 
   useEffect(() => {
     if (
@@ -1741,7 +1752,10 @@ export default function Game(props) {
     const started = isSpectating &&
       props.takeSpectatorEntry?.(gameId, user.id, request.signal);
     const response = started ||
-      gameConnect(gameId, isSpectating, { signal: request.signal });
+      gameConnect(gameId, isSpectating, {
+        signal: request.signal,
+        bot: joinOptionsRef.current.isBot,
+      });
     response
       .then((res) => {
         if (!request.isCurrent()) return;
@@ -1901,7 +1915,7 @@ export default function Game(props) {
 
   function signInFromGuestPrompt() {
     setGuestPromptOpen(false);
-    setSignupRedirect(true);
+    setSignInOpen(true);
   }
 
   // Stay on the game URL until the reload above; redirecting would lose it.
@@ -1912,15 +1926,31 @@ export default function Game(props) {
     return locationGameId === gameId ? <ViewNavigate to="/welcome" replace /> : null;
   }
 
-  const signInDialog = active && signInOpen && needsSignIn && (
+  const closeSignInDialog = () => {
+    setSignInOpen(false);
+    if (!user.loggedIn && user.guestSignupsEnabled !== false) {
+      setGuestPromptOpen(true);
+    }
+  };
+  const signInDialog = active && signInOpen && (
     <React.Suspense fallback={null}>
       <GameSignIn
         asDialog
         open
-        onClose={() => setSignInOpen(false)}
+        onClose={closeSignInDialog}
       />
     </React.Suspense>
   );
+
+  // Sign-in from the guest prompt stays on the invite/game URL and reloads as
+  // the authenticated account once login completes.
+  if (active && signInOpen && !needsSignIn) {
+    return (
+      <div className="game">
+        {signInDialog}
+      </div>
+    );
+  }
 
   if (reviewProblem) {
     const problem = reviewProblemContent[reviewProblem];
@@ -1954,7 +1984,7 @@ export default function Game(props) {
       </GameStatusScreen>
     );
   }
-  if (active && guestPromptOpen) {
+  if (active && guestPromptOpen && !user.loggedIn) {
     return (
       <div
         className="game"

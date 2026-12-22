@@ -125,13 +125,17 @@ async function removeSharedLinkEvidence(userId1, userId2, modId) {
     }
     if (results.some((result) => result.matchedCount !== 1)) return null;
   }
+  await recordAccountUnlink(userId1, userId2, modId);
+  return { ips, fingerprintCount: fingerprints.length };
+}
+
+async function recordAccountUnlink(userId1, userId2, modId) {
   const { _id, members } = accountLinkPair(userId1, userId2);
   await models.AccountUnlink.updateOne(
     { _id },
     { $set: { members, modId, at: Date.now() } },
     { upsert: true }
   );
-  return { ips, fingerprintCount: fingerprints.length };
 }
 
 function accountLinkPair(userId1, userId2) {
@@ -167,5 +171,6 @@ module.exports = {
   addAccountLink,
   removeAccountLink,
   removeSharedLinkEvidence,
+  recordAccountUnlink,
   clearAllLinkEvidence,
 };

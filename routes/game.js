@@ -598,6 +598,19 @@ async function connectGameRoute(req, res) {
 
     const isGuest = !!account.guest;
     const ip = routeUtils.getIP(req);
+    const wantsBot =
+      req.body?.bot === true ||
+      req.body?.bot === "true" ||
+      req.query.bot === "true" ||
+      req.query.bot === true;
+    let botMode = false;
+    if (wantsBot) {
+      if (!(devApiEnabled() && (await routeUtils.verifyPermission(userId, "devApi")))) {
+        errors.forbidden(res, "You are unable to use test bots.");
+        return;
+      }
+      botMode = true;
+    }
 
     // Guests are mandatory in every ranked and unranked game, account-only in
     // competitive, and blocked from VPN/proxy/hosting networks, banned address
@@ -734,7 +747,13 @@ async function connectGameRoute(req, res) {
       fingerprint: joinFingerprint,
       guest: isGuest,
       gameId,
-      joinMode: userInThisGame ? "reconnect" : isSpectating ? "spectate" : "play",
+      joinMode: botMode
+        ? "bot"
+        : userInThisGame
+          ? "reconnect"
+          : isSpectating
+            ? "spectate"
+            : "play",
     });
 
     if (type && !isNaN(port))
@@ -969,9 +988,56 @@ router.post("/host", async function (req, res) {
         Object.assign(req.body, rehostSource.body);
         delete req.body.scheduled;
       } else rehostSource = null;
+    }
 
+    // Guests may host, but only games/settings they can actually join and
+    // while under the guest game limit / network gates. This runs after a
+    // rehost copies its old settings and before any lobby or membership is
+    // claimed.
+    const hostAccount = await models.User.findOne({ id: userId, deleted: false })
+      .select("guest guestGamesPlayed")
+      .lean();
+    if (hostAccount && hostAccount.guest) {
+      const guestHostIp = routeUtils.getIP(req);
+      const guestCompetitive = Boolean(req.body.competitive);
+      if (
+        !guestsAllowedInGame({
+          settings: { competitive: guestCompetitive },
+          lobby: String(req.body.lobby),
+        })
+      ) {
+        errors.forbidden(
+          res,
+          guestCompetitive
+            ? "Competitive games require an account. Sign in to play."
+            : "You cannot host this game as a guest."
+        );
+        return;
+      }
+      if (Number(hostAccount.guestGamesPlayed || 0) >= constants.guestGameLimit) {
+        errors.forbidden(res, guestLimitMessage());
+        return;
+      }
+      const network = await checkGuestNetwork(guestHostIp);
+      // In production an unavailable reputation index fails closed; in
+      // development/test fixtures without the data file an ordinary guest can
+      // still exercise hosting (the join path always enforces the gate).
+      if (
+        network.blocked &&
+        (!network.unavailable || process.env.NODE_ENV === "production")
+      ) {
+        errors.forbidden(res, guestNetworkBlockMessage(network));
+        return;
+      }
+      if (isBlockedIP(guestHostIp)) {
+        errors.forbidden(res, "Guest play is not available from this network. Please sign in.");
+        return;
+      }
+    }
+
+    if (rehostId) {
       // One new lobby per finished game: the first participant to click
-      // claims it, everyone after that is sent to the lobby it made.
+      // claims it, everyone after that are sent to the lobby it made.
       const claim = await rehost.claimRehost(rehostId, {
         canCreate: Boolean(rehostSource),
       });

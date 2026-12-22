@@ -40,14 +40,16 @@ export async function ensureGuestSession(user, name) {
 }
 
 export async function gameConnect(gameId, spectate, options = {}) {
+  const { bot, ...requestOptions } = options;
   const fingerprint = await getFingerprint();
   return axios.post(
     `/api/game/${gameId}/connect`,
     {
       ...(spectate ? { spectate: true } : {}),
+      ...(bot ? { bot: true } : {}),
       ...(fingerprint ? { fingerprint } : {}),
     },
-    options
+    requestOptions
   );
 }
 

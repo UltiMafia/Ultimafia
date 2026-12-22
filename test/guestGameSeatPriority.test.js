@@ -282,6 +282,8 @@ describe("Guest seat priority", function () {
     game.movePlayerToSpectator = async (p, options) => {
       moves.push({ p, options });
     };
+    game.canSpectateOmnisciently = async () => false;
+    game.spectatorJoinRefusal = async () => null;
     game.findSpectator = () => ({ sendAlert: (text) => alerts.push(text) });
     const guestSeat = player({
       id: "g1",
