@@ -841,14 +841,14 @@ export function SetupPage() {
                   ) : (
                     <>
                       <TextEditor value={description} onChange={setDescription} />
-                      <div className="buttons" style={{ marginTop: 8 }}>
-                        <div className="btn btn-theme" onClick={onSaveDescription}>
+                      <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
+                        <Button variant="contained" onClick={onSaveDescription}>
                           Submit
-                        </div>
-                        <div className="btn btn-theme-sec" onClick={onCancelEditDescription}>
+                        </Button>
+                        <Button variant="text" onClick={onCancelEditDescription}>
                           Cancel
-                        </div>
-                      </div>
+                        </Button>
+                      </Stack>
                     </>
                   )}
                 </div>

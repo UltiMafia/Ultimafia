@@ -503,25 +503,22 @@ export default function Family() {
                     >
                       {bio.length}/20,000 characters
                     </Typography>
-                    <div className="buttons">
-                      <div
-                        className="btn btn-theme"
+                    <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
+                      <Button
+                        variant="contained"
                         onClick={onEditBio}
-                        style={{
+                        sx={{
                           opacity: bio.length > 20000 ? 0.5 : 1,
                           cursor:
                             bio.length > 20000 ? "not-allowed" : "pointer",
                         }}
                       >
                         Submit
-                      </div>
-                      <div
-                        className="btn btn-theme-sec"
-                        onClick={onCancelEditBio}
-                      >
+                      </Button>
+                      <Button variant="text" onClick={onCancelEditBio}>
                         Cancel
-                      </div>
-                    </div>
+                      </Button>
+                    </Stack>
                   </>
                 )}
               </div>

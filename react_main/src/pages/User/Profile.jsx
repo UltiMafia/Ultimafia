@@ -1754,17 +1754,14 @@ export default function Profile() {
                 {editingBio && (
                   <>
                     <TextEditor value={bio} onChange={setBio} />
-                    <div className="buttons">
-                      <div className="btn btn-theme" onClick={onEditBio}>
+                    <Stack direction="row" spacing={1} sx={{ mt: 1.25 }}>
+                      <Button variant="contained" onClick={onEditBio}>
                         Submit
-                      </div>
-                      <div
-                        className="btn btn-theme-sec"
-                        onClick={onCancelEditBio}
-                      >
+                      </Button>
+                      <Button variant="text" onClick={onCancelEditBio}>
                         Cancel
-                      </div>
-                    </div>
+                      </Button>
+                    </Stack>
                   </>
                 )}
               </div>
@@ -2539,9 +2536,13 @@ function StatsModal(props) {
 
   const footer = (
     <div className="control">
-      <div className="post btn btn-theme" onClick={() => props.setShow(false)}>
+      <Button
+        className="post"
+        variant="contained"
+        onClick={() => props.setShow(false)}
+      >
         Close
-      </div>
+      </Button>
     </div>
   );
 
