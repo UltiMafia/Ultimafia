@@ -76,6 +76,7 @@ export default function ContextualDrawer({
   open,
   onOpen,
   onClose,
+  onExited,
   available = true,
   children,
 }) {
@@ -90,7 +91,7 @@ export default function ContextualDrawer({
       open={open && available}
       onClose={onClose}
       {...(isPhone ? { onOpen, disableSwipeToOpen: available ? undefined : true } : {})}
-      ModalProps={{ keepMounted: true }}
+      ModalProps={{ keepMounted: true, onTransitionExited: onExited }}
       slotProps={{
         // Mask the slide at the sidebar edge while keeping the modal hit area.
         root: !isPhone ? {

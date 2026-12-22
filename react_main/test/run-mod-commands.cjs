@@ -115,8 +115,24 @@ async function checkDrawers(browser, origin, errors) {
             await page.screenshot({ path: path.join(screenshots, `after-${screenshotName}-bottom.png`), animations: "disabled" });
           }
         }
+        const captureExit = screenshots && title === "Moderation commands" && offset === 240;
+        const exitSession = captureExit ? await page.context().newCDPSession(page) : null;
+        if (exitSession) await exitSession.send("Animation.setPlaybackRate", { playbackRate: 0.2 });
         await panel.getByRole("button", { name: "Close", exact: true }).click();
+        // Use the DOM while the exiting dialog is leaving the accessibility tree.
+        await page.waitForFunction(({ title, offset }) => {
+          const panel = document.querySelector(`[role="dialog"][aria-label="${title}"]`);
+          const left = panel?.getBoundingClientRect().left;
+          return left > offset - 200 && left < offset - 10;
+        }, { title, offset });
+        if (exitSession) {
+          await page.screenshot({ path: path.join(screenshots, `after-${screenshotName}-closing.png`) });
+          await exitSession.send("Animation.setPlaybackRate", { playbackRate: 1 });
+        }
         await panel.waitFor({ state: "hidden" });
+        if (title === "Moderation commands") {
+          await page.locator('[role="dialog"][aria-label="Moderation commands"]').waitFor({ state: "detached" });
+        }
         await trigger.evaluate((node) => {
           if (node !== document.activeElement) throw new Error("Close did not restore trigger focus");
         });

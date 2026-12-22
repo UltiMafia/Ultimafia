@@ -9,6 +9,7 @@ import ModerationSideDrawerTrigger from "components/ModerationSideDrawerTrigger"
 export default function ModerationSideDrawer({
   open,
   setOpen,
+  onExited,
   prefilledArgs,
   allowedCategories,
   showTrigger = true,
@@ -39,6 +40,7 @@ export default function ModerationSideDrawer({
         available={commandsAvailable}
         onClose={() => setOpen(false)}
         onOpen={() => setOpen(true)}
+        onExited={onExited}
       >
         <ModCommands
           prefilledArgs={prefilledArgs}

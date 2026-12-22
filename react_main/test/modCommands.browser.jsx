@@ -5,8 +5,7 @@ import ReactDOM from "react-dom";
 import { BrowserRouter } from "react-router-dom";
 import { Box, CssBaseline, ThemeProvider } from "@mui/material";
 import { SiteInfoContext, UserContext } from "../src/Contexts";
-import ModerationSideDrawer from "../src/components/ModerationSideDrawer";
-import ModerationSideDrawerTrigger from "../src/components/ModerationSideDrawerTrigger";
+import ProfileModerationDrawer from "../src/components/ProfileModerationDrawer";
 import ViewOverlayBoundary from "../src/components/ViewOverlayBoundary";
 import { AppShell, Header } from "../src/Main";
 import { useIsPhoneDevice } from "../src/hooks/useIsPhoneDevice";
@@ -42,20 +41,6 @@ function Probe() {
   return <div>ready</div>;
 }
 
-// Profile mounts the drawer on demand, unlike forums where it is already mounted.
-function ProfileDrawer() {
-  const [open, setOpen] = React.useState(false);
-  return (
-    <>
-      <ModerationSideDrawerTrigger open={open} onOpen={() => setOpen(true)} />
-      {open && (
-        <ModerationSideDrawer open setOpen={setOpen} showTrigger={false}
-          prefilledArgs={{ userId: "fixture" }} />
-      )}
-    </>
-  );
-}
-
 function FixturePage() {
   const isPhoneDevice = useIsPhoneDevice();
   const isSetup = location.pathname === "/play/create";
@@ -64,7 +49,7 @@ function FixturePage() {
       <AppShell isPhoneDevice={isPhoneDevice}>
         <Header />
         <Box sx={{ width: "1080px", maxWidth: "100%", mx: "auto", px: { xs: 1, md: 3 }, py: 1 }}>
-          {isSetup ? <CreateSetup /> : <ProfileDrawer />}
+          {isSetup ? <CreateSetup /> : <ProfileModerationDrawer userId="fixture" />}
         </Box>
       </AppShell>
     </ViewOverlayBoundary>

@@ -54,7 +54,7 @@ import { RoleCount } from "components/Roles";
 import AdminVisuals from "./AdminVisuals";
 import ProfileTrophies from "./ProfileTrophies";
 import { ProfileSkeleton } from "components/Skeletons";
-import ModerationSideDrawerTrigger from "components/ModerationSideDrawerTrigger";
+import ProfileModerationDrawer from "components/ProfileModerationDrawer";
 import { hasProfileModCommands } from "lib/profileModCommands";
 import { TIER_ICONS, getConservativeRank } from "utils/skillRating";
 import { GameRow } from "pages/Play/LobbyBrowser/GameRow";
@@ -105,11 +105,8 @@ export {
 
 
 
-// Each of these renders only behind a flag, but importing them statically put
-// their whole dependency tree in the chunk every profile view downloads:
-// ModerationSideDrawer drags in the Moderation page (commands.js alone is 40KB)
-// and RapSheet, and PieChart drags in d3.
-const ModerationSideDrawer = lazy(() => import("components/ModerationSideDrawer"));
+// Load the report dialog and chart only when rendered; their dependencies
+// include RapSheet and D3.
 const ReportDialog = lazy(() => import("../../components/ReportDialog"));
 const PieChart = lazy(() =>
   import("./PieChart").then((m) => ({ default: m.PieChart }))
@@ -246,7 +243,6 @@ export default function Profile() {
   const [autoplay, setAutoplay] = useState(false);
   const [collapseMedia, setCollapseMedia] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [moderationDrawerOpen, setModerationDrawerOpen] = useState(false);
   const [reportDialogOpen, setReportDialogOpen] = useState(false);
   const [currentUserLove, setCurrentUserLove] = useState({});
   const [status, setStatus] = useState("offline");
@@ -1670,20 +1666,7 @@ export default function Profile() {
         />
       )}
       {canUseProfileModCommands && (
-        <ModerationSideDrawerTrigger
-          open={moderationDrawerOpen}
-          onOpen={() => setModerationDrawerOpen(true)}
-        />
-      )}
-      {moderationDrawerOpen && (
-        <Suspense fallback={null}>
-          <ModerationSideDrawer
-            open={moderationDrawerOpen}
-            setOpen={setModerationDrawerOpen}
-            prefilledArgs={{ userId: profileUserId }}
-            showTrigger={false}
-          />
-        </Suspense>
+        <ProfileModerationDrawer userId={profileUserId} />
       )}
       <Grid
         container
