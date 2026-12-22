@@ -18,6 +18,32 @@
   margin-bottom: 4px; /* add a teensy bit of margin since modifiers clip up into the name */
 }
 
+.setup-role-preview {
+  position: relative;
+  min-width: 0;
+}
+
+.setup-role-preview > * {
+  flex-shrink: 0;
+}
+
+.setup-role-slot {
+  position: absolute;
+  visibility: hidden;
+  width: var(--role-icon-size);
+}
+
+.setup-role-preview .setup-role-control {
+  width: var(--role-icon-size);
+  max-width: 100%;
+  padding-inline: 0;
+  font-size: inherit;
+}
+
+.setup-role-control > i {
+  font-size: 1.5rem;
+}
+
 .popover .setup,
 .roleList {
   flex-flow: row wrap;
