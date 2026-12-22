@@ -1013,7 +1013,8 @@ module.exports = class Game {
         // competitive rules even when a token reached the worker without the
         // HTTP connect flow (other gates stay in seatBlockReason/takeSeat and
         // the HTTP /connect route, which now issues game-bound tokens).
-        if (!isBot && (user.guest || this.competitive)) {
+        // Unit-test games (isTest) have no Redis identities to check.
+        if (!isBot && (user.guest || (this.competitive && !this.isTest))) {
           const reason = await this.seatBlockReason(user);
           if (reason) {
             user.send("error", reason);
