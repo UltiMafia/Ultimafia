@@ -88,6 +88,8 @@ function interpolateSnapshots(prev, next, alpha, renderT) {
         y: lerp(a.y, b.y, alpha),
         angle: lerpAngle(a.angle || 0, b.angle || 0, alpha),
         scale: lerp(a.scale ?? 1, b.scale ?? 1, alpha),
+        scaleX: lerp(a.scaleX ?? a.scale ?? 1, b.scaleX ?? b.scale ?? 1, alpha),
+        scaleY: lerp(a.scaleY ?? a.scale ?? 1, b.scaleY ?? b.scale ?? 1, alpha),
       };
     } else {
       out.shapes[id] = b || a;
@@ -385,10 +387,10 @@ function BounceLiveCenter({
         </Typography>
       )}
       <Typography variant="caption" className="bounce-credits">
-        Inspired by bonk.io by Chaz. Physics based on bonk.io's Box2DWeb build
-        (github.com/bonk-io/bonk1-box2d, Box2DFlash by Boris the Brave).
-        Bundled maps reconstructed from the original bonk.io maps by Chaz,
-        JonesReal and Fantao.
+        Inspired by bonk.io by Chaz. Physics runs bonk.io's native Box2DWeb
+        solver and 30 Hz constants (github.com/bonk-io/bonk1-box2d, Box2DFlash
+        by Boris the Brave). Bundled maps use decoded original bonk.io maps by
+        Crabiki, Official, JonesReal, Fantao and Chaz.
       </Typography>
     </>
   );

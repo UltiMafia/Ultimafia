@@ -195,7 +195,20 @@ export default function BounceMapEditor({
 
   function updateMap(updater) {
     setMap((current) => {
-      const next = typeof updater === "function" ? updater(current) : updater;
+      let next = typeof updater === "function" ? updater(current) : updater;
+      // Editing geometry or spawns invalidates the exact decoded bonk map;
+      // unchanged bundled maps keep their native map for identical physics.
+      const geometryChanged =
+        next &&
+        current &&
+        (next.shapes !== current.shapes ||
+          next.spawns !== current.spawns ||
+          next.width !== current.width ||
+          next.height !== current.height);
+      if (geometryChanged && next.nativeMap) {
+        const { nativeMap: _nativeMap, ...withoutNative } = next;
+        next = withoutNative;
+      }
       return next;
     });
   }

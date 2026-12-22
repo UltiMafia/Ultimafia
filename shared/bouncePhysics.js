@@ -1,50 +1,44 @@
-// Deterministic 2D physics for UltiMafia's Bounce game type.
+// Exact bonk.io physics simulation for UltiMafia Bounce.
 //
-// bonk.io's original physics is a modified Box2DWeb build
-// (https://github.com/bonk-io/bonk1-box2d, based on Box2DFlash by Boris the
-// Brave). Its maps are Box2D rigid bodies (rectangles, circles and polygons)
-// with density, friction, restitution, joints and drag. This module implements
-// a compact circle-vs-body physics simulation tuned to measured bonk.io
-// constants (gravity, heavy mass/acceleration, speed cap, grip/slide and
-// restitution) and adds the game rules: heavy mode, rotating platforms,
-// arrows, death arrows, grapple and last-ball-standing rounds.
-//
-// The simulation is a pure function of state + inputs + fixed dt, so it can
-// also be unit tested without sockets or a database.
+// This module does not implement its own force/clipping solver. Every tick it
+// calls the vendored bonk.io Box2D fork and native Classic world (see
+// shared/bonk_native/) with the exact bonk.io constants:
+//   gravity 20, 30 Hz fixed tick, movement force 12 (20 when map fly is on),
+//   jump velocity -10 on ground raycast, heavy force x0.7 and density
+//   +3.7*energy, disc density 1/pi, friction 0.001337, restitution 0.95,
+//   linear damping 0.01, angular damping 3.4, solver 2/6 (low quality) or
+//   15/15 (high quality), warm starting off.
+// The server only schedules 30 Hz native ticks and maps snapshots into the
+// 1200x820 arena canvas; the client renders at 60 FPS with interpolation.
 
 const {
   normalizeMap,
   normalizeMode,
-  getShapeTransform,
-  getShapeVelocity,
+  toNativeMap,
+  DISPLAY_SCALE,
+  DISPLAY_CX,
+  DISPLAY_CY,
 } = require("./bounceMaps");
+const {
+  createNativeClassicWorld,
+  createNativeClassicCapZones,
+} = require("./bonk_native/core/native-classic-world");
+const {
+  normalizeNativeMap,
+  cloneNativeMapPhysics,
+} = require("./bonk_native/core/native-map-state");
 
-const PLAYER_RADIUS = 20;
-const GRAVITY = 620;
-const MOVE_ACCEL = 1800;
-const MAX_SPEED = 820;
-const HEAVY_MASS = 5;
-const BASE_PLAYER_MASS = Math.PI * PLAYER_RADIUS * PLAYER_RADIUS;
-const HEAVY_ACCEL_MULT = 1.0;
-const SLIDE_SPEED = 500;
-const GRIP = 150;
-const GRIP_RUNNING = 30;
-const FRICTION_SCALE = 0.2;
-const PLAYER_RESTITUTION = 0.95;
-const ARROW_RADIUS = 7;
-const ARROW_MIN_SPEED = 900;
-const ARROW_MAX_SPEED = 1550;
-const ARROW_LIFETIME = 6;
-const ARROW_CHARGE_TIME = 1.0;
-const ARROW_MIN_CHARGE = 0.12;
-const GRAPPLE_RANGE = 420;
-const GRAPPLE_COOLDOWN = 0.45;
+const NATIVE_TPS = 30;
+const NATIVE_DT = 1 / NATIVE_TPS;
+const GRAVITY = 20;
+const MOVE_FORCE = 12;
+const FLY_FORCE = 20;
+const HEAVY_FORCE_MULTIPLIER = 0.7;
+const HEAVY_DENSITY_MULTIPLIER = 3.7;
+const PLAYER_RADIUS = 1;
+const HEAVY_MASS = 1 + HEAVY_DENSITY_MULTIPLIER;
+const BASE_PLAYER_MASS = 1;
 const ROUND_INTERMISSION = 2.4;
-const MAX_SPEED_HARD_CAP = 1500;
-const MAX_ANGULAR_SPEED = 24;
-const KILL_MARGIN_SIDE = 160;
-const KILL_MARGIN_BOTTOM = 80;
-const KILL_TOP = -260;
 const PLAYER_COLORS = [
   "#4dabf7",
   "#ff6b6b",
@@ -56,300 +50,60 @@ const PLAYER_COLORS = [
   "#f783ac",
 ];
 
+const MODE_TO_NATIVE = {
+  Classic: "b",
+  Arrows: "ar",
+  "Death Arrows": "ard",
+  Grapple: "sp",
+};
+
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
 }
 
-function worldToLocal(px, py, cx, cy, angle) {
-  const c = Math.cos(angle);
-  const s = Math.sin(angle);
-  const dx = px - cx;
-  const dy = py - cy;
-  return [dx * c + dy * s, -dx * s + dy * c];
+function round2(value) {
+  return Math.round(value * 100) / 100;
 }
 
-function localToWorld(lx, ly, cx, cy, angle) {
-  const c = Math.cos(angle);
-  const s = Math.sin(angle);
-  return [cx + lx * c - ly * s, cy + lx * s + ly * c];
+function round3(value) {
+  return Math.round(value * 1000) / 1000;
 }
 
-function localDirToWorld(nx, ny, angle) {
-  const c = Math.cos(angle);
-  const s = Math.sin(angle);
-  return [nx * c - ny * s, nx * s + ny * c];
+function displayToNative(wx, wy, ppm) {
+  const rawX = (wx - DISPLAY_CX) / DISPLAY_SCALE;
+  const rawY = (wy - DISPLAY_CY) / DISPLAY_SCALE;
+  return {
+    x: (rawX + 365) / ppm,
+    y: (rawY + 250) / ppm,
+  };
 }
 
-function pointInPolygon(x, y, vertices) {
-  let inside = false;
-  for (let i = 0, j = vertices.length - 1; i < vertices.length; j = i++) {
-    const xi = vertices[i][0];
-    const yi = vertices[i][1];
-    const xj = vertices[j][0];
-    const yj = vertices[j][1];
-    const intersects =
-      (yi > y) !== (yj > y) &&
-      x < ((xj - xi) * (y - yi)) / (yj - yi || 1e-9) + xi;
-    if (intersects) inside = !inside;
-  }
-  return inside;
+function nativeToDisplay(nx, ny, ppm) {
+  const rawX = nx * ppm - 365;
+  const rawY = ny * ppm - 250;
+  return {
+    x: DISPLAY_CX + rawX * DISPLAY_SCALE,
+    y: DISPLAY_CY + rawY * DISPLAY_SCALE,
+  };
 }
 
-function closestPointOnSegment(px, py, ax, ay, bx, by) {
-  const abx = bx - ax;
-  const aby = by - ay;
-  const lengthSq = abx * abx + aby * aby;
-  let t = lengthSq > 0 ? ((px - ax) * abx + (py - ay) * aby) / lengthSq : 0;
-  t = clamp(t, 0, 1);
-  const cx = ax + abx * t;
-  const cy = ay + aby * t;
-  const dx = px - cx;
-  const dy = py - cy;
-  return { x: cx, y: cy, dx, dy, dist: Math.hypot(dx, dy) };
-}
-
-function shapeArea(shape) {
-  if (shape.type === "rect") return shape.width * shape.height;
-  if (shape.type === "circle") return Math.PI * shape.radius * shape.radius;
-  if (shape.type === "poly") {
-    let sum = 0;
-    const pts = shape.points;
-    for (let i = 0; i < pts.length; i++) {
-      const [x1, y1] = pts[i];
-      const [x2, y2] = pts[(i + 1) % pts.length];
-      sum += x1 * y2 - x2 * y1;
-    }
-    return Math.abs(sum) / 2;
-  }
-  return 0;
-}
-
-function shapeInertiaAboutCenter(shape, mass) {
-  if (shape.type === "rect") {
-    return (mass * (shape.width * shape.width + shape.height * shape.height)) / 12;
-  }
-  if (shape.type === "circle") {
-    return (mass * shape.radius * shape.radius) / 2;
-  }
-  if (shape.type === "poly") {
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    for (const [x, y] of shape.points) {
-      minX = Math.min(minX, x);
-      maxX = Math.max(maxX, x);
-      minY = Math.min(minY, y);
-      maxY = Math.max(maxY, y);
-    }
-    return (mass * ((maxX - minX) ** 2 + (maxY - minY) ** 2)) / 12;
-  }
-  return mass;
-}
-
-/**
- * Circle vs shape contact. tf has { x, y, angle, scale }.
- * Returns { nx, ny, pen } with normal pointing from shape to circle center.
- */
-function circleShapeContact(cx, cy, radius, shape, tf) {
-  const [lx, ly] = worldToLocal(cx, cy, tf.x, tf.y, tf.angle);
-  const scale = tf.scale == null ? 1 : tf.scale;
-
-  if (shape.type === "circle") {
-    const dx = lx;
-    const dy = ly;
-    const dist = Math.hypot(dx, dy);
-    const minDist = radius + shape.radius * scale;
-    if (dist >= minDist) return null;
-    let nx;
-    let ny;
-    if (dist > 1e-6) {
-      nx = dx / dist;
-      ny = dy / dist;
-    } else {
-      nx = 0;
-      ny = -1;
-    }
-    const [wxn, wyn] = localDirToWorld(nx, ny, tf.angle);
-    return { nx: wxn, ny: wyn, pen: minDist - dist };
-  }
-
-  if (shape.type === "rect") {
-    const hx = (shape.width * scale) / 2;
-    const hy = (shape.height * scale) / 2;
-    const clx = clamp(lx, -hx, hx);
-    const cly = clamp(ly, -hy, hy);
-    const dx = lx - clx;
-    const dy = ly - cly;
-    const distSq = dx * dx + dy * dy;
-
-    let nlx;
-    let nly;
-    let pen;
-
-    if (distSq > 1e-10) {
-      if (distSq > radius * radius) return null;
-      const dist = Math.sqrt(distSq);
-      nlx = dx / dist;
-      nly = dy / dist;
-      pen = radius - dist;
-    } else {
-      const toLeft = lx + hx;
-      const toRight = hx - lx;
-      const toTop = ly + hy;
-      const toBottom = hy - ly;
-      const min = Math.min(toLeft, toRight, toTop, toBottom);
-      if (min === toLeft) {
-        nlx = -1;
-        nly = 0;
-      } else if (min === toRight) {
-        nlx = 1;
-        nly = 0;
-      } else if (min === toTop) {
-        nlx = 0;
-        nly = -1;
-      } else {
-        nlx = 0;
-        nly = 1;
-      }
-      pen = radius + min;
-    }
-    const [wxn, wyn] = localDirToWorld(nlx, nly, tf.angle);
-    return { nx: wxn, ny: wyn, pen };
-  }
-
-  if (shape.type === "poly") {
-    const vertices = shape.points.map(([x, y]) => [x * scale, y * scale]);
-    const inside = pointInPolygon(lx, ly, vertices);
-    let best = null;
-    let centroidX = 0;
-    let centroidY = 0;
-    for (const [vx, vy] of vertices) {
-      centroidX += vx;
-      centroidY += vy;
-    }
-    centroidX /= vertices.length;
-    centroidY /= vertices.length;
-
-    for (let i = 0; i < vertices.length; i++) {
-      const [ax, ay] = vertices[i];
-      const [bx, by] = vertices[(i + 1) % vertices.length];
-      const closest = closestPointOnSegment(lx, ly, ax, ay, bx, by);
-      if (!best || closest.dist < best.dist) {
-        const ex = bx - ax;
-        const ey = by - ay;
-        const len = Math.hypot(ex, ey) || 1;
-        let nxEdge = -ey / len;
-        let nyEdge = ex / len;
-        const mx = (ax + bx) / 2;
-        const my = (ay + by) / 2;
-        if ((mx - centroidX) * nxEdge + (my - centroidY) * nyEdge < 0) {
-          nxEdge = -nxEdge;
-          nyEdge = -nyEdge;
-        }
-        best = { ...closest, nxEdge, nyEdge };
-      }
-    }
-
-    let nlx;
-    let nly;
-    let pen;
-    if (inside) {
-      nlx = best.nxEdge;
-      nly = best.nyEdge;
-      pen = radius + best.dist;
-    } else {
-      if (best.dist > radius) return null;
-      if (best.dist > 1e-6) {
-        nlx = best.dx / best.dist;
-        nly = best.dy / best.dist;
-      } else {
-        nlx = best.nxEdge;
-        nly = best.nyEdge;
-      }
-      pen = radius - best.dist;
-    }
-    const [wxn, wyn] = localDirToWorld(nlx, nly, tf.angle);
-    return { nx: wxn, ny: wyn, pen };
-  }
-
-  return null;
-}
-
-function closestSurfacePoint(cx, cy, shape, tf) {
-  const [lx, ly] = worldToLocal(cx, cy, tf.x, tf.y, tf.angle);
-  const scale = tf.scale == null ? 1 : tf.scale;
-
-  if (shape.type === "circle") {
-    const radius = shape.radius * scale;
-    const dist = Math.hypot(lx, ly);
-    if (dist < 1e-6) {
-      const [wx, wy] = localToWorld(0, radius, tf.x, tf.y, tf.angle);
-      return { x: wx, y: wy, dist: radius };
-    }
-    const ratio = radius / dist;
-    const [wx, wy] = localToWorld(
-      lx * ratio,
-      ly * ratio,
-      tf.x,
-      tf.y,
-      tf.angle
-    );
-    return { x: wx, y: wy, dist: Math.abs(dist - radius) };
-  }
-
-  if (shape.type === "rect") {
-    const hx = (shape.width * scale) / 2;
-    const hy = (shape.height * scale) / 2;
-    const clx = clamp(lx, -hx, hx);
-    const cly = clamp(ly, -hy, hy);
-    let px = clx;
-    let py = cly;
-    if (lx === clx && ly === cly) {
-      const options = [
-        [-hx, cly],
-        [hx, cly],
-        [clx, -hy],
-        [clx, hy],
-      ];
-      let best = null;
-      for (const [ox, oy] of options) {
-        const d = Math.hypot(ox - lx, oy - ly);
-        if (!best || d < best.d) best = { x: ox, y: oy, d };
-      }
-      px = best.x;
-      py = best.y;
-    }
-    const [wx, wy] = localToWorld(px, py, tf.x, tf.y, tf.angle);
-    return { x: wx, y: wy, dist: Math.hypot(px - lx, py - ly) };
-  }
-
-  if (shape.type === "poly") {
-    const vertices = shape.points.map(([x, y]) => [x * scale, y * scale]);
-    let best = null;
-    for (let i = 0; i < vertices.length; i++) {
-      const [ax, ay] = vertices[i];
-      const [bx, by] = vertices[(i + 1) % vertices.length];
-      const closest = closestPointOnSegment(lx, ly, ax, ay, bx, by);
-      if (!best || closest.dist < best.dist) best = closest;
-    }
-    const [wx, wy] = localToWorld(best.x, best.y, tf.x, tf.y, tf.angle);
-    return { x: wx, y: wy, dist: best.dist };
-  }
-
-  return null;
+function normalizePpm(rawPhysics) {
+  const number = Number(rawPhysics && rawPhysics.ppm);
+  return Number.isFinite(number) && number >= 2 && number <= 300 ? number : 15;
 }
 
 class BounceWorld {
   constructor(options = {}) {
     this.map = normalizeMap(options.map);
     this.mode = normalizeMode(options.mode);
+    this.nativeMode = MODE_TO_NATIVE[this.mode] || "b";
     this.roundsToWin = clamp(
       Math.floor(Number(options.roundsToWin) || 3),
       1,
       20
     );
     this.roundTime = Math.max(0, Number(options.roundTime) || 0);
+    this.tick = 0;
     this.time = 0;
     this.roundClock = 0;
     this.round = 1;
@@ -359,67 +113,48 @@ class BounceWorld {
     this.intermissionTimer = 0;
     this.roundTimeLeft = this.roundTime || Infinity;
     this.events = [];
-    this.arrows = [];
-    this.nextArrowId = 1;
+    this.projectiles = [];
     this.players = new Map();
-    this.bodies = new Map();
+    this.numericToId = new Map();
+    this.idToNumeric = new Map();
+    this.world = createNativeClassicWorld();
 
-    // Group shape fixtures that share a dynamic body into a single rigid body.
-    for (const shape of this.map.shapes) {
-      if (!shape.bodyId) continue;
-      let body = this.bodies.get(shape.bodyId);
-      if (!body) {
-        body = {
-          id: shape.bodyId,
-          pivot: { x: shape.pivot.x, y: shape.pivot.y },
-          theta: 0,
-          omega: shape.angularVelocity || 0,
-          initialOmega: shape.angularVelocity || 0,
-          angularDamping: shape.angularDamping || 0,
-          angularStiffness: shape.angularStiffness || 0,
-          gravityScale: shape.gravityScale == null ? 1 : shape.gravityScale,
-          boundsX: shape.boundsX || null,
-          shapes: [],
-          mass: 0,
-          inertia: 0,
-        };
-        this.bodies.set(shape.bodyId, body);
-      }
-      const density = shape.density == null ? 0.3 : shape.density;
-      const mass = shapeArea(shape) * density;
-      const rx = shape.x - body.pivot.x;
-      const ry = shape.y - body.pivot.y;
-      body.mass += mass;
-      body.inertia +=
-        shapeInertiaAboutCenter(shape, mass) + mass * (rx * rx + ry * ry);
-      body.shapes.push(shape);
-      // The body stores the first-defined initial velocity/damping.
-      if (shape.pivot) body.pivot = { ...body.pivot };
-    }
-    for (const body of this.bodies.values()) {
-      if (!body.inertia || !Number.isFinite(body.inertia)) {
-        body.inertia = Math.max(1, body.mass * 100);
-      }
-    }
+    this.rawNativeMap = toNativeMap(this.map);
+    this.basePhysics = normalizeNativeMap(this.rawNativeMap, {
+      authored: true,
+    });
+    this.ppm = this.basePhysics.ppm;
+    this.displayScale = this.ppm * DISPLAY_SCALE;
+    this.nativeSettings = {
+      respawn: Boolean(this.rawNativeMap.s && this.rawNativeMap.s.re),
+      noCollision: Boolean(this.rawNativeMap.s && this.rawNativeMap.s.nc),
+      fly: Boolean(this.rawNativeMap.s && this.rawNativeMap.s.fl),
+      quality: this.rawNativeMap.s && this.rawNativeMap.s.pq === 2 ? 2 : 1,
+    };
+    this.shapeBindings = this.buildShapeBindings();
+    this.capZones = this.createCapZones();
 
     const roster = Array.isArray(options.players) ? options.players : [];
     roster.forEach((entry, index) => {
       const id = String(entry.id);
-      this.players.set(id, {
+      const numericId = index;
+      const player = {
         id,
+        numericId,
         name: String(entry.name || `Player ${index + 1}`),
         color: entry.color || PLAYER_COLORS[index % PLAYER_COLORS.length],
-        r: PLAYER_RADIUS,
-        x: this.map.width / 2,
-        y: this.map.height / 3,
+        r: this.displayScale,
+        x: 0,
+        y: 0,
         vx: 0,
         vy: 0,
         alive: true,
+        removed: false,
         heavy: false,
         charge: 0,
         cooldown: 0,
+        energy: 1000,
         grounded: false,
-        groundContact: null,
         grapple: null,
         roundWins: 0,
         prevSpecial: false,
@@ -433,10 +168,61 @@ class BounceWorld {
           aimX: 1,
           aimY: 0,
         },
-      });
+        aimDirty: false,
+        lastAimAngle: 0,
+      };
+      this.players.set(id, player);
+      this.numericToId.set(numericId, id);
+      this.idToNumeric.set(id, numericId);
     });
 
+    this.maxNumericId = roster.length - 1;
+    this.teams = new Array(roster.length).fill(1);
+    this.balances = new Array(roster.length).fill(0);
+    this.knownPlayerIds = Array.from({ length: roster.length }, (_, i) => i);
     this.startRound();
+  }
+
+  buildShapeBindings() {
+    const physics = this.rawNativeMap.physics || {};
+    const rawFixtures = physics.fixtures || [];
+    const rawShapes = physics.shapes || [];
+    const rawBodies = physics.bodies || [];
+    const ownerByFixture = new Map();
+    rawBodies.forEach((body, bodyIndex) => {
+      for (const fixtureIndex of body.fx || []) {
+        ownerByFixture.set(fixtureIndex, bodyIndex);
+      }
+    });
+    const bindings = [];
+    rawFixtures.forEach((fixture, fixtureIndex) => {
+      if (!fixture) return;
+      const shape = rawShapes[fixture.sh];
+      const bodyIndex = ownerByFixture.get(fixtureIndex);
+      if (!shape || bodyIndex === undefined) return;
+      let shapeId;
+      if (this.map.nativeMap) {
+        shapeId = `f${fixtureIndex}`;
+      } else {
+        shapeId = (this.map.shapes[fixtureIndex] || this.map.shapes[bindings.length] || {}).id;
+      }
+      if (!shapeId) return;
+      bindings.push({
+        shapeId,
+        fixtureIndex,
+        bodyIndex,
+        shapeIndex: fixture.sh,
+      });
+    });
+    return bindings;
+  }
+
+  createCapZones() {
+    const authored = Array.isArray(this.rawNativeMap.capZones)
+      ? this.rawNativeMap.capZones
+      : [];
+    if (authored.length === 0) return [];
+    return createNativeClassicCapZones(authored, this.basePhysics);
   }
 
   getPlayer(id) {
@@ -458,8 +244,16 @@ class BounceWorld {
     if (Number.isFinite(aimX) && Number.isFinite(aimY)) {
       const len = Math.hypot(aimX, aimY);
       if (len > 1e-4) {
-        input.aimX = aimX / len;
-        input.aimY = aimY / len;
+        const nx = aimX / len;
+        const ny = aimY / len;
+        if (
+          Math.abs(nx - input.aimX) > 0.0001 ||
+          Math.abs(ny - input.aimY) > 0.0001
+        ) {
+          input.aimX = nx;
+          input.aimY = ny;
+          player.aimDirty = true;
+        }
       }
     }
   }
@@ -467,9 +261,14 @@ class BounceWorld {
   removePlayer(id) {
     const player = this.getPlayer(id);
     if (!player) return;
-    if (player.alive) this.killPlayer(player, "left");
+    if (player.alive) {
+      this.eliminate(player, "left", player.x, player.y);
+    }
+    if (this.discs) this.discs[player.numericId] = undefined;
     player.removed = true;
     this.players.delete(player.id);
+    this.numericToId.delete(player.numericId);
+    this.idToNumeric.delete(player.id);
   }
 
   drainEvents() {
@@ -482,12 +281,7 @@ class BounceWorld {
     const spawns = this.map.spawns.length
       ? this.map.spawns
       : [{ x: this.map.width / 2, y: this.map.height / 3 }];
-    const spawn = spawns[index % spawns.length];
-    const layer = Math.floor(index / spawns.length);
-    return {
-      x: spawn.x + (layer ? (layer % 2 ? 26 : -26) : 0),
-      y: spawn.y - layer * 22,
-    };
+    return spawns[index % spawns.length];
   }
 
   startRound() {
@@ -495,43 +289,88 @@ class BounceWorld {
     this.winnerId = null;
     this.roundTimeLeft = this.roundTime || Infinity;
     this.roundClock = 0;
-    this.arrows = [];
+    this.projectiles = [];
     this.events = [];
 
-    for (const body of this.bodies.values()) {
-      body.theta = 0;
-      body.omega = body.initialOmega;
-    }
+    this.physics = cloneNativeMapPhysics(this.basePhysics);
+    // Active-round native state: ftu === -1 enables simulation and shrink.
+    this.physics.ftu = -1;
+    this.capZones = this.createCapZones();
 
-    let index = 0;
+    const initialEnergy =
+      this.nativeMode === "ar" ? 750 : this.nativeMode === "ard" ? 500 : 1000;
+    this.discs = new Array(this.maxNumericId + 1);
+
+    let spawnIndex = 0;
     for (const player of this.players.values()) {
-      const spawn = this.spawnFor(index);
+      player.alive = !player.removed;
+      player.removed = false;
+      player.heavy = false;
+      player.charge = 0;
+      player.cooldown = 0;
+      player.energy = initialEnergy;
+      player.grounded = false;
+      player.grapple = null;
+      player.prevSpecial = false;
+      player.input.special = false;
+
+      const spawn = this.spawnFor(spawnIndex++);
+      const nativePos = displayToNative(spawn.x, spawn.y, this.ppm);
       player.x = spawn.x;
       player.y = spawn.y;
       player.vx = 0;
       player.vy = 0;
-      player.alive = !player.removed;
-      player.heavy = false;
-      player.charge = 0;
-      player.cooldown = 0;
-      player.grounded = false;
-      player.groundContact = null;
-      player.grapple = null;
-      player.prevSpecial = false;
-      player.input.special = false;
-      index++;
+
+      const aimDegrees =
+        ((Math.atan2(player.input.aimY, player.input.aimX) * 180) / Math.PI +
+          360) %
+        360;
+      player.aimDirty = false;
+      player.lastAimAngle = aimDegrees;
+
+      this.discs[player.numericId] = {
+        id: player.numericId,
+        x: nativePos.x,
+        y: nativePos.y,
+        xv: 0,
+        yv: 0,
+        angle: 0,
+        angularVelocity: 0,
+        radius: PLAYER_RADIUS,
+        energy: initialEnergy,
+        heavy: false,
+        alive: true,
+        lhid: -1,
+        lht: 0,
+        sx: nativePos.x,
+        sy: nativePos.y,
+        sxv: 0,
+        syv: 0,
+        ni: false,
+        ds: 0,
+        da: aimDegrees,
+        vt: 0,
+      };
     }
   }
 
-  killPlayer(player, source = "fall") {
+  eliminate(player, source, displayX, displayY) {
     if (!player || !player.alive) return;
     player.alive = false;
-    player.vx = 0;
-    player.vy = 0;
     player.grapple = null;
     player.charge = 0;
-    player.prevSpecial = false;
-    player.input.special = false;
+    if (this.discs) {
+      const disc = this.discs[player.numericId];
+      if (disc) {
+        const pos = nativeToDisplay(disc.x, disc.y, this.ppm);
+        player.x = pos.x;
+        player.y = pos.y;
+      }
+    }
+    if (Number.isFinite(displayX) && Number.isFinite(displayY)) {
+      player.x = clamp(displayX, 0, this.map.width);
+      player.y = clamp(displayY, 0, this.map.height);
+    }
     this.events.push({
       type: "eliminated",
       playerId: player.id,
@@ -540,254 +379,99 @@ class BounceWorld {
     });
   }
 
-  releaseGrapple(player, cooldown = GRAPPLE_COOLDOWN) {
+  killPlayer(playerOrId, source = "test") {
+    const player =
+      typeof playerOrId === "string"
+        ? this.getPlayer(playerOrId)
+        : playerOrId;
     if (!player) return;
-    player.grapple = null;
-    player.cooldown = Math.max(player.cooldown || 0, cooldown);
+    this.eliminate(player, source, player.x, player.y);
+    if (this.discs) this.discs[player.numericId] = undefined;
   }
 
-  dynamicTransform(shape, body = this.bodies.get(shape.bodyId)) {
-    if (!body) return { x: shape.x, y: shape.y, angle: shape.angle || 0, scale: 1 };
-    const c = Math.cos(body.theta);
-    const s = Math.sin(body.theta);
-    const rx = shape.x - body.pivot.x;
-    const ry = shape.y - body.pivot.y;
-    return {
-      x: body.pivot.x + rx * c - ry * s,
-      y: body.pivot.y + rx * s + ry * c,
-      angle: (shape.angle || 0) + body.theta,
-      scale: 1,
-    };
-  }
-
-  shapeTransform(shape, time) {
-    if (shape.bodyId) return this.dynamicTransform(shape);
-    return getShapeTransform(shape, time);
-  }
-
-  // Velocity of the material point of a shape at world point (wx, wy).
-  shapePointVelocity(shape, tf, wx, wy, time) {
-    if (shape.bodyId) {
-      const body = this.bodies.get(shape.bodyId);
-      if (!body) return { x: 0, y: 0 };
-      const rx = wx - body.pivot.x;
-      const ry = wy - body.pivot.y;
-      return { x: -body.omega * ry, y: body.omega * rx };
-    }
-    const lv = getShapeVelocity(shape, time);
-    let vx = lv.x || 0;
-    let vy = lv.y || 0;
-    if (lv.angular) {
-      const rx = wx - tf.x;
-      const ry = wy - tf.y;
-      vx += -lv.angular * ry;
-      vy += lv.angular * rx;
-    }
-    return { x: vx, y: vy };
-  }
-
-  updateGrapple(player) {
-    if (this.mode !== "Grapple") {
-      player.grapple = null;
-      return;
-    }
-    if (player.cooldown > 0) return;
-    if (!player.input.special) {
-      if (player.grapple) this.releaseGrapple(player, 0.12);
-      return;
-    }
-    if (player.grapple) return;
-
-    let best = null;
-    for (const shape of this.map.shapes) {
-      if (shape.death || shape.grapple === false) continue;
-      const tf = this.shapeTransform(shape, this.roundClock);
-      const point = closestSurfacePoint(player.x, player.y, shape, tf);
-      if (!point) continue;
-      const dist = Math.hypot(point.x - player.x, point.y - player.y);
-      if (dist < 24 || dist > GRAPPLE_RANGE) continue;
-      if (!best || dist < best.dist) best = { ...point, dist };
-    }
-    if (best) {
-      player.grapple = {
-        x: best.x,
-        y: best.y,
-        ropeLen: Math.max(56, best.dist),
-      };
-      this.events.push({ type: "grapple", playerId: player.id });
-    }
-  }
-
-  fireArrow(player) {
-    if (!player.alive) return;
-    if (this.mode !== "Arrows" && this.mode !== "Death Arrows") return;
-    if (player.charge < ARROW_MIN_CHARGE) return;
-    const aimX = player.input.aimX || 1;
-    const aimY = player.input.aimY || 0;
-    const charge = clamp(player.charge, 0, 1);
-    const speed = ARROW_MIN_SPEED + (ARROW_MAX_SPEED - ARROW_MIN_SPEED) * charge;
-    const muzzle = player.r + ARROW_RADIUS + 2;
-    this.arrows.push({
-      id: this.nextArrowId++,
-      ownerId: player.id,
-      x: player.x + aimX * muzzle,
-      y: player.y + aimY * muzzle,
-      vx: aimX * speed + player.vx * 0.25,
-      vy: aimY * speed + player.vy * 0.25,
-      charge,
-      age: 0,
-      death: this.mode === "Death Arrows",
-    });
-    this.events.push({
-      type: "arrowFired",
-      playerId: player.id,
-      name: player.name,
-      charge,
-      death: this.mode === "Death Arrows",
-    });
-  }
-
-  integrateBodies(h) {
-    for (const body of this.bodies.values()) {
-      if (body.angularDamping) {
-        body.omega *= Math.exp(-body.angularDamping * h);
-      }
-      if (body.gravityScale && this.map.gravity) {
-        let torque = 0;
-        for (const shape of body.shapes) {
-          const tf = this.dynamicTransform(shape, body);
-          const rx = tf.x - body.pivot.x;
-          const density = shape.density == null ? 0.3 : shape.density;
-          const mass = shapeArea(shape) * density;
-          torque += rx * mass * this.map.gravity * body.gravityScale;
-        }
-        if (body.inertia > 0) body.omega += (torque / body.inertia) * h;
-      }
-      body.omega = clamp(body.omega, -MAX_ANGULAR_SPEED, MAX_ANGULAR_SPEED);
-      const prevTheta = body.theta;
-      body.theta += body.omega * h;
-      if (body.boundsX) {
-        const mainShape = body.shapes[0];
-        const center = this.dynamicTransform(mainShape, body);
-        if (center.x < body.boundsX[0] || center.x > body.boundsX[1]) {
-          body.theta = prevTheta;
-          body.omega = -body.omega;
-        }
-      }
-      if (body.angularStiffness > 0) {
-        const maxDelta = body.angularStiffness * h;
-        if (Math.abs(body.omega) <= maxDelta) body.omega = 0;
-        else body.omega -= Math.sign(body.omega) * maxDelta;
-      }
-    }
-  }
-
-  applyGroundGrip(player, h) {
-    const contact = player.groundContact;
-    if (!contact || !player.alive) return;
-    const { shape, nx, ny, cx, cy } = contact;
-    const tx = -ny;
-    const ty = nx;
-    const sv = this.shapePointVelocity(shape, contact.tf, cx, cy, this.roundClock);
-    const vt = (player.vx - sv.x) * tx + (player.vy - sv.y) * ty;
-    const runDir = (player.input.right ? 1 : 0) - (player.input.left ? 1 : 0);
-    const gripMode =
-      runDir * tx * vt > 0 || Math.abs(vt) > SLIDE_SPEED
-        ? GRIP_RUNNING
-        : GRIP;
-    const friction = shape.friction == null ? 0.5 : shape.friction;
-    const factor = 1 - Math.exp(-friction * FRICTION_SCALE * gripMode * h);
-    const dv = vt * factor;
-    player.vx -= dv * tx;
-    player.vy -= dv * ty;
-
-    if (shape.bodyId) {
-      const body = this.bodies.get(shape.bodyId);
-      if (body && body.inertia > 0) {
-        const playerMass =
-          BASE_PLAYER_MASS * (player.input.heavy ? HEAVY_MASS : 1);
-        const jx = playerMass * dv * tx;
-        const jy = playerMass * dv * ty;
-        const rx = cx - body.pivot.x;
-        const ry = cy - body.pivot.y;
-        const torque = rx * jy - ry * jx;
-        body.omega = clamp(
-          body.omega + torque / body.inertia,
-          -MAX_ANGULAR_SPEED,
-          MAX_ANGULAR_SPEED
-        );
-      }
-    }
-  }
-
-  resolveShapeCollision(player, shape, tf, subTime) {
-    const contact = circleShapeContact(player.x, player.y, player.r, shape, tf);
-    if (!contact) return;
-
-    if (shape.death) {
-      this.killPlayer(player, "hazard");
-      return;
-    }
-
-    const { nx, ny, pen } = contact;
-    player.x += nx * pen;
-    player.y += ny * pen;
-
-    // Contact point on the shape surface.
-    const cx = player.x - nx * player.r;
-    const cy = player.y - ny * player.r;
-    const sv = this.shapePointVelocity(shape, tf, cx, cy, subTime);
-    const rvx = player.vx - sv.x;
-    const rvy = player.vy - sv.y;
-    const vn = rvx * nx + rvy * ny;
-    const playerMass =
-      BASE_PLAYER_MASS * (player.input.heavy ? HEAVY_MASS : 1);
-    const bounce = shape.bounce == null ? 0.8 : shape.bounce;
-    // Box2D rests below a restitution threshold; without this a bouncy map
-    // never lets balls settle or get ground grip.
-    const e = Math.abs(vn) < 60 ? 0 : bounce;
-
-    if (vn < 0) {
-      if (shape.bodyId) {
-        const body = this.bodies.get(shape.bodyId);
-        const rx = cx - body.pivot.x;
-        const ry = cy - body.pivot.y;
-        const cross = rx * ny - ry * nx;
-        const denom =
-          1 / playerMass + (body.inertia > 0 ? (cross * cross) / body.inertia : 0);
-        const j = (-(1 + e) * vn) / denom;
-        player.vx += (j / playerMass) * nx;
-        player.vy += (j / playerMass) * ny;
-        if (body.inertia > 0) {
-          body.omega = clamp(
-            body.omega - (j * cross) / body.inertia,
-            -MAX_ANGULAR_SPEED,
-            MAX_ANGULAR_SPEED
-          );
-        }
-      } else {
-        const j = -(1 + e) * vn;
-        player.vx += j * nx;
-        player.vy += j * ny;
-      }
-    }
-
-    if (ny < -0.35) {
+  buildInputBits() {
+    const bitsByPlayer = {};
+    for (const player of this.players.values()) {
+      const playerAlive = player.alive && !player.removed;
+      if (!playerAlive) continue;
+      const disc = this.discs[player.numericId];
+      if (!disc) continue;
+      const input = player.input;
+      let bits = 0;
+      if (input.left) bits |= 1;
+      if (input.right) bits |= 2;
+      if (input.up) bits |= 4;
+      if (input.down) bits |= 8;
+      if (input.heavy) bits |= 16;
       if (
-        !player.groundContact ||
-        (shape.friction || 0.5) >
-          (player.groundContact.shape.friction || 0.5)
+        input.special &&
+        (this.nativeMode === "sp" ||
+          this.nativeMode === "ar" ||
+          this.nativeMode === "ard")
       ) {
-        player.groundContact = { shape, tf, nx, ny, cx, cy };
+        bits |= 32;
       }
+      if (
+        (this.nativeMode === "ar" || this.nativeMode === "ard") &&
+        player.aimDirty
+      ) {
+        const degrees =
+          ((Math.atan2(input.aimY, input.aimX) * 180) / Math.PI + 360) % 360;
+        disc.da = degrees;
+        player.lastAimAngle = degrees;
+        player.aimDirty = false;
+      }
+      bitsByPlayer[player.numericId] = bits;
     }
+    return bitsByPlayer;
+  }
+
+  snapshotShapeTransforms() {
+    const shapes = {};
+    if (!this.physics) return shapes;
+    const bodies = this.physics.bodies || [];
+    const physicsShapes = this.physics.shapes || [];
+    const shrinkByShape = new Map();
+    for (const entry of this.physics.ss || []) {
+      if (entry) shrinkByShape.set(entry[0], entry[1]);
+    }
+    for (const binding of this.shapeBindings) {
+      const body = bodies[binding.bodyIndex];
+      const shape = physicsShapes[binding.shapeIndex];
+      if (!body || !shape) continue;
+      const c = shape.c || [0, 0];
+      const cos = Math.cos(body.a || 0);
+      const sin = Math.sin(body.a || 0);
+      const wx = body.p[0] + c[0] * cos - c[1] * sin;
+      const wy = body.p[1] + c[0] * sin + c[1] * cos;
+      const display = nativeToDisplay(wx, wy, this.ppm);
+      let scaleX = 1;
+      let scaleY = 1;
+      if (shape.sk && shape.type !== "po") {
+        const extent = shrinkByShape.get(binding.shapeIndex);
+        if (extent !== undefined) {
+          if (shape.type === "bx") {
+            scaleX = shape.w > 0 ? extent / shape.w : 1;
+          } else if (shape.type === "ci") {
+            scaleX = scaleY = shape.r > 0 ? extent / shape.r : 1;
+          }
+        }
+      }
+      shapes[binding.shapeId] = {
+        x: round2(display.x),
+        y: round2(display.y),
+        angle: round3((body.a || 0) + (shape.a || 0)),
+        scale: round3(scaleX),
+        scaleX: round3(scaleX),
+        scaleY: round3(scaleY),
+      };
+    }
+    return shapes;
   }
 
   step(dt) {
-    const delta = clamp(Number(dt) || 1 / 60, 0.001, 0.1);
-
     if (this.phase === "intermission") {
-      this.intermissionTimer -= delta;
+      this.intermissionTimer -= NATIVE_DT;
       if (this.intermissionTimer <= 0) {
         if (this.matchOver) {
           this.phase = "ended";
@@ -800,265 +484,145 @@ class BounceWorld {
     }
     if (this.phase !== "playing") return;
 
-    this.time += delta;
-    this.roundClock += delta;
+    this.tick += 1;
+    this.time = this.tick * NATIVE_DT;
+    this.roundClock += NATIVE_DT;
 
     if (this.roundTime && Number.isFinite(this.roundTimeLeft)) {
-      this.roundTimeLeft -= delta;
+      this.roundTimeLeft -= NATIVE_DT;
       if (this.roundTimeLeft <= 0) {
         this.endRound(null);
         return;
       }
     }
 
-    const substeps = 4;
-    const h = delta / substeps;
+    const alivePlayers = Array.from(this.players.values()).filter(
+      (player) => !player.removed && player.alive
+    );
+    if (alivePlayers.length <= 1) {
+      this.endRound(alivePlayers.length === 1 ? alivePlayers[0].id : null);
+      return;
+    }
 
-    // Per-tick special handling (charge and release / grapple).
+    const inputBits = this.buildInputBits();
+    const frame = { capZones: this.capZones };
+    if (this.nativeMode === "ar" || this.nativeMode === "ard") {
+      frame.projectiles = this.projectiles;
+    }
+
+    const previousProjectiles = this.projectiles;
+    this.physics.ftu = -1;
+    const result = this.world.step(
+      this.physics,
+      this.discs,
+      inputBits,
+      {
+        quality: this.nativeSettings.quality,
+        fly: this.nativeSettings.fly,
+        noCollision: this.nativeSettings.noCollision,
+        mode: this.nativeMode,
+        respawn: false,
+        radialBounds: true,
+        teams: this.teams,
+        teamCollision: false,
+        balances: this.balances,
+        knownPlayerIds: this.knownPlayerIds,
+      },
+      frame
+    );
+    this.physics = result.physics;
+    this.physics.ftu = -1;
+    this.capZones = Array.isArray(result.capZones) ? result.capZones : [];
+    this.discs = result.discs;
+    this.projectiles =
+      this.nativeMode === "ar" || this.nativeMode === "ard"
+        ? result.projectiles || []
+        : [];
+
+    // Native death records preserve the pre-elimination pose.
+    const deathByNumericId = new Map();
+    for (const death of result.deaths || []) {
+      const id = this.numericToId.get(death.id);
+      const player = id ? this.getPlayer(id) : null;
+      if (!player) continue;
+      const display = nativeToDisplay(death.x, death.y, this.ppm);
+      deathByNumericId.set(death.id, { display, death });
+      const source =
+        death.cause === "arrow"
+          ? "arrow"
+          : death.cause === "out-of-world"
+          ? "fall"
+          : death.cause === "capture"
+          ? "capture"
+          : "hazard";
+      this.eliminate(player, source, display.x, display.y);
+    }
+
     for (const player of this.players.values()) {
-      if (!player.alive) continue;
-      if (player.cooldown > 0)
-        player.cooldown = Math.max(0, player.cooldown - delta);
-      player.heavy = Boolean(player.input.heavy);
-      if (this.mode === "Arrows" || this.mode === "Death Arrows") {
-        if (player.input.special) {
-          player.charge = Math.min(1, player.charge + delta / ARROW_CHARGE_TIME);
-        } else if (player.prevSpecial) {
-          this.fireArrow(player);
-          player.charge = 0;
+      if (player.removed) continue;
+      const disc = this.discs[player.numericId];
+      if (disc) {
+        const display = nativeToDisplay(disc.x, disc.y, this.ppm);
+        player.x = display.x;
+        player.y = display.y;
+        player.vx = disc.xv * this.displayScale;
+        player.vy = disc.yv * this.displayScale;
+        player.alive = true;
+        player.heavy = Boolean(disc.heavy);
+        player.charge =
+          this.nativeMode === "ar" || this.nativeMode === "ard"
+            ? clamp(disc.ds / 100, 0, 1)
+            : 0;
+        player.energy = disc.energy;
+        if (disc.swing) {
+          const body = this.physics.bodies[disc.swing.b];
+          if (body) {
+            const px = disc.swing.p[0];
+            const py = disc.swing.p[1];
+            const cos = Math.cos(body.a || 0);
+            const sin = Math.sin(body.a || 0);
+            const anchor = nativeToDisplay(
+              body.p[0] + px * cos - py * sin,
+              body.p[1] + px * sin + py * cos,
+              this.ppm
+            );
+            player.grapple = {
+              x: anchor.x,
+              y: anchor.y,
+              ropeLen: disc.swing.l * this.displayScale,
+            };
+          } else {
+            player.grapple = null;
+          }
         } else {
-          player.charge = 0;
+          player.grapple = null;
         }
-        player.prevSpecial = player.input.special;
-      } else if (this.mode === "Grapple") {
-        player.charge = 0;
-        player.prevSpecial = player.input.special;
-        this.updateGrapple(player);
-      } else {
-        player.charge = 0;
-        player.prevSpecial = false;
+      } else if (!deathByNumericId.has(player.numericId)) {
+        player.alive = false;
+        player.grapple = null;
       }
     }
 
-    for (let substep = 0; substep < substeps; substep++) {
-      const subTime = this.roundClock - delta + delta * ((substep + 1) / substeps);
-
-      this.integrateBodies(h);
-
-      // Integrate players.
-      for (const player of this.players.values()) {
-        if (!player.alive) continue;
-
-        const input = player.input;
-        let dx = (input.right ? 1 : 0) - (input.left ? 1 : 0);
-        let dy = (input.down ? 1 : 0) - (input.up ? 1 : 0);
-        if (dx !== 0 && dy !== 0) {
-          dx *= Math.SQRT1_2;
-          dy *= Math.SQRT1_2;
-        }
-
-        const heavy = Boolean(input.heavy);
-        const mass = heavy ? HEAVY_MASS : 1;
-        const accel = (MOVE_ACCEL * (heavy ? HEAVY_ACCEL_MULT : 1)) / mass;
-
-        if (dx !== 0) player.vx += dx * accel * h;
-        if (dy !== 0) player.vy += dy * accel * h;
-        if (this.map.gravity > 0) {
-          player.vy += this.map.gravity * h;
-        }
-
-        player.vx = clamp(player.vx, -MAX_SPEED, MAX_SPEED);
-        player.vy = clamp(player.vy, -MAX_SPEED, MAX_SPEED);
-        const speed = Math.hypot(player.vx, player.vy);
-        if (speed > MAX_SPEED_HARD_CAP) {
-          const scale = MAX_SPEED_HARD_CAP / speed;
-          player.vx *= scale;
-          player.vy *= scale;
-        }
-
-        player.x += player.vx * h;
-        player.y += player.vy * h;
-
-        // Rope constraint.
-        if (player.grapple) {
-          const gx = player.x - player.grapple.x;
-          const gy = player.y - player.grapple.y;
-          const dist = Math.hypot(gx, gy);
-          const ropeLen = player.grapple.ropeLen;
-          if (dist > ropeLen && dist > 1e-6) {
-            const nx = gx / dist;
-            const ny = gy / dist;
-            const excess = dist - ropeLen;
-            player.x -= nx * excess;
-            player.y -= ny * excess;
-            const outward = player.vx * nx + player.vy * ny;
-            if (outward > 0) {
-              player.vx -= nx * outward;
-              player.vy -= ny * outward;
-            }
-          }
-        }
-
-        player.grounded = false;
-        player.groundContact = null;
-
-        for (const shape of this.map.shapes) {
-          if (!player.alive) break;
-          const tf = this.shapeTransform(shape, subTime);
-          this.resolveShapeCollision(player, shape, tf, subTime);
-        }
-
-        if (player.groundContact) player.grounded = true;
-
-        if (
-          player.alive &&
-          (player.x < -KILL_MARGIN_SIDE ||
-            player.x > this.map.width + KILL_MARGIN_SIDE ||
-            player.y > this.map.height + KILL_MARGIN_BOTTOM ||
-            player.y < KILL_TOP)
-        ) {
-          this.killPlayer(player, "fall");
-        }
-      }
-
-      // Player vs player collisions.
-      const list = Array.from(this.players.values()).filter((p) => p.alive);
-      for (let i = 0; i < list.length; i++) {
-        for (let j = i + 1; j < list.length; j++) {
-          const a = list[i];
-          const b = list[j];
-          if (!a.alive || !b.alive) continue;
-          const dx = b.x - a.x;
-          const dy = b.y - a.y;
-          const dist = Math.hypot(dx, dy);
-          const minDist = a.r + b.r;
-          if (dist >= minDist) continue;
-
-          let nx;
-          let ny;
-          if (dist > 1e-6) {
-            nx = dx / dist;
-            ny = dy / dist;
-          } else {
-            nx = 1;
-            ny = 0;
-          }
-          const pen = minDist - dist;
-          const massA =
-            BASE_PLAYER_MASS * (a.input.heavy ? HEAVY_MASS : 1);
-          const massB =
-            BASE_PLAYER_MASS * (b.input.heavy ? HEAVY_MASS : 1);
-          const invA = 1 / massA;
-          const invB = 1 / massB;
-          const totalInv = invA + invB;
-
-          a.x -= nx * pen * (invA / totalInv);
-          a.y -= ny * pen * (invA / totalInv);
-          b.x += nx * pen * (invB / totalInv);
-          b.y += ny * pen * (invB / totalInv);
-
-          const rvx = b.vx - a.vx;
-          const rvy = b.vy - a.vy;
-          const vn = rvx * nx + rvy * ny;
-          if (vn < 0) {
-            const impulse = (-(1 + PLAYER_RESTITUTION) * vn) / totalInv;
-            a.vx -= impulse * nx * invA;
-            a.vy -= impulse * ny * invA;
-            b.vx += impulse * nx * invB;
-            b.vy += impulse * ny * invB;
-          }
-
-          if (this.mode === "Grapple" && (a.grapple || b.grapple)) {
-            this.releaseGrapple(a);
-            this.releaseGrapple(b);
-          }
-        }
-      }
-
-      // Grip against the surface each player is standing on.
-      for (const player of this.players.values()) {
-        if (player.alive) this.applyGroundGrip(player, h);
-      }
-
-      // Arrows.
-      for (let i = this.arrows.length - 1; i >= 0; i--) {
-        const arrow = this.arrows[i];
-        arrow.age += h;
-        if (arrow.age > ARROW_LIFETIME) {
-          this.arrows.splice(i, 1);
-          continue;
-        }
-        if (this.map.gravity > 0) {
-          arrow.vy += this.map.gravity * 0.08 * h;
-        }
-        arrow.x += arrow.vx * h;
-        arrow.y += arrow.vy * h;
-
-        if (
-          arrow.x < -200 ||
-          arrow.x > this.map.width + 200 ||
-          arrow.y > this.map.height + 200 ||
-          arrow.y < -400
-        ) {
-          this.arrows.splice(i, 1);
-          continue;
-        }
-
-        let hitShape = false;
-        for (const shape of this.map.shapes) {
-          const tf = this.shapeTransform(shape, subTime);
-          const contact = circleShapeContact(
-            arrow.x,
-            arrow.y,
-            ARROW_RADIUS,
-            shape,
-            tf
-          );
-          if (contact) {
-            hitShape = true;
-            break;
-          }
-        }
-        if (hitShape) {
-          this.arrows.splice(i, 1);
-          continue;
-        }
-
-        let hitPlayer = null;
-        for (const player of this.players.values()) {
-          if (!player.alive) continue;
-          if (player.id === arrow.ownerId && arrow.age < 0.25) continue;
-          const dist = Math.hypot(player.x - arrow.x, player.y - arrow.y);
-          if (dist <= player.r + ARROW_RADIUS) {
-            hitPlayer = player;
-            break;
-          }
-        }
-        if (hitPlayer) {
-          if (arrow.death) {
-            this.killPlayer(hitPlayer, "arrow");
-          } else {
-            const speed = Math.hypot(arrow.vx, arrow.vy) || 1;
-            const nx = arrow.vx / speed;
-            const ny = arrow.vy / speed;
-            const massFactor = hitPlayer.input.heavy ? HEAVY_MASS : 1;
-            const knock =
-              (460 + 900 * arrow.charge) / Math.sqrt(massFactor);
-            hitPlayer.vx += nx * knock;
-            hitPlayer.vy += ny * knock - 90;
-            this.events.push({
-              type: "arrowHit",
-              playerId: hitPlayer.id,
-              ownerId: arrow.ownerId,
-            });
-          }
-          this.arrows.splice(i, 1);
-        }
-      }
+    // Emit arrow hit events for knockback/feedback.
+    for (const contact of result.arrowContacts || []) {
+      if (contact.disc === null) continue;
+      const targetId = this.numericToId.get(contact.disc);
+      if (!targetId) continue;
+      const projectile = previousProjectiles[contact.projectile];
+      const ownerId = projectile
+        ? this.numericToId.get(projectile.did)
+        : null;
+      this.events.push({
+        type: "arrowHit",
+        playerId: targetId,
+        ownerId: ownerId || null,
+      });
     }
 
-    const alive = Array.from(this.players.values()).filter((p) => p.alive);
-    if (alive.length <= 1) {
+    const alive = Array.from(this.players.values()).filter(
+      (player) => !player.removed && player.alive
+    );
+    if (this.phase === "playing" && alive.length <= 1) {
       this.endRound(alive.length === 1 ? alive[0].id : null);
     }
   }
@@ -1068,7 +632,7 @@ class BounceWorld {
     this.phase = "intermission";
     this.winnerId = winnerId || null;
     this.intermissionTimer = ROUND_INTERMISSION;
-    this.arrows = [];
+    this.projectiles = [];
 
     if (this.winnerId) {
       const winner = this.getPlayer(this.winnerId);
@@ -1084,8 +648,14 @@ class BounceWorld {
       type: "roundEnd",
       round: this.round,
       winnerId: this.winnerId,
-      winnerName: this.winnerId ? this.getPlayer(this.winnerId)?.name : null,
+      winnerName: this.winnerId
+        ? this.getPlayer(this.winnerId)?.name || null
+        : null,
       matchOver: this.matchOver,
+      draw: !this.winnerId,
+      score: this.winnerId
+        ? this.getPlayer(this.winnerId)?.roundWins ?? null
+        : null,
     });
   }
 
@@ -1105,18 +675,33 @@ class BounceWorld {
   }
 
   snapshot() {
-    const shapes = {};
-    for (const shape of this.map.shapes) {
-      if (shape.bodyId || shape.moving || shape.sink) {
-        const tf = this.shapeTransform(shape, this.roundClock);
-        shapes[shape.id] = {
-          x: Math.round(tf.x * 100) / 100,
-          y: Math.round(tf.y * 100) / 100,
-          angle: Math.round(tf.angle * 1000) / 1000,
-          scale: Math.round((tf.scale == null ? 1 : tf.scale) * 1000) / 1000,
-        };
+    let arrows = [];
+    if (
+      (this.nativeMode === "ar" || this.nativeMode === "ard") &&
+      Array.isArray(this.projectiles)
+    ) {
+      arrows = [];
+      for (let index = 0; index < this.projectiles.length; index++) {
+        const arrow = this.projectiles[index];
+        if (!arrow) continue;
+        const display = nativeToDisplay(arrow.x, arrow.y, this.ppm);
+        const speed = Math.hypot(arrow.xv, arrow.yv);
+        const ownerId = this.numericToId.get(arrow.did);
+        arrows.push({
+          id: index + 1,
+          ownerId: ownerId || null,
+          x: round2(display.x),
+          y: round2(display.y),
+          vx: round2(arrow.xv * this.displayScale),
+          vy: round2(arrow.yv * this.displayScale),
+          angle: round3(arrow.a),
+          angularVelocity: round3(arrow.av),
+          charge: round2(clamp((speed - 15) / 100, 0, 1)),
+          death: this.nativeMode === "ard",
+        });
       }
     }
+
     return {
       t: this.time,
       mode: this.mode,
@@ -1133,63 +718,55 @@ class BounceWorld {
           ? Math.max(0, Math.round(this.intermissionTimer * 10) / 10)
           : 0,
       winnerId: this.winnerId,
-      shapes,
+      shapes: this.snapshotShapeTransforms(),
       players: Array.from(this.players.values()).map((player) => ({
         id: player.id,
         name: player.name,
         color: player.color,
-        x: Math.round(player.x * 100) / 100,
-        y: Math.round(player.y * 100) / 100,
-        vx: Math.round(player.vx * 100) / 100,
-        vy: Math.round(player.vy * 100) / 100,
-        r: player.r,
+        x: round2(player.x),
+        y: round2(player.y),
+        vx: round2(player.vx),
+        vy: round2(player.vy),
+        r: round2(player.r),
         alive: player.alive,
-        heavy: Boolean(player.input.heavy),
-        charge: Math.round(player.charge * 100) / 100,
+        heavy: Boolean(player.heavy),
+        charge: round2(player.charge || 0),
         grapple: player.grapple
           ? {
-              x: Math.round(player.grapple.x * 100) / 100,
-              y: Math.round(player.grapple.y * 100) / 100,
-              ropeLen: Math.round(player.grapple.ropeLen * 100) / 100,
+              x: round2(player.grapple.x),
+              y: round2(player.grapple.y),
+              ropeLen: round2(player.grapple.ropeLen),
             }
           : null,
         aim: { x: player.input.aimX, y: player.input.aimY },
         special: Boolean(player.input.special),
-        cooldown: Math.round((player.cooldown || 0) * 100) / 100,
+        cooldown: 0,
         roundWins: player.roundWins,
       })),
-      arrows: this.arrows.map((arrow) => ({
-        id: arrow.id,
-        ownerId: arrow.ownerId,
-        x: Math.round(arrow.x * 100) / 100,
-        y: Math.round(arrow.y * 100) / 100,
-        vx: Math.round(arrow.vx * 100) / 100,
-        vy: Math.round(arrow.vy * 100) / 100,
-        charge: Math.round(arrow.charge * 100) / 100,
-        death: arrow.death,
-      })),
+      arrows,
     };
+  }
+
+  dispose() {
+    if (this.world) {
+      this.world.dispose();
+      this.world = null;
+    }
   }
 }
 
 module.exports = {
   BounceWorld,
   PLAYER_RADIUS,
+  PLAYER_COLORS,
   GRAVITY,
-  MOVE_ACCEL,
-  MAX_SPEED,
+  MOVE_FORCE,
+  FLY_FORCE,
+  HEAVY_FORCE_MULTIPLIER,
+  HEAVY_DENSITY_MULTIPLIER,
   HEAVY_MASS,
   BASE_PLAYER_MASS,
-  HEAVY_ACCEL_MULT,
-  SLIDE_SPEED,
-  GRIP,
-  GRIP_RUNNING,
-  GRAPPLE_RANGE,
   ROUND_INTERMISSION,
-  ARROW_RADIUS,
-  PLAYER_COLORS,
-  circleShapeContact,
-  closestSurfacePoint,
-  worldToLocal,
-  localToWorld,
+  NATIVE_TPS,
+  NATIVE_DT,
 };

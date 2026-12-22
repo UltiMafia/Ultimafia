@@ -5,34 +5,40 @@ primary developer of bonk.io). All credit for the original game concept,
 modes (Classic, Arrows, Death Arrows, Grapple), maps and physics feel belongs
 to bonk.io and Chaz.
 
-## Physics and map format reference
+## Physics engine (vendored native core)
 
-- [bonk-io/bonk1-box2d](https://github.com/bonk-io/bonk1-box2d) — the official
-  Box2D implementation used by Bonk 1, based on Box2DFlash by **Boris the
-  Brave** (and Box2D by Erin Catto). Bounce's server physics model
-  (`shared/bouncePhysics.js`) implements a compact deterministic circle/body
-  simulation tuned to bonk.io's gravity, speed, heavy-mode, grip/slide and
-  restitution behaviour, including rotating and moving platforms.
+`shared/bonk_native/` contains the actual bonk.io physics implementation,
+reverse-engineered and packaged by
+[Varuu-0/bonk-rl-env](https://github.com/Varuu-0/bonk-rl-env) (MIT, Copyright
+(c) 2024 SneezingCactus):
+
+- [bonk-io/bonk1-box2d](https://github.com/bonk-io/bonk1-box2d) — bonk.io's
+  modified Box2D fork (`Box2DModuleGJMod.js`, based on Box2DFlash by **Boris the
+  Brave** and Box2D by **Erin Catto**; zlib-style license retained in
+  `shared/bonk_native/vendor/box2d.js`).
+- bonk.io native constants: gravity 20, 30 Hz fixed tick, warm starting off,
+  2/6 or 15/15 solver iterations, movement force 12 (20 when a map enables fly),
+  jump velocity -10, heavy density `1/pi + 3.7*(energy/1000)/pi` with force
+  x0.7, disc friction 0.001337/restitution 0.95, linear damping 0.01, angular
+  damping 3.4, arrow and grapple mechanics, lethal fixtures, radial out-of-bounds
+  and shrink shapes.
+
+No custom gameplay physics constants are used by `shared/bouncePhysics.js`.
+
+## Map format and map provenance
+
 - [UnmatchedBracket/DemystifyBonk](https://github.com/UnmatchedBracket/DemystifyBonk)
-  — map format documentation (`MAPFORMAT.md`) used to shape the Bounce map
-  schema (rectangles, circles, polygons, fixtures, death/grapple flags,
-  bounciness, friction, drag, moving bodies, joints).
+  — bonk.io map format/mechanics documentation.
 - [PixelMelt/bonk-map](https://github.com/PixelMelt/bonk-map) — bonk.io map
-  encoding/rendering reference.
-- [Varuu-0/bonk-rl-env](https://github.com/Varuu-0/bonk-rl-env) — legacy
-  Flash map codec and map structure reference used to reconstruct the
-  original built-in bonk.io layouts.
+  encoding/decoding reference.
+- [Varuu-0/bonk-rl-env](https://github.com/Varuu-0/bonk-rl-env) — legacy Flash
+  map codec and exact decoded bonk.io map records.
 
-## Bundled maps
+Bundled maps (decoded from original bonk.io map records):
 
-The bundled layouts are reconstructed from the original bonk.io maps (decoded
-legacy map data and the original map previews). Original map creators are
-credited on every map in the game UI, map browser, map editor and shared map
-metadata:
-
-- **Classic** — original bonk.io map by **Chaz**
-- **Overhead** — original bonk.io map by **Official / Chaz**
-- **Twin Spin** — original bonk.io map by **Chaz**
+- **Overhead** — original bonk.io map by **Official**
 - **Duck and Cover** — original bonk.io map by **JonesReal**
 - **Meridian** — original bonk.io map by **Fantao**
 - **Climb** — original bonk.io map by **Fantao**
+- **Classic** — bonk.io Classic layout by **Chaz**
+- **Twin Spin** — bonk.io map by **Chaz**

@@ -19,8 +19,8 @@ const logger = require("../../../modules/logging")("games");
 
 const MIN_PLAYERS = 2;
 const MAX_PLAYERS = 8;
-const TICK_MS = 1000 / 60;
-const TICK_DT = 1 / 60;
+const TICK_MS = 1000 / 30;
+const TICK_DT = 1 / 30;
 const DEFAULT_MAP_ID = "classic-chaz";
 
 function clampInt(value, min, max, fallback) {
@@ -155,7 +155,7 @@ module.exports = class BounceGame extends Game {
       ["info"]
     );
     this.queueAlert(
-      "Bounce is inspired by bonk.io by Chaz; bundled maps are reconstructed from the original bonk.io maps by Chaz, JonesReal and Fantao.",
+      "Bounce is inspired by bonk.io by Chaz; bundled maps are decoded from the original bonk.io maps by Crabiki, Official, JonesReal, Fantao and Chaz.",
       undefined,
       undefined,
       ["info"]
@@ -298,8 +298,8 @@ module.exports = class BounceGame extends Game {
       credits: {
         bonk: "Inspired by bonk.io, created and developed by Chaz.",
         physics:
-          "Physics model based on bonk.io's Box2DWeb build (github.com/bonk-io/bonk1-box2d), a port of Box2DFlash by Boris the Brave.",
-        maps: "Bundled map layouts are reconstructed from the original bonk.io maps; original creators are credited per map.",
+          "Server physics runs bonk.io's modified Box2DWeb solver (github.com/bonk-io/bonk1-box2d, a port of Box2DFlash by Boris the Brave) at bonk.io's exact 30 Hz/original constants.",
+        maps: "Bundled maps are decoded from the original bonk.io map records; original creators are credited per map.",
         map: `${map.name} — original bonk.io map by ${map.author}`,
       },
     };

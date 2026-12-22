@@ -445,7 +445,7 @@ const learnGameDescriptions = [
           },
           {
             strong: "Go heavy",
-            text: " — Hold X or Space. Heavy balls have five times the mass and hit far harder, but accelerate and move much more slowly.",
+            text: " — Hold X or Space. Heavy balls gain up to 3.7x extra density at full energy (4.7x mass) and hit far harder, but move and accelerate much more slowly.",
           },
           {
             strong: "Special",
@@ -485,7 +485,7 @@ const learnGameDescriptions = [
       {
         type: "paragraph",
         content:
-          "Inspired by bonk.io, created and developed by Chaz. Physics model based on bonk.io's Box2DWeb build (github.com/bonk-io/bonk1-box2d, a port of Box2DFlash by Boris the Brave). Bundled maps are reconstructed from the original bonk.io maps by Chaz, JonesReal and Fantao, credited individually in the map browser.",
+          "Inspired by bonk.io, created and developed by Chaz. Server physics runs bonk.io's actual modified Box2DWeb solver and original 30 Hz constants (github.com/bonk-io/bonk1-box2d, a port of Box2DFlash by Boris the Brave). Bundled maps use decoded original bonk.io map data by Crabiki, Official, JonesReal, Fantao and Chaz, credited individually in the map browser.",
       },
     ],
   },

@@ -50,13 +50,21 @@ function drawPlatform(ctx, shape, time, shapeTransforms) {
   let tf = getShapeTransform(shape, time);
   if (shapeTransforms && shapeTransforms[shape.id]) {
     const o = shapeTransforms[shape.id];
-    tf = { x: o.x, y: o.y, angle: o.angle || 0, scale: o.scale == null ? 1 : o.scale };
+    tf = {
+      x: o.x,
+      y: o.y,
+      angle: o.angle || 0,
+      scale: o.scale == null ? 1 : o.scale,
+      scaleX: o.scaleX == null ? o.scale : o.scaleX,
+      scaleY: o.scaleY == null ? o.scale : o.scaleY,
+    };
   }
   ctx.save();
   ctx.translate(tf.x, tf.y);
   ctx.rotate(tf.angle || 0);
-  const scale = tf.scale == null ? 1 : tf.scale;
-  if (scale !== 1) ctx.scale(scale, scale);
+  const scaleX = tf.scaleX == null ? (tf.scale == null ? 1 : tf.scale) : tf.scaleX;
+  const scaleY = tf.scaleY == null ? (tf.scale == null ? 1 : tf.scale) : tf.scaleY;
+  if (scaleX !== 1 || scaleY !== 1) ctx.scale(scaleX, scaleY);
 
   if (shape.death) {
     drawHazard(ctx, shape);

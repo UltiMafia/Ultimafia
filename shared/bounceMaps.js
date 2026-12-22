@@ -12,6 +12,8 @@
 // This module is dependency-free so both the Node game server and the React
 // client can import it.
 
+const { NATIVE_MAPS } = require("./bounceNativeMaps");
+
 const MAP_FORMAT = "bounce-map";
 const MAP_VERSION = 1;
 const MAP_CODE_PREFIX = "BNC1:";
@@ -188,7 +190,28 @@ function normalizeMap(raw) {
         .filter(Boolean)
     : [];
 
+  let nativeMap;
+  if (
+    raw &&
+    raw.nativeMap &&
+    typeof raw.nativeMap === "object" &&
+    !Array.isArray(raw.nativeMap) &&
+    raw.nativeMap.physics &&
+    typeof raw.nativeMap.physics === "object" &&
+    raw.nativeMap.s &&
+    Array.isArray(raw.nativeMap.spawns) &&
+    Array.isArray(raw.nativeMap.physics.shapes) &&
+    raw.nativeMap.physics.shapes.length <= 256
+  ) {
+    try {
+      nativeMap = JSON.parse(JSON.stringify(raw.nativeMap));
+    } catch (e) {
+      nativeMap = undefined;
+    }
+  }
+
   return {
+    ...(raw && raw.id ? { id: cleanText(raw.id, "custom", 64) } : {}),
     format: MAP_FORMAT,
     version: MAP_VERSION,
     name: cleanText(raw && raw.name, "Unnamed Map", 40),
@@ -199,6 +222,7 @@ function normalizeMap(raw) {
     gravity: clamp(finite(raw && raw.gravity, 620), 0, 1200),
     spawns,
     shapes,
+    ...(nativeMap ? { nativeMap } : {}),
   };
 }
 
@@ -316,408 +340,487 @@ function getShapeVelocity(shape, time) {
 
 const MAP_WIDTH = 1200;
 const MAP_HEIGHT = 820;
+// The classic Flash bonk maps were authored in the 730x500 logical view.
+// Scale the decoded native geometry around the map centre for our canvas.
+const DISPLAY_SCALE = 1200 / 730;
+const DISPLAY_CX = 600;
+const DISPLAY_CY = 410;
+const RAW_WIDTH = 730;
+const RAW_HEIGHT = 500;
 
-// The classic Flash bonk maps were authored in a ~730-unit wide view. Scale
-// the decoded native geometry by 1200 / 730 around the map centre.
-const S = 1200 / 730;
-const CX = 600;
-const CY = 410;
-function xN(nativeX) {
-  return Math.round((CX + nativeX * S) * 100) / 100;
-}
-function yN(nativeY) {
-  return Math.round((CY + nativeY * S) * 100) / 100;
-}
-function sz(native) {
-  return Math.round(native * S * 100) / 100;
+function round2(value) {
+  return Math.round(value * 100) / 100;
 }
 
-const CLASSIC_COLOR = "#8bc34a";
-const TAN_COLOR = "#aea975";
-const RED_COLOR = "#c93c3e";
-const DARK_RED_COLOR = "#5a1b1c";
-const GREEN_COLOR = "#58b173";
-const MERIDIAN_RED = "#c44d58";
-const MERIDIAN_TAN = "#cdb380";
+function round3(value) {
+  return Math.round(value * 1000) / 1000;
+}
+
+function rawToDisplayX(rawX) {
+  return round2(DISPLAY_CX + rawX * DISPLAY_SCALE);
+}
+
+function rawToDisplayY(rawY) {
+  return round2(DISPLAY_CY + rawY * DISPLAY_SCALE);
+}
+
+function displayToRawX(displayX) {
+  return (displayX - DISPLAY_CX) / DISPLAY_SCALE;
+}
+
+function displayToRawY(displayY) {
+  return (displayY - DISPLAY_CY) / DISPLAY_SCALE;
+}
+
+function rawPointToDisplay(point, bodyX = 0, bodyY = 0, bodyAngle = 0) {
+  const c = Math.cos(bodyAngle);
+  const s = Math.sin(bodyAngle);
+  const wx = bodyX + point[0] * c - point[1] * s;
+  const wy = bodyY + point[0] * s + point[1] * c;
+  return [rawToDisplayX(wx), rawToDisplayY(wy)];
+}
+
+function colorIntToHex(value) {
+  const int = Math.max(0, Math.min(0xffffff, Math.floor(finite(value, 0))));
+  return `#${int.toString(16).padStart(6, "0")}`;
+}
+
+function hexToColorInt(value) {
+  const match = /^#?([0-9a-fA-F]{6})$/.exec(String(value || ""));
+  return match ? parseInt(match[1], 16) : 0x5c7cfa;
+}
+
+/**
+ * Convert an exact decoded bonk.io native map into the display/editor map
+ * schema used by the client, keeping the original native map for physics.
+ */
+function nativeMapToDisplayMap(entry) {
+  const raw = JSON.parse(JSON.stringify(entry.raw));
+  const physics = raw.physics || {};
+  const rawShapes = Array.isArray(physics.shapes) ? physics.shapes : [];
+  const rawFixtures = Array.isArray(physics.fixtures) ? physics.fixtures : [];
+  const rawBodies = Array.isArray(physics.bodies) ? physics.bodies : [];
+  const ownerByFixture = new Map();
+  rawBodies.forEach((body, bodyIndex) => {
+    for (const fixtureIndex of body.fx || []) ownerByFixture.set(fixtureIndex, bodyIndex);
+  });
+  const shapes = [];
+  rawFixtures.forEach((fixture, fixtureIndex) => {
+    if (!fixture) return;
+    const shape = rawShapes[fixture.sh];
+    if (!shape) return;
+    const bodyIndex = ownerByFixture.get(fixtureIndex);
+    const body = rawBodies[bodyIndex] || { p: [0, 0], a: 0, s: {} };
+    const bodyP = body.p || [0, 0];
+    const bodyAngle = Number(body.a) || 0;
+    const localCenter = shape.c || [0, 0];
+    const [x, y] = rawPointToDisplay(localCenter, bodyP[0], bodyP[1], bodyAngle);
+    const angle = round3(bodyAngle + (Number(shape.a) || 0));
+    const base = {
+      id: `f${fixtureIndex}`,
+      x,
+      y,
+      angle,
+      bounce: clamp(
+        finite(
+          fixture.re !== null && fixture.re !== undefined ? fixture.re : body.s && body.s.re,
+          0.8
+        ),
+        0,
+        10
+      ),
+      friction: clamp(
+        Math.abs(
+          finite(
+            fixture.fr !== null && fixture.fr !== undefined
+              ? fixture.fr
+              : body.s && body.s.fric,
+            0.5
+          )
+        ),
+        0,
+        10
+      ),
+      death: Boolean(fixture.d),
+      grapple: !fixture.ng,
+      color: colorIntToHex(fixture.f),
+    };
+    if (shape.type === "bx") {
+      shapes.push({
+        ...base,
+        type: "rect",
+        width: round2(shape.w * DISPLAY_SCALE),
+        height: round2(shape.h * DISPLAY_SCALE),
+      });
+    } else if (shape.type === "ci") {
+      shapes.push({
+        ...base,
+        type: "circle",
+        radius: round2(shape.r * DISPLAY_SCALE),
+      });
+    } else if (shape.type === "po") {
+      const scale = Number(shape.s) || 1;
+      shapes.push({
+        ...base,
+        type: "poly",
+        points: (shape.v || []).map(([vx, vy]) => [
+          round2(vx * scale * DISPLAY_SCALE),
+          round2(vy * scale * DISPLAY_SCALE),
+        ]),
+      });
+    }
+  });
+
+  // Order spawns from the centre outward in symmetric pairs so 2-player
+  // rounds start on opposite sides.
+  const rawSpawns = (Array.isArray(raw.spawns) ? raw.spawns : [])
+    .map((spawn, index) => ({ spawn, index }))
+    .sort((a, b) => {
+      const da = Math.abs(a.spawn.x) + Math.abs(a.spawn.y) * 0.01;
+      const db = Math.abs(b.spawn.x) + Math.abs(b.spawn.y) * 0.01;
+      return da - db || a.spawn.x - b.spawn.x || a.index - b.index;
+    })
+    .map(({ spawn }) => ({
+      x: rawToDisplayX(finite(spawn.x, 0)),
+      y: rawToDisplayY(finite(spawn.y, -50)),
+    }));
+
+  return normalizeMap({
+    id: entry.id,
+    format: MAP_FORMAT,
+    version: MAP_VERSION,
+    name: entry.name,
+    author: entry.author,
+    description: entry.description,
+    width: MAP_WIDTH,
+    height: MAP_HEIGHT,
+    gravity: 620,
+    spawns: rawSpawns,
+    shapes,
+    nativeMap: raw,
+  });
+}
 
 function rect(id, x, y, width, height, extra = {}) {
   return { id, type: "rect", x, y, width, height, ...extra };
 }
 
+// Classic's wiki/current bonk layout: one lime platform centered below the
+// eight spawns. It is authored here and converted to a native pinned body by
+// toNativeMap(), so it uses the exact same native Box2D solver as the other
+// maps while keeping the current bonk.io Classic layout.
+const CLASSIC_MAP = {
+  id: "classic-chaz",
+  format: MAP_FORMAT,
+  version: MAP_VERSION,
+  name: "Classic",
+  author: "Chaz (bonk.io)",
+  description:
+    "bonk.io's Classic map: one bouncy lime-green platform that tips and rotates around its centre when players push it.",
+  width: MAP_WIDTH,
+  height: MAP_HEIGHT,
+  gravity: 620,
+  spawns: [
+    { x: 508, y: 409 },
+    { x: 689, y: 409 },
+    { x: 442, y: 409 },
+    { x: 755, y: 409 },
+    { x: 376, y: 409 },
+    { x: 821, y: 409 },
+    { x: 310, y: 409 },
+    { x: 888, y: 409 },
+  ],
+  shapes: [
+    rect("classic-platform", 597, 491, 646, 22, {
+      color: "#8bc34a",
+      bounce: 0.8,
+      friction: 0.5,
+      density: 0.3,
+      bodyId: "classic-platform",
+      pivot: { x: 597, y: 491 },
+      angularDamping: 0.25,
+      angularStiffness: 0.35,
+      gravityScale: 0,
+    }),
+  ],
+};
+
+const TWIN_SPIN_MAP = {
+  id: "twin-spin-chaz",
+  format: MAP_FORMAT,
+  version: MAP_VERSION,
+  name: "Twin Spin",
+  author: "Chaz (bonk.io)",
+  description:
+    "bonk.io map by Chaz. Two separate spinning platforms — a light yellow-green one and a tan one — with four spawns above each.",
+  width: MAP_WIDTH,
+  height: MAP_HEIGHT,
+  gravity: 620,
+  spawns: [
+    { x: 352, y: 326 },
+    { x: 846, y: 326 },
+    { x: 352, y: 193 },
+    { x: 846, y: 193 },
+    { x: 187, y: 326 },
+    { x: 1011, y: 325 },
+    { x: 517, y: 326 },
+    { x: 681, y: 325 },
+  ],
+  shapes: [
+    rect("twin-left", 351, 488, 461, 24, {
+      color: "#cff0a1",
+      bounce: 0.8,
+      friction: 0.5,
+      density: 0.3,
+      bodyId: "twin-left",
+      pivot: { x: 351, y: 488 },
+      angularDamping: 0.5,
+      angularStiffness: 1.2,
+      gravityScale: 0,
+    }),
+    rect("twin-right", 847, 488, 458, 24, {
+      color: "#ceb482",
+      bounce: 0.8,
+      friction: 0.5,
+      density: 0.3,
+      bodyId: "twin-right",
+      pivot: { x: 847, y: 488 },
+      angularDamping: 0.5,
+      angularStiffness: 1.2,
+      gravityScale: 0,
+    }),
+  ],
+};
+
 const DEFAULT_MAPS = [
-  {
-    id: "classic-chaz",
-    format: MAP_FORMAT,
-    version: MAP_VERSION,
-    name: "Classic",
-    author: "Chaz (bonk.io)",
-    description:
-      "bonk.io's default map. One bouncy lime-green platform that tips and rotates around its centre when players push it.",
-    width: MAP_WIDTH,
-    height: MAP_HEIGHT,
-    gravity: 620,
-    spawns: [
-      { x: 508, y: 409 },
-      { x: 689, y: 409 },
-      { x: 442, y: 409 },
-      { x: 755, y: 409 },
-      { x: 376, y: 409 },
-      { x: 821, y: 409 },
-      { x: 310, y: 409 },
-      { x: 888, y: 409 },
-    ],
-    shapes: [
-      rect("classic-platform", 597, 491, 646, 22, {
-        color: CLASSIC_COLOR,
-        bounce: 0.8,
-        friction: 0.5,
-        density: 0.3,
-        bodyId: "classic-platform",
-        pivot: { x: 597, y: 491 },
-        angularDamping: 0.25,
-        angularStiffness: 0.35,
-        gravityScale: 0,
-      }),
-    ],
-  },
-  {
-    id: "overhead-chaz",
-    format: MAP_FORMAT,
-    version: MAP_VERSION,
-    name: "Overhead",
-    author: "Chaz (Official)",
-    description:
-      "bonk.io map by Official/Chaz. A static green stage with a tall lime sweeper balanced over a pivot; knock it over and it swings around the stage.",
-    width: MAP_WIDTH,
-    height: MAP_HEIGHT,
-    gravity: 620,
-    spawns: [
-      { x: xN(-80), y: yN(0) },
-      { x: xN(80), y: yN(0) },
-      { x: xN(-130), y: yN(0) },
-      { x: xN(130), y: yN(0) },
-      { x: xN(-180), y: yN(0) },
-      { x: xN(180), y: yN(0) },
-    ],
-    shapes: [
-      rect("stage", xN(0), yN(220), sz(400), sz(20), {
-        color: GREEN_COLOR,
-        bounce: 0.8,
-        friction: 0.5,
-      }),
-      rect("sweeper", xN(0), yN(-135), sz(30), sz(180), {
-        color: CLASSIC_COLOR,
-        bounce: 0.8,
-        friction: 0.5,
-        density: 0.3,
-        bodyId: "sweeper",
-        pivot: { x: xN(0), y: yN(-10) },
-        angularDamping: 0.18,
-        gravityScale: 1,
-      }),
-    ],
-  },
-  {
-    id: "twin-spin-chaz",
-    format: MAP_FORMAT,
-    version: MAP_VERSION,
-    name: "Twin Spin",
-    author: "Chaz (bonk.io)",
-    description:
-      "bonk.io map by Chaz. Two separate spinning platforms — a light yellow-green one and a tan one — with four spawns above each.",
-    width: MAP_WIDTH,
-    height: MAP_HEIGHT,
-    gravity: 620,
-    spawns: [
-      { x: 352, y: 326 },
-      { x: 846, y: 326 },
-      { x: 352, y: 193 },
-      { x: 846, y: 193 },
-      { x: 187, y: 326 },
-      { x: 1011, y: 325 },
-      { x: 517, y: 326 },
-      { x: 681, y: 325 },
-    ],
-    shapes: [
-      rect("twin-left", 351, 488, 461, 24, {
-        color: "#cff0a1",
-        bounce: 0.8,
-        friction: 0.5,
-        density: 0.3,
-        bodyId: "twin-left",
-        pivot: { x: 351, y: 488 },
-        angularDamping: 0.5,
-        angularStiffness: 1.2,
-        gravityScale: 0,
-      }),
-      rect("twin-right", 847, 488, 458, 24, {
-        color: "#ceb482",
-        bounce: 0.8,
-        friction: 0.5,
-        density: 0.3,
-        bodyId: "twin-right",
-        pivot: { x: 847, y: 488 },
-        angularDamping: 0.5,
-        angularStiffness: 1.2,
-        gravityScale: 0,
-      }),
-    ],
-  },
-  {
-    id: "duck-and-cover-jonesreal",
-    format: MAP_FORMAT,
-    version: MAP_VERSION,
-    name: "Duck and Cover",
-    author: "JonesReal (bonk.io)",
-    description:
-      "bonk.io map by JonesReal. Hide behind cover while the red 'bus' sweeps across on a huge rotating arm every few seconds.",
-    width: MAP_WIDTH,
-    height: MAP_HEIGHT,
-    gravity: 620,
-    spawns: [
-      { x: xN(-30), y: yN(208) },
-      { x: xN(30), y: yN(208) },
-      { x: xN(-100), y: yN(208) },
-      { x: xN(100), y: yN(208) },
-      { x: xN(-200), y: yN(208) },
-      { x: xN(200), y: yN(208) },
-      { x: xN(-300), y: yN(208) },
-      { x: xN(300), y: yN(208) },
-    ],
-    shapes: [
-      // The bus: a small red rectangle on a 9930-unit rotating arm below.
-      rect("bus", xN(0), yN(120), sz(60), sz(120), {
-        color: RED_COLOR,
-        bounce: 1,
-        friction: 0.5,
-        density: 0.3,
-        bodyId: "bus",
-        pivot: { x: xN(0), y: yN(10050) },
-        angularVelocity: 500 / 9930,
-        angularDamping: 0,
-        gravityScale: 0,
-        boundsX: [xN(-959), xN(2182)],
-      }),
-      // Long cover bar across the middle of the screen.
-      rect("cover", xN(0), yN(30), sz(1600), sz(20), {
-        color: TAN_COLOR,
-        bounce: 0.8,
-        friction: 0.5,
-      }),
-      // Bottom floor and its darker underside.
-      rect("floor", xN(0), yN(230), sz(800), sz(20), {
-        color: TAN_COLOR,
-        bounce: 0.8,
-        friction: 0.5,
-      }),
-      rect("floor-base", xN(0), yN(251), sz(800), sz(20), {
-        color: DARK_RED_COLOR,
-        bounce: 0.8,
-        friction: 0.5,
-      }),
-      // The red "duck and cover" T structure.
-      rect("t-bar", xN(-5), yN(-152), sz(10), sz(110), {
-        color: "#c93b3e",
-        angle: Math.PI / 2,
-        bounce: 0.8,
-        friction: 0.5,
-      }),
-      rect("t-foot", xN(-25), yN(-50), sz(10), sz(40), {
-        color: "#c93b3e",
-        angle: Math.PI / 2,
-        bounce: 0.8,
-        friction: 0.5,
-      }),
-      rect("t-stem", xN(0), yN(-100), sz(10), sz(110), {
-        color: "#c93b3e",
-        bounce: 0.8,
-        friction: 0.5,
-      }),
-      // Off-screen left/right walls that the bus bounces between.
-      rect("left-wall", xN(-999), yN(100), sz(20), sz(400), {
-        color: GREEN_COLOR,
-        bounce: 1,
-        friction: 0.5,
-      }),
-      rect("right-wall", xN(2222), yN(0), sz(20), sz(1998), {
-        color: GREEN_COLOR,
-        bounce: 1,
-        friction: 0.5,
-      }),
-    ],
-  },
-  {
-    id: "meridian-fantao",
-    format: MAP_FORMAT,
-    version: MAP_VERSION,
-    name: "Meridian",
-    author: "Fantao (bonk.io)",
-    description:
-      "bonk.io map by Fantao. Two tan centre bars spin together while red slanted walls and a bowl-shaped floor funnel players to the gaps.",
-    width: MAP_WIDTH,
-    height: MAP_HEIGHT,
-    gravity: 620,
-    spawns: [
-      { x: xN(-80), y: yN(-100) },
-      { x: xN(80), y: yN(-100) },
-      { x: xN(-150), y: yN(-100) },
-      { x: xN(150), y: yN(-100) },
-      { x: xN(-115), y: yN(-150) },
-      { x: xN(115), y: yN(-150) },
-      { x: xN(-100), y: yN(100) },
-      { x: xN(100), y: yN(100) },
-      { x: xN(-35), y: yN(100) },
-      { x: xN(35), y: yN(100) },
-    ],
-    shapes: [
-      rect("rotate-left", xN(-120), yN(0), sz(180), sz(14), {
-        color: MERIDIAN_TAN,
-        bounce: 0.8,
-        friction: 0.5,
-        density: 0.3,
-        bodyId: "meridian-rotate",
-        pivot: { x: xN(0), y: yN(0) },
-        angularDamping: 0.2,
-        angularStiffness: 0.25,
-        gravityScale: 0,
-      }),
-      rect("rotate-right", xN(120), yN(0), sz(180), sz(14), {
-        color: MERIDIAN_TAN,
-        bounce: 0.8,
-        friction: 0.5,
-        density: 0.3,
-        bodyId: "meridian-rotate",
-        pivot: { x: xN(0), y: yN(0) },
-        angularDamping: 0.2,
-        angularStiffness: 0.25,
-        gravityScale: 0,
-      }),
-      rect("left-wall", xN(-625), yN(-555), sz(1600), sz(240), {
-        color: MERIDIAN_RED,
-        angle: 1.1344640137963142,
-        bounce: 0.8,
-        friction: 0.5,
-      }),
-      rect("right-wall", xN(625), yN(-555), sz(1600), sz(240), {
-        color: MERIDIAN_RED,
-        angle: -4.276056667386108,
-        bounce: 0.8,
-        friction: 0.5,
-      }),
-      rect("bowl-bottom", xN(0), yN(240), sz(244), sz(56), {
-        color: MERIDIAN_RED,
-        bounce: 0.8,
-        friction: 0.5,
-      }),
-      {
-        id: "bowl-left",
-        type: "poly",
-        x: xN(-70),
-        y: yN(255),
-        angle: -0.08726646259971647,
-        points: [
-          [sz(100), 0],
-          [sz(-50), sz(87)],
-          [sz(-50), sz(-87)],
-        ],
-        color: MERIDIAN_RED,
-        bounce: 0.8,
-        friction: 0.5,
-      },
-      {
-        id: "bowl-right",
-        type: "poly",
-        x: xN(70),
-        y: yN(255),
-        angle: 3.2288591161895095,
-        points: [
-          [sz(100), 0],
-          [sz(-50), sz(87)],
-          [sz(-50), sz(-87)],
-        ],
-        color: MERIDIAN_RED,
-        bounce: 0.8,
-        friction: 0.5,
-      },
-    ],
-  },
-  {
-    id: "climb-fantao",
-    format: MAP_FORMAT,
-    version: MAP_VERSION,
-    name: "Climb",
-    author: "Fantao (bonk.io)",
-    description:
-      "bonk.io map by Fantao. The lime floor sinks and shrinks away while small lime platforms fall through the arena; bounce upward to survive.",
-    width: MAP_WIDTH,
-    height: MAP_HEIGHT,
-    gravity: 620,
-    spawns: [-50, 50, -100, 100, -150, 150, -200, 200, 0].map((nativeX) => ({
-      x: xN(nativeX),
-      y: yN(100),
-    })),
-    shapes: [
-      rect("sinking-floor", xN(0), yN(210), sz(600), sz(120), {
-        color: CLASSIC_COLOR,
-        bounce: 0.8,
-        friction: 0.5,
-        sink: { speed: 18, shrink: 0.016 },
-      }),
-      rect("fall-1", xN(60), yN(-350), sz(40), sz(20), {
-        color: CLASSIC_COLOR,
-        bounce: 0.8,
-        friction: 0.5,
-        sink: { speed: 65, shrink: 0 },
-      }),
-      rect("fall-2", xN(-180), yN(-450), sz(40), sz(20), {
-        color: CLASSIC_COLOR,
-        bounce: 0.8,
-        friction: 0.5,
-        sink: { speed: 65, shrink: 0 },
-      }),
-      rect("fall-3", xN(200), yN(-550), sz(40), sz(20), {
-        color: CLASSIC_COLOR,
-        bounce: 0.8,
-        friction: 0.5,
-        sink: { speed: 65, shrink: 0 },
-      }),
-      rect("fall-4", xN(0), yN(-680), sz(100), sz(20), {
-        color: CLASSIC_COLOR,
-        bounce: 0.8,
-        friction: 0.5,
-        sink: { speed: 65, shrink: 0 },
-      }),
-      rect("fall-5", xN(-180), yN(-850), sz(40), sz(20), {
-        color: CLASSIC_COLOR,
-        bounce: 0.8,
-        friction: 0.5,
-        sink: { speed: 65, shrink: 0 },
-      }),
-      rect("fall-6", xN(-1), yN(-999), sz(100), sz(20), {
-        color: CLASSIC_COLOR,
-        bounce: 0.8,
-        friction: 0.5,
-        sink: { speed: 65, shrink: 0 },
-      }),
-      rect("fall-7", xN(250), yN(-800), sz(40), sz(20), {
-        color: CLASSIC_COLOR,
-        bounce: 0.8,
-        friction: 0.5,
-        sink: { speed: 65, shrink: 0 },
-      }),
-      rect("left-wall", xN(-365), yN(0), sz(20), sz(1800), {
-        color: GREEN_COLOR,
-        bounce: 0.8,
-        friction: 0.5,
-      }),
-      rect("right-wall", xN(365), yN(0), sz(20), sz(1800), {
-        color: GREEN_COLOR,
-        bounce: 0.8,
-        friction: 0.5,
-      }),
-    ],
-  },
+  normalizeMap(CLASSIC_MAP),
+  ...NATIVE_MAPS.filter((entry) => entry.id !== "classic-chaz")
+    .map((entry) => nativeMapToDisplayMap(entry))
+    .sort((a, b) => {
+      const order = { Overhead: 0, "Duck and Cover": 1, Meridian: 2, Climb: 3 };
+      return (order[a.name] ?? 9) - (order[b.name] ?? 9);
+    }),
+  normalizeMap(TWIN_SPIN_MAP),
 ];
+
+/**
+ * Return a raw authored bonk.io native map. Bundled maps carry their exact
+ * decoded record; custom editor maps are converted to native bodies/shapes/
+ * fixtures/joints with the same 12 px/m bonk scale.
+ */
+function toNativeMap(rawMap) {
+  const map = normalizeMap(rawMap);
+  if (map.nativeMap) return JSON.parse(JSON.stringify(map.nativeMap));
+  const ppm = 12;
+  const rawShapes = [];
+  const rawFixtures = [];
+  const rawBodies = [];
+  const rawJoints = [];
+  const bodyGroups = new Map();
+  const bodyIndexForShape = [];
+
+  function getOrCreateBody(shape) {
+    const hasDynamic = Boolean(shape.bodyId);
+    const key = hasDynamic ? `body:${shape.bodyId}` : `shape:${rawBodies.length}`;
+    if (bodyGroups.has(key)) return bodyGroups.get(key);
+    const rawX = displayToRawX(shape.x);
+    const rawY = displayToRawY(shape.y);
+    let position = [rawX, rawY];
+    let angle = Number(shape.angle) || 0;
+    let type = "s";
+    const bodySettings = {
+      type: "s",
+      n: shape.id || "",
+      fric: clamp(finite(shape.friction, 0.5), 0, 10),
+      fricp: false,
+      re: clamp(finite(shape.bounce, 0.8), 0, 10),
+      de: clamp(finite(shape.density, 0.3), 0.0001, 1000),
+      ld: 0,
+      ad: 0,
+      fr: false,
+      bu: false,
+      f_c: 1,
+      f_p: true,
+      f_1: true,
+      f_2: true,
+      f_3: true,
+      f_4: true,
+    };
+    if (hasDynamic) {
+      const pivot = shape.pivot || { x: shape.x, y: shape.y };
+      position = [displayToRawX(pivot.x), displayToRawY(pivot.y)];
+      angle = 0;
+      type = "d";
+      bodySettings.type = "d";
+      bodySettings.ad = clamp(finite(shape.angularDamping, 0), 0, 100);
+      bodySettings.ld = clamp(finite(shape.linearDamping, 0), 0, 100);
+    }
+    const bodyIndex = rawBodies.length;
+    rawBodies.push({
+      p: position,
+      a: angle,
+      lv: hasDynamic ? [0, 0] : [0, 0],
+      av: hasDynamic ? finite(shape.angularVelocity, 0) : 0,
+      cf: { x: 0, y: 0, w: true, ct: 0 },
+      fx: [],
+      fz: { on: false, x: 0, y: 0, d: true, p: true, a: true, t: 0, cf: 0 },
+      s: bodySettings,
+    });
+    if (hasDynamic) {
+      rawJoints.push({
+        type: "rv",
+        d: {
+          la: 0,
+          ua: 0,
+          mmt: 0,
+          ms: 0,
+          el: false,
+          em: true,
+          cc: false,
+          bf: 0,
+          dl: true,
+        },
+        ba: bodyIndex,
+        bb: -1,
+        aa: [0, 0],
+      });
+    }
+    const entry = { bodyIndex, hasDynamic };
+    bodyGroups.set(key, entry);
+    return entry;
+  }
+
+  map.shapes.forEach((shape) => {
+    const group = getOrCreateBody(shape);
+    const body = rawBodies[group.bodyIndex];
+    const shapeIndex = rawShapes.length;
+    const rawX = displayToRawX(shape.x);
+    const rawY = displayToRawY(shape.y);
+    if (group.hasDynamic) {
+      const localX = rawX - body.p[0];
+      const localY = rawY - body.p[1];
+      if (shape.type === "rect") {
+        rawShapes.push({
+          type: "bx",
+          w: shape.width / DISPLAY_SCALE,
+          h: shape.height / DISPLAY_SCALE,
+          c: [localX, localY],
+          a: Number(shape.angle) || 0,
+          sk: false,
+        });
+      } else if (shape.type === "circle") {
+        rawShapes.push({
+          type: "ci",
+          r: shape.radius / DISPLAY_SCALE,
+          c: [localX, localY],
+          sk: false,
+        });
+      } else {
+        rawShapes.push({
+          type: "po",
+          v: (shape.points || []).map(([x, y]) => [
+            x / DISPLAY_SCALE,
+            y / DISPLAY_SCALE,
+          ]),
+          s: 1,
+          a: Number(shape.angle) || 0,
+          c: [localX, localY],
+        });
+      }
+    } else if (shape.type === "rect") {
+      rawShapes.push({
+        type: "bx",
+        w: shape.width / DISPLAY_SCALE,
+        h: shape.height / DISPLAY_SCALE,
+        c: [0, 0],
+        a: 0,
+        sk: false,
+      });
+    } else if (shape.type === "circle") {
+      rawShapes.push({
+        type: "ci",
+        r: shape.radius / DISPLAY_SCALE,
+        c: [0, 0],
+        sk: false,
+      });
+    } else {
+      rawShapes.push({
+        type: "po",
+        v: (shape.points || []).map(([x, y]) => [
+          x / DISPLAY_SCALE,
+          y / DISPLAY_SCALE,
+        ]),
+        s: 1,
+        a: 0,
+        c: [0, 0],
+      });
+    }
+    const fixtureIndex = rawFixtures.length;
+    rawFixtures.push({
+      sh: shapeIndex,
+      n: "",
+      fr: null,
+      fp: null,
+      re: null,
+      de: null,
+      f: hexToColorInt(shape.color),
+      d: Boolean(shape.death),
+      np: false,
+      ng: shape.grapple === false,
+      ig: false,
+    });
+    body.fx.push(fixtureIndex);
+    bodyIndexForShape.push(group.bodyIndex);
+  });
+
+  const rawSpawns = map.spawns.map((spawn, index) => {
+    const rawX = displayToRawX(spawn.x);
+    const rawY = displayToRawY(spawn.y);
+    return {
+      x: rawX,
+      y: rawY,
+      xv: 0,
+      yv: 0,
+      priority: 100 - index,
+      r: false,
+      f: true,
+      b: false,
+      gr: false,
+      ye: false,
+      n: "",
+    };
+  });
+
+  return {
+    v: 1,
+    s: { re: false, nc: false, pq: 1, gd: 25, fl: false },
+    physics: {
+      ppm,
+      shapes: rawShapes,
+      fixtures: rawFixtures,
+      bodies: rawBodies,
+      bro: rawBodies.map((_, index) => rawBodies.length - 1 - index),
+      joints: rawJoints,
+    },
+    spawns: rawSpawns,
+    capZones: [],
+    m: {
+      a: map.author,
+      n: map.name,
+      dbv: 2,
+      dbid: -1,
+      authid: -1,
+      date: "",
+      rxid: 0,
+      rxn: "",
+      rxa: "",
+      rxdb: 1,
+      cr: [],
+      pub: false,
+      mo: "",
+    },
+  };
+}
 
 const DEFAULT_MAP_IDS = DEFAULT_MAPS.map((map) => map.id);
 
@@ -735,6 +838,13 @@ module.exports = {
   encodeMapCode,
   decodeMapCode,
   resolveMap,
+  toNativeMap,
+  nativeMapToDisplayMap,
   getShapeTransform,
   getShapeVelocity,
+  DISPLAY_SCALE,
+  DISPLAY_CX,
+  DISPLAY_CY,
+  RAW_WIDTH,
+  RAW_HEIGHT,
 };
