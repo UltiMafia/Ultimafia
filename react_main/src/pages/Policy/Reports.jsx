@@ -10,7 +10,6 @@ import {
   CardContent,
   Chip,
   FormControl,
-  Grid,
   InputLabel,
   MenuItem,
   Select,
@@ -188,73 +187,62 @@ export default function Reports({ basePath = "/policy" }) {
         Reports
       </Typography>
 
-      <Stack spacing={2} sx={{ mb: 2 }}>
-        <Grid container spacing={2}>
-          <Grid item xs={12} sm={4}>
-            <FormControl fullWidth>
-              <InputLabel id="report-status-label">Status</InputLabel>
-              <Select
-                labelId="report-status-label"
-                value={statusFilter}
-                label="Status"
-                onChange={(e) => {
-                  setStatusFilter(e.target.value);
-                  setPage(1);
-                }}
-              >
-                <MenuItem value="">All</MenuItem>
-                <MenuItem value="open">Open</MenuItem>
-                <MenuItem value="in-progress">In Progress</MenuItem>
-                <MenuItem value="complete">Complete</MenuItem>
-              </Select>
-            </FormControl>
-          </Grid>
-          <Grid item xs={12} sm={4}>
-            <Autocomplete
-              options={assigneeOptions}
-              inputValue={assigneeQuery}
-              onInputChange={(e, newValue) => {
-                setAssigneeQuery(newValue);
-              }}
-              onChange={(e, newValue) => {
-                setAssigneeFilter(newValue ? assigneeIdMap[newValue] || "" : "");
-                setPage(1);
-              }}
-              renderInput={(params) => (
-                <TextField
-                  {...params}
-                  fullWidth
-                  label="Assignee"
-                />
-              )}
-              freeSolo
-              clearOnEscape
-            />
-          </Grid>
-          <Grid item xs={12} sm={4}>
-            <Autocomplete
-              options={reportedUserOptions}
-              inputValue={reportedUserQuery}
-              onInputChange={(e, newValue) => {
-                setReportedUserQuery(newValue);
-              }}
-              onChange={(e, newValue) => {
-                setReportedUserFilter(newValue ? reportedUserIdMap[newValue] || "" : "");
-                setPage(1);
-              }}
-              renderInput={(params) => (
-                <TextField
-                  {...params}
-                  fullWidth
-                  label="Reported User"
-                />
-              )}
-              freeSolo
-              clearOnEscape
-            />
-          </Grid>
-        </Grid>
-      </Stack>
+      <Box
+        sx={{
+          display: "grid",
+          gridTemplateColumns: { xs: "minmax(0, 1fr)", sm: "repeat(3, minmax(0, 1fr))" },
+          gap: 2,
+          mb: 2,
+        }}
+      >
+        <FormControl fullWidth size="small">
+          <InputLabel id="report-status-label">Status</InputLabel>
+          <Select
+            labelId="report-status-label"
+            value={statusFilter}
+            label="Status"
+            onChange={(e) => {
+              setStatusFilter(e.target.value);
+              setPage(1);
+            }}
+          >
+            <MenuItem value="">All</MenuItem>
+            <MenuItem value="open">Open</MenuItem>
+            <MenuItem value="in-progress">In Progress</MenuItem>
+            <MenuItem value="complete">Complete</MenuItem>
+          </Select>
+        </FormControl>
+        <Autocomplete
+          size="small"
+          options={assigneeOptions}
+          inputValue={assigneeQuery}
+          onInputChange={(e, newValue) => {
+            setAssigneeQuery(newValue);
+          }}
+          onChange={(e, newValue) => {
+            setAssigneeFilter(newValue ? assigneeIdMap[newValue] || "" : "");
+            setPage(1);
+          }}
+          renderInput={(params) => <TextField {...params} label="Assignee" />}
+          freeSolo
+          clearOnEscape
+        />
+        <Autocomplete
+          size="small"
+          options={reportedUserOptions}
+          inputValue={reportedUserQuery}
+          onInputChange={(e, newValue) => {
+            setReportedUserQuery(newValue);
+          }}
+          onChange={(e, newValue) => {
+            setReportedUserFilter(newValue ? reportedUserIdMap[newValue] || "" : "");
+            setPage(1);
+          }}
+          renderInput={(params) => <TextField {...params} label="Reported User" />}
+          freeSolo
+          clearOnEscape
+        />
+      </Box>
 
       {isMobile ? (
         <Stack spacing={1}>

@@ -40,6 +40,31 @@ const baseline = process.env.BASELINE === "1";
       }
       if (!baseline) {
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        const list = width < 900
+          ? page.locator('[data-report-id="report-1234567890"]')
+          : page.getByRole("table");
+        const listBox = await list.boundingBox();
+        const fields = await Promise.all(["Status", "Assignee", "Reported User"].map((name) =>
+          page.getByRole("combobox", { name, exact: true }).locator("..").boundingBox()
+        ));
+        const [status, assignee, reportedUser] = fields;
+        const aligned = (actual, expected, label) =>
+          assert.ok(Math.abs(actual - expected) <= 1, `${label}: ${actual} vs ${expected}`);
+        for (const field of fields) {
+          aligned(field.height, status.height, "filter height");
+          aligned(field.width, status.width, "filter width");
+        }
+        aligned(status.x, listBox.x, "first filter and list left edge");
+        aligned(reportedUser.x + reportedUser.width, listBox.x + listBox.width, "last filter and list right edge");
+        if (width < 900) {
+          for (const field of fields) aligned(field.x, listBox.x, "mobile filter left edge");
+          assert.ok(status.y + status.height < assignee.y);
+          assert.ok(assignee.y + assignee.height < reportedUser.y);
+        } else {
+          for (const field of fields) aligned(field.y, status.y, "desktop filter top edge");
+          assert.ok(status.x + status.width < assignee.x);
+          assert.ok(assignee.x + assignee.width < reportedUser.x);
+        }
         if (width < 900) {
           assert.equal(await page.getByRole("table").count(), 0);
           for (const text of ["ReportedPlayerLongName", "FirstReporterLongName", "SecondReporterLongName", "Harassment and personal attacks", "LongStaffMemberName", "Unassigned"])
