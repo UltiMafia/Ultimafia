@@ -700,7 +700,8 @@ class BounceWorld {
         : [];
     const shakeX = (result.shake?.x || 0) * DISPLAY_SCALE;
     const shakeY = (result.shake?.y || 0) * DISPLAY_SCALE;
-    if (Math.hypot(shakeX, shakeY) >= 0.1) {
+    // Ignore resting-contact impulses below half a display pixel.
+    if (Math.hypot(shakeX, shakeY) >= 0.5) {
       this.events.push({
         type: "shake",
         x: round2(shakeX),

@@ -793,6 +793,26 @@ describe("Games/Bounce", function () {
       world.dispose();
     });
 
+    it("shakes when a player hits the Duck and Cover bus", function () {
+      const busMap = DEFAULT_MAPS.find((m) => m.id === "duck-and-cover-jonesreal");
+      const world = makeWorld({
+        map: busMap, mode: "Classic", roundsToWin: 1,
+        players: [{ id: "a", name: "A" }, { id: "b", name: "B" }],
+      });
+      putDiscAtDisplay(world, "a", 600, 610);
+      putDiscAtDisplay(world, "b", 900, 300);
+      const disc = world.discs[world.getPlayer("a").numericId];
+      disc.yv = -5;
+      let shakes = [];
+      for (let i = 0; i < 3; i++) {
+        world.step(1 / 30);
+        shakes = shakes.concat(world.drainEvents().filter((event) => event.type === "shake"));
+      }
+      expect(shakes.length).to.be.greaterThan(0);
+      expect(Math.max(...shakes.map((event) => Math.hypot(event.x, event.y)))).to.be.greaterThan(5);
+      world.dispose();
+    });
+
     it("emits bonk-style impact shake for fast heavy collisions and stays quiet at rest", function () {
       const runtime = (players, heavy) => {
         const map = flatMap({
