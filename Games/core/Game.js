@@ -38,6 +38,7 @@ const PostgameMeeting = require("./PostgameMeeting");
 const { KudosVote, isWinLossResult, pickBotVote } = require("./Kudos");
 const dbStats = require("../../db/stats");
 const { isTestBotPlayer } = require("./botPlayers");
+const { isArmored = () => false } = require("../../modules/plotArmor");
 const kicksReminder = require("./kicksReminder");
 const devControls = require("./devControls");
 const gameEventLog = require("../../modules/gameEventLog");
@@ -750,11 +751,17 @@ module.exports = class Game {
 
   // True when a seated human player shares this connection's network or
   // device. this.players is an ArrayHash (no .some), so go through filter.
+  // Plot-Armored dev/QA accounts are exempt so a local guest smoke test can
+  // sit at the same table as the tester's own account on one network.
   hasConflictingSeat(user) {
     return (
       this.players.filter(
         (p) =>
-          p && !p.left && !p.isBot && this.connectionsShareEvidence(p, user)
+          p &&
+          !p.left &&
+          !p.isBot &&
+          !isArmored(p.userId || (p.user && p.user.id)) &&
+          this.connectionsShareEvidence(p, user)
       ).length > 0
     );
   }
@@ -779,6 +786,9 @@ module.exports = class Game {
       (p) => p && !p.left && !p.isBot && p !== excludePlayer
     );
     if (!user.guest) {
+      // Plot-Armored dev/QA accounts may join beside test guests on the same
+      // local network instead of displacing them.
+      if (isArmored(user.id)) return { allowed: true };
       for (const player of seated) {
         if (!player.isGuestAccount) continue;
         if (!this.connectionsShareEvidence(player, user)) continue;
@@ -786,8 +796,10 @@ module.exports = class Game {
       }
       return { allowed: true };
     }
-    const conflict = seated.find((player) =>
-      this.connectionsShareEvidence(player, user)
+    const conflict = seated.find(
+      (player) =>
+        !isArmored(player.userId || (player.user && player.user.id)) &&
+        this.connectionsShareEvidence(player, user)
     );
     if (conflict) {
       return {

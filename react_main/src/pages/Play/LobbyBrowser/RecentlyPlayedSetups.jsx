@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useContext } from "react";
+import React, { useEffect, useState } from "react";
 import axios from "axios";
 
 import {
@@ -7,11 +7,9 @@ import {
   Stack,
 } from "@mui/material";
 
-import { UserContext } from "Contexts";
 import { getRecentlyPlayedSetups } from "services/gameService";
 import HostGameDialogue from "components/HostGameDialogue";
 import Setup from "components/Setup";
-import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
 import LobbySidebarPanel from "./LobbySidebarPanel";
 
 export const RecentlyPlayedSetups = ({ lobby }) => {
@@ -19,8 +17,6 @@ export const RecentlyPlayedSetups = ({ lobby }) => {
   const [selSetup, setSelSetup] = useState(null);
   const [ishostGameDialogueOpen, setIshostGameDialogueOpen] = useState(false);
 
-  const user = useContext(UserContext);
-  const isPhoneDevice = useIsPhoneDevice();
 
   useEffect(() => {
     let current = true;
@@ -65,7 +61,7 @@ export const RecentlyPlayedSetups = ({ lobby }) => {
   }
 
   const setupRows = setups.map((setup) => {
-    const showRedoButton = !isPhoneDevice || user.loggedIn;
+    const showRedoButton = true;
 
     return (
       <Box
@@ -79,14 +75,12 @@ export const RecentlyPlayedSetups = ({ lobby }) => {
         <Setup setup={setup.setupDetails} />
         {showRedoButton && (
           <Box style={{ mx: 1, width: "32px", textAlign: "center" }}>
-            {user.loggedIn && (
-              <IconButton
-                color="primary"
-                onClick={() => onSelectSetup(setup.setupDetails)}
-              >
-                <i className="rehost fas fa-redo" title="Rehost" />
-              </IconButton>
-            )}
+            <IconButton
+              color="primary"
+              onClick={() => onSelectSetup(setup.setupDetails)}
+            >
+              <i className="rehost fas fa-redo" title="Rehost" />
+            </IconButton>
           </Box>
         )}
       </Box>

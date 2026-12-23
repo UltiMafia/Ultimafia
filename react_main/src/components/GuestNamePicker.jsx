@@ -15,6 +15,9 @@ export default function GuestNamePicker({
   onJoined,
   onCancel,
   onSignIn,
+  description = "Pick a name and jump straight into the game. You can create an account later to keep your name, avatar, stats and progress.",
+  submitLabel = "Join the game",
+  busyLabel = "Joining…",
 }) {
   const user = useContext(UserContext);
   const errorAlert = useErrorAlert();
@@ -67,7 +70,7 @@ export default function GuestNamePicker({
     <Stack sx={{ width: "100%", alignItems: "center" }}>
       <UsernameSetupCard
         title="Choose your username"
-        description="Pick a name and jump straight into the game. You can create an account later to keep your name, avatar, stats and progress."
+        description={description}
         name={name}
         onNameChange={(value) => {
           setName(value);
@@ -89,8 +92,8 @@ export default function GuestNamePicker({
         pictureDisabled={busy}
         error={error}
         busy={busy}
-        busyLabel="Joining…"
-        submitLabel="Join the game"
+        busyLabel={busyLabel}
+        submitLabel={submitLabel}
         submitDisabled={!valid || !!nameError}
         onSubmit={submit}
         secondaryLabel="Already have an account? Sign in"

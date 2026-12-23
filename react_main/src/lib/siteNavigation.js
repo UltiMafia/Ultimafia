@@ -17,7 +17,7 @@ export const SITE_NAVIGATION = [
   {
     heading: "Play",
     links: [
-      { id: "host", label: "Host a Game", shortLabel: "Host", path: "/play/host", icon: "plus", access: "member" },
+      { id: "host", label: "Host a Game", shortLabel: "Host", path: "/play/host", icon: "plus" },
       { id: "create-setup", label: "Create Setup", path: "/play/create", icon: "pencil", access: "member" },
       { id: "competitive", label: "Competitive", path: "/fame/competitive", icon: "trophy" },
       { id: "stock-market", label: "Stock Market", path: "/fame/stocks", icon: "chart-line" },

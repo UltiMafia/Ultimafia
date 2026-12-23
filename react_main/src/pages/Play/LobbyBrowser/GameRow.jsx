@@ -219,7 +219,6 @@ export const GameStatus = (props) => {
 };
 
 export const GameRow = (props) => {
-  const isPhoneDevice = useIsPhoneDevice();
   const user = useContext(UserContext);
   const siteInfo = useContext(SiteInfoContext);
   const errorAlert = useErrorAlert();
@@ -241,8 +240,7 @@ export const GameRow = (props) => {
   }
   const showGameState = props.showGameState;
   const showGameTypeIcon = props.showGameTypeIcon;
-  const showRedoButton = !props.small && props.game.status === "Finished" &&
-    user.loggedIn;
+  const showRedoButton = !props.small && props.game.status === "Finished";
   const lobbyName = props.game.lobbyName;
 
   if (!props.game.setup) return <></>;

@@ -23,6 +23,7 @@ import { useErrorAlert } from "components/Alerts";
 import Form from "components/Form";
 import { useForm } from "components/Form";
 import Setup from "components/Setup";
+import GuestNamePicker from "components/GuestNamePicker";
 
 import HostMafia from "./gameTypeHostForms/HostMafia";
 import HostJotto from "./gameTypeHostForms/HostJotto";
@@ -43,11 +44,17 @@ import HostChess from "./gameTypeHostForms/HostChess";
 import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
 import { getSetupBackgroundColor } from "pages/Play/LobbyBrowser/gameRowColors";
 
+const AuthDialog = React.lazy(() =>
+  import("components/Auth").then(({ Auth }) => ({ default: Auth }))
+);
+
 export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck, defaultLobby }) {
   const user = useContext(UserContext);
   const errorAlert = useErrorAlert();
   const [hostError, setHostError] = useState("");
   const [hosting, setHosting] = useState(false);
+  const [signInOpen, setSignInOpen] = useState(false);
+  const guestNameRef = useRef("Guest" + Math.floor(1000 + Math.random() * 9000));
   const hostRequest = useRef(new LatestRequest());
 
   useEffect(() => {
@@ -203,6 +210,55 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
     }
   }, [isRanked, isCompetitive]);
 
+  if (!user.loggedIn) {
+    const guestsEnabled = user.guestSignupsEnabled !== false;
+    return (
+      <>
+        <Dialog
+          open={open}
+          onClose={() => setOpen(false)}
+          scroll="body"
+          fullScreen={isPhoneDevice}
+        >
+          <DialogContent sx={{ px: 2 }}>
+            <Stack direction="column" spacing={1}>
+              <Button variant="outlined" onClick={() => setOpen(false)}>
+                Cancel
+              </Button>
+              {guestsEnabled ? (
+                <GuestNamePicker
+                  defaultName={guestNameRef.current}
+                  description="Pick a name to host this game. You can create an account later to keep your name, avatar, stats and progress."
+                  submitLabel="Continue"
+                  busyLabel="Creating…"
+                  onJoined={() => {}}
+                  onCancel={() => setOpen(false)}
+                  onSignIn={() => setSignInOpen(true)}
+                />
+              ) : (
+                <>
+                  <Alert severity="info">
+                    Guest play is currently unavailable. Sign in to host games.
+                  </Alert>
+                  <Button variant="contained" onClick={() => setSignInOpen(true)}>
+                    Sign in
+                  </Button>
+                </>
+              )}
+            </Stack>
+          </DialogContent>
+        </Dialog>
+        <React.Suspense fallback={null}>
+          <AuthDialog
+            asDialog
+            open={signInOpen}
+            onClose={() => setSignInOpen(false)}
+          />
+        </React.Suspense>
+      </>
+    );
+  }
+
   const canHost = user.loggedIn;
   var alertText = "";
 
@@ -266,7 +322,6 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
                 true
               )}
             />
-            {!user.loggedIn && <Alert severity="info">Log in to host games.</Alert>}
             {hostError && <Alert severity="error">{hostError}</Alert>}
             {alertText && <Alert severity="warning">{alertText}</Alert>}
             {isCompetitive && !alertText && fortuneRequirement === 0 && (

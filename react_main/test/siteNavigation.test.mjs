@@ -45,11 +45,13 @@ test("glossary is shared by both breakpoints under a working route", () => {
 
 test("access rules hide member and owner entries", () => {
   const host = siteLink("host");
+  const createSetup = siteLink("create-setup");
   const invoices = siteLink("invoices");
   const games = siteLink("games");
 
   assert.equal(canSeeSiteLink(games, null), true);
-  assert.equal(canSeeSiteLink(host, { loggedIn: false }), false);
+  assert.equal(canSeeSiteLink(host, { loggedIn: false }), true);
+  assert.equal(canSeeSiteLink(createSetup, { loggedIn: false }), false);
   assert.equal(canSeeSiteLink(host, { loggedIn: true, groups: [] }), true);
   assert.equal(canSeeSiteLink(invoices, { loggedIn: true, groups: [] }), false);
   assert.equal(
@@ -57,13 +59,13 @@ test("access rules hide member and owner entries", () => {
     true
   );
   assert.deepEqual(
-    visibleSiteLinks([games, host, invoices], { loggedIn: false }).map((l) => l.id),
-    ["games"]
+    visibleSiteLinks([games, host, createSetup, invoices], { loggedIn: false }).map((l) => l.id),
+    ["games", "host"]
   );
   assert.deepEqual(
     visibleSiteNavigation({ loggedIn: false }).flatMap((s) => s.links),
     SITE_NAVIGATION.flatMap((s) => s.links).filter(
-      (link) => link.access !== "member" && link.access !== "owner"
+      (link) => (link.access !== "member" && link.access !== "owner") || link.id === "host"
     )
   );
 });
