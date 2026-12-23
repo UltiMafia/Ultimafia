@@ -9,7 +9,7 @@ import BounceControls, { BounceInstructions } from "./BounceControls";
 import {
   drawScene, interpolateSnapshots, getAvatarColor,
   createEffects, clearEffects,
-  spawnDeathEffect, spawnImpactShake, spawnShotEffect, stepEffects,
+  spawnDeathEffect, spawnShotEffect, stepEffects,
 } from "./BounceRenderer";
 import { BounceAimPredictor, applyPredictedSelf } from "./bounceAimPredict";
 
@@ -105,7 +105,6 @@ export default function BouncePlaytest({ map, initialMode, initialTeams = 0, act
           const events = simulation.drainEvents();
           currSnap = simulation.snapshot();
           aimPredictor.current.reconcile(currSnap, "you", now / 1000);
-          spawnImpactShake(effects, currSnap.shake);
           for (const event of events) {
             if (event.type === "eliminated") {
               spawnDeathEffect(effects, {

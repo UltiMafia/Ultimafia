@@ -3,9 +3,7 @@ import { ARROW_FULL_WIDTH, ARROW_FULL_HEIGHT } from "shared/bounceArrow";
 import defaultAvatarUrl from "images/avatar.webp";
 import { editorHandles } from "./bounceEditor";
 import { interpolateArrows, interpolateJoints, lerpAngle } from "./bounceInterpolation";
-import {
-  createImpactShake, restartImpactShake, stepImpactShake,
-} from "./bounceShake";
+import { createImpactShake, renderImpactShake } from "./bounceShake";
 
 const TAU = 2 * Math.PI;
 const BONK_GOLD = "#ffd43b";
@@ -41,14 +39,6 @@ export function hasActiveEffects(effects) {
     effects.shake.time > 0 ||
     effects.impactShake?.active
   ));
-}
-
-export function spawnImpactShake(effects, event) {
-  if (!effects || !event) return;
-  const x = Number(event.x);
-  const y = Number(event.y);
-  if (!Number.isFinite(x) || !Number.isFinite(y) || (x === 0 && y === 0)) return;
-  restartImpactShake(effects.impactShake, x, y);
 }
 
 function addShake(effects, power, duration) {
@@ -206,9 +196,6 @@ export function stepEffects(effects, rawDt) {
   } else {
     effects.shake.x = 0;
     effects.shake.y = 0;
-  }
-  if (effects.impactShake?.active) {
-    stepImpactShake(effects.impactShake, dt);
   }
   for (let i = effects.bursts.length - 1; i >= 0; i--) {
     const burst = effects.bursts[i];
@@ -1021,7 +1008,8 @@ export function drawScene(ctx, map, snapshot, { selfId, unit = 1, avatarUrls, on
     shakeX += effects.shake.x;
     shakeY += effects.shake.y;
   }
-  if (effects?.impactShake?.active) {
+  if (effects?.impactShake) {
+    renderImpactShake(effects.impactShake, snapshot.shake, now);
     shakeX += effects.impactShake.x;
     shakeY += effects.impactShake.y;
   }

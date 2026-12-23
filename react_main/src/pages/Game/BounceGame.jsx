@@ -12,7 +12,7 @@ import { DEFAULT_MAPS, TEAM_COLORS, encodeMapCode, normalizeTeams, resolveMap } 
 import {
   drawScene, drawMap, interpolateSnapshots, getAvatarColor,
   createEffects, clearEffects, hasActiveEffects,
-  spawnDeathEffect, spawnImpactShake, spawnShotEffect, stepEffects,
+  spawnDeathEffect, spawnShotEffect, stepEffects,
 } from "./components/BounceRenderer";
 import BounceControls, { BounceInstructions } from "./components/BounceControls";
 import { BounceAimPredictor, applyPredictedSelf } from "./components/bounceAimPredict";
@@ -228,9 +228,6 @@ export default function BounceGame() {
           }
         }
       }
-      // bonk.io restarts the camera shake tween for every non-zero state
-      // impulse, including the tiny support impulse while resting on ground.
-      spawnImpactShake(effectsRef.current, data.shake);
       const arrival = performance.now() / 1000;
       frames.current.push({ data, arrival });
       if (frames.current.length > 12) frames.current.shift();
