@@ -23,7 +23,9 @@ import { useErrorAlert } from "components/Alerts";
 import Form from "components/Form";
 import { useForm } from "components/Form";
 import Setup from "components/Setup";
-import GuestNamePicker from "components/GuestNamePicker";
+import UsernameField from "components/UsernameField";
+import { ensureGuestSession } from "../utils/guest";
+import { isValidUsername, USERNAME_INVALID_MESSAGE } from "shared/username";
 
 import HostMafia from "./gameTypeHostForms/HostMafia";
 import HostJotto from "./gameTypeHostForms/HostJotto";
@@ -55,12 +57,40 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
   const [hosting, setHosting] = useState(false);
   const [signInOpen, setSignInOpen] = useState(false);
   const guestNameRef = useRef("Guest" + Math.floor(1000 + Math.random() * 9000));
+  const [guestName, setGuestName] = useState(guestNameRef.current);
+  const [guestNameError, setGuestNameError] = useState("");
+  const [guestError, setGuestError] = useState("");
+  const [guestBusy, setGuestBusy] = useState(false);
   const hostRequest = useRef(new LatestRequest());
 
   useEffect(() => {
     setHostError("");
+    setGuestNameError("");
+    setGuestError("");
+    setGuestName(guestNameRef.current);
     hostRequest.current.invalidate();
   }, [open]);
+
+  async function submitGuest() {
+    if (guestBusy) return;
+    const name = guestName.trim();
+    if (!isValidUsername(name)) {
+      setGuestNameError(USERNAME_INVALID_MESSAGE);
+      return;
+    }
+    setGuestBusy(true);
+    setGuestNameError("");
+    setGuestError("");
+    const result = await ensureGuestSession(user, name);
+    setGuestBusy(false);
+    if (!result.ok) {
+      if (result.nameError) setGuestNameError(result.nameError);
+      else setGuestError(result.message || "Could not start guest play. Please try again.");
+      return;
+    }
+    // The user context now carries the guest session; this dialog re-renders
+    // with the normal host form.
+  }
 
   function hostErrorText(error) {
     const message = error?.response?.data || error?.message || error;
@@ -212,6 +242,7 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
 
   if (!user.loggedIn) {
     const guestsEnabled = user.guestSignupsEnabled !== false;
+    const guestNameValue = guestName || "";
     return (
       <>
         <Dialog
@@ -220,32 +251,86 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
           scroll="body"
           fullScreen={isPhoneDevice}
         >
-          <DialogContent sx={{ px: 2 }}>
-            <Stack direction="column" spacing={1}>
-              <Button variant="outlined" onClick={() => setOpen(false)}>
-                Cancel
-              </Button>
-              {guestsEnabled ? (
-                <GuestNamePicker
-                  defaultName={guestNameRef.current}
-                  description="Pick a name to host this game. You can create an account later to keep your name, avatar, stats and progress."
-                  submitLabel="Continue"
-                  busyLabel="Creating…"
-                  onJoined={() => {}}
-                  onCancel={() => setOpen(false)}
-                  onSignIn={() => setSignInOpen(true)}
-                />
-              ) : (
-                <>
+          <DialogContent sx={{ px: 2, py: 1.5 }}>
+            <Box
+              component="form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (guestsEnabled) submitGuest();
+              }}
+            >
+              <Stack direction="column" spacing={1.25}>
+                <Stack direction="row">
+                  <Button
+                    variant="outlined"
+                    onClick={() => setOpen(false)}
+                    sx={{ flex: 1 }}
+                  >
+                    Cancel
+                  </Button>
+                  <div style={{ flex: 1 }} />
+                  {guestsEnabled ? (
+                    <Button
+                      type="submit"
+                      disabled={guestBusy}
+                      sx={{ flex: 1 }}
+                    >
+                      {guestBusy ? "Starting…" : "Continue"}
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      onClick={() => setSignInOpen(true)}
+                      sx={{ flex: 1 }}
+                    >
+                      Sign in
+                    </Button>
+                  )}
+                </Stack>
+                {guestsEnabled ? (
+                  <>
+                    <Typography variant="h6" sx={{ fontWeight: 700 }}>
+                      Host as a guest
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary">
+                      Pick a name to host this game. You can create an account
+                      later to keep your name, stats and history.
+                    </Typography>
+                    <UsernameField
+                      value={guestNameValue}
+                      autoFocus
+                      disabled={guestBusy}
+                      onChange={(value) => {
+                        setGuestName(value);
+                        setGuestNameError("");
+                        setGuestError("");
+                      }}
+                      onBlur={() => {
+                        if (guestNameValue.trim() && !isValidUsername(guestNameValue))
+                          setGuestNameError(USERNAME_INVALID_MESSAGE);
+                      }}
+                      error={guestNameError}
+                    />
+                    {guestError && <Alert severity="error">{guestError}</Alert>}
+                    <Button
+                      type="button"
+                      variant="text"
+                      size="small"
+                      color="inherit"
+                      disabled={guestBusy}
+                      onClick={() => setSignInOpen(true)}
+                      sx={{ color: "text.secondary", alignSelf: "flex-start" }}
+                    >
+                      Already have an account? Sign in
+                    </Button>
+                  </>
+                ) : (
                   <Alert severity="info">
                     Guest play is currently unavailable. Sign in to host games.
                   </Alert>
-                  <Button variant="contained" onClick={() => setSignInOpen(true)}>
-                    Sign in
-                  </Button>
-                </>
-              )}
-            </Stack>
+                )}
+              </Stack>
+            </Box>
           </DialogContent>
         </Dialog>
         <React.Suspense fallback={null}>
@@ -287,6 +372,7 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
         <DialogContent
           sx={{
             px: 2,
+            py: 1.5,
           }}
         >
           <Stack direction="column" spacing={1}>
