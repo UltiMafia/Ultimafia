@@ -7,6 +7,9 @@ const user = { id: "reader", perms: { postReply: true } };
 test("ordinary permitted forum readers can compose", () => {
   assert.equal(canComposeForumReply(thread, user), true);
 });
+test("guests cannot compose even with default posting permissions", () => {
+  assert.equal(canComposeForumReply(thread, { ...user, guest: true }), false);
+});
 test("postReply is required even for the thread author", () => {
   assert.equal(canComposeForumReply(thread, { id: "author", perms: {} }), false);
 });

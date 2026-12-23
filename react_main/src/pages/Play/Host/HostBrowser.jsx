@@ -543,7 +543,7 @@ function SetupRow(props) {
         width: "100%",
       }}
     >
-      {!isPhoneDevice && user.loggedIn && (
+      {!isPhoneDevice && (
         <Button onClick={() => props.onSelect(props.setup)}>Host</Button>
       )}
       <Box
@@ -555,7 +555,7 @@ function SetupRow(props) {
       >
         <Setup setup={props.setup} />
       </Box>
-      {user.loggedIn && (
+      {(isPhoneDevice || user.loggedIn) && (
         <Stack
           direction="row"
           sx={{
@@ -571,15 +571,17 @@ function SetupRow(props) {
               Host
             </Button>
           )}
-          <Box sx={{ ml: isPhoneDevice ? undefined : "auto" }}>
-            <SetupManipulationButtons
-              setup={props.setup}
-              onFav={props.onFav}
-              onEdit={props.onEdit}
-              onCopy={props.onCopy}
-              onDel={props.onDel}
-            />
-          </Box>
+          {user.loggedIn && (
+            <Box sx={{ ml: isPhoneDevice ? undefined : "auto" }}>
+              <SetupManipulationButtons
+                setup={props.setup}
+                onFav={props.onFav}
+                onEdit={props.onEdit}
+                onCopy={props.onCopy}
+                onDel={props.onDel}
+              />
+            </Box>
+          )}
         </Stack>
       )}
     </Stack>

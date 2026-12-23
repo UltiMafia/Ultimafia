@@ -144,7 +144,7 @@ const LobbyComments = React.memo(Comments);
 // The comment wall sits below the game list. Mount and refresh it only when
 // it is near the viewport so switching lobbies does not rebuild its Markdown
 // off-screen; once visible it follows lobby changes as usual.
-function LazyComments({ fullWidth, location, postLocation }) {
+function LazyComments({ fullWidth, location, postLocation, guestCannotPost }) {
   const ref = useRef(null);
   const [near, setNear] = useState(false);
   const [mounted, setMounted] = useState(false);
@@ -181,6 +181,7 @@ function LazyComments({ fullWidth, location, postLocation }) {
           fullWidth={fullWidth}
           location={shownLocation}
           postLocation={postLocation}
+          guestCannotPost={guestCannotPost}
         />
       )}
     </div>
@@ -619,6 +620,7 @@ export default function LobbyBrowser({ firstPage }) {
                   : `lobby-${lobbyName}`
               }
               postLocation={lobbyName === "All" ? "lobby" : undefined}
+              guestCannotPost
             />}
           </Stack>
         </Grid2>

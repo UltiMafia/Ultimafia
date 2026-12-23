@@ -352,7 +352,7 @@ export function SetupPage() {
   if (!setup) return <PageSkeleton />;
 
   let commentLocation = `setup/${setupId}`;
-  const isSetupCreator = user.loggedIn && setup?.creator && user.id === setup.creator.id;
+  const isSetupCreator = user.loggedIn && !user.guest && setup?.creator && user.id === setup.creator.id;
 
   function onSaveDescription() {
     axios
@@ -664,7 +664,7 @@ export function SetupPage() {
           },
         }}
       >
-        {user.loggedIn && setup && (
+        {setup && (
           <HostGameDialogue
             open={ishostGameDialogueOpen}
             setOpen={setIshostGameDialogueOpen}
@@ -697,31 +697,16 @@ export function SetupPage() {
                 )
               }
             />
-            {user.loggedIn ? (
-              <IconButton
-                onClick={() => setIshostGameDialogueOpen(true)}
-                sx={{
-                  p: isPhoneDevice ? 1 : 2,
-                  borderRadius: "50%",
-                  backgroundColor: setupHeadingIconColor,
-                }}
-              >
-                <GameIcon gameType={setup.gameType} size={iconSize} />
-              </IconButton>
-            ) : (
-              <Box
-                sx={{
-                  p: isPhoneDevice ? 1 : 2,
-                  borderRadius: "50%",
-                  backgroundColor: setupHeadingIconColor,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <GameIcon gameType={setup.gameType} size={iconSize} />
-              </Box>
-            )}
+            <IconButton
+              onClick={() => setIshostGameDialogueOpen(true)}
+              sx={{
+                p: isPhoneDevice ? 1 : 2,
+                borderRadius: "50%",
+                backgroundColor: setupHeadingIconColor,
+              }}
+            >
+              <GameIcon gameType={setup.gameType} size={iconSize} />
+            </IconButton>
           </Stack>
 
           <Stack direction="column" spacing={0.5} sx={{ flex: 1, minWidth: 0 }}>
@@ -816,14 +801,12 @@ export function SetupPage() {
             spacing={1}
             alignItems={{ xs: "flex-start", md: "flex-end" }}
           >
-            {user.loggedIn && (
-              <Button
-                onClick={() => setIshostGameDialogueOpen(true)}
-                sx={{ textShadow: "none" }}
-              >
-                Host
-              </Button>
-            )}
+            <Button
+              onClick={() => setIshostGameDialogueOpen(true)}
+              sx={{ textShadow: "none" }}
+            >
+              Host
+            </Button>
             {shouldDisplayStats && (
               <Stack
                 direction="column"

@@ -30,6 +30,8 @@ async function createFingerprintMongo() {
     // in its own connection and collections.
     User: connection.model("User", schemas.User, `users_${namespace}`),
     ManualAccountLink: connection.model("ManualAccountLink", schemas.ManualAccountLink),
+    AccountUnlink: connection.model("AccountUnlink", schemas.AccountUnlink),
+    FingerprintDiagnostic: connection.model("FingerprintDiagnostic", schemas.FingerprintDiagnostic),
     Ban: connection.model("Ban", schemas.Ban, `bans_${namespace}`),
     Session: connection.model("Session", schemas.Session, `sessions_${namespace}`),
     PendingSignup: connection.model("PendingSignup", schemas.PendingSignup),

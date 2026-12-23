@@ -47,6 +47,21 @@ var schemas = {
     _id: { type: String },
     members: { type: [String], index: true, required: true },
   }),
+  // A permanent mod-issued separation between two accounts. Evidence shared by
+  // the pair (an IP or device) must never link them again; Link Accounts clears it.
+  AccountUnlink: new mongoose.Schema({
+    _id: { type: String },
+    members: { type: [String], index: true, required: true },
+    modId: String,
+    at: Number,
+  }),
+  // Small key/value store for admin-controlled switches (guest sign-ups).
+  SiteSetting: new mongoose.Schema({
+    key: { type: String, index: true, unique: true },
+    value: mongoose.Schema.Types.Mixed,
+    updatedAt: Number,
+    updatedBy: String,
+  }),
   User: new mongoose.Schema({
     id: { type: String, index: true },
     name: { type: String, index: true },
@@ -62,7 +77,7 @@ var schemas = {
     email: [{ type: String, index: true }],
     // One per (platform, stable, unstable); platform allows future clients their own print format. _id:false lets $addToSet de-duplicate by triple.
     fingerprints: [
-      { _id: false, platform: { type: String, index: true }, stable: { type: String, index: true }, unstable: { type: String, index: true } },
+      { _id: false, platform: { type: String, index: true }, stable: { type: String, index: true }, unstable: { type: String, index: true }, restrictDigest: { type: String, index: true } },
     ],
     birthday: String,
     pronouns: {
@@ -281,6 +296,9 @@ var schemas = {
     // Finished a new-user tutorial game (Games/core/tutorial). Only gates a
     // soft prompt; see TUTORIAL_ROLLBACK.md.
     tutorialCompleted: { type: Boolean, default: false },
+    // Set only when a tutorial actually finishes, so an upgrade can tell a
+    // real completion from the old guest-creation default.
+    tutorialCompletedAt: Number,
     referrer: String,
     transactions: [Number],
     skillRating: {
@@ -292,6 +310,14 @@ var schemas = {
     deleted: { type: Boolean, default: false },
     banned: { type: Boolean, default: false },
     flagged: { type: Boolean, default: false },
+    // Guest accounts: server-issued throwaway identities that can be upgraded
+    // into a full account. They are real User documents so ratings, bans,
+    // leave penalties and game history work for them.
+    guest: { type: Boolean, default: false, index: true },
+    guestCreatedAt: Number,
+    // Finished games this guest has played; the client shows the sign-up page
+    // once it reaches constants.guestGameLimit.
+    guestGamesPlayed: { type: Number, default: 0 },
   }),
   PendingSignup: new mongoose.Schema({
     _id: String, // SHA-256 of the one-time token, also bound to the browser session
@@ -974,9 +1000,9 @@ var schemas = {
   ),
   FingerprintDiagnostic: new mongoose.Schema({
     userId: String,
-    source: { type: String, enum: ["signup", "login"] },
+    source: { type: String, enum: ["signup", "login", "logout", "game", "guest"] },
     at: Date,
-    expiresAt: { type: Date, expires: 0 },
+    // Kept permanently: device evidence is needed for ban evasion years later.
     signal: String,
     componentStatus: String,
     outcome: String,

@@ -1081,11 +1081,6 @@ export function parseGamePopover(game) {
         key="spectating"
       />
       <InfoRow
-        title="Guests Allowed"
-        content={game.settings.guests}
-        key="guests"
-      />
-      <InfoRow
         title="Ready Check"
         content={game.settings.readyCheck}
         key="readyCheck"

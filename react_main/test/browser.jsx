@@ -207,7 +207,7 @@ const publicGame = {
   lobby: "Main", lobbyName: "Main", type: "Mafia",
   setup: { id: "fixture", name: "Fixture", gameType: "Mafia", roles: "[{}]", total: 10, closed: false },
 };
-function GameSessionFixture({ delayed = false, loggedIn = true }) {
+function GameSessionFixture({ delayed = false, loggedIn = true, ranked = false, competitive = false, guest = false, guestGamesPlayed = 0 }) {
   const session = useHostedGameSession();
   const spectatorEntry = useSpectatorEntry(session.hostedGameId);
   const location = useLocation();
@@ -215,15 +215,23 @@ function GameSessionFixture({ delayed = false, loggedIn = true }) {
   const navigate = useNavigate();
   const [gameMounted, setGameMounted] = useState(!delayed);
   const [inGame, setInGame] = useState(null);
-  useEffect(() => { api = { ...session, navigate, setGameMounted }; });
-  return <UserContext.Provider value={{ ...user, loggedIn, id: loggedIn ? "fixture-member" : null,
+  const [identity, setIdentity] = useState({ loggedIn, id: loggedIn ? "fixture-member" : null, guest, guestGamesPlayed, guestLimit: 20 });
+  async function refreshUser() {
+    const { data } = await axios.get("/api/user/info");
+    const next = { ...data, loggedIn: Boolean(data.id) };
+    setIdentity(next);
+    return next;
+  }
+  useEffect(() => { api = { ...session, navigate, setGameMounted, refreshUser }; });
+  return <UserContext.Provider value={{ ...user, ...identity, refreshUser,
+    settings: { hideRankedModal: true },
     autoContrastColor: (color) => color,
     refreshHearts: ignore, refreshGameMembership: () => setInGame("fixture-game"), inGame, setInGame }}><SiteInfoContext.Provider value={siteInfo}>
     <span id="fixture-membership">{inGame || "none"}</span>
     <Link id="fixture-profile" to="/user/fixture-player">Player profile</Link>
     {!session.inGame && <Link id="fixture-return" to="/game/fixture-game">Return</Link>}
     {!session.inGame && <StartSpectating.Provider value={spectatorEntry.start}>
-      <GameRow small game={{ ...publicGame }} />
+      <GameRow small game={{ ...publicGame, ranked, competitive }} />
     </StartSpectating.Provider>}
     {session.hostedGameId && gameMounted && <ViewActivityContext.Provider value={session.inGame}>
       <Game key={session.hostedGameId} gameId={session.hostedGameId}
@@ -308,7 +316,7 @@ axios.defaults.adapter = config => new Promise((resolve, reject) => {
     pending.push({url:config.url,config,resolve:data=>resolve({data,status:200,headers:{},config})});
     return;
   }
-  if (/^\/api\/game\/fixture-game\/(info|connect)(\?|$)/.test(config.url)) {
+  if (config.url === "/api/auth/guest" || /^\/api\/game\/fixture-game\/(info|connect)(\?|$)/.test(config.url)) {
     pending.push({ url: config.url, config, resolve: data => resolve({ data, status: 200, headers: {}, config }), reject });
     return;
   }
@@ -1167,6 +1175,120 @@ async function tests() {
   });
 }
 
+async function guestEntryTests() {
+  const click = (selector, text) => {
+    const element = [...document.querySelectorAll(selector)].find(el => el.textContent.trim() === text);
+    assert(element, `missing action: ${text}`);
+    element.click();
+  };
+  async function pendingRequest(url) {
+    await until(() => pending.some(p => p.url === url && !p.handled && !p.config.signal?.aborted), url);
+    const request = pending.find(p => p.url === url && !p.handled && !p.config.signal?.aborted);
+    request.handled = true;
+    return request;
+  }
+  const infoUrl = "/api/game/fixture-game/info";
+  const connectUrl = "/api/game/fixture-game/connect";
+  for (const skipAlreadyStored of [false, true]) {
+    await run(`first ranked guest entry ${skipAlreadyStored ? "honors stored Skip" : "offers the tutorial after choosing a name"}`, async () => {
+      if (skipAlreadyStored) sessionStorage.setItem("tutorialRankedSkipped", "1");
+      else sessionStorage.removeItem("tutorialRankedSkipped");
+      mountGameSession("/play", { loggedIn: false, ranked: true });
+      click("a", "Join");
+      const info = { status: "Open", settings: { ranked: true } };
+      (await pendingRequest(infoUrl)).resolve(info);
+      await until(() => root.textContent.includes("Choose your username"), "choose guest name");
+      const input = root.querySelector('input:not([type="file"])');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "FreshGuest");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      click("button", "Join the game");
+      const guestRequest = await pendingRequest("/api/auth/guest");
+      assert(JSON.parse(guestRequest.config.data).name === "FreshGuest", "picked guest name was lost");
+      guestRequest.resolve({ id: "fixture-member" });
+      (await pendingRequest("/api/user/info")).resolve({ id: "fixture-member", guest: true, tutorialPrompt: true });
+      (await pendingRequest(infoUrl)).resolve(info);
+      if (!skipAlreadyStored) {
+        await until(() => document.querySelector('[data-testid="tutorial-ranked-dialog"]'), "show tutorial after guest creation");
+        assert(!pending.some(p => p.url === connectUrl), "connected before user skipped tutorial");
+        click("button", "Skip, join ranked");
+      }
+      const request = await pendingRequest(connectUrl);
+      assert(!JSON.parse(request.config.data).spectate, "ranked Skip must return to the player path");
+      await until(() => !document.querySelector('[data-testid="tutorial-ranked-dialog"]'), "tutorial dialog closed");
+      assert(window.location.pathname === "/game/fixture-game", "ranked Skip changed the clicked game");
+      assert(sessionStorage.getItem("tutorialRankedSkipped") === "1", "Skip marker missing");
+    });
+  }
+
+  async function loadGuestSpectator(request, competitive) {
+    const { native } = await authenticateGame(request, "fixture-token", ignore, "Bounce");
+    native.message('options:object:' + JSON.stringify({ spectating: true, competitive, gameTypeOptions: {} }));
+    native.message("setup:object:" + JSON.stringify({ ...publicGame.setup, gameType: "Bounce", roles: [{}] }));
+    native.message("isSpectator:boolean:true");
+    native.message('players:object:{}');
+    native.message('spectators:object:{}');
+    native.message('history:object:' + JSON.stringify({ '-1': { name: 'Pregame', meetings: {}, alerts: [], roles: {}, dead: {}, exorcised: {} } }));
+    native.message('loaded');
+    await until(() => root.textContent.includes("Join open seat"), "render actual game seat button");
+    return native;
+  }
+
+  for (const [competitive, count, refusal, action] of [
+    [true, 0, "Competitive games require an account. Sign in to play.", "Sign in"],
+    [false, 20, "You have played 20 games as a guest. Create an account to keep playing.", "Create account"],
+  ]) {
+    await run(`guest spectator can dismiss or act on ${action} without losing the clicked lobby`, async () => {
+      mountGameSession("/play", { guest: true, competitive, guestGamesPlayed: count });
+      const lobbyAction = [...root.querySelectorAll("a")].find(el => el.textContent.trim() === (competitive ? "Sign in" : "Join"));
+      const lobbyTarget = new URL(lobbyAction.href);
+      const tab = competitive ? "login" : "signup";
+      assert(lobbyTarget.pathname === "/welcome" && lobbyTarget.searchParams.get("redirect") === "/game/fixture-game" && lobbyTarget.searchParams.has(tab), "lobby conversion lost the player destination or auth action");
+      click("a", "Spectate");
+      const request = await pendingRequest(connectUrl);
+      assert(JSON.parse(request.config.data).spectate === true, "did not connect as spectator");
+      const native = await loadGuestSpectator(request, competitive);
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        click("button", "Join open seat");
+        assert(native.sent.map(parseMessage).filter(([event]) => event === "takeSeat").length === attempt, "seat button did not request a takeover");
+        native.message("takeSeatFailed:string:" + refusal);
+        await until(() => document.querySelector('[role="dialog"]'), "show in-game conversion action");
+        if (attempt === 1) {
+          click('[role="dialog"] button', "Not now");
+          await until(() => !document.querySelector('[role="dialog"]'), "dismiss conversion");
+          assert(native.readyState === 1 && FakeSocket.all.length === 1 && leavePackets(native) === 0, "dismissing conversion disconnected spectator");
+          assert(window.location.search === "?spectate=true", "dismissing conversion changed spectator intent");
+        } else {
+          click('[role="dialog"] a', action);
+          const target = new URL(window.location.href);
+          assert(target.pathname === "/welcome" && target.searchParams.get("redirect") === "/game/fixture-game" && target.searchParams.has(tab), "in-game conversion did not request a player seat on return");
+          await until(() => !api.hostedGameId, "retire the pre-auth spectator session");
+          assert(leavePackets(native) === 1, "conversion did not clear the server's spectator intent");
+          const refreshing = api.refreshUser();
+          (await pendingRequest("/api/user/info")).resolve({ id: "fixture-member", guest: false });
+          await refreshing;
+          api.navigate(target.searchParams.get("redirect"));
+          (await pendingRequest(infoUrl)).resolve({ status: "Open", settings: {} });
+          const { join } = await authenticateGame(await pendingRequest(connectUrl));
+          assert(join.spectate === false, "authenticated return did not join as a player");
+        }
+      }
+    });
+  }
+
+  await run("lobby conversion clears the old retained spectator session before an in-place upgrade", async () => {
+    mountGameSession("/play", { guest: true, guestGamesPlayed: 20 });
+    click("a", "Spectate");
+    const native = await loadGuestSpectator(await pendingRequest(connectUrl), false);
+    api.navigate("/play");
+    await until(() => !api.inGame && api.hostedGameId, "browse while spectating");
+    click("a", "Join");
+    await until(() => !api.hostedGameId, "lobby conversion released retained watcher");
+    assert(window.location.pathname === "/welcome", "lobby conversion did not open auth");
+    assert(leavePackets(native) === 1, "lobby conversion left the old watcher in the worker");
+    assert(new URLSearchParams(window.location.search).get("redirect") === "/game/fixture-game", "lobby conversion did not preserve player path");
+  });
+}
+
 // Manual visual check of the same real chat/settings fixture used above.
 if (new URLSearchParams(window.location.search).has("obituaries")) {
   mount(<MemoryRouter><ObituaryFixture /></MemoryRouter>);
@@ -1181,7 +1303,7 @@ if (new URLSearchParams(window.location.search).has("obituaries")) {
       start: () => native.message('state:object:' + JSON.stringify({ id: 0, name: 'Day 1' })),
     };
   }).catch(error => { window.__escapeFixtureError = error.message; });
-} else (new URLSearchParams(window.location.search).has("escapeLeave") ? escapeLeaveTests() : tests()).catch(error => { failures.push({name:'runner',message:error.message}); }).finally(() => {
+} else (new URLSearchParams(window.location.search).has("guestEntry") ? guestEntryTests() : new URLSearchParams(window.location.search).has("escapeLeave") ? escapeLeaveTests() : tests()).catch(error => { failures.push({name:'runner',message:error.message}); }).finally(() => {
   window.WebSocket = originalWebSocket;
   axios.defaults.adapter = originalAdapter;
   window.__lifecycleResults = { failures, passed: results.textContent.split('\n').filter(s => s.startsWith('PASS')).length };

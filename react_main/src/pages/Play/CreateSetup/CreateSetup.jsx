@@ -1,7 +1,14 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useContext } from "react";
 import { useLocation } from "react-router-dom";
 import { useViewNavigate as useNavigate } from "hooks/useViewActivity";
-import { List, ListItemText, ListItemIcon, Box, ListItemButton } from "@mui/material";
+import {
+  List,
+  ListItemText,
+  ListItemIcon,
+  Box,
+  ListItemButton,
+  Typography,
+} from "@mui/material";
 
 import CreateMafiaSetup from "./CreateMafiaSetup";
 import CreateJottoSetup from "./CreateJottoSetup";
@@ -22,10 +29,12 @@ import CreateChessSetup from "./CreateChessSetup";
 import CreateBounceSetup from "./CreateBounceSetup";
 
 import { ActiveGameTypes, DisabledGameTypes } from "Constants";
+import { UserContext } from "Contexts";
 import GameIcon from "components/GameIcon";
 import ContextualDrawer, { ContextualDrawerTrigger } from "components/ui/ContextualDrawer";
 
 export default function CreateSetup() {
+  const user = useContext(UserContext);
   const defaultGameType = "Mafia";
   const location = useLocation();
   const params = new URLSearchParams(location.search);
@@ -60,6 +69,20 @@ export default function CreateSetup() {
     );
     setDrawerOpen(false);
   };
+
+  if (user.guest) {
+    return (
+      <Box sx={{ p: 3, maxWidth: 560, mx: "auto", mt: 4 }}>
+        <Typography variant="h6" gutterBottom>
+          Setups are for accounts
+        </Typography>
+        <Typography variant="body2" color="text.secondary">
+          Guests can host games using existing setups, but creating or editing
+          setups requires an account.
+        </Typography>
+      </Box>
+    );
+  }
 
   const openDrawer = () => setDrawerOpen(true);
   const closeDrawer = () => setDrawerOpen(false);

@@ -17,6 +17,10 @@ test("login and access denials stay on the game page", () => {
     kind: "sign-in",
     message: "Log in first.",
   });
+  assert.deepEqual(
+    classifyGameConnectError(httpError(403, "Competitive games require an account. Sign in to play.")),
+    { kind: "sign-in", message: "Competitive games require an account. Sign in to play." }
+  );
   assert.deepEqual(classifyGameConnectError(httpError(403, "Blocked by a player.")), {
     kind: "forbidden",
     message: "Blocked by a player.",

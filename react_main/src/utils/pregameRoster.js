@@ -28,6 +28,7 @@ export function mergeDepartedPregamePlayers(players, raw) {
     players[id] = {
       id,
       name: seat.name,
+      guest: seat.guest === true,
       userId: seat.userId || "",
       avatar: seat.avatar || false,
       textColor: seat.textColor,

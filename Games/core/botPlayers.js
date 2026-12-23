@@ -7,7 +7,7 @@
 // run uses isTestBot, which leaves guests out.
 
 function isGuestPlayer(player) {
-  return !!(player && player.user && player.user.guestId);
+  return !!(player && player.user && (player.user.guestId || player.user.guest));
 }
 
 // A dev's test bot: no account, and not a guest.

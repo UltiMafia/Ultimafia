@@ -17,7 +17,7 @@ import {
 } from "@mui/material";
 import { alpha, useTheme } from "@mui/material/styles";
 
-import { Avatar, StatusIcon } from "../../pages/User/UserWidgets";
+import { Avatar, StatusIcon, GuestLeaf } from "../../pages/User/UserWidgets";
 import { UserText } from "../Basic";
 import EmotePicker from "../EmotePicker";
 import { MaxChatMessageLength } from "../../Constants";
@@ -507,6 +507,7 @@ export function ConversationView(props) {
                   {props.publicRoom && !g.sender.site ? (
                     <Link to={`/user/${g.sender.vanityUrl || g.sender.id}`}>{g.sender.name}</Link>
                   ) : g.sender.name}
+                  {!g.sender.site && g.sender.guest && <GuestLeaf small />}
                 </Typography>
               )}
               <Stack direction="row" alignItems="flex-end" spacing={0.75} sx={{ maxWidth: "100%" }}>

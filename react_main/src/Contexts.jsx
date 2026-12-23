@@ -73,20 +73,21 @@ export function UserProvider({
   const userIdRef = useRef(user.id);
   userIdRef.current = user.id;
 
-  const clear = useCallback(() => {
+  const clear = useCallback((guestSignupsEnabled) => {
     sessionRequestRef.current += 1;
     heartRequestRef.current += 1;
     cancelHeartRefresh();
     setInGame(null);
-    setUser({
+    setUser((current) => ({
       loggedIn: false,
       loaded: true,
+      guestSignupsEnabled: guestSignupsEnabled ?? current.guestSignupsEnabled ?? true,
       perms: {},
       rank: 0,
       blockedUsers: [],
       settings: {},
       itemsOwned: {},
-    });
+    }));
   }, [setInGame, cancelHeartRefresh]);
 
   function blockUserToggle(userId) {
@@ -262,7 +263,7 @@ export function UserProvider({
             window.localStorage.removeItem("referrer");
           }
         } else {
-          clear();
+          clear(res.data.guestSignupsEnabled !== false);
           setCaptchaVisible(true);
           // A site-banned user's session only opens the ban page.
           if (res.data.siteBanned && window.location.pathname !== "/banned") {
@@ -288,6 +289,7 @@ export function UserProvider({
         }
 
         setUserLoading(false);
+        return res.data;
       })
       .catch((err) => {
         if (sessionRequest !== sessionRequestRef.current) return;

@@ -44,6 +44,71 @@ describe("modules/accountLinkage", function () {
     await check(false);
   });
 
+  it("removes shared evidence and diagnostics and suppresses the pair when evidence returns", async function () {
+    const { removeSharedLinkEvidence, addAccountLink, removeAccountLink } = loaded.loaded;
+    const members = ["unlink-a", "unlink-b"];
+    const _id = JSON.stringify(members);
+    const ip = ["198.51.100.20"];
+    const fp = { platform: "web", stable: "shared", unstable: "same" };
+    const otherFp = { ...fp, unstable: "other" };
+    await models.User.create([...members, "unlink-other"].map((id) => ({ id, name: id, ip, fingerprints: [fp] })));
+    await models.FingerprintDiagnostic.create([
+      ...members.map((userId) => ({ userId, source: "login", fingerprint: fp })),
+      { userId: members[0], source: "login", fingerprint: otherFp },
+      { userId: "unlink-other", source: "login", fingerprint: fp },
+    ]);
+
+    (await getDirectLinkedAccountIds(members[0])).sort().should.deep.equal([...members, "unlink-other"]);
+    (await removeSharedLinkEvidence(members[1], members[0], "mod")).should.deep.equal({ ips: ip, fingerprintCount: 1 });
+    const users = await models.User.find({ id: { $in: members } }).lean();
+    users.length.should.equal(2);
+    for (const user of users) {
+      user.ip.should.deep.equal([]);
+      user.fingerprints.should.deep.equal([]);
+    }
+    const diagnostics = await models.FingerprintDiagnostic.find({}).select("+fingerprint").sort("userId").lean();
+    diagnostics.map(({ userId, fingerprint }) => [userId, fingerprint]).should.deep.equal([
+      [members[0], otherFp], ["unlink-other", fp],
+    ]);
+
+    await models.User.updateMany({ id: { $in: members } }, { $set: { ip, fingerprints: [fp] } });
+    for (const id of members) {
+      (await getDirectLinkedAccountIds(id)).sort().should.deep.equal([id, "unlink-other"]);
+    }
+
+    // An existing manual link still counts, even with a suppression record.
+    await models.ManualAccountLink.create({ _id, members });
+    (await getDirectLinkedAccountIds(members[0])).sort().should.deep.equal([...members, "unlink-other"]);
+    await addAccountLink(members[1], members[0]);
+    should.equal(await models.AccountUnlink.exists({ _id }), null);
+    (await getDirectLinkedAccountIds(members[1])).sort().should.deep.equal([...members, "unlink-other"]);
+    await removeAccountLink(...members);
+    (await getDirectLinkedAccountIds(members[0])).sort().should.deep.equal([...members, "unlink-other"]);
+  });
+
+  it("records a sorted suppression for active accounts without shared evidence", async function () {
+    const { removeSharedLinkEvidence } = loaded.loaded;
+    const members = ["no-evidence-a", "no-evidence-b"];
+    await models.User.create(members.map((id) => ({ id, name: id })));
+    (await removeSharedLinkEvidence(members[1], members[0], "mod")).should.deep.equal({ ips: [], fingerprintCount: 0 });
+    const record = await models.AccountUnlink.findById(JSON.stringify(members)).lean();
+    should.exist(record);
+    record.members.should.deep.equal(members);
+    record.modId.should.equal("mod");
+    record.at.should.be.a("number").and.be.greaterThan(0);
+  });
+
+  it("does not suppress a missing or soft-deleted account", async function () {
+    const { removeSharedLinkEvidence } = loaded.loaded;
+    await models.User.create([
+      { id: "active", name: "active" },
+      { id: "deleted", name: "deleted", deleted: true },
+    ]);
+    should.equal(await removeSharedLinkEvidence("active", "missing", "mod"), null);
+    should.equal(await removeSharedLinkEvidence("active", "deleted", "mod"), null);
+    (await models.AccountUnlink.countDocuments({ members: "active" })).should.equal(0);
+  });
+
   it("matches direct IP and exact same-record fingerprint links without stable-only or transitive expansion", async function () {
     await models.User.create([
       {
@@ -111,9 +176,10 @@ describe("modules/accountLinkage", function () {
     ] });
     await models.User.collection.insertMany([
       { id: "legacy", name: "legacy", fingerprints: [{ platform: " web ", stable: " legacy ", unstable: null }] },
+      { id: "nul-match", name: "nul-match", fingerprints: [{ platform: "web\u0000x", stable: "a", unstable: "b\u0000c" }] },
       { id: "nul-collision", name: "nul-collision", fingerprints: [{ platform: "web", stable: "x\u0000a", unstable: "b\u0000c" }] },
       { id: "numeric", name: "numeric", fingerprints: [{ platform: "web", stable: "legacy", unstable: 0 }] },
     ]);
-    (await getDirectLinkedAccountIds("source")).sort().should.deep.equal(["legacy", "source"]);
+    (await getDirectLinkedAccountIds("source")).sort().should.deep.equal(["legacy", "nul-match", "source"]);
   });
 });

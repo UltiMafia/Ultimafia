@@ -75,6 +75,8 @@ import UiIcon from "./components/ui/UiIcon";
 import { useIsPhoneDevice } from "./hooks/useIsPhoneDevice";
 import { useSnowstorm } from "./hooks/useSnowstorm";
 import { GuestAuthButtons } from "./components/GuestAuthButtons";
+import FirebaseRedirectHandler from "./components/FirebaseRedirectHandler";
+import { lobbiesFor } from "./constants/lobbies";
 import { visibleSiteNavigation } from "./lib/siteNavigation";
 
 // Component to handle snowstorm with user settings
@@ -189,14 +191,12 @@ function preloadRoute(pathname) {
   }
 }
 
-// Resolve the landing route while site metadata loads, before mounting the
-// shell. Signed-in visitors don't need the Firebase sign-in page or a second
-// navigation to restore their lobby filter.
+// Resolve the lobby and start loading its first page while site metadata loads.
 function LandingRedirect({ firstPage }) {
   const user = useContext(UserContext);
-  const lobby = localStorage.getItem("lobby") || "All";
+  const savedLobby = localStorage.getItem("lobby");
+  const lobby = lobbiesFor(user).some(({ name }) => name === savedLobby) ? savedLobby : "All";
   useEffect(() => {
-    if (!user.loggedIn) return;
     const url = `/api/game/list?list=all&lobby=${encodeURIComponent(lobby)}&last=Infinity&page=1`;
     const preload = window.__lobbyLanding;
     const usePreload = preload?.url === url && preload.lobby === lobby &&
@@ -212,9 +212,15 @@ function LandingRedirect({ firstPage }) {
       })
       .catch(() => null);
     firstPage.current = entry;
-  }, [firstPage, user.loggedIn, user.id, lobby]);
-  if (!user.loggedIn) return <Navigate to="/welcome" replace />;
+  }, [firstPage, user.id, lobby]);
   return <Navigate to={`/play?lobby=${encodeURIComponent(lobby)}`} replace />;
+}
+
+function EntryRedirects({ firstPage, isUserLoading }) {
+  const { pathname } = useLocation();
+  return pathname === "/" && !isUserLoading
+    ? <LandingRedirect firstPage={firstPage} />
+    : null;
 }
 
 // The game session is rendered outside the route table, so the route table must
@@ -383,7 +389,7 @@ function Main(props) {
 
   const mainContent = (
     <SiteInfoProvider setSiteInfoLoading={setSiteInfoLoading}>
-      {location.pathname === "/" && !isUserLoading && <LandingRedirect firstPage={firstPage} />}
+      <EntryRedirects firstPage={firstPage} inGame={inGame} isUserLoading={isUserLoading} />
       {(loading || location.pathname === "/") && <Loading />}
       {!loading && location.pathname !== "/" && (
         <AppLocationContext.Provider value={location}>
@@ -439,6 +445,7 @@ function Main(props) {
             setSiteTheme={setSiteTheme}
           >
             <SnowstormController />
+            <FirebaseRedirectHandler />
             <Routes>
               {/* Full page, outside the site shell: a site-banned user can
                   see why and appeal, and nothing else. */}
@@ -498,7 +505,7 @@ export function Header({ setShowAnnouncementTemporarily }) {
   const user = useContext(UserContext);
   const isPhoneDevice = useIsPhoneDevice();
   const location = useLocation();
-  const isOnWelcomePage = location.pathname === "/welcome" || location.pathname === "/";
+  const isOnWelcomePage = location.pathname === "/welcome";
 
   const openAnnouncements = () => {
     setShowAnnouncementTemporarily(true);
