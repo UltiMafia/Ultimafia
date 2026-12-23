@@ -213,15 +213,19 @@ export function Timer(props) {
 
   const isFilled = numPlayers === game.setup?.total;
   const filledEmoji = isFilled ? " 🔔🔔" : "";
-  const fillingTitle = `🔪 ${numPlayers}/${game.setup?.total}${filledEmoji} Ultimafia`;
+  const fillingTitle = game.gameType === "Mafia" || !game.gameType
+    ? `🔪 ${numPlayers}/${game.setup?.total}${filledEmoji} Ultimafia`
+    : `${game.gameType} ${numPlayers}/${game.setup?.total}${filledEmoji}`;
   const ChangeHeadFilling = <ChangeHead title={fillingTitle} />;
 
   const currentState = game.history?.states[game.history?.currentState]?.name;
   const isFinished = currentState === "Postgame";
 
-  const mainTimer = formatSyncedTimer(timers && timers.main) || "--:--";
-  const ChangeHeadInProgress = (
+  const mainTimer = formatSyncedTimer(timers && timers.main);
+  const ChangeHeadInProgress = mainTimer ? (
     <ChangeHead title={`🔪 ${mainTimer} - ${currentState}`} />
+  ) : (
+    <ChangeHead title={`${game.gameType || "Ultimafia"} - ${currentState}`} />
   );
 
   let HeadChanges = null;
