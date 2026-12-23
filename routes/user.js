@@ -1476,12 +1476,14 @@ router.get("/:id/reports", async function (req, res) {
         if (reportedUserInfo) {
           report.reportedUserName = reportedUserInfo.name;
           report.reportedUserAvatar = reportedUserInfo.avatar;
+          report.reportedUserGuest = reportedUserInfo.guest === true;
         }
 
         const reporterInfo = await getBasicUserInfo(report.reporterId);
         if (reporterInfo) {
           report.reporterName = reporterInfo.name;
           report.reporterAvatar = reporterInfo.avatar;
+          report.reporterGuest = reporterInfo.guest === true;
         }
 
         // Add violation ticket info if linked

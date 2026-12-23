@@ -3524,6 +3524,7 @@ router.get("/reports", async (req, res) => {
             id: r.userId,
             name: info?.name || r.userId,
             avatar: info?.avatar || false,
+            guest: info?.guest === true,
           });
         }
         // Backwards compat: first reporter as reporterId/reporterName/reporterAvatar
@@ -3531,11 +3532,13 @@ router.get("/reports", async (req, res) => {
           report.reporterId = report.reporterInfo[0].id;
           report.reporterName = report.reporterInfo[0].name;
           report.reporterAvatar = report.reporterInfo[0].avatar;
+          report.reporterGuest = report.reporterInfo[0].guest;
         } else if (report.reporterId) {
           const reporterInfo = await getBasicUserInfo(report.reporterId);
           if (reporterInfo) {
             report.reporterName = reporterInfo.name;
             report.reporterAvatar = reporterInfo.avatar;
+            report.reporterGuest = reporterInfo.guest === true;
           }
         }
 
@@ -3544,6 +3547,7 @@ router.get("/reports", async (req, res) => {
         if (reportedUserInfo) {
           report.reportedUserName = reportedUserInfo.name;
           report.reportedUserAvatar = reportedUserInfo.avatar;
+          report.reportedUserGuest = reportedUserInfo.guest === true;
         }
 
         // Get assignee info
@@ -3556,6 +3560,7 @@ router.get("/reports", async (req, res) => {
                 id: assigneeId,
                 name: assigneeInfo.name,
                 avatar: assigneeInfo.avatar,
+                guest: assigneeInfo.guest === true,
               });
             } else {
               report.assigneeInfo.push({
@@ -3657,6 +3662,7 @@ router.get("/reports/:id", async (req, res) => {
           id: r.userId,
           name: info?.name || r.userId,
           avatar: info?.avatar || false,
+          guest: info?.guest === true,
           rule: r.rule,
           description: r.description,
           submittedAt: r.submittedAt,
@@ -3667,11 +3673,13 @@ router.get("/reports/:id", async (req, res) => {
         report.reporterId = report.reporterInfo[0].id;
         report.reporterName = report.reporterInfo[0].name;
         report.reporterAvatar = report.reporterInfo[0].avatar;
+        report.reporterGuest = report.reporterInfo[0].guest;
       } else if (report.reporterId) {
         const reporterInfo = await getBasicUserInfo(report.reporterId);
         if (reporterInfo) {
           report.reporterName = reporterInfo.name;
           report.reporterAvatar = reporterInfo.avatar;
+          report.reporterGuest = reporterInfo.guest === true;
         }
       }
 
@@ -3680,6 +3688,7 @@ router.get("/reports/:id", async (req, res) => {
       if (reportedUserInfo) {
         report.reportedUserName = reportedUserInfo.name;
         report.reportedUserAvatar = reportedUserInfo.avatar;
+        report.reportedUserGuest = reportedUserInfo.guest === true;
       }
 
       // Get assignee info
@@ -3692,6 +3701,7 @@ router.get("/reports/:id", async (req, res) => {
               id: assigneeId,
               name: assigneeInfo.name,
               avatar: assigneeInfo.avatar,
+              guest: assigneeInfo.guest === true,
             });
           } else {
             report.assigneeInfo.push({
