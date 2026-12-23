@@ -29,12 +29,16 @@ async function createFingerprintMongo() {
     // matters for routes which populate refs while still isolating every test
     // in its own connection and collections.
     User: connection.model("User", schemas.User, `users_${namespace}`),
+    ManualAccountLink: connection.model("ManualAccountLink", schemas.ManualAccountLink),
     Ban: connection.model("Ban", schemas.Ban, `bans_${namespace}`),
     Session: connection.model("Session", schemas.Session, `sessions_${namespace}`),
+    PendingSignup: connection.model("PendingSignup", schemas.PendingSignup),
     Notification: connection.model("Notification", schemas.Notification, `notifications_${namespace}`),
     ModAction: connection.model("ModAction", schemas.ModAction, `modactions_${namespace}`),
     Report: connection.model("Report", schemas.Report, `reports_${namespace}`),
     ViolationTicket: connection.model("ViolationTicket", schemas.ViolationTicket, `violations_${namespace}`),
+    WordDeck: connection.model("WordDeck", schemas.WordDeck, `worddecks_${namespace}`),
+    ForumVote: connection.model("ForumVote", schemas.ForumVote, `forumvotes_${namespace}`),
   };
   return {
     models,

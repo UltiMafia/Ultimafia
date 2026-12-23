@@ -23,6 +23,7 @@ const server = new sockets.SocketServer(port);
 
 var games = {};
 var deprecated = false;
+var retiring = false;
 
 (async function () {
   try {
@@ -362,11 +363,6 @@ var deprecated = false;
 
             if (!game) throw new Error(`Unable to cancel game ${data.gameId}.`);
 
-            // A tutorial's script and phase timers must not outlive it.
-            if (game.tutorial) {
-              game.tutorial.destroy();
-              game.clearTimers();
-            }
             await game.cancel();
             socket.send("gameLeft", data.userId);
           } catch (e) {
@@ -438,7 +434,8 @@ async function clearBrokenGames() {
       if (game.port != port) continue;
       if (game.settings.scheduled > Date.now()) continue;
 
-      if (game.status == "Open") await redis.deleteGame(game.id);
+      if (game.settings.tutorial || game.status == "Open")
+        await redis.deleteGame(game.id);
       else await redis.breakGame(game.id);
     }
   } catch (e) {
@@ -447,7 +444,8 @@ async function clearBrokenGames() {
 }
 
 async function deprecationCheck() {
-  if (deprecated && Object.keys(games).length == 0) {
+  if (deprecated && !retiring && Object.keys(games).length == 0) {
+    retiring = true;
     console.log("The Game Service is deprecated… Closing it!");
     await onClose();
   }

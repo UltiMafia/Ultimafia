@@ -91,6 +91,7 @@ module.exports = {
     "Spot It",
     "Battleship",
     "Chess",
+    "Bounce",
   ],
   // Game types that remain valid for existing setups/stats but cannot be
   // created or hosted anymore. Acrotopia is covered by Wacky Words' acronym mode.
@@ -129,6 +130,7 @@ module.exports = {
     "Spot It": ["Town"],
     Battleship: ["Town"],
     "Chess": ["Town", "Host"],
+    Bounce: ["Town"],
   },
   startStates: {
     Mafia: ["Night", "Day"],
@@ -147,6 +149,7 @@ module.exports = {
     "Spot It": ["Round"],
     Battleship: ["Place Ships"],
     "Chess": ["Turn"],
+    Bounce: ["Match"],
   },
   // Game types locked to a single player count for release (min === max).
   fixedPlayerTotals: {
@@ -342,6 +345,7 @@ module.exports = {
         default: 1 * 60 * 1000,
       },
     },
+    Bounce: {},
   },
   noQuotes: {},
 
@@ -354,6 +358,7 @@ module.exports = {
   maxFavRoles: 100,
   maxOwnedAnonymousDecks: 10,
   maxOwnedWordDecks: 5,
+  maxOwnedBounceMaps: 100,
   minWordDeckSize: 20,
   maxWordDeckSize: 500,
   maxWordLength: 30,
@@ -400,7 +405,6 @@ module.exports = {
   maxDeckSize: 50, // maxPlayers
   maxNameLengthInDeck: 20, // maxUserNameLength
   maxTrophyNameLength: 40,
-  maxBonusRedHearts: 5,
 
   maxGameMessageLength: 240,
   maxGameTextInputLength: 100,
@@ -450,6 +454,7 @@ module.exports = {
   maxPronounsContentLength: 24,
 
   maxChatMessageLength: 240,
+  maxGroupChatMembers: 25,
   chatMessagesPerLoad: 20,
   maxChannelNameLength: 20,
 
@@ -479,21 +484,18 @@ module.exports = {
   minMafiaSetupTotal: process.env.NODE_ENV.includes("development") ? 3 : 5,
   captchaThreshold: 0.25,
 
-  initialRedHeartCapacity: 15,
   initialGoldHeartCapacity: 0,
 
   reviewDaysPerCompetitiveRound: 4,
   /** Reaching this much round Fortune schedules grace for the next UTC midnight. */
   competitiveRoundFortuneHammer: 1500,
-  /** Total fortune a player must have on their account before playing competitive games. */
+  /** Default account fortune needed to play competitive games, unless changed by staff. */
   competitiveFortuneRequirement: 500,
   /** After open phase ends, players have this long to spend remaining gold hearts before they reset. */
   competitiveHeartGracePeriodMillis: 24 * 60 * 60 * 1000,
   goldHeartsPerCompetitiveDay: 4,
 
   // Refresh every 23 hours
-  redHeartRefreshIntervalMillis: 82800000,
-  goldHeartRefreshIntervalMillis: 82800000,
   dailyChallengesRefreshIntervalMillis: 82800000,
 
   // Poke feature

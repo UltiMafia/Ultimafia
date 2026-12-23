@@ -4,10 +4,11 @@ import React, {
   useEffect,
   Suspense,
 } from "react";
-import { lazyWithRetry, clearChunkReloadFlag } from "./lib/lazyWithRetry";
+import { lazyWithRetry } from "./lib/lazyWithRetry";
 import {
   Route,
   Link,
+  matchRoutes,
   Navigate,
   Routes,
   useLocation,
@@ -15,12 +16,13 @@ import {
 import { ErrorBoundary } from "react-error-boundary";
 import axios from "axios";
 import { Icon } from "@iconify/react";
-import { ThemeProvider, CssBaseline, AppBar, Link as MuiLink } from "@mui/material";
+import { ThemeProvider, CssBaseline, AppBar, Link as MuiLink, useMediaQuery } from "@mui/material";
 
 import {
   UserContext,
   SiteInfoContext,
   SiteInfoProvider,
+  SiteSidebarContext,
   UserProvider,
   InGameContext,
 } from "./Contexts";
@@ -34,11 +36,13 @@ import IosBetaTicker from "./components/IosBetaTicker";
 import LeaveGameDialog from "./components/LeaveGameDialog";
 import NavDropdown from "./components/NavDropdown";
 import { Loading } from "./components/Loading";
+import { RouteSkeleton, userPageRoutes } from "./components/RouteSkeleton";
 import { MobileNav } from "./components/MobileNav";
 import { ProfileSheetProvider } from "./components/ProfileSheet";
 import { SheetProvider } from "./components/Sheet";
 import ThemeColorMeta from "./components/ThemeColorMeta";
 import RetainedSiteRoutes from "./components/RetainedSiteRoutes";
+import { useSiteScroll } from "./hooks/useSiteScroll";
 import { DmWindowProvider } from "./components/dms/DmWindowContext";
 import FloatingDmWindow from "./components/dms/FloatingDmWindow";
 import { StrategyWindowsProvider } from "./components/strategyWindows/StrategyWindowsContext";
@@ -46,12 +50,14 @@ import FloatingStrategyWindows from "./components/strategyWindows/FloatingStrate
 import ViewOverlayBoundary from "./components/ViewOverlayBoundary";
 import { AppLocationContext, ViewActivityContext, ViewNavigate } from "./hooks/useViewActivity";
 import { useAppViewport } from "./hooks/useAppViewport";
-import { useHostedGameSession } from "./hooks/useHostedGameSession";
+import { gameIdAt, useHostedGameSession } from "./hooks/useHostedGameSession";
+import { StartSpectating, useSpectatorEntry } from "./hooks/useSpectatorEntry";
 import { browserReservesBottomSafeArea } from "./utils/platform";
 import "css/main.css";
+import "css/pixelArt.css";
 import "css/accessibility.css";
 
-// Navigation icons removed - now using text-only navigation
+import SiteNavigation from "./components/SiteNavigation";
 import {
   Box,
   Stack,
@@ -65,9 +71,11 @@ import {
 
 import { Announcement } from "./components/alerts/Announcement";
 import SiteLogo from "./components/SiteLogo";
+import UiIcon from "./components/ui/UiIcon";
 import { useIsPhoneDevice } from "./hooks/useIsPhoneDevice";
 import { useSnowstorm } from "./hooks/useSnowstorm";
 import { GuestAuthButtons } from "./components/GuestAuthButtons";
+import { visibleSiteNavigation } from "./lib/siteNavigation";
 
 // Component to handle snowstorm with user settings
 function SnowstormController() {
@@ -112,6 +120,20 @@ function ErrorBox({ error, resetErrorBoundary }) {
 }
 
 function ErrorFallback({ error, resetErrorBoundary }) {
+  const { pathname } = useLocation();
+  const gameId = gameIdAt(pathname);
+
+  useEffect(() => {
+    if (gameId) {
+      console.error(error);
+      // The game and its router subtree have unmounted. Start the lobby
+      // outside the failed boundary and keep Back from reopening this entry.
+      window.location.replace("/play");
+    }
+  }, [error, gameId]);
+
+  if (gameId) return <a href="/play">Return to lobby</a>;
+
   const errorBox = (
     <ErrorBox error={error} resetErrorBoundary={resetErrorBoundary} />
   );
@@ -127,16 +149,73 @@ function ErrorFallbackNoMain({ error, resetErrorBoundary }) {
 // any Main state change (e.g. crossing the md breakpoint on resize/rotation,
 // theme change) unmounted and remounted the whole page: its API calls re-ran
 // and the game page reconnected its socket.
-const Game = lazyWithRetry(() => import("pages/Game/Game"));
-const Play = lazyWithRetry(() => import("pages/Play/Play"));
-const Community = lazyWithRetry(() => import("pages/Community/Community"));
-const Fame = lazyWithRetry(() => import("pages/Fame/Fame"));
-const Learn = lazyWithRetry(() => import("pages/Learn/Learn"));
-const Policy = lazyWithRetry(() => import("pages/Policy/Policy"));
-const SiteActivity = lazyWithRetry(() => import("pages/Activity/Activity"));
-const User = lazyWithRetry(() => import("pages/User/User"));
+const loadGame = () => import("pages/Game/Game");
+const loadPlay = () => import("pages/Play/Play");
+const loadCommunity = () => import("pages/Community/Community");
+const loadFame = () => import("pages/Fame/Fame");
+const loadLearn = () => import("pages/Learn/Learn");
+const loadPolicy = () => import("pages/Policy/Policy");
+const loadUser = () => import("pages/User/User");
+const Game = lazyWithRetry(loadGame);
+const Play = lazyWithRetry(loadPlay);
+const Community = lazyWithRetry(loadCommunity);
+const Fame = lazyWithRetry(loadFame);
+const Learn = lazyWithRetry(loadLearn);
+const Policy = lazyWithRetry(loadPolicy);
+const Metrics = lazyWithRetry(() => import("pages/Activity/Metrics"));
+const User = lazyWithRetry(loadUser);
 const Welcome = lazyWithRetry(() => import("pages/Welcome/Welcome"));
 const Banned = lazyWithRetry(() => import("pages/Banned/Banned"));
+const NotFound = lazyWithRetry(() => import("pages/Status/NotFound"));
+
+// Use the router's segment boundaries and ranking for static and dynamic paths.
+const routePreloaders = [
+  { path: "play/*", load: loadPlay },
+  { path: "community/*", load: loadCommunity },
+  { path: "fame/*", load: loadFame },
+  { path: "learn/*", load: loadLearn },
+  { path: "policy/*", load: loadPolicy },
+  {
+    path: "user",
+    load: loadUser,
+    children: userPageRoutes,
+  },
+];
+
+// Fetch parent and child in parallel. Only navigation should trigger error recovery.
+function preloadRoute(pathname) {
+  for (const { route } of matchRoutes(routePreloaders, pathname) ?? []) {
+    route.load().catch(() => {});
+  }
+}
+
+// Resolve the landing route while site metadata loads, before mounting the
+// shell. Signed-in visitors don't need the Firebase sign-in page or a second
+// navigation to restore their lobby filter.
+function LandingRedirect({ firstPage }) {
+  const user = useContext(UserContext);
+  const lobby = localStorage.getItem("lobby") || "All";
+  useEffect(() => {
+    if (!user.loggedIn) return;
+    const url = `/api/game/list?list=all&lobby=${encodeURIComponent(lobby)}&last=Infinity&page=1`;
+    const preload = window.__lobbyLanding;
+    const usePreload = preload?.url === url && preload.lobby === lobby &&
+      performance.now() - preload.started < 5000;
+    if (usePreload) window.__lobbyLanding = null;
+    const entry = usePreload
+      ? { url, userId: user.id, started: preload.started }
+      : { url, userId: user.id, started: performance.now() };
+    entry.response = (usePreload ? preload.promise : axios.get(url).then(({ data }) => data))
+      .then((data) => {
+        if (Array.isArray(data)) entry.games = data;
+        return data;
+      })
+      .catch(() => null);
+    firstPage.current = entry;
+  }, [firstPage, user.loggedIn, user.id, lobby]);
+  if (!user.loggedIn) return <Navigate to="/welcome" replace />;
+  return <Navigate to={`/play?lobby=${encodeURIComponent(lobby)}`} replace />;
+}
 
 // The game session is rendered outside the route table, so the route table must
 // not treat a game URL as an unknown site path and redirect away from it.
@@ -152,6 +231,8 @@ function Main(props) {
   const isPhoneDevice = useIsPhoneDevice();
 
   const location = useLocation();
+  const isFamePage =
+    location.pathname === "/fame" || location.pathname.startsWith("/fame/");
   // Size the phone shell and game session to the visual viewport.
   useAppViewport();
 
@@ -166,6 +247,7 @@ function Main(props) {
     return () => root.removeAttribute("data-bottom-inset");
   }, []);
   const { inGame, hostedGameId, hostedGameSearch, leaveGameSession } = useHostedGameSession();
+  const spectatorEntry = useSpectatorEntry(hostedGameId);
   // A lobby Join/Spectate click carries the requested role in navigation
   // state. The mounted Game applies it over its existing socket.
   const membershipRequest = location.state?.requestedMembership
@@ -183,39 +265,50 @@ function Main(props) {
   }, [inGame]);
 
   const loading = isUserLoading || isSiteInfoLoading;
+  const siteWrapper = useSiteScroll(!loading && !inGame, isPhoneDevice);
+  const firstPage = React.useRef(null);
+
+  // Overlap route code with session and site metadata. A speculative import
+  // failure must not reload the current page; the route owns error recovery.
+  useEffect(() => {
+    if (inGame) loadGame().catch(() => {});
+    else if (location.pathname === "/play" || location.pathname === "/") {
+      loadPlay().catch(() => {});
+    }
+  }, [inGame, location.pathname]);
 
   useEffect(() => {
-    clearChunkReloadFlag();
+    function onIntent(event) {
+      const anchor = event.target?.closest?.("a[href]");
+      if (!anchor) return;
+      let url;
+      try {
+        url = new URL(anchor.href, window.location.origin);
+      } catch (_) {
+        return;
+      }
+      if (url.origin !== window.location.origin) return;
+      preloadRoute(url.pathname);
+    }
+    const events = ["pointerover", "focusin", "pointerdown"];
+    for (const name of events) {
+      document.addEventListener(name, onIntent, { passive: true, capture: true });
+    }
+    return () => {
+      for (const name of events) {
+        document.removeEventListener(name, onIntent, { capture: true });
+      }
+    };
   }, []);
 
   const siteContent = (
-    <Stack
-      className="app-shell"
-      sx={{
-        backgroundColor: "background.paper",
-        // Kept mounted, not unmounted, while a game is displayed.
-        display: inGame && !errorContent ? "none" : undefined,
-        ...(isPhoneDevice
-          ? {
-              // A fixed frame that reaches the screen edge. The site bottom nav
-              // does not move with the on-screen keyboard (the keyboard covers
-              // it); only the game session insets for the keyboard.
-              position: "fixed",
-              top: 0,
-              left: 0,
-              right: 0,
-              bottom: 0,
-              overflow: "hidden",
-            }
-          : { minHeight: "100dvh" }),
-      }}
-    >
+    <AppShell isPhoneDevice={isPhoneDevice} hidden={inGame && !errorContent}>
       <CookieBanner />
       <IosBetaTicker />
       <Header
         setShowAnnouncementTemporarily={setShowAnnouncementTemporarily}
       />
-      <Stack direction="row" className="site-wrapper" sx={{
+      <Stack ref={siteWrapper} direction="row" className="site-wrapper" sx={{
         flex: "1",
         justifyContent: "center",
         // On phones, the content scrolls inside the frame instead of the page.
@@ -225,7 +318,7 @@ function Main(props) {
           margin: "0 auto",
           px: isPhoneDevice ? 1 : 3,
           py: 1,
-          width: "1080px",
+          width: isFamePage ? { xs: "100%", lg: "1328px" } : "1080px",
           maxWidth: "100%",
         }}>
           <Announcement
@@ -236,18 +329,19 @@ function Main(props) {
             {errorContent ? (
               errorContent
             ) : (
-              <Suspense fallback={<Loading small />}>
+              <Suspense fallback={<RouteSkeleton />}>
                 <RetainedSiteRoutes active={!inGame}>
                   <Route path="welcome" element={<Welcome />} />
-                  <Route path="play/*" element={<Play />} />
+                  <Route path="play/*" element={<Play firstPage={firstPage} />} />
                   <Route path="community/*" element={<Community />} />
                   <Route path="fame/*" element={<Fame />} />
                   <Route path="learn/*" element={<Learn />} />
                   <Route path="policy/*" element={<Policy />} />
-                  <Route path="activity/*" element={<SiteActivity />} />
+                  <Route path="activity/metrics" element={<Metrics />} />
+                  <Route path="activity/*" element={<ViewNavigate to="/activity/metrics" replace />} />
 
                   <Route path="user/*" element={<User />} />
-                  <Route path="*" element={<ViewNavigate to="play" />} />
+                  <Route path="*" element={<NotFound />} />
                 </RetainedSiteRoutes>
               </Suspense>
             )}
@@ -263,7 +357,7 @@ function Main(props) {
           menu and the pages themselves. */}
       {!isPhoneDevice && <Footer />}
       {isPhoneDevice && <MobileNav />}
-    </Stack>
+    </AppShell>
   );
 
   // The game session is rendered outside the route table so that navigating
@@ -279,6 +373,7 @@ function Main(props) {
           key={hostedGameId}
           gameId={hostedGameId}
           joinSearch={hostedGameSearch}
+          takeSpectatorEntry={spectatorEntry.take}
           active={inGame}
           membershipRequest={membershipRequest}
           onLeave={leaveGameSession}
@@ -288,8 +383,9 @@ function Main(props) {
 
   const mainContent = (
     <SiteInfoProvider setSiteInfoLoading={setSiteInfoLoading}>
-      {loading && <Loading />}
-      {!loading && (
+      {location.pathname === "/" && !isUserLoading && <LandingRedirect firstPage={firstPage} />}
+      {(loading || location.pathname === "/") && <Loading />}
+      {!loading && location.pathname !== "/" && (
         <AppLocationContext.Provider value={location}>
         {/* Guide windows are hosted here rather than inside the game page, so a
             popped-out guide stays on screen while the user plays and while
@@ -301,7 +397,9 @@ function Main(props) {
             <DmWindowProvider>
             <InGameContext.Provider value={inGame}>
               <ViewOverlayBoundary active={!inGame}>
+                <StartSpectating.Provider value={spectatorEntry.start}>
                   {siteContent}
+                </StartSpectating.Provider>
               </ViewOverlayBoundary>
             </InGameContext.Provider>
             {/* Floating DMs follow the user across site pages and are
@@ -342,7 +440,6 @@ function Main(props) {
           >
             <SnowstormController />
             <Routes>
-              <Route path="/" element={<Navigate to="/welcome" />} />
               {/* Full page, outside the site shell: a site-banned user can
                   see why and appeal, and nothing else. */}
               <Route path="/banned" element={<Banned />} />
@@ -355,7 +452,49 @@ function Main(props) {
   );
 }
 
+// Keep the page children stable on toggle. Share the width with the sidebar
+// and overlays without inheriting it from :root and restyling the page.
+export function AppShell({ isPhoneDevice, hidden, children }) {
+  const narrowDesktop = useMediaQuery("(max-width: 1199px)");
+  const [preference, setPreference] = useState(() => {
+    const saved = localStorage.getItem("sidebarCollapsed");
+    return saved === null ? null : saved === "true";
+  });
+  const collapsed = preference ?? narrowDesktop;
+  const width = collapsed ? "64px" : "240px";
+  const pageOffset = isPhoneDevice ? "0px" : width;
+  const onToggle = () => {
+    setPreference(!collapsed);
+    localStorage.setItem("sidebarCollapsed", String(!collapsed));
+  };
+
+  return (
+    <SiteSidebarContext.Provider value={{ collapsed, width, pageOffset, onToggle }}>
+      <Stack
+        className="app-shell"
+        sx={{
+          backgroundColor: "background.paper",
+          // Kept mounted while a game is displayed.
+          display: hidden ? "none" : undefined,
+          ...(isPhoneDevice
+            ? {
+                // The keyboard covers the site bottom nav; only the game
+                // session insets for the keyboard.
+                position: "fixed",
+                inset: 0,
+                overflow: "hidden",
+              }
+            : { minHeight: "100dvh", paddingLeft: pageOffset }),
+        }}
+      >
+        {children}
+      </Stack>
+    </SiteSidebarContext.Provider>
+  );
+}
+
 export function Header({ setShowAnnouncementTemporarily }) {
+  const { collapsed, width, onToggle } = useContext(SiteSidebarContext);
   const user = useContext(UserContext);
   const isPhoneDevice = useIsPhoneDevice();
   const location = useLocation();
@@ -364,6 +503,23 @@ export function Header({ setShowAnnouncementTemporarily }) {
   const openAnnouncements = () => {
     setShowAnnouncementTemporarily(true);
   };
+
+  if (!isPhoneDevice) {
+    return (
+      <SiteNavigation user={user} collapsed={collapsed} width={width} onToggle={onToggle}>
+        {user.loggedIn ? (
+          <UserNavSection
+            collapsed={collapsed}
+            openAnnouncements={openAnnouncements}
+            user={user}
+            useUnreadNotifications={useUnreadNotifications}
+          />
+        ) : (
+          !isOnWelcomePage && <GuestAuthButtons collapsed={collapsed} />
+        )}
+      </SiteNavigation>
+    );
+  }
 
   return (
     <AppBar position="sticky" sx={{
@@ -383,76 +539,14 @@ export function Header({ setShowAnnouncementTemporarily }) {
           {/* Unified mobile menu */}
           <NavDropdown
             isMobileMenu={true}
-            groups={[
-              {
-                label: "Play",
-                items: [
-                  { text: "Play", path: "/play" },
-                  { text: "Tutorial", path: "/play/tutorial" },
-                  {
-                    text: "Host",
-                    path: "/play/host",
-                    hide: !user.loggedIn,
-                  },
-                  {
-                    text: "Create Setup",
-                    path: "/play/create",
-                    hide: !user.loggedIn,
-                  },
-                  {
-                    text: "Character Decks",
-                    path: "/play/decks",
-                    hide: !user.loggedIn,
-                  },
-                  {
-                    text: "Word Decks",
-                    path: "/play/wordDecks",
-                    hide: !user.loggedIn,
-                  },
-                ],
-              },
-              {
-                label: "Community",
-                items: [
-                  { text: "Forums", path: "/community/forums" },
-                  { text: "Users", path: "/community/users" },
-                  { text: "Families", path: "/community/families" },
-                  { text: "Feedback", path: "/community/feedback" },
-                ],
-              },
-              {
-                label: "Fame",
-                items: [
-                  { text: "Hall of Fame", path: "/fame/hall-of-fame" },
-                  { text: "Competitive", path: "/fame/competitive" },
-                  { text: "Stock Market", path: "/fame/stocks" },
-                  { text: "Contributors", path: "/fame/contributors" },
-                  { text: "Donors", path: "/fame/donors" },
-                ],
-              },
-              {
-                label: "Learn",
-                items: [
-                  { text: "Games", path: "/learn/games" },
-                  { text: "Terminology", path: "/learn/terminology" },
-                ],
-              },
-              {
-                label: "Policy",
-                items: [
-                  { text: "Rules", path: "/policy/rules" },
-                  { text: "Moderation", path: "/policy/moderation" },
-                  { text: "Invoices", path: "/policy/invoices", hide: !(user.groups || []).some((g) => g && g.name === "Owner") },
-                ],
-              },
-              {
-                label: "Activity",
-                items: [
-                  { text: "Metrics", path: "/activity/metrics" },
-                  { text: "Live Feed", path: "/activity/livefeed" },
-                ],
-              },
-            ]}
+            groups={visibleSiteNavigation(user).map(({ heading, links }) => ({
+              label: heading,
+              items: links.map(({ label, path, icon }) => ({
+                text: label,
+                path,
+                icon: <UiIcon name={icon} />,
+              })),
+            }))}
           />
           <SiteLogo small flexible />
           {/* User section */}
@@ -470,96 +564,12 @@ export function Header({ setShowAnnouncementTemporarily }) {
         </Stack>
       )}
 
-      {/* Desktop AppBar */}
-      {!isPhoneDevice && (
-        <Stack direction="row" spacing={2} sx={{
-          alignItems: "center",
-          px: 1,
-          py: 0.5,
-        }}>
-          <SiteLogo />
-          <Stack direction="row" spacing={2} className="nav" sx={{
-            flexGrow: "1",
-            alignItems: "center",
-            width: "100%",
-          }}>
-            <NavDropdown
-              label="Play"
-              items={[
-                { text: "Play", path: "/play" },
-                { text: "Tutorial", path: "/play/tutorial" },
-                { text: "Host", path: "/play/host", hide: !user.loggedIn },
-                {
-                  text: "Create Setup",
-                  path: "/play/create",
-                  hide: !user.loggedIn,
-                },
-                { text: "Character Decks", path: "/play/decks", hide: !user.loggedIn },
-                { text: "Word Decks", path: "/play/wordDecks", hide: !user.loggedIn },
-              ]}
-            />
-            <NavDropdown
-              label="Community"
-              items={[
-                { text: "Forums", path: "/community/forums" },
-                { text: "Users", path: "/community/users" },
-                { text: "Families", path: "/community/families" },
-                { text: "Feedback", path: "/community/feedback" },
-              ]}
-            />
-            <NavDropdown
-              label="Fame"
-              items={[
-                { text: "Hall of Fame", path: "/fame/hall-of-fame" },
-                { text: "Competitive", path: "/fame/competitive" },
-                { text: "Stock Market", path: "/fame/stocks" },
-                { text: "Contributors", path: "/fame/contributors" },
-                { text: "Donors", path: "/fame/donors" },
-              ]}
-            />
-            <NavDropdown
-              label="Learn"
-              items={[
-                { text: "Games", path: "/learn/games" },
-                { text: "Glossary", path: "/learn/glossary" },
-              ]}
-            />
-            <NavDropdown
-              label="Policy"
-              items={[
-                { text: "Rules", path: "/policy/rules" },
-                { text: "Moderation", path: "/policy/moderation" },
-                { text: "Invoices", path: "/policy/invoices", hide: !(user.groups || []).some((g) => g && g.name === "Owner") },
-              ]}
-            />
-              <NavDropdown
-                label="Activity"
-                items={[
-                  { text: "Metrics", path: "/activity/metrics" },
-                  { text: "Live Feed", path: "/activity/livefeed" },
-                ]}
-              />
-            <Box sx={{
-              marginLeft: "auto !important",
-            }}>
-              {user.loggedIn ? (
-                <UserNavSection
-                  openAnnouncements={openAnnouncements}
-                  user={user}
-                  useUnreadNotifications={useUnreadNotifications}
-                />
-              ) : (
-                !isOnWelcomePage && <GuestAuthButtons />
-              )}
-            </Box>
-          </Stack>
-        </Stack>
-      )}
     </AppBar>
   );
 }
 
 function InGameWarning() {
+  const { width } = useContext(SiteSidebarContext);
   const user = useContext(UserContext);
   const errorAlert = useErrorAlert();
   const isPhoneDevice = useIsPhoneDevice();
@@ -637,7 +647,10 @@ function InGameWarning() {
         <Snackbar
           open={user.inGame !== null}
           anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
-          sx={{ maxWidth: "calc(100vw - 16px)" }}
+          sx={{
+            ml: `${width} !important`,
+            maxWidth: `calc(100vw - ${width} - 48px)`,
+          }}
         >
           {warning}
         </Snackbar>
@@ -717,7 +730,7 @@ function Footer() {
             rel="noopener noreferrer nofollow"
             sx={{ display: "flex", }}
           >
-            <i className="fab fa-github" />
+            <Icon icon="simple-icons:github" />
           </MuiLink>
           <MuiLink
             href="https://ko-fi.com/ultimafia"
@@ -773,7 +786,7 @@ function Footer() {
             href="https://www.youtube.com/@fredthemontymole"
             rel="noopener noreferrer nofollow"
           >
-            <i className="fab fa-youtube"></i> Featuring music by FredTheMole
+            <Icon icon="simple-icons:youtube" style={{ marginRight: 4 }} /> Featuring music by FredTheMole
           </MuiLink>
           <MuiLink
             variant="body2"

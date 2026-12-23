@@ -263,7 +263,7 @@ export default function SnakeGameDisplay({ player, players, gameSocket, extraInf
     foodSel
       .enter()
       .append("image")
-      .attr("class", "food")
+      .attr("class", "food pixel-art")
       .attr("href", foodImage)
       .merge(foodSel)
       .attr("x", (d) => cellToPx(d.x, cellSize) + d._dx)

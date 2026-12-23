@@ -2,16 +2,64 @@ import React, { useEffect, useState } from "react";
 import axios from "axios";
 import { Link } from "react-router-dom";
 
-import { Paper, Stack, Typography, Box } from "@mui/material";
+import { Stack, Skeleton, Typography, Box } from "@mui/material";
 import { Avatar } from "pages/User/UserWidgets";
 import { Time } from "components/Basic";
 import LobbySidebarPanel from "pages/Play/LobbyBrowser/LobbySidebarPanel";
 import { useViewActive } from "../hooks/useViewActivity";
 
+const rowHeight = 44;
+const replyLimit = 5;
+// Reserve the same rows and Stack spacing even when the API returns fewer replies.
+const replyHeight = (theme) =>
+  `calc(${rowHeight * replyLimit}px + ${theme.spacing(replyLimit - 1)})`;
+
+function ActivityRowSkeleton() {
+  return (
+    <Box
+      sx={{
+        display: "flex",
+        alignItems: "center",
+        gap: 1,
+        minWidth: 0,
+        minHeight: rowHeight,
+      }}
+    >
+      <Skeleton variant="circular" width={20} height={20} />
+      <Box sx={{ display: "flex", flexDirection: "column", flex: 1, minWidth: 0 }}>
+        <Skeleton variant="text" width="72%" height={20} />
+        <Skeleton variant="text" width="34%" height={16} />
+      </Box>
+    </Box>
+  );
+}
+
+function ForumActivitySkeleton() {
+  return (
+    <LobbySidebarPanel title="Forum Activity">
+      <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 0.5 }}>
+        Newest Thread
+      </Typography>
+      <Stack spacing={1} sx={{ mb: 1 }}>
+        <ActivityRowSkeleton />
+      </Stack>
+      <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 0.5 }}>
+        Recent Replies
+      </Typography>
+      <Stack spacing={1}>
+        {Array.from({ length: replyLimit }).map((_, index) => (
+          <ActivityRowSkeleton key={index} />
+        ))}
+      </Stack>
+    </LobbySidebarPanel>
+  );
+}
+
 export function RecentForumReplies() {
   const active = useViewActive();
   const [newestThreads, setNewestThreads] = useState([]);
   const [recentReplies, setRecentReplies] = useState([]);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     if (!active) return;
@@ -57,13 +105,15 @@ export function RecentForumReplies() {
         threads.sort((a, b) => (b.date || 0) - (a.date || 0));
         replies.sort((a, b) => (b.date || 0) - (a.date || 0));
         setNewestThreads(threads.slice(0, 1));
-        setRecentReplies(replies.slice(0, 5));
+        setRecentReplies(replies.slice(0, replyLimit));
       } catch (e) {
         // Silently ignore; show empty state below
         if (!cancelled) {
           setNewestThreads([]);
           setRecentReplies([]);
         }
+      } finally {
+        if (!cancelled) setLoading(false);
       }
     };
 
@@ -82,17 +132,19 @@ export function RecentForumReplies() {
     };
   }, [active]);
 
+  if (loading) return <ForumActivitySkeleton />;
+
   return (
     <LobbySidebarPanel title="Forum Activity">
       <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 0.5 }}>
         Newest Thread
       </Typography>
       {newestThreads.length === 0 ? (
-        <Typography variant="body2" sx={{ mb: 1 }}>
-          No recent replies.
+        <Typography variant="body2" sx={{ mb: 1, minHeight: rowHeight }}>
+          No recent threads.
         </Typography>
       ) : (
-        <Stack spacing={1} sx={{ mb: 1 }}>
+        <Stack spacing={1} sx={{ mb: 1, minHeight: rowHeight }}>
           {newestThreads.map((item) => {
             const link = `/community/forums/thread/${item.threadId}`;
             return (
@@ -141,9 +193,9 @@ export function RecentForumReplies() {
         Recent Replies
       </Typography>
       {recentReplies.length === 0 ? (
-        <Typography variant="body2">No recent replies.</Typography>
+        <Typography variant="body2" sx={{ minHeight: replyHeight }}>No recent replies.</Typography>
       ) : (
-        <Stack spacing={1}>
+        <Stack spacing={1} sx={{ minHeight: replyHeight }}>
           {recentReplies.map((item) => {
             const link = `/community/forums/thread/${item.threadId}?reply=${item.replyId}`;
             return (

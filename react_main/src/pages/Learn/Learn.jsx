@@ -26,6 +26,8 @@ export default function Learn(props) {
             <Route path="setup/:setupId" element={<Setups />} />
             <Route path="role/:RoleName" element={<RolePage />} />
             <Route path="glossary" element={<LearnGlossary />} />
+            {/* Old glossary address, kept for existing links and bookmarks. */}
+            <Route path="terminology" element={<Navigate to="glossary" replace />} />
             <Route path="*" element={<Navigate to="games" />} />
           </Routes>
         </Card>

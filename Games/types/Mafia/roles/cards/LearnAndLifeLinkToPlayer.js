@@ -69,7 +69,7 @@ module.exports = class LearnAndLifeLinkToPlayer extends Card {
           var action = new Action({
             actor: this.player,
             target: this.player,
-            game: this.holder.game,
+            game: this.game,
             labels: ["kill"],
             run: function () {
               if (this.dominates())

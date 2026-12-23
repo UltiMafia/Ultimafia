@@ -6,17 +6,14 @@ const constants = require("../data/constants");
 const names = require("../json/names");
 const errors = require("../lib/errors");
 const { getDirectLinkedAccountIds } = require("../modules/accountLinkage");
+const { resolveClientIP } = require("../modules/clientIp");
 
 const alphaNumRegex = /[\w\s]/g;
 const nonAlphaNumRegex = /[^\w\s]/g;
 const usernameRegex = /^(?!.*[-_]{2})[\w-]*$/;
 
 function getIP(req) {
-  return (
-    req.headers["x-forwarded-for"] ||
-    req.headers["cf-connecting-ip"] ||
-    req.connection.remoteAddress
-  );
+  return resolveClientIP(req) || "";
 }
 
 function getUserId(req) {
@@ -68,8 +65,12 @@ async function verifyPermission(...args) {
 }
 
 function scoreGame(game) {
-  var playerAmt = game.players.length;
-  var total = game.setup.total;
+  var playerAmt = game.players?.length || 0;
+  var total = Number(
+    (typeof game.setup === "object" && game.setup?.total) ||
+    game.settings?.total
+  );
+  if (!Number.isFinite(total) || total <= 0) return 0;
   return playerAmt * (playerAmt / total);
 }
 
@@ -90,6 +91,10 @@ function capitalizeWords(string) {
 
 function strParseAlphaNum(string) {
   return String(string).replace(nonAlphaNumRegex, "");
+}
+
+function escapeRegExp(string) {
+  return String(string).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function timeDisplay(value, minSec, suffix) {
@@ -438,6 +443,7 @@ module.exports = {
   capitalize,
   capitalizeWords,
   strParseAlphaNum,
+  escapeRegExp,
   timeDisplay,
   parseTime,
   verifyGameType,

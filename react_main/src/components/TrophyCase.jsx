@@ -9,10 +9,27 @@ export const TROPHY_ICONS = {
   silver: require(`images/trophies/silver-trophy.png`),
   bronze: require(`images/trophies/bronze-trophy.png`),
   crown: require(`images/trophies/crown-trophy.png`),
+  umlivebronze: require(`images/trophies/um-live-bronze-trophy.png`),
+  umlivesilver: require(`images/trophies/um-live-silver-trophy.png`),
+  umlivegold: require(`images/trophies/um-live-gold-trophy.png`),
+};
+
+export const TROPHY_LABELS = {
+  gold: "Gold",
+  silver: "Silver",
+  bronze: "Bronze",
+  crown: "Crown",
+  umlivebronze: "UM Live Bronze",
+  umlivesilver: "UM Live Silver",
+  umlivegold: "UM Live Gold",
 };
 
 export const getTrophyIcon = (trophyType) => {
   return TROPHY_ICONS[trophyType] || TROPHY_ICONS.silver;
+};
+
+export const getTrophyLabel = (trophyType) => {
+  return TROPHY_LABELS[trophyType] || capitalize(trophyType || "silver");
 };
 
 export default function TrophyCase({
@@ -35,6 +52,7 @@ export default function TrophyCase({
       : "Date unknown";
     const trophyType = trophy.type || "silver";
     const trophyIcon = getTrophyIcon(trophyType);
+    const trophyLabel = getTrophyLabel(trophyType);
 
     return (
       <Tooltip
@@ -45,7 +63,7 @@ export default function TrophyCase({
           <Stack spacing={0.5}>
             <Typography variant="subtitle2">{trophy.name}</Typography>
             <Typography variant="caption">
-              Type: {capitalize(trophyType)}
+              Type: {trophyLabel}
             </Typography>
             {trophy.owner && (
               <Typography variant="caption">
@@ -62,7 +80,7 @@ export default function TrophyCase({
         <Box
           tabIndex={keyboardAccessible ? 0 : undefined}
           role={keyboardAccessible ? "img" : undefined}
-          aria-label={keyboardAccessible ? `${trophy.name} ${trophyType} trophy` : undefined}
+          aria-label={keyboardAccessible ? `${trophy.name} ${trophyLabel} trophy` : undefined}
           sx={{
             width: "100%",
             height: "100%",
@@ -74,8 +92,9 @@ export default function TrophyCase({
         >
           <img
             src={trophyIcon}
-            alt={keyboardAccessible ? "" : `${trophy.name} ${trophyType} trophy`}
-            className="trophy-icon"
+            alt={keyboardAccessible ? "" : `${trophy.name} ${trophyLabel} trophy`}
+            className="trophy-icon pixel-art"
+            style={{ height: 30, width: "auto", maxWidth: 30, objectFit: "contain" }}
           />
         </Box>
       </Tooltip>

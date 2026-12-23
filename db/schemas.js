@@ -42,9 +42,16 @@ const factionRatings = [
 ];
 
 var schemas = {
+  // The sorted pair is the primary key, regardless of the order staff enter it.
+  ManualAccountLink: new mongoose.Schema({
+    _id: { type: String },
+    members: { type: [String], index: true, required: true },
+  }),
   User: new mongoose.Schema({
     id: { type: String, index: true },
     name: { type: String, index: true },
+    accountClaims: { type: [String], default: undefined, select: false },
+    primaryEmailClaim: { type: String, select: false },
     previousNames: [
       {
         name: { type: String },
@@ -144,6 +151,8 @@ var schemas = {
       // Collapse profile media player to a compact bar while still playing
       collapseMedia: { type: Boolean, default: false },
       hideStatistics: { type: Boolean, default: false },
+      // Skip the confirmation before opening a posted external link
+      hideExternalLinkWarning: { type: Boolean, default: false },
       hideKarma: { type: Boolean, default: false },
       hidePointsNegative: { type: Boolean, default: true },
       hideJoinDate: { type: Boolean, default: false },
@@ -242,7 +251,6 @@ var schemas = {
       customStickers: { type: Number, default: 0 },
       archivedGames: { type: Number, default: 0 },
       archivedGamesMax: { type: Number, default: 0 },
-      bonusRedHearts: { type: Number, default: 0 },
       vanityUrl: { type: Number, default: 0 },
       profileBackground: { type: Number, default: 0 },
       forumBanner: { type: Number, default: 0 },
@@ -257,7 +265,6 @@ var schemas = {
     achievementCount: { type: Number, default: 0 },
     favoriteRoles: { type: [String], default: [] },
     roleIconCredits: { type: [String], default: [] },
-    redHearts: { type: Number, default: 0 },
     goldHearts: { type: Number, default: 0 },
     competitiveHeartGrantAt: Number,
     kudos: { type: Number, default: 0 },
@@ -286,6 +293,17 @@ var schemas = {
     banned: { type: Boolean, default: false },
     flagged: { type: Boolean, default: false },
   }),
+  PendingSignup: new mongoose.Schema({
+    _id: String, // SHA-256 of the one-time token, also bound to the browser session
+    expiresAt: { type: Date, required: true, expires: 0 },
+    uid: String,
+    email: String,
+    provider: String,
+    ip: String,
+    fingerprint: mongoose.Schema.Types.Mixed,
+    diagnostic: mongoose.Schema.Types.Mixed,
+    discord: { id: String, username: String, global_name: String },
+  }, { autoIndex: true }),
   Session: new mongoose.Schema({
     expires: Date,
     lastModified: Date,
@@ -314,6 +332,7 @@ var schemas = {
       closed: Boolean,
       unique: Boolean,
       uniqueWithoutModifier: Boolean,
+      separateConversionPhases: { type: Boolean, default: false },
       useRoleGroups: Boolean,
       roleGroupSizes: [Number],
       roles: String,
@@ -391,6 +410,20 @@ var schemas = {
   }),
   AnonymousDeck: anonymousDeck,
   WordDeck: wordDeck,
+  BounceMap: new mongoose.Schema({
+    id: { type: String, unique: true, required: true },
+    creator: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    slot: { type: Number, required: true },
+    name: { type: String, required: true },
+    description: { type: String, default: "" },
+    code: { type: String, required: true },
+    listed: { type: Boolean, default: false },
+    revision: { type: Number, default: 1 },
+    updated: { type: Number, default: Date.now },
+  }, { autoIndex: true })
+    .index({ creator: 1, slot: 1 }, { unique: true })
+    .index({ creator: 1, updated: -1, id: 1 })
+    .index({ listed: 1, updated: -1, id: 1 }),
   CustomEmote: new mongoose.Schema({
     id: { type: String, index: true },
     name: { type: String, index: true },
@@ -444,6 +477,7 @@ var schemas = {
     // Seats that left during pregame: { seatId: {name, avatar, colors} }.
     pastPregamePlayers: { type: String, default: "{}" },
     history: String,
+    spectatorHistory: String,
     startTime: Number,
     endTime: { type: Number, index: true },
     ranked: Boolean,
@@ -483,6 +517,8 @@ var schemas = {
     ],
     skillRefunded: { type: Boolean, default: false },
   })
+    // Finished game lists sort by endTime and use _id to break ties.
+    .index({ endTime: -1, _id: -1 })
     // Profile game counts and the paged game history filter on users and
     // sort by endTime; without this both were full collection scans.
     .index({ users: 1, endTime: -1 })
@@ -703,6 +739,7 @@ var schemas = {
       id: { type: String, index: true },
       name: String,
       public: { type: Boolean, index: true },
+      creatorId: String,
       memberIds: [String],
       rank: { type: Number, default: 0 },
       position: { type: Number, default: 0 },
@@ -757,6 +794,13 @@ var schemas = {
     id: { type: String, index: true },
     roleName: { type: String, index: true },
     alignment: { type: String },
+    voteCount: { type: Number, default: 0 },
+    upVotes: { type: Number, default: 0 },
+    downVotes: { type: Number, default: 0 },
+    controversialScore: { type: Number, default: 0, index: true },
+  }),
+  BounceMapVote: new mongoose.Schema({
+    id: { type: String, index: true, unique: true },
     voteCount: { type: Number, default: 0 },
     upVotes: { type: Number, default: 0 },
     downVotes: { type: Number, default: 0 },
@@ -865,7 +909,7 @@ var schemas = {
       },
       type: {
         type: String,
-        enum: trophyData.trophyTypes || ["gold", "silver", "bronze", "crown"], // Fallback if trophies not loaded
+        enum: trophyData.trophyTypes || ["gold", "silver", "bronze", "crown", "umlivebronze", "umlivesilver", "umlivegold"], // Fallback if trophies not loaded
         default: trophyData.defaultTrophyType || "silver",
         index: true,
       },
@@ -983,11 +1027,6 @@ var schemas = {
   }),
   Restart: new mongoose.Schema({
     when: Number,
-  }),
-  HeartRefresh: new mongoose.Schema({
-    userId: { type: String, index: true },
-    when: { type: Number, index: true },
-    type: { type: String, index: true },
   }),
   DailyChallengeRefresh: new mongoose.Schema({
     when: { type: Number, index: true },
@@ -1140,6 +1179,11 @@ var schemas = {
     },
     createdAt: { type: Number, index: true, default: Date.now },
   }),
+  CompetitiveFortune: new mongoose.Schema({
+    _id: String,
+    requirement: Number,
+  }),
+
   CompetitiveSeason: new mongoose.Schema({
     number: { type: Number, index: true, unique: true },
     setups: [{ type: mongoose.Schema.Types.ObjectId, ref: "Setup" }],
@@ -1329,19 +1373,6 @@ var schemas = {
       toJSON: { virtuals: true },
     }
   ),
-  SiteActivity: new mongoose.Schema(
-    {
-      id: { type: String, index: true },
-      type: { type: String, index: true },
-      actorId: { type: String, index: true },
-      meta: mongoose.Schema.Types.Mixed,
-      date: { type: Number, index: true },
-    },
-    {
-      toObject: { virtuals: true },
-      toJSON: { virtuals: true },
-    }
-  ),
   // One per user block (blocker -> blocked). The block itself (User.blockedUsers)
   // stops communication right away; game joins are only blocked once staff
   // approve the request. Deleted when the blocker unblocks.
@@ -1361,6 +1392,34 @@ var schemas = {
     // Created by the backfill for a block that existed before requests did.
     legacy: { type: Boolean, default: false },
   }),
+};
+
+// Only index fields claimed by a new signup or explicitly changed since rollout.
+// Legacy duplicates stay out of the indexes; routes still check legacy users.
+const accountIndexes = ["name", "fbUid", "discordId"].map((field) => ({
+  key: { [field]: 1 },
+  name: `claimed_${field}`,
+  unique: true,
+  partialFilterExpression: { accountClaims: field },
+  ...(field === "name" && { collation: { locale: "en", strength: 2 } }),
+}));
+// A multikey index on email would also claim untouched legacy secondary addresses.
+accountIndexes.push({
+  key: { primaryEmailClaim: 1 }, name: "claimed_primaryEmail", unique: true,
+  sparse: true, collation: { locale: "en", strength: 2 },
+});
+for (const { key, ...options } of accountIndexes) schemas.User.index(key, options);
+
+// Don't race index initialization or assume autoIndex is enabled. MongoDB
+// checks existing definitions and rejects conflicting ones before any claim.
+schemas.User.statics.ensureAccountIndexes = function () {
+  if (!this.accountIndexesReady) {
+    this.accountIndexesReady = this.collection.createIndexes(accountIndexes).catch((err) => {
+      delete this.accountIndexesReady;
+      throw err;
+    });
+  }
+  return this.accountIndexesReady;
 };
 
 schemas.BlockRequest.index({ blockerId: 1, blockedId: 1 }, { unique: true });

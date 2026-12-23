@@ -447,40 +447,33 @@ module.exports = class TexasHoldEmGame extends Game {
     let four = false;
     let five = false;
     let three = false;
-    let fiveValue;
-    let fourValue;
-    let threeValue;
     let pairs = 0;
-    const pairValues = [];
+    let tieBreak = null;
 
     for (let x = 0; x < counts.length; x++) {
       if (counts[x] === 5) {
         five = true;
-        fiveValue = x + 2;
       }
       if (counts[x] === 4) {
         four = true;
-        fourValue = x + 2;
       }
       if (counts[x] === 3) {
         three = true;
-        threeValue = x + 2;
       }
       if (counts[x] === 2) {
         pairs += 1;
-        pairValues.push(x + 2);
       }
     }
 
     if (five && allSameSuit) {
       scoreType = "Five Flush";
-      score = 13000 + fiveValue;
+      score = 13000;
     } else if (three && pairs > 0 && allSameSuit) {
       scoreType = "Flush house";
-      score = 12000 + threeValue + pairValues[0];
+      score = 12000;
     } else if (five) {
       scoreType = "Five of a kind";
-      score = 11000 + fiveValue;
+      score = 11000;
     } else if (
       streight &&
       allSameSuit &&
@@ -491,31 +484,45 @@ module.exports = class TexasHoldEmGame extends Game {
       score = 10000;
     } else if (streight && allSameSuit) {
       scoreType = "Straight flush";
-      score = 9000 + this.readCard(sortedCards[0])[0];
+      score = 9000;
+      tieBreak = [this.readCard(sortedCards[0])[0]];
     } else if (four) {
       scoreType = "Four of a kind";
-      score = 8000 + fourValue;
+      score = 8000;
     } else if (three && pairs > 0) {
       scoreType = "Full house";
-      score = 7000 + threeValue + pairValues[0];
+      score = 7000;
     } else if (allSameSuit) {
       scoreType = "Flush";
-      score = 6000 + this.readCard(sortedCards[0])[0];
+      score = 6000;
     } else if (streight) {
       scoreType = "Straight";
-      score = 5000 + this.readCard(sortedCards[0])[0];
+      score = 5000;
+      tieBreak = [this.readCard(sortedCards[0])[0]];
     } else if (three) {
       scoreType = "Three of a kind";
-      score = 4000 + threeValue;
+      score = 4000;
     } else if (pairs > 1) {
       scoreType = "Two Pairs";
-      score = 3000 + pairValues[0] + pairValues[1];
+      score = 3000;
     } else if (pairs > 0) {
       scoreType = "Pair";
-      score = 2000 + pairValues[0];
-    } else {
-      score = this.readCard(sortedCards[0])[0];
+      score = 2000;
     }
+
+    // Hands of the same type are compared by the cards that make the hand
+    // (five, four, three, then pairs, highest first), then by the remaining
+    // cards from highest down.
+    if (!tieBreak) {
+      tieBreak = counts
+        .map((count, x) => ({ count, value: x + 2 }))
+        .filter((rank) => rank.count > 0)
+        .sort((a, b) => b.count - a.count || b.value - a.value)
+        .map((rank) => rank.value);
+    }
+    score =
+      score * 15 ** 5 +
+      tieBreak.reduce((total, value) => total * 15 + value, 0);
 
     return { score, scoreType, cards: sortedCards };
   }

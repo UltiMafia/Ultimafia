@@ -20,7 +20,7 @@ const dbStats = require("../db/stats");
 const { colorHasGoodContrastForBothThemes } = require("../shared/colors");
 const logger = require("../modules/logging")(".");
 const errors = require("../lib/errors");
-const { planEmailSync, normalizeEmail } = require("../modules/accountEmail");
+const { emailTakenByOther, planEmailSync } = require("../modules/accountEmail");
 const stockMarket = require("../lib/StockMarket");
 const skillRatingModule = require("../modules/skillRating");
 const blocks = require("../modules/blocks");
@@ -65,6 +65,15 @@ async function resolveUserId(identifier) {
 
   return null;
 }
+// Guest profile game lists only include games that are safe to show without
+// an account: not private, anonymous, broken, or from the Testing lobby.
+const publicProfileGameFilter = {
+  private: { $ne: true },
+  anonymousGame: { $ne: true },
+  broken: { $ne: true },
+  lobby: { $ne: "Testing" },
+};
+
 function pokePairIds(id1, id2) {
   return id1 < id2 ? { userA: id1, userB: id2 } : { userA: id2, userB: id1 };
 }
@@ -231,7 +240,7 @@ router.get("/leaderboard", async function (req, res) {
 router.get("/searchName", async function (req, res) {
   res.setHeader("Content-Type", "application/json");
   try {
-    var query = routeUtils.strParseAlphaNum(req.query.query);
+    var query = routeUtils.escapeRegExp(req.query.query || "");
     var candidates = await models.User.aggregate([
       {
         $match: {
@@ -418,7 +427,7 @@ router.get("/:id/profile", async function (req, res) {
     var isSelf = reqUserId == userId;
     var user = await models.User.findOne({ id: userId, deleted: false })
       .select(
-        "id name avatar profileBackground settings accounts wins losses kudos karma points pointsNegative championshipPoints achievements bio pronouns banner bannerExt setups games numFriends stats lastActive joined favoriteRoles roleIconCredits skillRating _id"
+        "id name avatar profileBackground settings wins losses kudos karma points pointsNegative championshipPoints achievements bio pronouns banner bannerExt setups games numFriends stats lastActive joined favoriteRoles roleIconCredits skillRating _id"
       )
       .populate({
         path: "setups",
@@ -432,6 +441,7 @@ router.get("/:id/profile", async function (req, res) {
         path: "games",
         select:
           "id setup lobby endTime private broken ranked competitive spectating anonymousGame users players winners -_id",
+        ...(reqUserId ? {} : { match: publicProfileGameFilter }),
         populate: {
           path: "setup",
           select:
@@ -547,6 +557,7 @@ router.get("/:id/profile", async function (req, res) {
 
     const totalGames = await models.Game.countDocuments({
       users: userMongoId,
+      ...(reqUserId ? {} : publicProfileGameFilter),
     });
     user.maxGamesPage =
       Math.max(Math.ceil(totalGames / (constants.userGamesPerPage || 1)), 1) ||
@@ -563,6 +574,7 @@ router.get("/:id/profile", async function (req, res) {
         path: "game",
         select:
           "id setup lobby endTime private broken ranked competitive spectating anonymousGame users players winners -_id",
+        ...(reqUserId ? {} : { match: publicProfileGameFilter }),
         populate: {
           path: "setup",
           select:
@@ -573,25 +585,27 @@ router.get("/:id/profile", async function (req, res) {
           limit: constants.maxArchivedGamesMax,
         },
       });
-    user.archivedGames = archivedGames.map((item) => {
-      const game = item.game._doc;
-      let won = null;
-      if (!game.broken && game.winners && game.winners.length > 0) {
-        const userIdx = (game.users || []).findIndex(
-          (u) => u && u.toString() === userMongoId.toString()
-        );
-        if (userIdx !== -1 && game.players && game.players[userIdx]) {
-          won = game.winners.includes(game.players[userIdx]);
+    user.archivedGames = archivedGames
+      .filter((item) => item.game)
+      .map((item) => {
+        const game = item.game._doc;
+        let won = null;
+        if (!game.broken && game.winners && game.winners.length > 0) {
+          const userIdx = (game.users || []).findIndex(
+            (u) => u && u.toString() === userMongoId.toString()
+          );
+          if (userIdx !== -1 && game.players && game.players[userIdx]) {
+            won = game.winners.includes(game.players[userIdx]);
+          }
         }
-      }
-      const { users, players, winners, ...rest } = game;
-      return {
-        ...rest,
-        won,
-        description: item.description,
-        status: "Finished",
-      };
-    });
+        const { users, players, winners, ...rest } = game;
+        return {
+          ...rest,
+          won,
+          description: item.description,
+          status: "Finished",
+        };
+      });
 
     // Fetch stamps sorted by creation time to preserve acquisition order
     var stampQuery = isSelf ? { userId } : { userId, hidden: { $ne: true } };
@@ -734,10 +748,12 @@ router.get("/:id/profile", async function (req, res) {
     }
 
     var karmaInfo = { voteCount: user.karma, vote: 0 };
-    var karmaVote = await models.KarmaVote.findOne({
-      voterId: reqUserId,
-      targetId: userId,
-    });
+    var karmaVote = reqUserId
+      ? await models.KarmaVote.findOne({
+          voterId: reqUserId,
+          targetId: userId,
+        })
+      : null;
     if (karmaVote) {
       karmaInfo.vote = karmaVote.direction;
     }
@@ -842,7 +858,7 @@ router.get("/:id/profile", async function (req, res) {
       user.love.love.type = user.love.type;
       user.love = user.love.love;
 
-      if (!isSelf && user.love.type === "Lover") {
+      if (reqUserId && !isSelf && user.love.type === "Lover") {
         var docSave = await models.DocSave.find({
           $or: [
             { $and: [{ userId: userId }, { saverId: reqUserId }] },
@@ -857,9 +873,11 @@ router.get("/:id/profile", async function (req, res) {
       user.love = {};
     }
 
-    user.currentLove = await models.Love.findOne({ userId: reqUserId }).select(
-      "userId loveId type -_id"
-    );
+    user.currentLove = reqUserId
+      ? await models.Love.findOne({ userId: reqUserId }).select(
+          "userId loveId type -_id"
+        )
+      : null;
 
     if (!user.settings) user.settings = {};
 
@@ -874,14 +892,18 @@ router.get("/:id/profile", async function (req, res) {
       delete user.pointsNegative;
     }
     // Hide join date if user has setting enabled, unless viewer is the profile owner or has seeModPanel permission
-    if (user.settings.hideJoinDate && reqUserId && !isSelf) {
-      const hasPermission = await redis.hasPermission(reqUserId, "seeModPanel");
+    if (user.settings.hideJoinDate && !isSelf) {
+      const hasPermission = reqUserId
+        ? await redis.hasPermission(reqUserId, "seeModPanel")
+        : false;
       if (!hasPermission) {
         delete user.joined;
       }
     }
 
-    if (userId) {
+    user.isFriendRequested = false;
+    user.isFriend = false;
+    if (reqUserId && !isSelf) {
       user.isFriendRequested =
         (await models.FriendRequest.findOne({
           userId: reqUserId,
@@ -893,7 +915,7 @@ router.get("/:id/profile", async function (req, res) {
           userId: reqUserId,
           friendId: userId,
         })) != null;
-    } else user.isFriend = false;
+    }
 
     user.pokeStatus = { status: "none" };
     if (reqUserId && !isSelf && user.isFriend) {
@@ -913,29 +935,29 @@ router.get("/:id/profile", async function (req, res) {
 
     user.isLove = false;
     user.isMarried = false;
-    if (userId) {
-      if (Object.keys(user.love).length !== 0) {
-        if (user.love.type === "Married") {
-          user.isMarried = true;
-        } else if (user.love.type === "Lover") {
+    if (Object.keys(user.love).length !== 0) {
+      if (user.love.type === "Married") {
+        user.isMarried = true;
+      } else if (user.love.type === "Lover") {
+        if (reqUserId) {
           user.isMarried =
             (await models.LoveRequest.findOne({
               userId: reqUserId,
               targetId: userId,
               type: "Married",
             })) != null;
-          if (!user.isMarried) {
-            user.isLove = true;
-          }
         }
-      } else {
-        user.isLove =
-          (await models.LoveRequest.findOne({
-            userId: reqUserId,
-            targetId: userId,
-            type: "Lover",
-          })) != null;
+        if (!user.isMarried) {
+          user.isLove = true;
+        }
       }
+    } else if (reqUserId) {
+      user.isLove =
+        (await models.LoveRequest.findOne({
+          userId: reqUserId,
+          targetId: userId,
+          type: "Lover",
+        })) != null;
     }
 
     // Add online status, last active time, and inGame status
@@ -1159,12 +1181,6 @@ router.get("/:id/love", async function (req, res) {
 router.get("/:id/friends", async function (req, res) {
   res.setHeader("Content-Type", "application/json");
   try {
-    const reqUserId = await routeUtils.verifyLoggedIn(req, true);
-    if (!reqUserId) {
-      res.status(401).send("You must be logged in to view this.");
-      return;
-    }
-
     const identifier = String(req.params.id);
     const userId = await resolveUserId(identifier);
 
@@ -1288,11 +1304,6 @@ router.get("/:id/games", async function (req, res) {
   res.setHeader("Content-Type", "application/json");
   try {
     const reqUserId = await routeUtils.verifyLoggedIn(req, true);
-    if (!reqUserId) {
-      res.status(401).send("You must be logged in to view this.");
-      return;
-    }
-
     const identifier = String(req.params.id);
     const userId = await resolveUserId(identifier);
 
@@ -1317,10 +1328,12 @@ router.get("/:id/games", async function (req, res) {
     }
 
     const userMongoId = userDoc._id;
-
-    const total = await models.Game.countDocuments({
+    const gameFilter = {
       users: userMongoId,
-    });
+      ...(reqUserId ? {} : publicProfileGameFilter),
+    };
+
+    const total = await models.Game.countDocuments(gameFilter);
 
     const maxPage = Math.max(Math.ceil(total / pageSize), 1);
     const sanitizedPage = Math.min(Math.max(requestedPage, 1), maxPage);
@@ -1329,9 +1342,7 @@ router.get("/:id/games", async function (req, res) {
     let games = [];
 
     if (total > 0) {
-      games = await models.Game.find({
-        users: userMongoId,
-      })
+      games = await models.Game.find(gameFilter)
         .sort("-endTime")
         .skip(skip)
         .limit(pageSize)
@@ -1453,6 +1464,7 @@ router.get("/:id/reports", async function (req, res) {
         const reporterInfo = await getBasicUserInfo(report.reporterId);
         if (reporterInfo) {
           report.reporterName = reporterInfo.name;
+          report.reporterAvatar = reporterInfo.avatar;
         }
 
         // Add violation ticket info if linked
@@ -1480,7 +1492,7 @@ router.get("/:id/reports", async function (req, res) {
 
 // Fields of GET /api/user/:id/info that anyone logged in may see. Everything
 // else in the cached user record (birthday, bdayChanged, blockedUsers, settings,
-// dailyChallenges, itemsOwned, hearts, points, heart timers, nameChanged,
+// dailyChallenges, itemsOwned, gold hearts, points, nameChanged,
 // gamesPlayed, achievements, groups, perms, rank, inGame, csrf) is owner-only.
 const PUBLIC_USER_INFO_FIELDS = [
   "id",
@@ -2591,6 +2603,7 @@ router.post("/settings/update", async function (req, res) {
       "hideRankedModal",
       "hideTutorialButton",
       "hideCompetitiveModal",
+      "hideExternalLinkWarning",
       "ignoreTextColor",
       "accessibleNameColors",
       "ignoreNameFonts",
@@ -2892,26 +2905,6 @@ router.post("/settings/update", async function (req, res) {
       { $set: { [`settings.${prop}`]: value }, ...unsetOperator }
     );
     await redis.cacheUserInfo(userId, true);
-
-    // Record only consequential/user-visible settings. Cosmetic toggles
-    // (colors, filters) aren't interesting for moderation intelligence.
-    const AUDITED_SETTINGS = new Set([
-      "deathMessage",
-      "youtube",
-      "bio",
-      "showDeleted",
-      "showOnlineStatus",
-      "disableProfanityFilter",
-    ]);
-    if (AUDITED_SETTINGS.has(prop)) {
-      models.SiteActivity.create({
-        id: shortid.generate(),
-        type: "settingsChange",
-        actorId: userId,
-        meta: { prop, newValue: String(value).slice(0, 200) },
-        date: Date.now(),
-      }).catch(() => {});
-    }
 
     res.sendStatus(200);
   } catch (e) {
@@ -3488,13 +3481,6 @@ router.post("/avatar", async function (req, res) {
       await models.User.updateOne({ id: userId }, { $set: { avatar: true } });
       await redis.cacheUserInfo(userId, true);
 
-      models.SiteActivity.create({
-        id: shortid.generate(),
-        type: "avatarChange",
-        actorId: userId,
-        date: Date.now(),
-      }).catch(() => {});
-
       res.sendStatus(200);
     } finally {
       if (tempPath) {
@@ -3533,14 +3519,6 @@ router.post("/avatar/delete", async function (req, res) {
     } catch (fileErr) {
       logger.warn(fileErr);
     }
-
-    models.SiteActivity.create({
-      id: shortid.generate(),
-      type: "avatarChange",
-      actorId: userId,
-      meta: { removed: true },
-      date: Date.now(),
-    }).catch(() => {});
 
     res.sendStatus(200);
   } catch (e) {
@@ -3780,6 +3758,7 @@ router.post("/name", async function (req, res) {
     // Update name and record previous name
     const updateQuery = {
       $set: { name: name, nameChanged: true },
+      $addToSet: { accountClaims: "name" },
       $inc: { "itemsOwned.nameChange": -1 },
     };
 
@@ -3793,20 +3772,15 @@ router.post("/name", async function (req, res) {
       };
     }
 
+    await models.User.ensureAccountIndexes();
     await models.User.updateOne({ id: userId }, updateQuery).exec();
 
     await redis.cacheUserInfo(userId, true);
 
-    models.SiteActivity.create({
-      id: shortid.generate(),
-      type: "nameChange",
-      actorId: userId,
-      meta: { oldName, newName: name },
-      date: Date.now(),
-    }).catch(() => {});
-
     res.sendStatus(200);
   } catch (e) {
+    if (e.code === 11000 && e.keyPattern?.name)
+      return errors.conflict(res, "There is already a user with this name.");
     logger.error(e);
     errors.serverError(res, "Could not change username. Please try again.");
   }
@@ -4307,24 +4281,24 @@ router.post("/account/email/sync", async function (req, res) {
     const user = await models.User.findOne({ id: userId, deleted: false }).select(
       "id fbUid email"
     );
-    const newEmail = normalizeEmail(claims.email);
-    const takenByOther = !!(
-      newEmail &&
-      (await models.User.exists({ email: newEmail, id: { $ne: userId } }))
-    );
     const plan = planEmailSync({
       user,
       claims,
       allowedDomains: JSON.parse(process.env.EMAIL_DOMAINS || "[]"),
-      takenByOther,
+      takenByOther: await emailTakenByOther(models.User, user, claims.email),
       oldEmail: req.body.oldEmail,
     });
     if (!plan.ok) {
       errors.unprocessable(res, plan.error);
       return;
     }
-    if (plan.changed)
-      await models.User.updateOne({ id: userId }, { $set: { email: plan.emails } });
+    if (plan.changed) {
+      await models.User.ensureAccountIndexes();
+      await models.User.updateOne(
+        { id: userId },
+        { $set: { email: plan.emails, primaryEmailClaim: plan.email } }
+      );
+    }
     res.send({ email: plan.email, changed: plan.changed });
   } catch (e) {
     logger.error(e);

@@ -1,4 +1,5 @@
 import React, { useContext, useLayoutEffect, useRef, useState } from "react";
+import { unstable_batchedUpdates } from "react-dom";
 
 import { UserContext, SiteInfoContext } from "Contexts";
 import { RoleCount } from "components/Roles";
@@ -27,6 +28,25 @@ import { usePopover, InfoPopover } from "components/Popover";
 import { usePopoverOpen } from "hooks/usePopoverOpen";
 import { PopoverContent } from "./Popover";
 import { useNavigate } from "react-router-dom";
+import { roleMatchesSearch } from "lib/roleMarkerSetup";
+
+// Batch setup measurements so a full lobby doesn't alternate layout reads
+// and React updates for each preview.
+const pendingMeasurements = new Set();
+let measureScheduled = false;
+function scheduleMeasurement(measure) {
+  pendingMeasurements.add(measure);
+  if (measureScheduled) return;
+  measureScheduled = true;
+  Promise.resolve().then(() => {
+    measureScheduled = false;
+    const measurements = [...pendingMeasurements];
+    pendingMeasurements.clear();
+    unstable_batchedUpdates(() => {
+      for (const run of measurements) run();
+    });
+  });
+}
 
 export default function Setup(props) {
   const user = useContext(UserContext);
@@ -42,22 +62,15 @@ export default function Setup(props) {
   const { popoverOpen, handleClick } = popoverProps;
 
   const iconContainerRef = useRef();
-  const [maxIconsPerRow, setMaxIconsPerRow] = useState(null);
+  const iconSlotRef = useRef();
+  const [maxIconsPerRow, setMaxIconsPerRow] = useState(Infinity);
   const [setupIndex, setSetupIndex] = useState(0);
 
-  // On mobile, always wrap icons onto multiple rows instead of pruning — narrow
-  // containers often compute 0 fitting icons, which otherwise hides all roles.
-  const wrapIcons = isPhoneDevice || (maxIconsPerRow && maxIconsPerRow <= 2);
-  // Mobile shows every icon (no cap); desktop caps at a single row or 3 rows if
-  // the container is narrow enough to trigger wrapping.
-  const maxIconsTotal =
-    maxIconsPerRow === null
-      ? null
-      : isPhoneDevice
-      ? null
-      : wrapIcons
-      ? maxIconsPerRow * 3
-      : maxIconsPerRow;
+  const wrapIcons = isPhoneDevice || (maxIconsPerRow > 0 && maxIconsPerRow <= 2);
+  // Mobile shows every role. On narrow desktop cards, allow up to three rows.
+  const maxIconsTotal = isPhoneDevice
+    ? Infinity
+    : maxIconsPerRow * (wrapIcons ? 3 : 1);
 
   if (typeof props.setup.roles == "string")
     props.setup.roles = JSON.parse(props.setup.roles);
@@ -76,48 +89,38 @@ export default function Setup(props) {
     !useRoleGroups &&
     props.setup.roles.length > 1;
 
-  // Prevent overflow.
-  //
-  // This measures synchronously before paint, and a profile renders one Setup
-  // per game in the history list, so it is worth keeping cheap. offsetLeft /
-  // offsetWidth read the same layout information as getBoundingClientRect()
-  // without allocating a DOMRect per call, and all reads below happen with no
-  // interleaved writes so they resolve against a single layout pass.
   useLayoutEffect(() => {
+    if (isPhoneDevice) return;
+
     const container = iconContainerRef.current;
-    if (!container || !container.lastChild) {
-      return;
-    }
+    const slot = iconSlotRef.current;
 
-    // Offsets are relative to the same offsetParent, so they are directly
-    // comparable and no absolute positioning is needed.
-    const containerRightOffset = container.offsetLeft + container.offsetWidth;
-    const lastChild = container.lastChild;
-    const lastChildRightOffset = lastChild.offsetLeft + lastChild.offsetWidth;
+    const measure = () => {
+      const slotWidth = slot.getBoundingClientRect().width;
+      if (!slotWidth) return;
+      const width = container.getBoundingClientRect().width;
+      setMaxIconsPerRow(Math.floor(width / slotWidth));
+    };
+    const schedule = () => scheduleMeasurement(measure);
+    schedule();
 
-    if (lastChildRightOffset <= containerRightOffset) {
-      return; // Not overflowing — nothing to prune.
-    }
+    const observer = typeof ResizeObserver === "undefined"
+      ? null
+      : new ResizeObserver(schedule);
+    observer?.observe(container);
+    observer?.observe(slot);
 
-    // Children are laid out left to right, so the first one that overflows ends
-    // the run; no need to measure the remainder.
-    let numFittingIcons = 0;
-    for (const child of container.children) {
-      if (child.offsetLeft + child.offsetWidth > containerRightOffset) break;
-      numFittingIcons++;
-    }
-
-    // Skip the state update (and the extra render plus layout pass it forces)
-    // when the answer has not changed.
-    setMaxIconsPerRow((prev) => (prev === numFittingIcons ? prev : numFittingIcons));
-  }, [iconContainerRef]);
+    return () => {
+      observer?.disconnect();
+      pendingMeasurements.delete(measure);
+    };
+  }, [isPhoneDevice]);
 
   // Extract events from all setup types
   const { rolesDividedByAlignment, rolesDividedByRoleset, banishedRoles, events, eventsPerRoleset } =
-    getRolesByAlignment(siteInfo, props.setup.gameType, props.setup.roles);
+    getRolesByAlignment(siteInfo, props.setup.gameType, props.setup.roles, multi);
 
-  var roleCounts = [];
-  var overSize = false;
+  let roleCounts = [];
 
   if (props.setup.closed && !useRoleGroups) {
     for (let alignment of Object.keys(rolesDividedByAlignment[0])) {
@@ -140,10 +143,6 @@ export default function Setup(props) {
     let roleGroupCounter = 0;
     let i = 0;
     for (let roleGroup in rolesDividedByRoleset) {
-      if (maxIconsTotal !== null && roleCounts.length >= maxIconsTotal) {
-        overSize = true;
-        break;
-      }
       const roleGroupData = rolesDividedByRoleset[roleGroup];
 
       // Filter out events from role group display
@@ -265,31 +264,14 @@ export default function Setup(props) {
         aria-label="Cycle role sets"
         onClick={cycleSetups}
         size="small"
-        sx={{ fontSize: "1.5rem" }}
+        className="setup-role-control"
       >
         <i className="fas fa-list-alt" />
       </IconButton>
     );
   }
 
-  if (maxIconsTotal !== null && roleCounts.length > maxIconsTotal) {
-    overSize = true;
-    roleCounts = roleCounts.slice(0, maxIconsTotal);
-  }
-
-  if (overSize) {
-    roleCounts[maxIconsTotal - 1] = (
-      <IconButton
-        key="ellipses"
-        aria-label="Show all roles"
-        onClick={handleClick}
-        size="small"
-        sx={{ fontSize: "1.5rem", marginLeft: "4px" }}
-      >
-        <i className="fas fa-ellipsis-h" />
-      </IconButton>
-    );
-  }
+  const overSize = roleCounts.length > maxIconsTotal;
 
   const setupName = filterProfanity(props.setup.name, user.settings);
 
@@ -365,14 +347,32 @@ export default function Setup(props) {
             </Typography>
             <Stack
               direction="row"
+              className="setup-role-preview"
               ref={iconContainerRef}
               sx={{
-                minWidth: "0",
+                // Size the card using the full list, even when only a preview fits.
+                width: fitContent
+                  ? `calc(${roleCounts.length} * var(--role-icon-size))`
+                  : undefined,
+                maxWidth: "100%",
                 alignItems: "center",
                 flexWrap: wrapIcons ? "wrap" : "nowrap",
               }}
             >
-              {roleCounts}
+              {!isPhoneDevice && (
+                <span className="setup-role-slot" ref={iconSlotRef} aria-hidden="true" />
+              )}
+              {overSize ? roleCounts.slice(0, Math.max(0, maxIconsTotal - 1)) : roleCounts}
+              {overSize && (
+                <IconButton
+                  aria-label="Show all roles"
+                  onClick={handleClick}
+                  size="small"
+                  className="setup-role-control"
+                >
+                  <i className="fas fa-ellipsis-h" />
+                </IconButton>
+              )}
             </Stack>
           </Stack>
         </Stack>
@@ -423,8 +423,7 @@ export function SmallRoleList(props) {
   }
 
   const roleList = roles.map((role) => {
-    if (searchVal && role && !role.toLowerCase().includes(searchVal))
-      return null;
+    if (searchVal && role && !roleMatchesSearch(role, searchVal)) return null;
     return (
       <RoleCount
         role={role}
@@ -448,7 +447,7 @@ export function SmallRoleList(props) {
       {includeSearchBar && (
         <SearchBar
           value={searchVal}
-          placeholder="🔎 Role Name"
+          placeholder={'🔎 Role Name or "Exact Name"'}
           onInput={onSearchInput}
           key="searchbar"
         />
@@ -629,7 +628,37 @@ function BanishedPool({ roles, gameType, otherRoles, small = false }) {
   );
 }
 
-function getRolesByAlignment(siteInfo, gameType, roles) {
+// Within each alignment, roles that appear in more of the sets come first, so
+// the same role lines up across the sets. Ties keep the stored alphabetical order.
+function sortByAppearances(rolesDividedByAlignment, rolesDividedByRoleset) {
+  const appearances = {};
+  for (let i in rolesDividedByRoleset) {
+    for (let role in rolesDividedByRoleset[i]) {
+      appearances[role] = (appearances[role] || 0) + 1;
+    }
+  }
+
+  for (let i in rolesDividedByAlignment) {
+    const sortedRoleset = {};
+    for (let alignment in rolesDividedByAlignment[i]) {
+      const sortedAlignment = {};
+      Object.keys(rolesDividedByAlignment[i][alignment])
+        .map((role, index) => ({ role, index }))
+        .sort(
+          (a, b) =>
+            appearances[b.role] - appearances[a.role] || a.index - b.index
+        )
+        .forEach(({ role }) => {
+          sortedAlignment[role] = rolesDividedByAlignment[i][alignment][role];
+          sortedRoleset[role] = sortedAlignment[role];
+        });
+      rolesDividedByAlignment[i][alignment] = sortedAlignment;
+    }
+    rolesDividedByRoleset[i] = sortedRoleset;
+  }
+}
+
+function getRolesByAlignment(siteInfo, gameType, roles, multi = false) {
   let rolesDividedByAlignment = {};
   let rolesDividedByRoleset = {};
   const banishedRoles = {};
@@ -651,33 +680,31 @@ function getRolesByAlignment(siteInfo, gameType, roles) {
         continue;
       }
 
-      for (let roleObj of (siteInfo.roles?.[gameType] ?? [])) {
-        if (roleObj.name === roleName) {
-          const alignment = roleObj.alignment;
+      // /roles/all is a projection of /roles/raw. Use the name index rather
+      // than scanning the whole catalog for every role in every setup.
+      const catalog = siteInfo.rolesRaw?.[gameType];
+      const roleObj = catalog
+        ? catalog[roleName]
+        : siteInfo.roles?.[gameType]?.find((entry) => entry.name === roleName);
+      const alignment = roleObj?.alignment;
+      if (!alignment) continue;
 
-          if (alignment === "Event") {
-            // Track events per roleset
-            if (!eventsPerRoleset[i][role]) {
-              eventsPerRoleset[i][role] = 0;
-            }
-            eventsPerRoleset[i][role] += roles[i][role];
-
-            // Also aggregate events across all rolesets
-            if (!events[role]) {
-              events[role] = 0;
-            }
-            events[role] += roles[i][role];
-            continue;
-          }
-
-          if (!rolesDividedByAlignment[i][alignment])
-            rolesDividedByAlignment[i][alignment] = {};
-
-          rolesDividedByAlignment[i][alignment][role] = roles[i][role];
-          rolesDividedByRoleset[i][role] = roles[i][role];
-        }
+      if (alignment === "Event") {
+        eventsPerRoleset[i][role] = roles[i][role];
+        events[role] = (events[role] || 0) + roles[i][role];
+        continue;
       }
+
+      if (!rolesDividedByAlignment[i][alignment])
+        rolesDividedByAlignment[i][alignment] = {};
+
+      rolesDividedByAlignment[i][alignment][role] = roles[i][role];
+      rolesDividedByRoleset[i][role] = roles[i][role];
     }
+  }
+
+  if (multi) {
+    sortByAppearances(rolesDividedByAlignment, rolesDividedByRoleset);
   }
 
   return {
@@ -730,7 +757,7 @@ export function FullRoleList({ setup, compact = false }) {
     setup.roles.length > 1;
 
   const { rolesDividedByAlignment, banishedRoles, events, eventsPerRoleset } =
-    getRolesByAlignment(siteInfo, gameType, roles);
+    getRolesByAlignment(siteInfo, gameType, roles, multi);
 
   // holy fricken FREAK this is a 3-dimensional effort
   const rolesetAlignments = Object.keys(rolesDividedByAlignment).map((i) => {

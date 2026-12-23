@@ -108,6 +108,17 @@ module.exports = class Player {
       hasAvatar: this.user.avatar,
       customEmotes: this.user.customEmotes,
       customStickers: this.user.customStickers,
+      nameFont: this.user.nameFont,
+      animatedNameColor: this.user.animatedNameColor,
+      nameGradientColorA: this.user.nameGradientColorA,
+      nameGradientColorB: this.user.nameGradientColorB,
+      nameGradientColorC: this.user.nameGradientColorC,
+      diceColor: this.user.diceColor,
+      vanityUrl: this.user.vanityUrl,
+      birthday: this.user.birthday,
+      deathSound: this.user.deathSound,
+      deathSoundExt: this.user.deathSoundExt,
+      deathMessage: this.user.settings && this.user.settings.deathMessage,
     };
 
     this.id = shortid.generate();
@@ -120,6 +131,16 @@ module.exports = class Player {
     delete this.user.nameColor;
     delete this.user.customEmotes;
     delete this.user.customStickers;
+    delete this.user.nameFont;
+    delete this.user.animatedNameColor;
+    delete this.user.nameGradientColorA;
+    delete this.user.nameGradientColorB;
+    delete this.user.nameGradientColorC;
+    delete this.user.diceColor;
+    delete this.user.vanityUrl;
+    delete this.user.birthday;
+    delete this.user.deathSound;
+    delete this.user.deathSoundExt;
   }
 
   makeNotAnonymous() {
@@ -139,6 +160,20 @@ module.exports = class Player {
     this.user.nameColor = p.nameColor;
     this.user.customEmotes = p.customEmotes;
     this.user.customStickers = p.customStickers;
+    this.user.nameFont = p.nameFont;
+    this.user.animatedNameColor = p.animatedNameColor;
+    this.user.nameGradientColorA = p.nameGradientColorA;
+    this.user.nameGradientColorB = p.nameGradientColorB;
+    this.user.nameGradientColorC = p.nameGradientColorC;
+    this.user.diceColor = p.diceColor;
+    this.user.vanityUrl = p.vanityUrl;
+    this.user.birthday = p.birthday;
+    this.user.deathSound = p.deathSound;
+    this.user.deathSoundExt = p.deathSoundExt;
+    if (this.user.settings) {
+      if (p.deathMessage === undefined) delete this.user.settings.deathMessage;
+      else this.user.settings.deathMessage = p.deathMessage;
+    }
     delete this.anonId;
   }
 
@@ -163,9 +198,12 @@ module.exports = class Player {
     const gameId = this.game.id;
     const originalOn = socket.on.bind(socket);
     socket.on = (event, handler) =>
-      originalOn(event, (...args) =>
-        gameContext.run({ gameId }, () => handler(...args))
-      );
+      originalOn(event, (...args) => {
+        if (this.game.tutorialSettings &&
+            (this.game._tutorialClosing || this.socket !== socket)) return;
+        return gameContext.run({ gameId }, () => handler(...args));
+      });
+    if (this.game.tutorialSettings) this.game.tutorialSocketAttached(this, socket);
     var speechPast = [];
     var votePast = [];
     var lastQuoteMessageId = null;
@@ -355,8 +393,10 @@ module.exports = class Player {
           textEffect: message.textEffect,
         });
 
-        if (this.game.tutorial)
+        if (this.game.tutorial) {
+          if (meeting.canSendChat(this)) this.game.noteTutorialActivity(this, socket);
           this.game.tutorial.onHumanSpeak(this, meeting, message.content);
+        }
       } catch (e) {
         logger.error(e);
         // this.handleError(e);
@@ -487,8 +527,10 @@ module.exports = class Player {
           replyTo: posted.id,
         });
 
-        if (this.game.tutorial)
+        if (this.game.tutorial) {
+          if (meeting.canSendChat(this)) this.game.noteTutorialActivity(this, socket);
           this.game.tutorial.onHumanSpeak(this, meeting, message.content);
+        }
       } catch (e) {
         logger.error(e);
       }
@@ -575,7 +617,8 @@ module.exports = class Player {
         }
 
         const gameStateBeforeVote = this.game.currentState;
-        meeting.vote(this, vote.selection);
+        if (meeting.vote(this, vote.selection) && this.game.tutorialSettings)
+          this.game.noteTutorialActivity(this, socket);
 
         // This if statement prevents meetings from being sent if the player's vote caused the state to change
         if (gameStateBeforeVote === this.game.currentState) {
@@ -592,12 +635,17 @@ module.exports = class Player {
         if (typeof info != "object") return;
 
         const meetingId = String(info.meetingId);
-        const target = String(info.selection);
 
         if (!Utils.validProp(meetingId)) return;
 
         var meeting = this.game.getMeeting(meetingId);
         if (!meeting?.voting || !meeting.hasJoined(this)) return;
+
+        // A single-target unvote removes this player's stored vote. It must not
+        // require the client to recover an anonymous voter ID or hidden target.
+        const target = meeting.multi
+          ? String(info.selection)
+          : meeting.votes[this.id];
 
         // Tutorial votes are scripted steps; they can't be taken back.
         if (this.game.tutorial && !this.isBot) {
@@ -632,6 +680,8 @@ module.exports = class Player {
     socket.on("disconnected", () => {
       try {
         if (this.socket !== socket) return; // replaced by a reconnect
+        if (this.game.tutorialSettings)
+          this.game.scheduleTutorialDisconnect(this, socket);
         this.game.scheduleKudosDisconnect(this, socket);
       } catch (e) {
         logger.error(e);
@@ -647,6 +697,8 @@ module.exports = class Player {
 
         will = String(will).slice(0, constants.maxWillLength);
         will = this.processWill(will);
+        if (this.game.tutorialSettings && this.lastWill !== will)
+          this.game.noteTutorialActivity(this, socket);
         this.lastWill = will;
       } catch (e) {
         logger.error(e);
@@ -683,10 +735,22 @@ module.exports = class Player {
       );
     });
 
+    socket.on("extendPregameWait", () => {
+      try {
+        if (this.user.id != this.game.hostId) return;
+        if (!this.game.canExtendPregameWait()) return;
+
+        this.game.extendPregameWait();
+      } catch (e) {
+        logger.error(e);
+      }
+    });
+
     // Tutorial box: Next (message steps) and Continue (next phase).
     socket.on("tutorialNext", () => {
       try {
-        if (this.game.tutorial) this.game.tutorial.onNext(this);
+        if (this.socket === socket && this.game.tutorial?.onNext(this))
+          this.game.noteTutorialActivity(this, socket);
       } catch (e) {
         logger.error(e);
       }
@@ -694,7 +758,8 @@ module.exports = class Player {
 
     socket.on("tutorialContinue", () => {
       try {
-        if (this.game.tutorial) this.game.tutorial.onContinue(this);
+        if (this.socket === socket && this.game.tutorial?.onContinue(this))
+          this.game.noteTutorialActivity(this, socket);
       } catch (e) {
         logger.error(e);
       }
@@ -1220,30 +1285,31 @@ module.exports = class Player {
 
   getPlayerInfo(recipient) {
     if (recipient && recipient.id == null) recipient = null;
+    const anonymous = this.anonId !== undefined;
 
     var info = {
       id: this.id,
       anonId: this.anonId,
       name: this.name,
-      userId: this.user.id,
+      userId: anonymous ? undefined : this.user.id,
       avatar: this.user.avatar,
       textColor: this.user.textColor,
-      nameColor: this.user.nameColor,
-      nameFont: this.user.nameFont,
+      nameColor: anonymous ? undefined : this.user.nameColor,
+      nameFont: anonymous ? undefined : this.user.nameFont,
       // Cosmetic Liar's Dice face color; visible to everyone in the game.
-      diceColor: this.user.diceColor,
-      animatedNameColor: this.user.animatedNameColor,
-      nameGradientColorA: this.user.nameGradientColorA,
-      nameGradientColorB: this.user.nameGradientColorB,
-      nameGradientColorC: this.user.nameGradientColorC,
-      customEmotes: this.user.customEmotes,
-      customStickers: this.user.customStickers,
+      diceColor: anonymous ? undefined : this.user.diceColor,
+      animatedNameColor: anonymous ? undefined : this.user.animatedNameColor,
+      nameGradientColorA: anonymous ? undefined : this.user.nameGradientColorA,
+      nameGradientColorB: anonymous ? undefined : this.user.nameGradientColorB,
+      nameGradientColorC: anonymous ? undefined : this.user.nameGradientColorC,
+      customEmotes: anonymous ? undefined : this.user.customEmotes,
+      customStickers: anonymous ? undefined : this.user.customStickers,
       // Never send the birthday date to other players; only whether it is today.
-      isBirthday: dateOnly.isBirthdayOn(this.user.birthday),
-      vanityUrl: this.user.vanityUrl,
+      isBirthday: anonymous ? false : dateOnly.isBirthdayOn(this.user.birthday),
+      vanityUrl: anonymous ? undefined : this.user.vanityUrl,
       // Anonymous players show their deck avatar, never their own shape.
       avatarShape:
-        this.game?.anonymousGame || this.anonId !== undefined
+        this.game?.anonymousGame || anonymous
           ? "circle"
           : this.user.avatarShape || "circle",
       playerListPosition: this.game?.players?.indexOf(this),

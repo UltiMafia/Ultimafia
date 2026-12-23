@@ -9,6 +9,7 @@ import {
   TextField,
   Box,
   Button,
+  ButtonBase,
   Select,
   MenuItem,
   FormControl,
@@ -133,18 +134,19 @@ export function ModCommands(props) {
           setCommand(commandName);
         }
 
-        if (
-          userHasPermission &&
-          matchesSearch &&
-          !modCommands[commandName].hidden
-        ) {
+        if (userHasPermission && !modCommands[commandName].hidden) {
+          // A search with no matches must leave the drawer and search input open.
           hasAvailableCommands = true;
+          if (!matchesSearch) return null;
           return (
             <Typography
+              component={ButtonBase}
               onClick={openDialogue}
               key={commandName}
-              tabindex="0"
               sx={{
+                display: "block",
+                textAlign: "left",
+                width: "100%",
                 pl: 1,
                 userSelect: "none",
                 fontFamily: "RobotoMono",
@@ -163,7 +165,7 @@ export function ModCommands(props) {
       })
       .filter((groupOption) => groupOption != null);
 
-    if (groupOptions.length == 0) return <></>;
+    if (groupOptions.length === 0) return null;
 
     return (
       <Stack direction="column" key={category}>
@@ -343,7 +345,15 @@ export function ModCommands(props) {
 
   return (
     <Stack direction="column" spacing={1} key="mod-commands">
-      <Dialog open={isDialogueOpen} onClose={closeDialogue} fullWidth>
+      {/* Mount the focus trap before hiding the drawer and reveal the drawer
+          before returning focus to the command button. */}
+      <Dialog
+        open={isDialogueOpen}
+        onClose={closeDialogue}
+        keepMounted
+        closeAfterTransition={false}
+        fullWidth
+      >
         <DialogContent
           sx={{
             px: 1,

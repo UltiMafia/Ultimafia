@@ -11,18 +11,20 @@ import { useViewActive } from "../../hooks/useViewActivity";
 
 import "css/play.css";
 
-import { Loading } from "../../components/Loading";
+import { PageSkeleton } from "../../components/Skeletons";
+import LobbyBrowser from "./LobbyBrowser/LobbyBrowser";
 
 // Route components must be created once, at module scope. Calling lazy() inside
 // Play gives every route a new component type on each Play render, so changing
 // the lobby query (?lobby=) or the game filter (?game=) unmounted and remounted
 // the whole page and re-showed its loading spinner. See the same note in Main.
-const LobbyBrowser = lazy(() => import("./LobbyBrowser/LobbyBrowser"));
 const CreateSetup = lazy(() => import("./CreateSetup/CreateSetup"));
 const DeckSelector = lazy(() => import("./Decks/DeckSelector"));
 const CreateDecks = lazy(() => import("./Decks/CreateDeck"));
 const WordDeckSelector = lazy(() => import("./WordDecks/WordDeckSelector"));
 const CreateWordDeck = lazy(() => import("./WordDecks/CreateWordDeck"));
+const BounceMaps = lazy(() => import("./BounceMaps/BounceMaps"));
+const CreateBounceMap = lazy(() => import("./BounceMaps/CreateBounceMap"));
 const HostBrowser = lazy(() => import("./Host/HostBrowser"));
 const TutorialPicker = lazy(() => import("./Tutorial/TutorialPicker"));
 
@@ -41,6 +43,11 @@ export default function Play(props) {
 
   useEffect(() => {
     if (!active) return;
+    // Map links carry their own game type. An already mounted Play page may
+    // still have another game's filter when the member follows a Host link.
+    if (location.pathname === "/play/bounceMaps" ||
+        location.pathname === "/play/createBounceMap" ||
+        (params.get("map") && params.get("game") === "Bounce")) return;
     localStorage.setItem("gameType", gameType);
 
     if (
@@ -69,9 +76,9 @@ export default function Play(props) {
   return (
     <>
       <div className="inner-content play">
-        <Suspense fallback={<Loading small />}>
+        <Suspense fallback={<PageSkeleton />}>
           <Routes>
-            <Route path="/" element={<LobbyBrowser />} />
+            <Route path="/" element={<LobbyBrowser firstPage={props.firstPage} />} />
             <Route path="host" element={<HostBrowser />} />
             <Route path="tutorial" element={<TutorialPicker />} />
             <Route path="decks" element={<DeckSelector />} />
@@ -79,6 +86,8 @@ export default function Play(props) {
             <Route path="createDeck" element={<CreateDecks />} />
             <Route path="wordDecks" element={<WordDeckSelector />} />
             <Route path="createWordDeck" element={<CreateWordDeck />} />
+            <Route path="bounceMaps" element={<BounceMaps />} />
+            <Route path="createBounceMap" element={<CreateBounceMap />} />
             <Route path="*" element={<Navigate to="/" />} />
           </Routes>
         </Suspense>

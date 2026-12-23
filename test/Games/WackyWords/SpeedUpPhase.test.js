@@ -1,34 +1,12 @@
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const { loadModule } = require("../../helpers/vmModuleLoader");
 
 // Games/core/Game binds a worker port and opens Redis/Mongo connections on
 // import, so these cases execute the real Meeting/SpeedUpMeeting source with
 // inert dependencies instead of loading the infrastructure-active core Game.
-function load(file, dependencies, globals = {}) {
-  const filename = path.resolve(__dirname, "../../../", file);
-  const module = { exports: {} };
-  vm.runInNewContext(
-    fs.readFileSync(filename, "utf8"),
-    {
-      module,
-      ...globals,
-      require(request) {
-        assert.ok(
-          Object.hasOwn(dependencies, request),
-          `Unexpected import: ${request} in ${file}`
-        );
-        return dependencies[request];
-      },
-    },
-    { filename }
-  );
-  return module.exports;
-}
 
-const ArrayHash = load("Games/core/ArrayHash.js", {});
-const Meeting = load("Games/core/Meeting.js", {
+const ArrayHash = loadModule("Games/core/ArrayHash.js", {});
+const Meeting = loadModule("Games/core/Meeting.js", {
   shortid: { generate: () => "m" + Math.random().toString(36).slice(2, 10) },
   "./Message": class {},
   "./Quote": class {},
@@ -38,7 +16,7 @@ const Meeting = load("Games/core/Meeting.js", {
   "./Player": class {},
   "../../data/roles": {},
 });
-const SpeedUpMeeting = load("Games/types/WackyWords/SpeedUpMeeting.js", {
+const SpeedUpMeeting = loadModule("Games/types/WackyWords/SpeedUpMeeting.js", {
   "../../core/Meeting": Meeting,
 });
 

@@ -1,3 +1,4 @@
+import UiIcon from "components/ui/UiIcon";
 import React, { useState, useContext, useRef, useEffect } from "react";
 import axios from "axios";
 
@@ -12,9 +13,6 @@ import { Time, youtubeRegex } from "components/Basic";
 
 import { Popover } from "@mui/material";
 import { Box, IconButton, Stack, Typography } from "@mui/material";
-import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
-import ExpandLessIcon from "@mui/icons-material/ExpandLess";
-import MusicNoteIcon from "@mui/icons-material/MusicNote";
 import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
 import { useProfileSheet } from "components/ProfileSheet";
 import ImageViewer from "components/ImageViewer";
@@ -341,11 +339,11 @@ export function MediaEmbed(props) {
       >
         {isCollapsed ? (
           <Stack direction="row" alignItems="center" spacing={0.5}>
-            <MusicNoteIcon fontSize="small" />
-            <ExpandMoreIcon fontSize="small" />
+            <UiIcon name="music" size={20} />
+            <UiIcon name="chevron-down" size={20} />
           </Stack>
         ) : (
-          <ExpandLessIcon />
+          <UiIcon name="chevron-up" />
         )}
       </IconButton>
     </div>
@@ -598,6 +596,7 @@ export function Avatar(props) {
           style={{
             display: "block",
             position: "absolute",
+            pointerEvents: "none",
             transform: santaProps.transform,
           }}
           src={santaDir}
@@ -711,23 +710,27 @@ export function NameWithAvatar(props) {
     closePopover,
   } = usePopoverOpen();
 
-  const popoverOpen = includeMiniprofile && canOpenPopover;
+  const popoverOpen =
+    includeMiniprofile && canOpenPopover && !isPhone && !noLink && props.showPopover !== false;
+  const profileId = userProfile?.id;
 
   useEffect(() => {
-    if (includeMiniprofile && id) {
+    if (popoverOpen && id && profileId !== id) {
+      const controller = new AbortController();
       axios
-        .get(`/api/user/${id}/profile`)
+        .get(`/api/user/${id}/profile`, { signal: controller.signal })
         .then((res) => {
-          res.data.props = props;
-          setUserProfile(res.data);
+          if (!controller.signal.aborted) setUserProfile(res.data);
         })
         .catch((error) => {
+          if (controller.signal.aborted) return;
           console.warn(
             `Couldn't retrieve profile for ${id} (this error is harmless if they're a bot)`
           );
         });
+      return () => controller.abort();
     }
-  }, []);
+  }, [popoverOpen, id, profileId]);
 
   var contents = (
     <Stack
@@ -836,10 +839,10 @@ export function NameWithAvatar(props) {
         >
           {contents}
         </div>
-        {!isPhone && (
+        {popoverOpen && (
           <div>
             <Popover
-              open={props.showPopover !== false && popoverOpen}
+              open
               sx={{ pointerEvents: openByClick ? "auto" : "none" }}
               anchorEl={anchorEl}
               anchorOrigin={{
@@ -852,11 +855,14 @@ export function NameWithAvatar(props) {
               }}
               onClose={handleMiniprofileClose}
               disableScrollLock
+              disableRestoreFocus
+              disableAutoFocus={!openByClick}
+              disableEnforceFocus={!openByClick}
             >
-              {userProfile && (
+              {userProfile && profileId === id && (
                 <React.Suspense fallback={null}>
                   <Miniprofile
-                    user={userProfile}
+                    user={{ ...userProfile, props }}
                     game={game}
                     key={userProfile.id}
                   />

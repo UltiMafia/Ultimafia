@@ -469,6 +469,14 @@ const modifierData = {
         "You do not attend the mafia or cult meetings.",
       eventDescription: "This modifier does nothing when on an Event.",
     },
+    Oblivious: {
+      category: "Other",
+      internal: ["Oblivious"],
+      legacy: true,
+      tags: [],
+      description:
+        "You do not know your faction partners or attend your faction's meetings.",
+    },
 
     //Voting
     Trustworthy: {
@@ -1461,6 +1469,7 @@ const modifierData = {
   "Secret Hitler": {},
   "Wacky Words": {},
   "Draw It": {},
+  Bounce: {},
   "Liars Dice": {},
   "Texas Hold Em": {},
   Cheat: {},

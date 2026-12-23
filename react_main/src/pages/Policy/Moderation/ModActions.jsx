@@ -27,7 +27,10 @@ export function ModActions(props) {
   const modCommands = useModCommands({}, () => {}, props.setResults);
   const errorAlert = useErrorAlert();
 
-  const actionTypeOptions = Object.keys(modCommands).sort();
+  const systemActionNames = ["Ban Appeal Vote", "Ban Appeal Tally"];
+  const actionTypeOptions = Object.keys(modCommands)
+    .filter((name) => !systemActionNames.includes(name))
+    .sort();
 
   useEffect(() => {
     loadActions(1);
@@ -140,11 +143,20 @@ export function ModActions(props) {
             alignItems: "center",
           }}
         >
-          <NameWithAvatar
-            id={action.mod?.id || action.modId}
-            name={action.mod?.name || `[not found: ${action.modId}]`}
-            avatar={action.mod?.avatar || false}
-          />
+          {action.mod || action.modId ? (
+            <NameWithAvatar
+              id={action.mod?.id || action.modId}
+              name={action.mod?.name || `[not found: ${action.modId}]`}
+              avatar={action.mod?.avatar || false}
+            />
+          ) : (
+            <Typography
+              variant="caption"
+              sx={{ opacity: 0.5, fontStyle: "italic", letterSpacing: "0.08em" }}
+            >
+              (system)
+            </Typography>
+          )}
           <Typography
             variant="caption"
             sx={{
@@ -293,6 +305,9 @@ function ModActionArg({ label, arg }) {
           display: "inline",
           fontFamily: "RobotoMono",
           color: "#28ab48ff",
+          minWidth: 0,
+          overflowWrap: "anywhere",
+          whiteSpace: "pre-wrap",
         }}
       >
         {arg}
@@ -301,11 +316,12 @@ function ModActionArg({ label, arg }) {
   }
 
   return (
-    <Stack direction="row" spacing={1}>
+    <Stack direction="row" spacing={1} sx={{ minWidth: 0 }}>
       <Typography
         sx={{
           display: "inline",
           fontFamily: "RobotoMono",
+          flexShrink: 0,
         }}
       >
         {label}

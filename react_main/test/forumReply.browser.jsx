@@ -8,6 +8,11 @@ import { UserContext, SiteInfoContext } from "../src/Contexts";
 import Thread from "../src/pages/Community/Forums/Thread";
 import "react-mde/lib/styles/css/react-mde-all.css";
 import "../src/css/forums.css";
+import "../src/css/main.css";
+import "../src/css/markdown.css";
+import "../src/css/user.css";
+
+document.documentElement.classList.add("dark-mode");
 
 const theme = createTheme({ palette: { mode: "dark" } });
 const author = { id: "other", name: "Other", groups: [], avatar: false };
@@ -77,9 +82,9 @@ function Fixture() {
   function remount() { setGeneration((value) => value + 1); }
   return (
     <SiteInfoContext.Provider value={siteInfo}><UserContext.Provider value={user}>
-      <div style={{ padding: 20 }}>
+      <div style={{ padding: 20, textAlign: "justify" }}>
         <h1>Forum reply fixture — no live posts</h1>
-        <div style={{ position: "sticky", top: 0, background: "#222", zIndex: 10 }}>
+        <div style={{ background: "#222" }}>
           <Button onClick={async () => {
             const canvas = document.createElement("canvas"); canvas.width = 64; canvas.height = 32;
             const context = canvas.getContext("2d"); context.fillStyle = "#458fdd"; context.fillRect(0, 0, 64, 32);

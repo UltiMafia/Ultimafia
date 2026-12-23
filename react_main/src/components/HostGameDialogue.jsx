@@ -18,7 +18,7 @@ import {
   Typography,
 } from "@mui/material";
 import { UserContext } from "Contexts";
-import { COMPETITIVE_FORTUNE_REQUIREMENT } from "Constants";
+import { useCompetitiveFortuneRequirement } from "hooks/useCompetitiveFortuneRequirement";
 import { useErrorAlert } from "components/Alerts";
 import Form from "components/Form";
 import { useForm } from "components/Form";
@@ -40,10 +40,11 @@ import HostConnectFour from "./gameTypeHostForms/HostConnectFour";
 import HostSpotIt from "./gameTypeHostForms/HostSpotIt";
 import HostBattleship from "./gameTypeHostForms/HostBattleship";
 import HostChess from "./gameTypeHostForms/HostChess";
+import HostBounce from "./gameTypeHostForms/HostBounce";
 import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
 import { getSetupBackgroundColor } from "pages/Play/LobbyBrowser/gameRowColors";
 
-export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck, defaultLobby }) {
+export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck, preSelectedMap, defaultLobby }) {
   const user = useContext(UserContext);
   const errorAlert = useErrorAlert();
   const [hostError, setHostError] = useState("");
@@ -106,6 +107,8 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
         return [...HostBattleship(), true];
       case "Chess":
         return [...HostChess(), true];
+      case "Bounce":
+        return [...HostBounce(preSelectedMap), true];
     }
 
     console.error(`Failed to get form fields for game type: ${setup.gameType}`);
@@ -130,7 +133,7 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
       }
       updateFormFields({ type: "setFields", fields: newFormFields });
     },
-    [setup.gameType, preSelectedDeck, defaultLobby]
+    [setup.gameType, preSelectedDeck, preSelectedMap, defaultLobby]
   );
 
   function getFormFieldValue(ref) {
@@ -170,16 +173,38 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
   const lobby = getFormFieldValue("lobby");
   const isRanked = getFormFieldValue("ranked");
   const isCompetitive = getFormFieldValue("competitive");
+  const fortuneRequirement = useCompetitiveFortuneRequirement(
+    Boolean(open && isCompetitive)
+  );
 
+  const previousModes = useRef({ ranked: isRanked, competitive: isCompetitive });
   useEffect(() => {
+    const previous = previousModes.current;
+    previousModes.current = { ranked: isRanked, competitive: isCompetitive };
+
+    if (isRanked && isCompetitive) {
+      updateFormFields({
+        ref: previous.ranked ? "ranked" : "competitive",
+        prop: "value",
+        value: false,
+      });
+      return;
+    }
+
     if (isCompetitive) {
       updateFormFields({
         ref: "lobby",
         prop: "value",
         value: "Competitive",
       });
+    } else if (previous.competitive && lobby === "Competitive") {
+      updateFormFields({
+        ref: "lobby",
+        prop: "value",
+        value: defaultLobby && defaultLobby !== "Competitive" ? defaultLobby : "Main",
+      });
     }
-  }, [isCompetitive]);
+  }, [isRanked, isCompetitive]);
 
   var alertText = "";
 
@@ -191,9 +216,10 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
     alertText = `You are unable to play competitive games. Please contact an admin if this is in error.`;
   } else if (
     isCompetitive &&
-    fortune < COMPETITIVE_FORTUNE_REQUIREMENT
+    fortuneRequirement > 0 &&
+    fortune < fortuneRequirement
   ) {
-    alertText = `You need at least ${COMPETITIVE_FORTUNE_REQUIREMENT} fortune to play competitive games. You have ${fortune}.`;
+    alertText = `You need at least ${fortuneRequirement} fortune to play competitive games. You have ${fortune}.`;
   }
 
   return (
@@ -203,6 +229,7 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
         onClose={() => setOpen(false)}
         scroll="body"
         fullScreen={isPhoneDevice}
+        {...(setup.gameType === "Bounce" && { fullWidth: true, maxWidth: "xs" })}
       >
         <DialogContent
           sx={{
@@ -244,6 +271,11 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
             />
             {hostError && <Alert severity="error">{hostError}</Alert>}
             {alertText && <Alert severity="warning">{alertText}</Alert>}
+            {isCompetitive && !alertText && fortuneRequirement === 0 && (
+              <Alert severity="info">
+                No fortune is required to play competitive games.
+              </Alert>
+            )}
             <Form compact fields={formFields} onChange={updateFormFields} />
           </Stack>
         </DialogContent>

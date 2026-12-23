@@ -3000,9 +3000,9 @@ const roleData = {
       description: [
         "Each night, you can choose to steal the identity of the player the Mafia kills.",
         //"Chooses to steal the identity of the Mafia kill each night.",
-        "You cannot be targeted while disguised as another player.",
+        "You evade direct kills on the night you disguise, but can still be investigated or saved.",
       ],
-      nightOrder: [["Steal Indentity", PRIORITY_IDENTITY_STEALER]],
+      nightOrder: [["Steal Identity", PRIORITY_IDENTITY_STEALER]],
     },
     Janitor: {
       alignment: "Mafia",
@@ -5145,6 +5145,18 @@ const roleData = {
       ],
       nightOrder: [["Kill", PRIORITY_KILL_DEFAULT]],
     },
+    Prince: {
+      alignment: "Independent",
+      tags: ["Essential", "Alignment Changing", "Visiting", "Advanced", "Death Interaction"],
+      description: [
+        "On your first night, you must choose to visit a player and become their alignment.",
+        "If you die, all players who are aligned with you die.",
+        "You win if your current alignment wins.",
+      ],
+      nightOrder: [
+        ["Conquer Alignment", PRIORITY_MODIFY_INVESTIGATIVE_RESULT_DEFAULT],
+      ],
+    },
     Nomad: {
       alignment: "Independent",
       tags: ["Alignment Changing", "Visiting", "Basic"],
@@ -6265,6 +6277,16 @@ const roleData = {
       alignment: "Town",
       tags: ["None"],
       description: ["Draws words on their turn and guesses words on others' turns."],
+    },
+  },
+  Bounce: {
+    Bouncer: {
+      alignment: "Town",
+      tags: ["None"],
+      description: [
+        "Bounces around a physics arena and tries to knock every other ball off the map.",
+        "Each round won earns a point; the first to the round goal wins the match.",
+      ],
     },
   },
   "Liars Dice": {

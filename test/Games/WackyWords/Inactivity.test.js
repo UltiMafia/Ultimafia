@@ -1,52 +1,39 @@
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const { loadModule } = require("../../helpers/vmModuleLoader");
 
 // Loading core/Game normally starts the worker, Redis and DB connections.
 // Execute the real Wacky classes with inert dependencies instead. No constructors
 // or external services are needed for these speed-up/meeting/timer unit tests.
-function load(file, dependencies, globals = {}) {
-  const filename = path.resolve(__dirname, "../../../", file);
-  const module = { exports: {} };
-  vm.runInNewContext(fs.readFileSync(filename, "utf8"), {
-    module,
-    ...globals,
-    require(request) {
-      assert.ok(Object.hasOwn(dependencies, request), `Unexpected import: ${request}`);
-      return dependencies[request];
-    },
-  }, { filename });
-  return module.exports;
-}
 
 function fixture(state = "Night", options = {}) {
   let now = 0;
   let nextId = 0;
   const timeouts = new Map();
   const intervals = new Map();
-  const Timer = load("Games/core/Timer.js", {
+  const Timer = loadModule("Games/core/Timer.js", {
     "../../modules/logging": () => ({ error() {} }),
     "../../modules/gameContext": { run: (_context, fn) => fn() },
   }, {
-    Date: { now: () => now },
-    setTimeout(fn, delay) {
-      const id = ++nextId;
-      timeouts.set(id, { fn, at: now + delay });
-      return id;
+    globals: {
+      Date: { now: () => now },
+      setTimeout(fn, delay) {
+        const id = ++nextId;
+        timeouts.set(id, { fn, at: now + delay });
+        return id;
+      },
+      clearTimeout: (id) => timeouts.delete(id),
+      setInterval(fn) {
+        const id = ++nextId;
+        intervals.set(id, fn);
+        return id;
+      },
+      clearInterval: (id) => intervals.delete(id),
     },
-    clearTimeout: (id) => timeouts.delete(id),
-    setInterval(fn) {
-      const id = ++nextId;
-      intervals.set(id, fn);
-      return id;
-    },
-    clearInterval: (id) => intervals.delete(id),
   });
-  const SpeedUpMeeting = load("Games/types/WackyWords/SpeedUpMeeting.js", {
+  const SpeedUpMeeting = loadModule("Games/types/WackyWords/SpeedUpMeeting.js", {
     "../../core/Meeting": class {},
   });
-  const Wacky = load("Games/types/WackyWords/Game.js", {
+  const Wacky = loadModule("Games/types/WackyWords/Game.js", {
     "../../core/Game": class {},
     "./Player": class {},
     "./Action": class {},

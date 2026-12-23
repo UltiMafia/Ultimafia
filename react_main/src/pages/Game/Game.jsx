@@ -11,6 +11,7 @@ import React, {
 } from "react";
 import { useParams, Navigate, Link, useLocation, useNavigate } from "react-router-dom";
 import update from "immutability-helper";
+import { unstable_batchedUpdates } from "react-dom";
 import axios from "axios";
 import { RosterRow, RosterTypingProvider } from "./RosterTyping";
 
@@ -36,6 +37,8 @@ import Newspaper, {
 import { newspaperPlayer } from "../../utils/newspaperPlayers";
 import { legacyObituaryMessages } from "../../utils/legacyObituaries";
 import { gameUrlTarget } from "../../utils/gameUrlSync";
+import { pathSocketProtocol } from "../../utils/socketProtocol";
+import { classifyGameConnectError } from "../../utils/gameConnectError";
 import { gameIdAt } from "../../hooks/useHostedGameSession";
 import { pingSenderName } from "../../utils/pingSender";
 import MafiaGame from "./MafiaGame";
@@ -54,6 +57,7 @@ import ConnectFourGame from "./ConnectFourGame";
 import BattleshipGame from "./BattleshipGame";
 import SpotItGame from "./SpotItGame";
 import ChessGame from "./ChessGame";
+import BounceGame from "./BounceGame";
 import { GameContext, SiteInfoContext, UserContext } from "Contexts";
 import { mobileInfoTabSx } from "./mobileInfoTab";
 import Dropdown from "../../components/Dropdown";
@@ -86,6 +90,7 @@ import "css/game.css";
 import EmotePicker from "../../components/EmotePicker";
 import "./Game.css";
 import { Loading } from "../../components/Loading";
+import StatusPage from "../../components/StatusPage";
 import StateSwitcher from "../../components/gameComponents/StateSwitcher";
 
 import { randomizeMeetingTargetsWithSeed } from "../../utilsFolder";
@@ -135,9 +140,7 @@ import {
   resolveDisplayTextColor,
 } from "../../utils/accessibleNameColors";
 
-import lore from "images/emotes/lore.webp";
-import poison from "images/emotes/poison.webp";
-import exit from "images/emotes/exit.png";
+import UiIcon from "components/ui/UiIcon";
 import { usePopover, InfoPopover, SetupInfo } from "components/Popover";
 
 import dice1 from "images/emotes/dice1.webp";
@@ -256,6 +259,92 @@ function readyCheckInitSupersededBySpectator(socket, data) {
   return false;
 }
 
+const GameSignIn = React.lazy(() =>
+  import("../../components/Auth").then(({ Auth }) => ({ default: Auth }))
+);
+
+const reviewProblemContent = {
+  "sign-in": {
+    kind: "sign-in",
+    icon: "lock",
+    title: "Log in to view this review",
+    message: "This game review is only available to signed-in players.",
+  },
+  unavailable: {
+    kind: "unavailable",
+    icon: "gamepad",
+    title: "Game review unavailable",
+    message:
+      "We couldn't find this game, or its review is private. Public finished games can be reviewed by anyone.",
+  },
+  retry: {
+    kind: "retry",
+    icon: "exclamation-triangle",
+    title: "Couldn't load this review",
+    message:
+      "Something went wrong while loading the game review. Check your connection and try again.",
+  },
+};
+
+const gameProblemContent = {
+  "sign-in": {
+    kind: "sign-in",
+    icon: "lock",
+    title: "Log in to continue",
+    message: "You must be logged in to join or spectate games.",
+  },
+  forbidden: {
+    kind: "forbidden",
+    icon: "eye-cross",
+    title: "Unable to open this game",
+    message: "You don't have access to this game.",
+  },
+  retry: {
+    kind: "retry",
+    icon: "exclamation-triangle",
+    title: "Couldn't load this game",
+    message:
+      "Something went wrong while connecting to this game. Check your connection and try again.",
+  },
+};
+
+function GameStatusScreen({
+  problem,
+  onSignIn,
+  onRetry,
+  onBrowse,
+  children,
+}) {
+  const needsSignIn = problem.kind === "sign-in";
+  const needsRetry = problem.kind === "retry";
+
+  return (
+    <>
+      <div className="game">
+        <StatusPage
+          fullHeight
+          icon={problem.icon}
+          title={problem.title}
+          message={problem.message}
+          actions={
+            <>
+              {needsSignIn && <Button onClick={onSignIn}>Log in</Button>}
+              {needsRetry && <Button onClick={onRetry}>Retry</Button>}
+              <Button
+                variant={needsSignIn || needsRetry ? "outlined" : "contained"}
+                onClick={onBrowse}
+              >
+                Browse lobbies
+              </Button>
+            </>
+          }
+        />
+      </div>
+      {children}
+    </>
+  );
+}
+
 export default function Game(props) {
   const user = useContext(UserContext);
   // HTTP connect, socket join and reconnect all belong to the same entry URL,
@@ -273,8 +362,13 @@ export default function Game(props) {
   }
   const [loaded, setLoaded] = useState(false);
   const [review, setReview] = useState(false);
+  const [reviewProblem, setReviewProblem] = useState(null);
+  const [reviewAttempt, setReviewAttempt] = useState(0);
+  const [gameProblem, setGameProblem] = useState(null);
+  const [signInOpen, setSignInOpen] = useState(false);
+  const initialIdentity = useRef(user.id || null);
   const [leave, setLeave] = useState(false);
-  const sessionIdentityValid = useGameSessionIdentity(() => setLeave(true));
+  const leaveCauseRef = useRef(null);
   const [finished, setFinished] = useState(false);
   const [port, setPort] = useState();
   const [gameType, setGameType] = useState();
@@ -311,6 +405,13 @@ export default function Game(props) {
     contains: "",
   });
   const [speechFilterOpen, setSpeechFilterOpen] = useState(false);
+  // The transcript reports how many messages match the Message Search and
+  // which one the reader is on; the panel's arrows call back into it.
+  const [speechSearchStatus, setSpeechSearchStatus] = useState({
+    count: 0,
+    position: -1,
+  });
+  const speechSearchStepRef = useRef(null);
   const [isolationEnabled, setIsolationEnabled] = useState(false);
   const [isolatedPlayers, setIsolatedPlayers] = useState(new Set());
   const [dev, setDev] = useState(false);
@@ -322,6 +423,7 @@ export default function Game(props) {
   const [changeSetupDialogOpen, setChangeSetupDialogOpen] = useState(false);
   const [kudos, setKudos] = useState(null);
   const tutorialGameRef = useRef(false);
+  const [tutorialGameId, setTutorialGameId] = useState(null);
   // The tutorial's storyline, so Rehost can start it again (like Play again).
   const tutorialStorylineRef = useRef(null);
   // Set when a participant rehosts this finished game:
@@ -399,13 +501,38 @@ export default function Game(props) {
   // Hosted outside the route table, where useParams is empty; fall back to it
   // so the component still works when rendered inside a route.
   const gameId = props.gameId || routeGameId;
-  useGameMembership(socket, gameId, sessionIdentityValid);
   // False while the session is retained but the user is on another page.
   const active = props.active !== false;
+  const needsSignIn =
+    reviewProblem === "sign-in" || gameProblem?.kind === "sign-in";
+  const reopeningSession =
+    !loaded &&
+    !leave &&
+    active &&
+    needsSignIn &&
+    initialIdentity.current === null &&
+    Boolean(user.id) &&
+    gameIdAt(window.location.pathname) === gameId;
+  const sessionIdentityValid = useGameSessionIdentity(() => {
+    if (reopeningSession) {
+      // Open the same game or Review as the signed-in user. Never reuse the
+      // guest session across identities or reload another view or a live game.
+      window.location.reload();
+      return;
+    }
+    setLeave(true);
+  });
+  useGameMembership(socket, gameId, sessionIdentityValid);
   // Socket handlers are created once and would otherwise capture the value of
   // `active` from when they were registered.
   const activeRef = useRef(active);
   activeRef.current = active;
+  // Bounce is a real-time keyboard game: never steal WASD/arrow keys into the
+  // chat box during a live match. Clicking chat (or Escape from it) still
+  // focuses/blurs it through the game's own handlers.
+  const bounceLiveRef = useRef(false);
+  bounceLiveRef.current =
+    gameType === "Bounce" && !finished && history.currentState >= 0;
   const connectionRequests = useRef(new LatestRequest());
   const registeredSocketRef = useRef(null);
   useEffect(() => () => connectionRequests.current.invalidate(), []);
@@ -624,7 +751,19 @@ export default function Game(props) {
     }
   }
 
+  function endSessionFromServer() {
+    if (noLeaveRef.current || leaveCauseRef.current) return false;
+    leaveCauseRef.current = "server";
+    // A late connection lookup must not reopen a session the server closed.
+    connectionRequests.current.invalidate();
+    setLeave(true);
+    user.setInGame((current) => (current === gameId ? null : current));
+    return true;
+  }
+
   function leaveGame() {
+    // A matching socket acknowledgement should not change manual Leave.
+    if (!leaveCauseRef.current) leaveCauseRef.current = "manual";
     stopReadyBellRepeat();
     if (finished) siteInfo.hideAllAlerts();
 
@@ -672,6 +811,28 @@ export default function Game(props) {
     // leave dialog stays closed. The chat box has no Escape handler of its
     // own, so this is the one place Escape is handled.
     function handleKeyDown(e) {
+      if (bounceLiveRef.current && e.key === "Escape" &&
+          e.target?.id === "speechInput" && !replyTargetRef.current) {
+        e.preventDefault();
+        e.target.blur();
+        document.querySelector(".bounce-canvas")?.focus?.({ preventScroll: true });
+        return;
+      }
+      if (bounceLiveRef.current && e.key === "Enter" &&
+          !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey &&
+          !e.isComposing && !e.repeat &&
+          !e.target?.isContentEditable &&
+          !e.target?.closest?.("input, textarea, select, button, a, [role=combobox], [role=slider], [role=menu], [role=listbox], [role=dialog]")) {
+        const visibleModal = Array.from(document.querySelectorAll(".MuiModal-root")).some(
+          (el) => el.getClientRects().length && getComputedStyle(el).visibility !== "hidden"
+        );
+        const input = document.getElementById("speechInput");
+        if (!visibleModal && input && !input.disabled && input.getClientRects().length) {
+          e.preventDefault();
+          input.focus();
+          return;
+        }
+      }
       handleGameEscape(e, {
         replyPending: Boolean(replyTargetRef.current),
         cancelReply: () => setReplyTarget(null),
@@ -694,7 +855,9 @@ export default function Game(props) {
   // game only reports that it left, whether by the player's action or because
   // the server ended the game.
   useEffect(() => {
-    if (leave && props.onLeave) props.onLeave();
+    if (leave && props.onLeave) {
+      props.onLeave({ returnToLobby: leaveCauseRef.current === "server" });
+    }
   }, [leave, props.onLeave]);
 
   // Warn before a reload or tab close while a game is in progress. In-app
@@ -881,11 +1044,18 @@ export default function Game(props) {
     const pathSocketHost = usePageHost
       ? window.location.host
       : configuredSocketHost;
+    // A path-routed socket shares the page's scheme. https pages (such as a
+    // tailnet proxy) must use wss or the browser blocks the connection.
+    const pathProtocol = pathSocketProtocol({
+      locationProtocol: window.location.protocol,
+      usePageHost,
+      configuredProtocol: import.meta.env.REACT_APP_SOCKET_PROTOCOL,
+    });
 
     if (import.meta.env.REACT_APP_USE_PORT === "true")
       socketURL = `${import.meta.env.REACT_APP_SOCKET_PROTOCOL}://${socketHost}:${port}`;
     else
-      socketURL = `${import.meta.env.REACT_APP_SOCKET_PROTOCOL}://${
+      socketURL = `${pathProtocol}://${
         import.meta.env[`REACT_APP_SOCKET_URI_${port}`] || pathSocketHost
       }/${port}`;
 
@@ -925,6 +1095,7 @@ export default function Game(props) {
 
       function onKeydown(e) {
         if (!activeRef.current) return;
+        if (bounceLiveRef.current) return;
         redirectTypingToChat(e);
       }
 
@@ -935,17 +1106,22 @@ export default function Game(props) {
 
         stopAudio();
       };
-    } else {
+    }
+  }, [review]);
+
+  useEffect(() => {
+    if (!review) return;
+    function loadReview() {
       document.title = `Review Game ${gameId} | UltiMafia`;
 
       axios
-        .get(`/api/game/${gameId}/review/data`)
+        .get(`/api/game/${gameId}/review/data`, { signal: request.signal })
         .then((res) => {
+          if (request.signal.aborted) return;
           var data = res.data;
 
           if (data.broken) {
-            setLeave(true);
-            errorAlert("Game not found.");
+            setReviewProblem("unavailable");
             return;
           }
 
@@ -955,6 +1131,9 @@ export default function Game(props) {
 
           setOptions({
             lobby: data.lobby,
+            // Reviews have no live bounceInit packet. Keep the played
+            // layout here even if its library entry has since changed.
+            ...(data.type === "Bounce" && { gameTypeOptions: JSON.parse(data.gameTypeOptions || "{}") }),
             ranked: data.ranked,
             competitive: data.competitive,
             spectating: data.spectating,
@@ -967,6 +1146,9 @@ export default function Game(props) {
           updateHistory({
             type: "set",
             history: JSON.parse(data.history),
+            spectatorHistory: data.spectatorHistory
+              ? JSON.parse(data.spectatorHistory)
+              : undefined,
           });
 
           var players = {};
@@ -1053,15 +1235,18 @@ export default function Game(props) {
           setLoaded(true);
         })
         .catch((e) => {
-          setLeave(true);
-          if (e?.response?.status === 401) {
-            errorAlert("Please log in to review this game.");
-          } else {
-            errorAlert(e);
-          }
+          if (request.signal.aborted) return;
+          const status = e?.response?.status;
+          setReviewProblem(
+            status === 401 ? "sign-in" : status === 404 ? "unavailable" : "retry"
+          );
         });
     }
-  }, [review]);
+
+    const request = new AbortController();
+    loadReview();
+    return () => request.abort();
+  }, [gameId, review, reviewAttempt]);
 
   useEffect(() => {
     selfRef.current = self;
@@ -1086,6 +1271,7 @@ export default function Game(props) {
         !leave &&
         !finished &&
         !review &&
+        !gameProblem &&
         user.loaded &&
         !sportsmanshipModal.open
       ) {
@@ -1129,12 +1315,17 @@ export default function Game(props) {
       setOptions(options);
     });
 
+    socket.on("hostId", (id) => {
+      setHostId(id);
+    });
+
     socket.on("emojis", (emojis) => {
       setEmojis(emojis);
     });
 
     socket.on("finished", () => {
       setFinished(true);
+      endSessionFromServer();
     });
 
     // Tutorial games have no kudos at all (the server never starts a vote).
@@ -1143,6 +1334,7 @@ export default function Game(props) {
     });
     socket.on("tutorial", (data) => {
       tutorialGameRef.current = true;
+      setTutorialGameId(gameId);
       if (data && data.storyline) tutorialStorylineRef.current = data.storyline;
       setKudos(null);
     });
@@ -1176,6 +1368,10 @@ export default function Game(props) {
         type: "set",
         players,
       });
+    });
+
+    socket.on("hostId", (newHostId) => {
+      setHostId(newHostId);
     });
 
     socket.on("playerJoin", (player) => {
@@ -1420,8 +1616,7 @@ export default function Game(props) {
     socket.on("left", (data) => {
       isSpectatorRef.current = false;
       stopReadyBellRepeatRef.current();
-      if (!noLeaveRef.current) {
-        setLeave(true);
+      if (endSessionFromServer()) {
         siteInfo.hideAllAlerts();
         // The server says why it removed us (e.g. a missed ready check).
         if (data && typeof data.reason === "string") {
@@ -1494,7 +1689,12 @@ export default function Game(props) {
       }
     });
     }, { replay });
-  }, [connected, user.loaded, sportsmanshipModal.open]);
+  }, [
+    connected,
+    user.loaded,
+    sportsmanshipModal.open,
+    gameProblem,
+  ]);
 
   function settingIsTrue(value) {
     return value === true || value === "true";
@@ -1506,23 +1706,34 @@ export default function Game(props) {
       isSpectating ? "?spectate=true" : ""
     }`;
 
-    axios
-      .get(url, { signal: request.signal })
+    const started = isSpectating &&
+      props.takeSpectatorEntry?.(gameId, user.id, request.signal);
+    const response = started || axios.get(url, { signal: request.signal });
+    response
       .then((res) => {
         if (!request.isCurrent()) return;
-        setGameType(res.data.type);
-        setPort(res.data.port);
-        setToken(res.data.token || false);
-        setHostId(res.data.hostId);
+        // React 17 doesn't batch promise callbacks. Publish the complete
+        // connection together so the socket effect sees one consistent set.
+        unstable_batchedUpdates(() => {
+          setGameType(res.data.type);
+          setPort(res.data.port);
+          setToken(res.data.token || false);
+          setHostId(res.data.hostId);
+        });
       })
       .catch((e) => {
         if (!request.isCurrent()) return;
-        var msg = e && e.response && e.response.data;
-        if (msg === "Game not found.") setReview(true);
-        else {
-          setLeave(true);
-          errorAlert(e);
+        const problem = classifyGameConnectError(e);
+        if (problem.kind === "review") {
+          setReview(true);
+          return;
         }
+        if (!loaded) {
+          setGameProblem(problem);
+          return;
+        }
+        setLeave(true);
+        errorAlert(e);
       });
   }
 
@@ -1540,6 +1751,12 @@ export default function Game(props) {
       .then((res) => {
         if (!request.isCurrent()) return;
         const game = res.data;
+        // /info returns a saved record (endTime, no live status) when the
+        // worker has retired the game. Live postgame still needs its socket.
+        if (game.endTime && !game.status) {
+          setReview(true);
+          return;
+        }
         const ranked = !!game.settings?.ranked;
         const competitive = !!game.settings?.competitive;
         const alreadyInGame = user.inGame === gameId;
@@ -1635,8 +1852,53 @@ export default function Game(props) {
     return null;
   }
 
+  // Stay on the game URL until the reload above; redirecting would lose it.
+  if (!sessionIdentityValid && reopeningSession) return null;
   if (leave || !sessionIdentityValid) return props.onLeave ? null : <Navigate to="/play" />;
-  else if (!loaded || stateViewing == null)
+
+  const signInDialog = active && signInOpen && needsSignIn && (
+    <React.Suspense fallback={null}>
+      <GameSignIn
+        asDialog
+        open
+        onClose={() => setSignInOpen(false)}
+      />
+    </React.Suspense>
+  );
+
+  if (reviewProblem) {
+    const problem = reviewProblemContent[reviewProblem];
+    return (
+      <GameStatusScreen
+        problem={problem}
+        onSignIn={() => setSignInOpen(true)}
+        onRetry={() => {
+          setReviewProblem(null);
+          setReviewAttempt((attempt) => attempt + 1);
+        }}
+        onBrowse={() => navigate("/play")}
+      >
+        {signInDialog}
+      </GameStatusScreen>
+    );
+  }
+  if (gameProblem) {
+    const content = gameProblemContent[gameProblem.kind] || gameProblemContent.forbidden;
+    const problem = gameProblem.message
+      ? { ...content, message: gameProblem.message }
+      : content;
+    return (
+      <GameStatusScreen
+        problem={problem}
+        onSignIn={() => setSignInOpen(true)}
+        onRetry={() => setGameProblem(null)}
+        onBrowse={() => navigate("/play")}
+      >
+        {signInDialog}
+      </GameStatusScreen>
+    );
+  }
+  if (!loaded || stateViewing == null)
     return (
       <div className="game">
         <SportsmanshipJoinModal
@@ -1670,6 +1932,7 @@ export default function Game(props) {
       players: players,
       updatePlayers: updatePlayers,
       options: options,
+      isTutorial: tutorialGameId === gameId,
       spectatorCount: spectatorCount,
       lastWill: lastWill,
       emojis: emojis,
@@ -1685,6 +1948,9 @@ export default function Game(props) {
       setSpeechFilters: setSpeechFilters,
       speechFilterOpen,
       setSpeechFilterOpen,
+      speechSearchStatus,
+      setSpeechSearchStatus,
+      speechSearchStepRef,
       isolationEnabled,
       setIsolationEnabled,
       isolatedPlayers,
@@ -1760,6 +2026,7 @@ export default function Game(props) {
               {gameType === "Spot It" && <SpotItGame />}
               {gameType === "Battleship" && <BattleshipGame />}
               {gameType === "Chess" && <ChessGame />}
+              {gameType === "Bounce" && <BounceGame />}
             </RosterTypingProvider>
           </Box>
         </Stack>
@@ -2022,16 +2289,22 @@ export function TopBar({ forceShow = false } = {}) {
     >
       {game.review && (
         <Tooltip title="Archive">
-          <IconButton size="large" onClick={onArchiveGameClick}>
-            <img src={lore} alt="Archive" />
+          <IconButton size="large" aria-label="Archive" onClick={onArchiveGameClick}>
+            <UiIcon
+              name="archive"
+              sx={{ color: theme.palette.getContrastText(theme.palette.secondary.main) }}
+            />
           </IconButton>
         </Tooltip>
       )}
 
       {game.dev && game.history.currentState == -1 && (
         <Tooltip title="Fill">
-          <IconButton size="large" onClick={onTestClick}>
-            <img src={poison} alt="Fill" />
+          <IconButton size="large" aria-label="Fill" onClick={onTestClick}>
+            <UiIcon
+              name="robot"
+              sx={{ color: theme.palette.getContrastText(theme.palette.secondary.main) }}
+            />
           </IconButton>
         </Tooltip>
       )}
@@ -2039,7 +2312,7 @@ export function TopBar({ forceShow = false } = {}) {
       {!isPhoneDevice && (
         <Button
           onClick={game.onLeaveGameClick}
-          startIcon={<img src={exit} alt="Leave" />}
+          startIcon={<UiIcon name="logout" size={20} />}
         >
           Leave
         </Button>
@@ -2416,6 +2689,7 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
     stateViewing,
     updateHistory,
     settings,
+    review,
     speechFilters: filters,
     spectators,
   } = game;
@@ -2431,6 +2705,35 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
   const winners = stateInfo ? stateInfo.winners : null;
   const selTab = stateInfo && stateInfo.selTab;
 
+  const reviewSpectatorHistory = review ? history.spectatorHistory : undefined;
+  const reviewSpectatorMessages = useMemo(() => {
+    if (!reviewSpectatorHistory) return [];
+    return Object.entries(reviewSpectatorHistory)
+      .flatMap(([state, meetings]) =>
+        Object.values(meetings).flatMap((meeting) =>
+          mergeSpectatorChat([], meeting).map((message) => ({
+            ...message,
+            transcriptState: state,
+          }))
+        )
+      )
+      .sort((a, b) => a.time - b.time);
+  }, [reviewSpectatorHistory]);
+  // Share lookup data with the existing quote/reply renderer, without adding
+  // spectator meetings to the phase tabs or the normal combined transcript.
+  const quoteHistory = useMemo(() => {
+    if (!reviewSpectatorHistory) return history;
+    const states = { ...history.states };
+    for (const [state, meetings] of Object.entries(reviewSpectatorHistory)) {
+      const original = states[state];
+      if (original) {
+        states[state] = { ...original, meetings: { ...original.meetings, ...meetings } };
+      }
+    }
+    return { ...history, states };
+  }, [history, reviewSpectatorHistory]);
+  const [viewSpectatorChat, setViewSpectatorChat] = useState(false);
+  const showingSpectatorChat = viewSpectatorChat && reviewSpectatorMessages.length > 0;
   const [speechInput, setSpeechInput] = useState("");
   const [autoScroll, setAutoScrollState] = useState(true);
   const [mouseMoved, setMouseMoved] = useState(false);
@@ -2442,7 +2745,7 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
   const [quoteJump, setQuoteJump] = useState(null);
   const quoteJumpRef = useRef(null);
   const onQuoteJump = useCallback((quote) => {
-    const sourceState = history.states[quote.fromState];
+    const sourceState = quoteHistory.states[quote.fromState];
     const sourceMeeting = sourceState?.meetings?.[quote.fromMeetingId];
     const sourceMessage = sourceMeeting?.messages?.find(
       (entry) => entry.id === quote.messageId
@@ -2456,10 +2759,15 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
     const sourceSpectatorChat = findSpectatorChatMeeting(sourceState.meetings, isSpectator);
     const sourceTab = sourceTabs.find((meeting) => meeting.id === quote.fromMeetingId);
     const spectatorSource = sourceSpectatorChat?.id === quote.fromMeetingId;
-    if (!singleState && !sourceTab && !spectatorSource) {
+    const reviewSpectatorSource = Boolean(
+      reviewSpectatorHistory?.[quote.fromState]?.[quote.fromMeetingId]
+    );
+    if (!singleState && !sourceTab && !spectatorSource && !reviewSpectatorSource) {
       return;
     }
+    setViewSpectatorChat(reviewSpectatorSource);
     const target = {
+      reviewSpectatorSource,
       state: String(quote.fromState),
       meeting: String(quote.fromMeetingId),
       message: String(quote.messageId),
@@ -2468,11 +2776,11 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
     quoteJumpRef.current = target;
     setQuoteJump(target);
     setAutoScroll(false);
-    if (!singleState) {
+    if (!singleState && !reviewSpectatorSource) {
       updateHistory({ type: "selTab", state: quote.fromState, meetingId: target.tab });
       game.updateStateViewing({ type: "set", stateNum: Number(quote.fromState) });
     }
-  }, [history, isSpectator, singleState, updateHistory, game.updateStateViewing]);
+  }, [quoteHistory, reviewSpectatorHistory, isSpectator, singleState, updateHistory, game.updateStateViewing]);
 
   const speechMeetings = getSpeechMeetings(meetings);
   const spectatorChatMeeting = findSpectatorChatMeeting(meetings, isSpectator);
@@ -2491,6 +2799,7 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
   }
 
   function onTabChange(event, newValue) {
+    setViewSpectatorChat(false);
     updateHistory({
       type: "selTab",
       state: stateViewing,
@@ -2624,20 +2933,24 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
     isPregame: history.currentState == -1,
   });
   const canSpeak =
-    !!speechTarget.meetingId && stateViewing === history.currentState;
+    !showingSpectatorChat && !!speechTarget.meetingId && stateViewing === history.currentState;
   const referenceDestination = stateViewing === history.currentState
     ? speechTarget.meetingId
     : getCurrentSpeechTarget(history, isSpectator).meetingId;
 
   const messages = useMemo(() => {
     var messageData;
-    if (singleState) {
+    if (showingSpectatorChat) {
+      messageData = filterTranscriptMessages(
+        reviewSpectatorMessages, players, spectators, filters, quoteHistory
+      );
+    } else if (singleState) {
       messageData = filterTranscriptMessages(
         getAllMessagesToDisplay(history),
         players,
         spectators,
         filters,
-        history
+        quoteHistory
       );
     } else {
       messageData = getMessagesToDisplay(
@@ -2646,7 +2959,7 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
         obituaries,
         winners,
         stateViewing,
-        history,
+        quoteHistory,
         selTab,
         players,
         settings,
@@ -2672,11 +2985,13 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
       );
       previousMessage = message;
 
+      const messageState = message.transcriptState ??
+        (singleState ? message.fromState : stateViewing);
       return (
         <Message
           message={message}
           review={game.review}
-          history={history}
+          history={quoteHistory}
           players={players}
           self={game.self}
           isSpectator={game.isSpectator}
@@ -2686,8 +3001,8 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
               ? rowStateClass(stateViewing)
               : stateViewing
           }
-          meetingState={singleState ? message.fromState : stateViewing}
-          sourceState={singleState ? message.fromState : stateViewing}
+          meetingState={messageState}
+          sourceState={messageState}
           onQuoteJump={onQuoteJump}
           key={message.id || message.messageId + message.time || i}
           onMessageQuote={referenceDestination && game.onMessageQuote
@@ -2707,6 +3022,9 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
     });
   }, [
     history,
+    quoteHistory,
+    reviewSpectatorMessages,
+    showingSpectatorChat,
     meetings,
     alerts,
     obituaries,
@@ -2733,8 +3051,8 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
   ]);
 
   useEffect(() => {
-    if (!quoteJump) return;
-    if (!singleState &&
+    if (!quoteJump || showingSpectatorChat !== quoteJump.reviewSpectatorSource) return;
+    if (!showingSpectatorChat && !singleState &&
         (String(stateViewing) !== quoteJump.state || selTab !== quoteJump.tab)) return;
     setAutoScroll(false);
     const container = speechDisplayRef.current;
@@ -2776,7 +3094,7 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
     };
     finish();
     return () => cancelAnimationFrame(frame);
-  }, [quoteJump, singleState, stateViewing, selTab, messages, windowed]);
+  }, [quoteJump, showingSpectatorChat, singleState, stateViewing, selTab, messages, windowed]);
 
   // Typing and unrelated game updates must not repeatedly measure the entire
   // transcript. Cancel pending work when the user scrolls away or changes tabs.
@@ -2830,7 +3148,7 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
   // Server rows (alerts, obituaries, winners) survive a speech filter, so the
   // transcript is not necessarily empty when no speech matches. Count only
   // speech rows to decide whether to explain the sparse chat.
-  const hasSpeechRows = messages.some((row) => {
+  const isSpeechRow = (row) => {
     const message = row?.props?.message;
     return (
       message &&
@@ -2838,7 +3156,69 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
       !message.winners &&
       !message.obituaries
     );
+  };
+  const hasSpeechRows = messages.some(isSpeechRow);
+
+  // Message Search: the speech rows left by the filters, in transcript order.
+  // The panel's arrows step through them and scroll each into view the same
+  // way a quote jump does.
+  const [searchCursor, setSearchCursor] = useState(null);
+  const searchMatches = useMemo(() => {
+    if (!filterActive) return [];
+    return messages
+      .filter((row) => isSpeechRow(row) && row.props.message.id != null)
+      .map((row) => ({
+        message: String(row.props.message.id),
+        meeting: String(row.props.message.meetingId),
+        state: String(row.props.sourceState ?? row.props.stateViewing),
+      }));
+  }, [messages, filterActive]);
+  const searchPosition =
+    searchCursor == null
+      ? -1
+      : searchMatches.findIndex((match) => match.message === searchCursor);
+
+  function stepSearch(direction) {
+    const count = searchMatches.length;
+    if (!count) return;
+    const next =
+      searchPosition < 0
+        ? direction > 0
+          ? 0
+          : count - 1
+        : (searchPosition + direction + count) % count;
+    const match = searchMatches[next];
+    const target = { ...match, tab: selTab };
+    setSearchCursor(match.message);
+    quoteJumpRef.current = target;
+    setQuoteJump(target);
+    setAutoScroll(false);
+  }
+
+  useEffect(() => {
+    setSearchCursor(null);
+  }, [filterFrom, filterContains]);
+
+  const { setSpeechSearchStatus, speechSearchStepRef } = game;
+  useEffect(() => {
+    if (!speechSearchStepRef) return undefined;
+    speechSearchStepRef.current = stepSearch;
+    return () => {
+      speechSearchStepRef.current = null;
+    };
   });
+  useEffect(() => {
+    const count = searchMatches.length;
+    setSpeechSearchStatus?.((prev) =>
+      prev.count === count && prev.position === searchPosition
+        ? prev
+        : { count, position: searchPosition }
+    );
+  }, [searchMatches.length, searchPosition, setSpeechSearchStatus]);
+  useEffect(
+    () => () => setSpeechSearchStatus?.({ count: 0, position: -1 }),
+    [setSpeechSearchStatus]
+  );
   const filterEmpty = filterActive && !hasSpeechRows;
   const filterEmptyText =
     filterFrom && filterContains
@@ -2859,7 +3239,7 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
         }}
       >
         <Tabs
-          value={selTab || false}
+          value={showingSpectatorChat ? false : selTab || false}
           onChange={onTabChange}
           sx={{
             flexGrow: 1,
@@ -2890,6 +3270,22 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
           )}
         </Tabs>
 
+        {reviewSpectatorMessages.length > 0 && (
+          <Button
+            size="small"
+            aria-pressed={showingSpectatorChat}
+            variant={showingSpectatorChat ? "outlined" : "text"}
+            onClick={() => {
+              setQuoteJump(null);
+              quoteJumpRef.current = null;
+              setAutoScroll(false);
+              setViewSpectatorChat(!showingSpectatorChat);
+            }}
+            sx={{ flexShrink: 0, textTransform: "none" }}
+          >
+            Spectator Chat
+          </Button>
+        )}
         <Box sx={{ flexShrink: 0, ml: 1 }}>
           <Timer />
         </Box>
@@ -2910,7 +3306,9 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
           </div>
         )}
         {windowed ? <WindowedTranscript
-          key={JSON.stringify([singleState, stateViewing, selTab, settings.messageLayout])}
+          key={JSON.stringify(showingSpectatorChat
+            ? ["spectator", settings.messageLayout]
+            : [singleState, stateViewing, selTab, settings.messageLayout])}
           rows={messages}
           speechDisplayRef={speechDisplayRef}
           onScroll={onSpeechScroll}
@@ -2918,6 +3316,7 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
           startAtEnd={!game.review && (singleState || stateViewing === history.currentState)}
           paddingStart={isPhoneDevice && !singleState ? 60 : 0}
         /> : <div
+          key={showingSpectatorChat ? "spectator" : "game"}
           className="speech-display"
           data-name-animation-viewport
           style={{ paddingTop: isPhoneDevice && !singleState ? 60 : undefined }}
@@ -3354,8 +3753,9 @@ function ReplyReference(props) {
   const theme = useTheme();
   const accessibleNameColors = user.settings?.accessibleNameColors;
   const sender = reply.sender;
+  const senderAnonymous = sender?.anonId !== undefined;
 
-  let nameColor = sender && sender.anonId === undefined ? reply.nameColor : "";
+  let nameColor = sender && !senderAnonymous ? reply.nameColor : "";
   if (Object.keys(nameColor ?? {}).length === 2)
     nameColor = nameColor["darkTheme"];
   const rawNameColor = nameColor && nameColor !== "" ? nameColor : null;
@@ -3397,10 +3797,8 @@ function ReplyReference(props) {
     setTimeout(() => row.classList.remove("reply-jump-highlight"), 1600);
   }
 
-  let className = `reply-reference reply-reference-${dense ? "dense" : layout === "defaultLarge" ? "large" : "default"}`;
-  if (dense && timestamps) className += " reply-reference-timestamps";
-
-  return (
+  const className = `reply-reference reply-reference-${dense ? "dense" : layout === "defaultLarge" ? "large" : "default"}`;
+  const reference = (
     <div
       className={className}
       title={`Replying to ${reply.senderName}`}
@@ -3413,20 +3811,28 @@ function ReplyReference(props) {
       <span className="reply-reference-sender">
         {sender ? (
           <NameWithAvatar
-            id={sender.userId}
-            avatarId={sender.anonId === undefined ? sender.userId : sender.anonId}
+            id={senderAnonymous ? undefined : sender.userId}
+            avatarId={senderAnonymous ? sender.anonId : sender.userId}
             name={sender.name}
             avatar={sender.avatar}
-            isSquare={sender.avatarShape === "square"}
+            isSquare={!senderAnonymous && sender.avatarShape === "square"}
             color={color}
             nameColorSwatch={
               accessibleNameColors && rawNameColor ? rawNameColor : undefined
             }
-            nameFont={sender.nameFont}
-            animatedNameColor={sender.animatedNameColor}
-            nameGradientColorA={sender.nameGradientColorA}
-            nameGradientColorB={sender.nameGradientColorB}
-            nameGradientColorC={sender.nameGradientColorC}
+            nameFont={senderAnonymous ? undefined : sender.nameFont}
+            animatedNameColor={
+              senderAnonymous ? undefined : sender.animatedNameColor
+            }
+            nameGradientColorA={
+              senderAnonymous ? undefined : sender.nameGradientColorA
+            }
+            nameGradientColorB={
+              senderAnonymous ? undefined : sender.nameGradientColorB
+            }
+            nameGradientColorC={
+              senderAnonymous ? undefined : sender.nameGradientColorC
+            }
             noLink
             small
           />
@@ -3458,6 +3864,10 @@ function ReplyReference(props) {
       </span>
     </div>
   );
+
+  return dense && timestamps ? (
+    <div className="reply-reference-timestamps">{reference}</div>
+  ) : reference;
 }
 
 const MessageRow = React.memo(function MessageRow(props) {
@@ -3644,7 +4054,7 @@ const MessageRow = React.memo(function MessageRow(props) {
       contentClass += "party ";
     } else if (
       player.anonId == undefined &&
-      player.isBirthday === true
+      (player.isBirthday === true || player.name === "Rainbow")
     ) {
       contentClass += " party ";
     } else if (playerFiddled) {
@@ -3665,14 +4075,15 @@ const MessageRow = React.memo(function MessageRow(props) {
   let avatarId;
   let nameColor = message.nameColor;
   let textColor = message.textColor;
+  const playerAnonymous = player?.anonId !== undefined;
 
   if (player !== undefined) {
     if (Object.keys(textColor ?? {}).length === 2) {
       textColor = textColor["darkTheme"];
     }
 
-    avatarId = player.anonId === undefined ? player.userId : player.anonId;
-    if (player.anonId !== undefined) {
+    avatarId = playerAnonymous ? player.anonId : player.userId;
+    if (playerAnonymous) {
       nameColor = "";
     }
 
@@ -3840,11 +4251,11 @@ const MessageRow = React.memo(function MessageRow(props) {
               <NameWithAvatar
                 dead={playerDead && props.stateViewing > 0}
                 ripAvatar={isGraveyardMessage}
-                id={player.userId}
+                id={playerAnonymous ? undefined : player.userId}
                 avatarId={avatarId}
                 name={player.name}
                 avatar={player.avatar}
-                isSquare={player.avatarShape === "square"}
+                isSquare={!playerAnonymous && player.avatarShape === "square"}
                 color={resolveDisplayNameColor({
                   accessibleNameColors,
                   ignoreTextColor: user.settings?.ignoreTextColor,
@@ -3855,11 +4266,19 @@ const MessageRow = React.memo(function MessageRow(props) {
                 nameColorSwatch={
                   accessibleNameColors && rawNameColor ? rawNameColor : undefined
                 }
-                nameFont={player.nameFont}
-                animatedNameColor={player.animatedNameColor}
-                nameGradientColorA={player.nameGradientColorA}
-                nameGradientColorB={player.nameGradientColorB}
-                nameGradientColorC={player.nameGradientColorC}
+                nameFont={playerAnonymous ? undefined : player.nameFont}
+                animatedNameColor={
+                  playerAnonymous ? undefined : player.animatedNameColor
+                }
+                nameGradientColorA={
+                  playerAnonymous ? undefined : player.nameGradientColorA
+                }
+                nameGradientColorB={
+                  playerAnonymous ? undefined : player.nameGradientColorB
+                }
+                nameGradientColorC={
+                  playerAnonymous ? undefined : player.nameGradientColorC
+                }
                 noLink
                 small={smallAvatar}
                 absoluteLeftAvatarPx={absoluteLeftAvatarPx}
@@ -3890,7 +4309,7 @@ const MessageRow = React.memo(function MessageRow(props) {
               {message.spectatorChat && (
                 <span
                   className="spectator-chat-tag"
-                  title="Spectator chat: only spectators can see this"
+                  title={props.review ? "Spectator chat" : "Spectator chat: only spectators can see this"}
                 >
                   <i className="fas fa-eye" /> Spectator
                 </span>
@@ -3936,7 +4355,7 @@ const MessageRow = React.memo(function MessageRow(props) {
               {message.spectatorChat && (
                 <span
                   className="spectator-chat-tag"
-                  title="Spectator chat: only spectators can see this"
+                  title={props.review ? "Spectator chat" : "Spectator chat: only spectators can see this"}
                 >
                   <i className="fas fa-eye" /> Spectator
                 </span>
@@ -3975,6 +4394,7 @@ const MessageRow = React.memo(function MessageRow(props) {
           )}
         </div>
       </div>
+      {swipeToReply && <span className="reply-swipe-cue fas fa-reply" aria-hidden="true" />}
       {!isPhoneDevice && !isRightAligned && (
         <div
           className="pin-button-wrapper"
@@ -4392,6 +4812,20 @@ function SpeechInput(props) {
     if (e.key !== "Tab" || e.shiftKey) completionRef.current = null;
     if (isSpeakCooldownActive) return;
 
+    const bounceLive =
+      game.gameType === "Bounce" && !game.finished && game.history.currentState >= 0;
+    const returnFocusToBounce = (target) => {
+      if (!bounceLive) return;
+      target?.blur?.();
+      document.querySelector(".bounce-canvas")?.focus?.({ preventScroll: true });
+    };
+
+    if (e.key === "Enter" && !e.shiftKey && bounceLive && !speechInput.length) {
+      e.preventDefault();
+      returnFocusToBounce(e.target);
+      return;
+    }
+
     if (e.key === "Enter" && selTab && speechInput.length) {
       setLastTyped(0);
       if (replyTarget?.deliveryMeetingId != null &&
@@ -4470,6 +4904,10 @@ function SpeechInput(props) {
         if (isCommand) {
           setSpeechInput("");
         }
+      }
+      if (!e.shiftKey && bounceLive) {
+        e.preventDefault();
+        returnFocusToBounce(e.target);
       }
     } else if (e.key === "Tab" && !e.shiftKey) {
       // Tab completes a name; Shift+Tab leaves the chat box as usual (back
@@ -4652,6 +5090,7 @@ export function SideMenu({
   expanded,
   onChange,
   isAccordionMenu = false,
+  mountOnEnter = false,
   defaultExpanded = false,
   disabled = false,
   contentPadding = "8px 16px",
@@ -4692,6 +5131,7 @@ export function SideMenu({
       className={`side-menu ${scrollable ? "scrollable" : ""}`}
       defaultExpanded={defaultExpanded}
       expanded={expanded}
+      slotProps={{ transition: { mountOnEnter } }}
       disableGutters
       onChange={handleToggle}
       disabled={disabled}
@@ -4738,6 +5178,7 @@ export function PlayerRows({ players, className = "", renderMarker, renderRowEnd
     isolatedPlayers,
     readyCheckInfo,
     kudos,
+    hostId,
   } = game;
   const kudosIds = kudosAwardedIds(kudos);
 
@@ -4840,6 +5281,15 @@ export function PlayerRows({ players, className = "", renderMarker, renderRowEnd
             </Box>
           );
         })()}
+        {hostId && player.userId === hostId && (
+          <Tooltip title="Host" arrow>
+            <i
+              className="fas fa-crown"
+              aria-label="Host"
+              style={{ color: "#FFD700", fontSize: "16px", marginLeft: "6px", flexShrink: 0 }}
+            />
+          </Tooltip>
+        )}
         {readyCheck && (
           <Box sx={{ marginLeft: "auto", display: "flex", alignItems: "center" }}>
             {isReady ?
@@ -5645,6 +6095,24 @@ function ActionSelect(props) {
     onVote(sel);
   }
 
+  // A hidden target is still a vote. Unvoting a single-target meeting does
+  // not require revealing or reselecting that target in the dropdown.
+  // This per-player flag is computed before anonymous vote IDs are serialized.
+  const hasOwnVote = meeting.playerHasVoted;
+  const showUnvote = !meeting.multi && hasOwnVote;
+  const canUnvote =
+    showUnvote &&
+    !notClickable &&
+    meeting.canUnvote &&
+    !meeting.noUnvote &&
+    !(meeting.instant && !meeting.instantButChangeable) &&
+    !game.isTutorial;
+
+  function onUnvote() {
+    if (!canUnvote) return;
+    props.socket.send("unvote", { meetingId: meeting.id });
+  }
+
   useEffect(() => {
     if (notClickable && meeting.hideAfterVote) {
       setSelectVisible(false);
@@ -5819,6 +6287,18 @@ function ActionSelect(props) {
           anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
           transformOrigin={{ vertical: "top", horizontal: "left" }}
         />
+        {showUnvote && (
+          <Button
+            type="button"
+            size="small"
+            disabled={!canUnvote}
+            onClick={onUnvote}
+            aria-label={`Unvote ${meeting.actionName}`}
+            sx={{ ml: 1, flexShrink: 0 }}
+          >
+            Unvote
+          </Button>
+        )}
       </Box>
 
       <Box className="votes" sx={{ width: "100%" }}>
@@ -6201,17 +6681,6 @@ function ActionImageButtons(props) {
   for (let playerId in votes)
     votes[playerId] = getTargetDisplay(votes[playerId], meeting, props.players);
 
-  const selectedStyle = {
-    border: "2px solid #999",
-    backgroundColor: "#f0f0f0",
-    boxSizing: "border-box",
-  };
-
-  const unselectedStyle = {
-    border: "2px solid transparent",
-    boxSizing: "border-box",
-  };
-
   const imgContainerStyle = {
     width: "30px",
     height: "30px",
@@ -6230,22 +6699,32 @@ function ActionImageButtons(props) {
     var targetDisplay = getTargetDisplay(target, meeting, props.players);
     const isSelected = selectedTarget === target;
     return (
-      <button
-        type="button"
-        className="btn btn-theme"
+      <Button
+        variant="contained"
+        color="primary"
         key={target}
         onClick={() => handleClick(target)}
         aria-pressed={isSelected}
-        style={isSelected ? selectedStyle : unselectedStyle}
+        sx={{
+          mt: "10px",
+          p: "5px",
+          minWidth: 0,
+          border: "2px solid",
+          borderColor: isSelected ? "#999" : "transparent",
+          backgroundColor: isSelected ? "#f0f0f0" : undefined,
+          "&:hover": isSelected
+            ? { backgroundColor: "#f0f0f0" }
+            : undefined,
+        }}
       >
         <div style={imgContainerStyle}>
           <img
             src={emoteMap[targetDisplay]}
             alt={targetDisplay}
-            className="action-icon"
+            className="action-icon pixel-art"
           />
         </div>
-      </button>
+      </Button>
     );
   });
 
@@ -6270,17 +6749,6 @@ function PlayingCardButtons(props) {
   for (let playerId in votes)
     votes[playerId] = getTargetDisplay(votes[playerId], meeting, props.players);
 
-  const selectedStyle = {
-    border: "2px solid #999",
-    backgroundColor: "#f0f0f0",
-    boxSizing: "border-box",
-  };
-
-  const unselectedStyle = {
-    border: "2px solid transparent",
-    boxSizing: "border-box",
-  };
-
   const imgContainerStyle = {
     width: "43px",
     height: "59px",
@@ -6302,18 +6770,28 @@ function PlayingCardButtons(props) {
       (votes[meeting.members[0].id] &&
         votes[meeting.members[0].id].includes(target));
     return (
-      <button
-        type="button"
-        className="btn btn-theme"
+      <Button
+        variant="contained"
+        color="primary"
         key={target}
         onClick={() => handleClick(target)}
         aria-pressed={isSelected}
-        style={isSelected ? selectedStyle : unselectedStyle}
+        sx={{
+          mt: "10px",
+          p: "5px",
+          minWidth: 0,
+          border: "2px solid",
+          borderColor: isSelected ? "#999" : "transparent",
+          backgroundColor: isSelected ? "#f0f0f0" : undefined,
+          "&:hover": isSelected
+            ? { backgroundColor: "#f0f0f0" }
+            : undefined,
+        }}
       >
         <div style={imgContainerStyle}>
           <div className={`card ${`c${targetDisplay}`}`}></div>
         </div>
-      </button>
+      </Button>
     );
   });
 
@@ -6875,7 +7353,7 @@ function SettingsForm({ handleClose = null, onLeave = null }) {
       {onLeave && (
         <Button
           onClick={onLeave}
-          startIcon={<img src={exit} alt="Leave" />}
+          startIcon={<UiIcon name="logout" size={20} />}
           sx={{
             flex: "1",
           }}
@@ -6909,6 +7387,7 @@ export function SettingsMenu() {
     <SideMenu
       title="Settings"
       isAccordionMenu
+      mountOnEnter
       scrollable
       content={<SettingsForm handleClose={handleClose} />}
       expanded={expanded}
@@ -7002,9 +7481,9 @@ function FirstGameModal(props) {
   );
 
   const modalFooter = (
-    <button type="button" className="btn btn-theme" onClick={cancel}>
+    <Button type="button" variant="contained" onClick={cancel}>
       Close
-    </button>
+    </Button>
   );
 
   function cancel() {
@@ -7033,9 +7512,14 @@ export function SpeechFilter() {
     setSpeechFilters: setFilters,
     speechFilterOpen,
     setSpeechFilterOpen,
+    speechSearchStatus,
+    speechSearchStepRef,
     players,
     spectators,
   } = game;
+  const searchCount = speechSearchStatus?.count || 0;
+  const searchPosition = speechSearchStatus?.position ?? -1;
+  const stepSearch = (direction) => speechSearchStepRef?.current?.(direction);
 
   const containsRef = useRef(null);
   const focusOnOpen = useRef(false);
@@ -7112,26 +7596,57 @@ export function SpeechFilter() {
     <SideMenu
       title={
         <span>
-          Speech Filters
+          Message Search
           {filterActive && (
             <span className="speech-filter-status">Filtered</span>
           )}
         </span>
       }
       isAccordionMenu
+      mountOnEnter
       expanded={Boolean(speechFilterOpen)}
       onChange={() => setSpeechFilterOpen(!speechFilterOpen)}
       content={
         <div className="speech-filters">
-          <div className="speech-filter-isolate">
+          <div className="speech-search-row">
             <input
-              id="isolateMessagesCheckbox"
-              type="checkbox"
-              checked={Boolean(isolationEnabled)}
-              onChange={toggleIsolationEnabled}
+              ref={containsRef}
+              type="text"
+              placeholder="Contains"
+              value={filters?.contains || ""}
+              onChange={(e) => onFilter("contains", e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter") return;
+                e.preventDefault();
+                stepSearch(e.shiftKey ? -1 : 1);
+              }}
             />
-            <label htmlFor="isolateMessagesCheckbox"> Isolate messages</label>
+            <IconButton
+              size="small"
+              aria-label="Previous match"
+              title="Previous match (Shift+Enter)"
+              disabled={!searchCount}
+              onClick={() => stepSearch(-1)}
+            >
+              <i className="fas fa-chevron-up" />
+            </IconButton>
+            <IconButton
+              size="small"
+              aria-label="Next match"
+              title="Next match (Enter)"
+              disabled={!searchCount}
+              onClick={() => stepSearch(1)}
+            >
+              <i className="fas fa-chevron-down" />
+            </IconButton>
           </div>
+          {searchCount > 0 && (
+            <div className="speech-search-count" role="status">
+              {searchPosition < 0
+                ? `${searchCount} ${searchCount === 1 ? "match" : "matches"}`
+                : `${searchPosition + 1} of ${searchCount}`}
+            </div>
+          )}
           <Autocomplete
             size="small"
             options={fromOptions}
@@ -7160,13 +7675,15 @@ export function SpeechFilter() {
               />
             )}
           />
-          <input
-            ref={containsRef}
-            type="text"
-            placeholder="Contains"
-            value={filters?.contains || ""}
-            onChange={(e) => onFilter("contains", e.target.value)}
-          />
+          <div className="speech-filter-isolate">
+            <input
+              id="isolateMessagesCheckbox"
+              type="checkbox"
+              checked={Boolean(isolationEnabled)}
+              onChange={toggleIsolationEnabled}
+            />
+            <label htmlFor="isolateMessagesCheckbox"> Isolate messages</label>
+          </div>
           {filterActive && (
             <Button
               variant="text"
@@ -7313,7 +7830,11 @@ export function useHistoryReducer() {
           var stateIds = Object.keys(action.history)
             .map((a) => parseInt(a))
             .sort((a, b) => a - b);
-          const newHistory = { states: action.history, pausedActions: [] };
+          const newHistory = {
+            states: action.history,
+            pausedActions: [],
+            spectatorHistory: action.spectatorHistory,
+          };
 
           if (stateIds[0] == -2) newHistory.currentState = -2;
           else newHistory.currentState = stateIds[stateIds.length - 1];

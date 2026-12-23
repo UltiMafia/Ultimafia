@@ -33,6 +33,15 @@
   cursor: pointer;
 }
 
+.item,
+.modifier,
+.gamesetting,
+.role,
+.digit {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
 .item {
   width: 1rem;
   height: 1rem;
@@ -40,7 +49,6 @@
 
   background-size: 100% 100%;
   background-image: url("/src/images/modifiers/unknown-modifier.png");
-  image-rendering: crisp-edges;
 }
 
 .modifier {
@@ -50,7 +58,6 @@
 
   background-size: 100% 100%;
   background-image: url("/src/images/modifiers/unknown-modifier.png");
-  image-rendering: crisp-edges;
 }
 
 .gamesetting {
@@ -62,7 +69,6 @@
 
   background-size: 100% 100%;
   background-image: url("/src/images/modifiers/unknown-modifier.png");
-  image-rendering: crisp-edges;
 }
 
 .role-count-wrap {
@@ -88,7 +94,6 @@
 
   background-size: 100% 100%;
   background-image: url("/src/images/roles/01-default-tall.png");
-  image-rendering: crisp-edges;
 }
 
 .role.large {
@@ -105,7 +110,6 @@
   height: 1rem;
   background-size: 100% 100%;
   background-image: url("/src/images/modifiers/modified-twice.png");
-  image-rendering: crisp-edges;
 }
 
 .role.small .modifier-modified-twice {
@@ -121,7 +125,6 @@
   height: 1rem;
   background-size: 100% 100%;
   background-image: url("/src/images/modifiers/modified-thrice.png");
-  image-rendering: crisp-edges;
 }
 
 .role.small .modifier-modified-thrice {
@@ -137,7 +140,6 @@
   height: 1rem;
   background-size: 100% 100%;
   background-image: url("/src/images/modifiers/modified-fourfold.png");
-  image-rendering: crisp-edges;
 }
 
 .role.small .modifier-modified-fourfold {
@@ -153,7 +155,6 @@
   height: 1rem;
   background-size: 100% 100%;
   background-image: url("/src/images/modifiers/modified-quintuple.png");
-  image-rendering: crisp-edges;
 }
 
 .role.small .modifier-modified-quintuple {
@@ -169,7 +170,6 @@
   height: 1rem;
   background-size: 100% 100%;
   background-image: url("/src/images/modifiers/modified-sextuple.png");
-  image-rendering: crisp-edges;
 }
 
 .role.small .modifier-modified-sextuple {
@@ -2016,6 +2016,10 @@
 
 .role-icon-vivid-Mafia-Warlock {
   background-image: url("/src/images/roles/independent/warlock-vivid.png");
+}
+
+.role-icon-vivid-Mafia-Prince {
+  background-image: url("/src/images/roles/independent/prince-vivid.png");
 }
 
 .role-icon-vivid-Mafia-Astrologer {

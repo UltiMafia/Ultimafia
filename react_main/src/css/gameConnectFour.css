@@ -17,12 +17,29 @@
 }
 
 .game .connectFour-board-box {
+  position: relative;
+  isolation: isolate;
   flex: 1 1 0;
   max-width: 70px;
   aspect-ratio: 1;
   margin: 0px;
-  background-image: url("/src/images/ConnectFourBackground.png");
-  background-size: 100% 100%;
+}
+
+.game .connectFour-board-box::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  /* Overlap adjacent tiles by a pixel so fractional sizes don't leave seams.
+     Subtract that extra pixel before sizing the hole (26px radius at 60px). */
+  --hole-radius: calc((100% - 1px) * 26 / 30);
+  background: radial-gradient(
+    circle closest-side,
+    transparent calc(var(--hole-radius) - 0.5px),
+    #1469c3 calc(var(--hole-radius) + 0.5px)
+  );
 }
 
 .game .connectFour-board-box .avatar {

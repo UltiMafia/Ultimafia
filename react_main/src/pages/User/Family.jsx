@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useContext } from "react";
-import { useParams } from "react-router-dom";
-import { ViewNavigate as Navigate } from "hooks/useViewActivity";
+import { Link, useParams } from "react-router-dom";
 import axios from "axios";
 import {
   Grid,
@@ -24,10 +23,11 @@ import { filterProfanity } from "components/Basic";
 import { TextEditor } from "components/Form";
 import { Avatar, NameWithAvatar, MediaEmbed } from "./UserWidgets";
 import Comments from "../Community/Comments";
-import { PageSkeleton } from "components/Skeletons";
+import { FamilySkeleton } from "components/Skeletons";
 import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
 import CustomMarkdown from "components/CustomMarkdown";
 import TrophyCase from "components/TrophyCase";
+import StatusPage from "components/StatusPage";
 import { capitalize } from "utils";
 import { 
   FamilyTreasury, 
@@ -47,6 +47,7 @@ export default function Family() {
   const { familyId } = useParams();
   const [familyLoaded, setFamilyLoaded] = useState(false);
   const [family, setFamily] = useState(null);
+  const [familyProblemState, setFamilyProblemState] = useState(null);
   const [bio, setBio] = useState("");
   const [oldBio, setOldBio] = useState("");
   const [editingBio, setEditingBio] = useState(false);
@@ -64,6 +65,7 @@ export default function Family() {
     axios
       .get(`/api/family/${familyId}/profile`, signal ? { signal } : undefined)
       .then((res) => {
+        setFamilyProblemState(null);
         setFamily(res.data);
         setBio(res.data.bio || "");
         setFamilyLoaded(true);
@@ -77,8 +79,14 @@ export default function Family() {
         ) {
           return;
         }
-        errorAlert(e);
+        const kind = e?.response?.status === 404 ? "not-found" : "retry";
+        setFamily(null);
+        setFamilyProblemState({ familyId, kind });
         setFamilyLoaded(true);
+        document.title =
+          kind === "not-found"
+            ? "Family not found | UltiMafia"
+            : "Couldn't load family | UltiMafia";
       });
   }
 
@@ -91,6 +99,7 @@ export default function Family() {
     if (familyId) {
       setFamilyLoaded(false);
       setFamily(null);
+      setPendingInvite(null);
       const controller = new AbortController();
       loadFamilyProfile(controller.signal);
 
@@ -112,7 +121,7 @@ export default function Family() {
 
       return () => controller.abort();
     }
-  }, [familyId]);
+  }, [familyId, user.id, user.loggedIn]);
 
   // Apply family background to site-wrapper when viewing a family page with custom background
   // This replaces the default diamond pattern background ONLY on the Family page
@@ -243,8 +252,69 @@ export default function Family() {
       .catch(errorAlert);
   }
 
-  if (!familyLoaded) return <PageSkeleton />;
-  if (!family) return <Navigate to="/play" />;
+  const familyProblem =
+    familyProblemState && familyProblemState.familyId === familyId
+      ? familyProblemState.kind
+      : null;
+
+  if (!familyLoaded) return <FamilySkeleton />;
+  if (familyProblem === "not-found") {
+    return (
+      <StatusPage
+        icon="users"
+        title="Family not found"
+        message="We couldn't find a family with that link. It may have been deleted, or the link may be wrong."
+        actions={
+          <Button component={Link} to="/community/families">
+            Browse families
+          </Button>
+        }
+      />
+    );
+  }
+  if (familyProblem === "retry") {
+    return (
+      <StatusPage
+        icon="exclamation-triangle"
+        title="Couldn't load this family"
+        message="Something went wrong while loading this family. Check your connection and try again."
+        actions={
+          <>
+            <Button
+              onClick={() => {
+                setFamilyProblemState(null);
+                setFamilyLoaded(false);
+                loadFamilyProfile();
+              }}
+            >
+              Retry
+            </Button>
+            <Button
+              component={Link}
+              to="/community/families"
+              variant="outlined"
+            >
+              Browse families
+            </Button>
+          </>
+        }
+      />
+    );
+  }
+  if (!family) {
+    return (
+      <StatusPage
+        icon="users"
+        title="Family not found"
+        message="We couldn't find a family with that link. It may have been deleted, or the link may be wrong."
+        actions={
+          <Button component={Link} to="/community/families">
+            Browse families
+          </Button>
+        }
+      />
+    );
+  }
 
   const hasTrophySpotlight = family.perks?.some((p) => p.key === "trophySpotlight" && p.owned);
 
@@ -433,25 +503,22 @@ export default function Family() {
                     >
                       {bio.length}/20,000 characters
                     </Typography>
-                    <div className="buttons">
-                      <div
-                        className="btn btn-theme"
+                    <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
+                      <Button
+                        variant="contained"
                         onClick={onEditBio}
-                        style={{
+                        sx={{
                           opacity: bio.length > 20000 ? 0.5 : 1,
                           cursor:
                             bio.length > 20000 ? "not-allowed" : "pointer",
                         }}
                       >
                         Submit
-                      </div>
-                      <div
-                        className="btn btn-theme-sec"
-                        onClick={onCancelEditBio}
-                      >
+                      </Button>
+                      <Button variant="text" onClick={onCancelEditBio}>
                         Cancel
-                      </div>
-                    </div>
+                      </Button>
+                    </Stack>
                   </>
                 )}
               </div>
@@ -556,7 +623,9 @@ export default function Family() {
             <FamilyTreasury family={family} familyId={familyId} refreshFamilyTools={refreshFamilyTools} />
             <FamilyJoinFee family={family} familyId={familyId} refreshFamilyTools={refreshFamilyTools} />
             <FamilyPerks family={family} familyId={familyId} refreshFamilyTools={refreshFamilyTools} />
-            <FamilyLedger familyId={familyId} refreshKey={ledgerRefreshKey} />
+            {user.loggedIn && (
+              <FamilyLedger familyId={familyId} refreshKey={ledgerRefreshKey} />
+            )}
           </Stack>
         </Grid>
         {isPhoneDevice && (

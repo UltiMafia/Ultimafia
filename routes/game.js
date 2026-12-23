@@ -9,6 +9,7 @@ const utils = require("../lib/Utils");
 const redis = require("../modules/redis");
 const gameLoadBalancer = require("../modules/gameLoadBalancer");
 const { isRoundPlayable } = require("../modules/competitiveTiming");
+const competitiveFortune = require("../modules/competitiveFortune");
 const rehost = require("../modules/rehost");
 const { defaultLobbyName, isCustomLobbyName } = require("../modules/lobbyName");
 const { reviewPlayerSettings } = require("../modules/reviewPlayerSettings");
@@ -21,6 +22,8 @@ const FINISHED_DEDUPE_SLACK = 5;
 const axios = require("axios");
 const { devApiEnabled } = require("../modules/devApi/policy");
 const errors = require("../lib/errors");
+const { normalizeMode, normalizeTeams } = require("../shared/bounceMaps");
+const { resolveSelection } = require("../modules/bounceMap");
 
 const isTestingLobby = (lobby) => lobby == constants.testingLobby;
 const canUseTesting = (userId) =>
@@ -73,12 +76,7 @@ async function userCanPlayCompetitive(userId) {
     return "You cannot play competitive games because your Gold Hearts are depleted.";
   }
 
-  const fortune = Number(user.points) || 0;
-  if (fortune < constants.competitiveFortuneRequirement) {
-    return `You need at least ${constants.competitiveFortuneRequirement} fortune to play competitive games.`;
-  }
-
-  return null;
+  return competitiveFortune.checkFortune(user.points);
 }
 
 router.post("/leave", async function (req, res) {
@@ -244,6 +242,9 @@ router.get("/list", async function (req, res) {
       var openGames = canSeePrivate
         ? await redis.getOpenGames()
         : await redis.getOpenPublicGames();
+      // Old or interrupted lobbies can outlive their setup record. They have
+      // nothing to render, so keep them out of the list and its sort.
+      openGames = openGames.filter((game) => Boolean(game.settings && game.settings.setup));
       openGames.sort((a, b) => {
         return routeUtils.scoreGame(b) - routeUtils.scoreGame(a);
       });
@@ -254,6 +255,7 @@ router.get("/list", async function (req, res) {
       var inProgressGames = canSeePrivate
         ? await redis.getInProgressGames()
         : await redis.getInProgressPublicGames();
+      inProgressGames = inProgressGames.filter((game) => Boolean(game.settings && game.settings.setup));
       inProgressGames.sort((a, b) => b.startTime - a.startTime);
       games = games.concat(inProgressGames);
     }
@@ -268,6 +270,9 @@ router.get("/list", async function (req, res) {
       if (hidden.size) games = games.filter((g) => !hidden.has(g.hostId));
     }
 
+    // Script-only tutorials have no lobby setup document and are never
+    // browseable, even with permission to see other private games.
+    games = games.filter((game) => !game.settings.tutorial && game.settings.setup !== tutorialSetup.id);
     var liveCount = games.length;
     games = games.slice(start, end);
 
@@ -276,7 +281,7 @@ router.get("/list", async function (req, res) {
     ];
     const setupDocs = setupIds.length
       ? await models.Setup.find({ id: { $in: setupIds } }).select(
-          "id gameType name roles closed gameSettings useRoleGroups roleGroupSizes count total -_id"
+          "id gameType name roles closed gameSettings useRoleGroups roleGroupSizes separateConversionPhases count total -_id"
         )
       : [];
     const setupMap = new Map(
@@ -328,7 +333,7 @@ router.get("/list", async function (req, res) {
       var finishedSelect =
         "id type setup lobby lobbyName anonymousGame anonymousDeck ranked competitive private spectating guests readyCheck noVeg stateLengths gameTypeOptions broken winnersInfo playerIdMap playerAlignmentMap pastPregamePlayers endTime -_id";
       var finishedSetupSelect =
-        "id gameType name roles closed useRoleGroups roleGroupSizes count total -_id";
+        "id gameType name roles closed useRoleGroups roleGroupSizes separateConversionPhases count total -_id";
       // A few extra rows so that dropping a repeated id still fills the page.
       var finishedLimit = finishedNeeded + FINISHED_DEDUPE_SLACK;
       var finishedGames;
@@ -355,10 +360,13 @@ router.get("/list", async function (req, res) {
 
       finishedGames = gameListPaging
         .dedupeById(
-          finishedGames.map((game) => ({
-            ...game.toJSON(),
-            status: "Finished",
-          })),
+          finishedGames.map((game) => {
+            const row = game.toJSON();
+            // Map snapshots belong to the game and its authorized review.
+            // The public lobby list also contains private games.
+            if (row.type === "Bounce") delete row.gameTypeOptions;
+            return { ...row, status: "Finished" };
+          }),
           games.map((game) => game.id)
         )
         .slice(0, finishedNeeded);
@@ -394,13 +402,14 @@ async function closeOldTutorial(userId, gameId) {
         new Promise((resolve) => setTimeout(resolve, 5000)),
       ]);
     } catch (e) {
-      // Already closed on the game server; clear what is left below.
       logger.error(e);
     }
+    // A timeout/unreachable worker is not evidence that the game is gone.
+    if (await redis.gameExists(gameId)) return false;
   }
 
-  // The game is gone (or was just closed): drop the stale in-game flag.
-  if ((await redis.inGame(userId)) == gameId) await redis.leaveGame(userId);
+  // Clear only this game's pointer, never a newly acquired membership.
+  await redis.leaveGame(userId, gameId);
   return true;
 }
 
@@ -449,7 +458,7 @@ async function hostTutorial(res, userId, storyline) {
       // long" close fires at once: the lobby shuts 30 seconds later unless
       // the game has started by then.
       pregameWaitLength: 1,
-      // The script advances the game; these are just a safety net.
+      // The controller advances phases; tutorials do not run a phase clock.
       stateLengths: { Day: 20 * 60 * 1000, Night: 20 * 60 * 1000 },
       gameTypeOptions: JSON.stringify({}),
       tutorial: { storyline: story.id },
@@ -493,8 +502,8 @@ async function hostTutorial(res, userId, storyline) {
       } catch (e) {
         logger.error(e);
       }
-      if ((await redis.inGame(userId)) == created)
-        await redis.leaveGame(userId);
+      if (await redis.gameExists(created)) break;
+      await redis.leaveGame(userId, created);
     }
 
     if (!gameId) {
@@ -530,7 +539,10 @@ router.get("/:id/connect", async function (req, res) {
   try {
     var gameId = String(req.params.id);
     var userId = await routeUtils.verifyLoggedIn(req, true);
-    var game = await redis.getGameInfo(gameId, true);
+    const [game, currentGameId] = await Promise.all([
+      redis.getGameConnectionInfo(gameId),
+      userId ? redis.inGame(userId) : null,
+    ]);
 
     const now = Date.now();
     const isSpectating = req.query.spectate === "true";
@@ -553,7 +565,8 @@ router.get("/:id/connect", async function (req, res) {
     // Approved game blocks against the host and seated players, either way
     // (skipped if the user is already in this game so they can finish it).
     // Applies to spectating too.
-    if (userId && (await redis.inGame(userId)) !== gameId) {
+    const userInThisGame = userId && currentGameId === gameId;
+    if (userId && !userInThisGame) {
       const others = [game.hostId, ...(game.players || [])];
       if (await blocks.gameBlockedWithAny(userId, others)) {
         errors.forbidden(
@@ -565,22 +578,7 @@ router.get("/:id/connect", async function (req, res) {
     }
 
     // If the user is in this game, then ignore all checks so that they can finish out the game
-    const userInThisGame = userId && (await redis.inGame(userId)) === gameId;
-
     if (!userInThisGame) {
-      // Ranked checks
-      if (userId && game.settings.ranked && !isSpectating) {
-        const user = await redis.getUserInfo(userId);
-
-        if (!user || user.redHearts <= 0) {
-          res.status(400);
-          res.send(
-            "You cannot play ranked games because your Red Hearts are depleted."
-          );
-          return;
-        }
-      }
-
       // Competitive checks
       if (userId && game.settings.competitive && !isSpectating) {
         const failureReason = await userCanPlayCompetitive(userId);
@@ -695,11 +693,8 @@ router.get("/:id/review/data", async function (req, res) {
       return;
     }
 
-    if (!userId && !game.guests) {
-      errors.unauthorized(res, "You must be logged in to review this game.");
-      return;
-    }
-
+    // Finished public games are reviewable without an account, matching the
+    // Review links in the lobby. Private and Testing games remain gated below.
     if (game !== null) {
       game = game.toJSON();
 
@@ -819,6 +814,7 @@ router.get("/:id/info", async function (req, res) {
       delete game.port;
     }
 
+    if (game.type === "Bounce") delete game.settings?.gameTypeOptions?.mapCode;
     res.send(game);
   } catch (e) {
     logger.error(e);
@@ -870,6 +866,11 @@ router.post("/host", async function (req, res) {
 
       if (rehostSource && rehostSource.gameType === String(req.body.gameType)) {
         Object.assign(req.body, rehostSource.body);
+        // Carry the exact arena played, even after a library edit or deletion.
+        if (rehostSource.gameType === "Bounce" && rehostSource.body.mapCode) {
+          req.body.mapId = "custom";
+        }
+        if (rehostSource.gameType === "Bounce") delete req.body.mapRevision;
         delete req.body.scheduled;
       } else rehostSource = null;
 
@@ -1091,15 +1092,6 @@ router.post("/host", async function (req, res) {
     }
 
     const user = await redis.getUserInfo(userId);
-    if (req.body.ranked) {
-      if (user && user.redHearts <= 0) {
-        res.status(400);
-        res.send(
-          "You cannot play ranked games because your Red Hearts are depleted."
-        );
-        return;
-      }
-    }
 
     if (userId && req.body.competitive) {
       const failureReason = await userCanPlayCompetitive(userId);
@@ -1132,14 +1124,14 @@ router.post("/host", async function (req, res) {
     // hidden, not cleared.
     const noVeg = Boolean(req.body.noVeg) && !req.body.ranked && !isCompetitive;
 
-    var settings = settingsChecks[gameType](req.body, setup);
-    settings.anonymousGame = Boolean(req.body.anonymousGame);
-    settings.anonymousDeckId = String(req.body.anonymousDeckId);
+    var settings = await settingsChecks[gameType](req.body, setup, userId);
 
     if (typeof settings == "string") {
       errors.badRequest(res, settings);
       return;
     }
+    settings.anonymousGame = Boolean(req.body.anonymousGame);
+    settings.anonymousDeckId = String(req.body.anonymousDeckId);
 
     if (restrictedDurations && gameType === "Mafia") {
       settings.extendLength = constants.competitiveDefaults.Mafia.extendLength;
@@ -1715,6 +1707,29 @@ const settingsChecks = {
   },
   Chess: (settings, setup) => {
     return {};
+  },
+  Bounce: async (settings, setup, userId) => {
+    const mode = normalizeMode(settings.mode || setup.mode);
+    const teams = normalizeTeams(settings.teams ?? setup.teams);
+    if (teams >= 2 && setup && Number(setup.total) < teams) {
+      return `Bounce with ${teams} teams needs a setup with at least ${teams} players.`;
+    }
+    const roundsRaw = Number(settings.roundsToWin ?? setup.roundsToWin ?? 3);
+    const roundsToWin = Number.isFinite(roundsRaw)
+      ? Math.max(1, Math.min(20, Math.floor(roundsRaw)))
+      : 3;
+    const timeRaw = Number(settings.roundTime ?? setup.roundTime ?? 0);
+    const roundTime = Number.isFinite(timeRaw)
+      ? Math.max(0, Math.min(900, Math.floor(timeRaw)))
+      : 0;
+
+    const selection = await resolveSelection({
+      mapId: settings.mapId || setup.mapId || "classic-chaz",
+      mapCode: settings.mapCode || setup.mapCode,
+      revision: settings.mapRevision,
+    }, userId);
+    if (!selection.ok) return selection.error;
+    return { mode, teams, roundsToWin, roundTime, mapId: selection.mapId, mapCode: selection.mapCode };
   },
 };
 

@@ -1,6 +1,6 @@
 const Card = require("../../Card");
 const { PRIORITY_SWAP_ROLES } = require("../../const/Priority");
-const { attachConversionPhase } = require("../../const/ConversionPhases");
+const { conversionMeetingState } = require("../../const/ConversionPhases");
 
 module.exports = class SwapTwoOtherRoles extends Card {
   constructor(role) {
@@ -8,7 +8,7 @@ module.exports = class SwapTwoOtherRoles extends Card {
 
     this.meetings = {
       "Swap A": {
-        states: ["Night (Swapping)"],
+        states: [conversionMeetingState(this.game, "Night (Swapping)")],
         flags: ["voting"],
         action: {
           role: this.role,
@@ -20,7 +20,7 @@ module.exports = class SwapTwoOtherRoles extends Card {
         },
       },
       "Swap B": {
-        states: ["Night (Swapping)"],
+        states: [conversionMeetingState(this.game, "Night (Swapping)")],
         flags: ["voting"],
         action: {
           role: this.role,
@@ -52,6 +52,5 @@ module.exports = class SwapTwoOtherRoles extends Card {
         },
       },
     };
-    attachConversionPhase(this, "Night (Swapping)");
   }
 };

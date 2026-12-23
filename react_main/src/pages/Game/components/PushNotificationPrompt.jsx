@@ -1,7 +1,6 @@
+import UiIcon from "components/ui/UiIcon";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Button, IconButton, Snackbar, Stack } from "@mui/material";
-import CloseIcon from "@mui/icons-material/Close";
-import NotificationsActiveIcon from "@mui/icons-material/NotificationsActive";
 
 import {
   canRequestPush,
@@ -142,7 +141,7 @@ export default function PushNotificationPrompt({ socket }) {
       aria-label="Dismiss"
       onClick={onDismiss}
     >
-      <CloseIcon fontSize="small" />
+      <UiIcon name="times" size={20} />
     </IconButton>
   );
 
@@ -193,7 +192,7 @@ export default function PushNotificationPrompt({ socket }) {
     <Button
       color="inherit"
       size="small"
-      startIcon={<NotificationsActiveIcon />}
+      startIcon={<UiIcon name="bell-exclaimation" />}
       onClick={onEnableClick}
     >
       Notify me

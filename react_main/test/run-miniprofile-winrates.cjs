@@ -11,7 +11,6 @@ const server = http.createServer((req, res) => {
   const pathname = new URL(req.url, "http://localhost").pathname;
   let file = path.join(bundle, pathname === "/" ? "index.html" : pathname);
   if (["/css/main.css", "/css/user.css"].includes(pathname)) file = path.join(site, "src", pathname);
-  if (/^\/(css\/fontawesome\.min\.css|webfonts\/[\w.-]+\.woff2)$/.test(pathname)) file = path.join(site, "public", pathname);
   const stream = fs.createReadStream(file);
   stream.on("open", () => res.setHeader("Content-Type", types[path.extname(file)] || "application/octet-stream"));
   stream.on("error", () => res.writeHead(404).end());

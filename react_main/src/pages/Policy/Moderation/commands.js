@@ -912,6 +912,9 @@ export function useModCommands(argValues, commandRan, setResults) {
             { value: "gold", label: "Gold" },
             { value: "silver", label: "Silver" },
             { value: "bronze", label: "Bronze" },
+            { value: "umlivegold", label: "UM Live Gold" },
+            { value: "umlivesilver", label: "UM Live Silver" },
+            { value: "umlivebronze", label: "UM Live Bronze" },
           ],
           default: "silver",
         },
@@ -1093,6 +1096,34 @@ export function useModCommands(argValues, commandRan, setResults) {
           .post("/api/mod/whitelist", argValues)
           .then(() => {
             siteInfo.showAlert("User whitelisted.", "success");
+            commandRan();
+          })
+          .catch(errorAlert);
+      },
+    },
+    "Link Accounts": {
+      perm: "viewAlts",
+      category: "User Management",
+      args: [
+        {
+          label: "User A",
+          name: "userId1",
+          type: "user_search",
+        },
+        {
+          label: "User B",
+          name: "userId2",
+          type: "user_search",
+        },
+      ],
+      run: function () {
+        axios
+          .post("/api/mod/linkAccounts", argValues)
+          .then((res) => {
+            siteInfo.showAlert(
+              (res.data && res.data.message) || "Accounts linked.",
+              "success"
+            );
             commandRan();
           })
           .catch(errorAlert);
@@ -1341,8 +1372,8 @@ export function useModCommands(argValues, commandRan, setResults) {
           label: "Heart Type",
           name: "heartType",
           type: "select",
+          default: "gold",
           options: [
-            { value: "red", label: "Red" },
             { value: "gold", label: "Gold" },
           ],
         },
@@ -1376,8 +1407,8 @@ export function useModCommands(argValues, commandRan, setResults) {
           label: "Heart Type",
           name: "heartType",
           type: "select",
+          default: "gold",
           options: [
-            { value: "red", label: "Red" },
             { value: "gold", label: "Gold" },
           ],
         },
@@ -1803,7 +1834,7 @@ export function useModCommands(argValues, commandRan, setResults) {
   });
 
   // Mod-action log entries written by /mod/banAppeal/rule.
-  ["Accept Ban Appeal", "Deny Ban Appeal", "Vote On Ban Appeal"].forEach(
+  ["Accept Ban Appeal", "Deny Ban Appeal"].forEach(
     (actionName) => {
       commands[actionName] = {
         perm: "unban",
@@ -1812,7 +1843,6 @@ export function useModCommands(argValues, commandRan, setResults) {
         args: [
           { label: "User", name: "userId", type: "user_search" },
           { label: "Appeal Id", name: "appealId", type: "text" },
-          { label: "Vote", name: "vote", type: "text", optional: true },
         ],
         run: () => {},
       };

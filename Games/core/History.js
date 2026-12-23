@@ -138,6 +138,24 @@ module.exports = class History {
     else return res;
   }
 
+  getSpectatorTranscript() {
+    let transcript;
+    for (const [state, { meetings }] of Object.entries(this.states)) {
+      for (const meeting of Object.values(meetings)) {
+        if (
+          !this.game.isSpectatorOnlyMeeting(meeting) ||
+          meeting.noRecord ||
+          !meeting.messages.length
+        ) continue;
+        const info = meeting.getMeetingInfo(this.player);
+        if (!info.messages.length) continue;
+        transcript ??= {};
+        (transcript[state] ??= {})[meeting.id] = info;
+      }
+    }
+    return transcript && JSON.stringify(transcript);
+  }
+
   recordRole(player, appearance) {
     var state = this.game.currentState;
     this.states[state].roles[player.id] = appearance;

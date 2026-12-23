@@ -298,8 +298,6 @@ export function RoleCount({
 
   const roleRef = useRef();
   const siteInfo = useContext(SiteInfoContext);
-  const [roleData, setRoleData] = useState(null);
-  const isPhoneDevice = useIsPhoneDevice();
 
   const {
     popoverOpen: canOpenPopover,
@@ -325,18 +323,19 @@ export function RoleCount({
     handlePopoverClick(e);
   };
 
-  useEffect(() => {
+  const roleData = useMemo(() => {
     const raw = siteInfo.rolesRaw?.[gameType]?.[roleName];
     const modList = siteInfo.modifiers?.[gameType] ?? [];
-    if (!raw) return;
-    setRoleData({
+    if (!raw) return null;
+    const modifierNameList = modifiers ? modifiers.split("/") : [];
+    return {
       ...raw,
-      modifiers: modList.filter((m) =>
-        modifiers?.split("/").includes(m.name)
-      ),
-      modifierNameList: modifiers?.split("/"),
-    });
-  }, [siteInfo, roleName]);
+      modifiers: modifierNameList.length
+        ? modList.filter((m) => modifierNameList.includes(m.name))
+        : [],
+      modifierNameList,
+    };
+  }, [siteInfo.rolesRaw, siteInfo.modifiers, gameType, roleName, modifiers]);
 
   const roleClass = roleName
     ? `${hyphenDelimit(gameType)}-${hyphenDelimit(roleName)}`
@@ -650,8 +649,8 @@ export function RoleCount({
   return (
     <>
       {layoutContent}
-      <Popover
-        open={popoverOpen}
+      {popoverOpen && <Popover
+        open
         sx={{ pointerEvents: openByClick ? "auto" : "none" }}
         anchorEl={anchorEl}
         anchorOrigin={{
@@ -673,7 +672,7 @@ export function RoleCount({
           icon={popoverIcon}
           subTitle={popoverSubTitle}
         />
-      </Popover>
+      </Popover>}
     </>
   );
 }

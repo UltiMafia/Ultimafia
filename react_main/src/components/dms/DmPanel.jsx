@@ -1,4 +1,6 @@
+import UiIcon from "components/ui/UiIcon";
 import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   Box,
   Button,
@@ -13,7 +15,6 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
-import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import { alpha, useTheme } from "@mui/material/styles";
 
 import { Avatar, StatusIcon } from "../../pages/User/UserWidgets";
@@ -35,6 +36,7 @@ import {
   sortDirects,
 } from "../../utils/dmWindow";
 import { UserContext } from "../../Contexts";
+import { resolveDisplayNameColor, resolveDisplayTextColor } from "../../utils/accessibleNameColors";
 
 // X Chat style body of the floating DM window: a conversation list, one
 // conversation (back arrow top-left), and a new-message view where you type
@@ -82,10 +84,13 @@ export default function DmPanel(props) {
           >
             {current ? dmTitle(current, user.id) : "Conversation"}
           </Typography>
-          {current && isGroupDm(current) && (
+          {current && isNamedDm(current) && (
             <Typography noWrap variant="caption" color="text.secondary" sx={{ display: "block", lineHeight: 1.2 }}>
               {current.members.length} people
             </Typography>
+          )}
+          {current && isGroupDm(current) && !isNamedDm(current) && (
+            <GroupMembers channel={current} />
           )}
         </Box>
       </>
@@ -160,6 +165,57 @@ export default function DmPanel(props) {
       >
         {body}
       </Box>
+    </>
+  );
+}
+
+function GroupMembers({ channel }) {
+  const [anchor, setAnchor] = useState(null);
+  const creator = channel.members.find((m) => m.id === channel.creatorId);
+  const summary = `${creator ? `Created by ${creator.name} · ` : ""}${channel.members.length} people`;
+
+  return (
+    <>
+      <Typography
+        component="button"
+        type="button"
+        data-testid="dm-group-members"
+        variant="caption"
+        color="text.secondary"
+        noWrap
+        onClick={(e) => setAnchor(e.currentTarget)}
+        sx={{
+          display: "block",
+          maxWidth: "100%",
+          lineHeight: 1.2,
+          p: 0,
+          border: 0,
+          bgcolor: "transparent",
+          cursor: "pointer",
+          textAlign: "left",
+          "&:hover": { textDecoration: "underline" },
+        }}
+      >
+        {summary}
+      </Typography>
+      <Menu
+        anchorEl={anchor}
+        open={Boolean(anchor)}
+        onClose={() => setAnchor(null)}
+        slotProps={{ paper: { sx: { maxHeight: 320, minWidth: 200 } } }}
+      >
+        {channel.members.map((m) => (
+          <MenuItem key={m.id} data-testid="dm-group-member" component="a" href={`/user/${m.id}`} target="_blank" rel="noopener noreferrer">
+            <ListItemIcon sx={{ "& .avatar": { width: "24px !important", height: "24px !important" } }}>
+              <Avatar id={m.id} name={m.name} hasImage={m.avatar} />
+            </ListItemIcon>
+            <ListItemText primary={m.name} />
+            {m.id === channel.creatorId && (
+              <Chip label="Creator" size="small" sx={{ ml: 1 }} />
+            )}
+          </MenuItem>
+        ))}
+      </Menu>
     </>
   );
 }
@@ -387,7 +443,7 @@ function InlineError({ text }) {
   );
 }
 
-function ConversationView(props) {
+export function ConversationView(props) {
   const {
     user,
     socket,
@@ -403,7 +459,7 @@ function ConversationView(props) {
   } = props;
   const theme = useTheme();
   const now = useNow();
-  const group = current ? isGroupDm(current) : false;
+  const group = props.publicRoom || (current ? isGroupDm(current) : false);
   const loaded = channel.id && channel.id === props.currentChannelId;
   const groups = groupMessages(loaded ? channel.messages : []);
 
@@ -422,21 +478,35 @@ function ConversationView(props) {
         )}
         {loaded && groups.length === 0 && (
           <Box sx={{ textAlign: "center", mt: 4, color: "text.secondary" }}>
-            {current && <Box sx={{ display: "inline-block", mb: 1 }}><ConversationAvatar channel={current} selfId={user.id} size={56} /></Box>}
+            {current && !props.publicRoom && <Box sx={{ display: "inline-block", mb: 1 }}><ConversationAvatar channel={current} selfId={user.id} size={56} /></Box>}
             <Typography variant="body2">Say hi to start the conversation.</Typography>
           </Box>
         )}
         {groups.map((g) => {
           const mine = g.senderId === user.id;
           const lastMsg = g.messages[g.messages.length - 1];
+          const rawNameColor = g.sender.settings?.nameColor;
+          const nameColor = props.publicRoom ? resolveDisplayNameColor({
+            accessibleNameColors: user.settings?.accessibleNameColors,
+            ignoreTextColor: user.settings?.ignoreTextColor,
+            rawNameColor,
+            autoContrastColor: user.autoContrastColor?.bind(user) || ((value) => value),
+            theme,
+          }) : "";
           return (
             <Box
               key={g.messages[0].id}
               sx={{ display: "flex", flexDirection: "column", alignItems: mine ? "flex-end" : "flex-start", mb: 1.25 }}
             >
               {!mine && group && (
-                <Typography variant="caption" color="text.secondary" sx={{ ml: 4.5, mb: 0.25 }}>
-                  {g.sender.name}
+                <Typography variant="caption" color="text.secondary" sx={{ ml: 4.5, mb: 0.25, ...(nameColor && { color: nameColor }), "& a": { color: "inherit" } }}>
+                  {props.publicRoom && user.settings?.accessibleNameColors && rawNameColor && (
+                    <Box component="span" aria-label={`Name color ${rawNameColor}`}
+                      sx={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", bgcolor: rawNameColor, mr: 0.5 }} />
+                  )}
+                  {props.publicRoom && !g.sender.site ? (
+                    <Link to={`/user/${g.sender.vanityUrl || g.sender.id}`}>{g.sender.name}</Link>
+                  ) : g.sender.name}
                 </Typography>
               )}
               <Stack direction="row" alignItems="flex-end" spacing={0.75} sx={{ maxWidth: "100%" }}>
@@ -459,6 +529,7 @@ function ConversationView(props) {
                       first={i === 0}
                       last={i === g.messages.length - 1}
                       socket={socket}
+                      publicRoom={props.publicRoom}
                     />
                   ))}
                 </Stack>
@@ -546,16 +617,26 @@ function ConversationView(props) {
   );
 }
 
-function Bubble({ message, mine, first, last, socket }) {
+function Bubble({ message, mine, first, last, socket, publicRoom }) {
   const theme = useTheme();
   const user = useContext(UserContext);
   const [menu, setMenu] = useState(null);
+  const touchTimer = useRef(null);
+  const touchStart = useRef(null);
   const canDelete = mine || (user.perms && user.perms.deleteChatMessage);
+  useEffect(() => () => clearTimeout(touchTimer.current), []);
   // The sender's own custom emotes/stickers, sent by the chat server with
   // each DM (as game chat does with player settings).
   const customEmotes = (message.sender && message.sender.customEmotes) || null;
   const customStickers = (message.sender && message.sender.customStickers) || null;
   const stickerOnly = isStickerOnlyMessage(message.content, customStickers);
+  const textColor = publicRoom && !mine ? resolveDisplayTextColor({
+    accessibleNameColors: user.settings?.accessibleNameColors,
+    ignoreTextColor: user.settings?.ignoreTextColor,
+    rawTextColor: message.sender.settings?.textColor,
+    autoContrastColor: user.autoContrastColor?.bind(user) || ((value) => value),
+    theme,
+  }) : null;
   const r = 18;
   const tight = 4;
   const radius = mine
@@ -573,6 +654,22 @@ function Bubble({ message, mine, first, last, socket }) {
           e.preventDefault();
           setMenu({ top: e.clientY, left: e.clientX });
         }}
+        onTouchStart={(e) => {
+          if (!canDelete || e.touches.length !== 1) return;
+          const { clientX: x, clientY: y } = e.touches[0];
+          touchStart.current = { x, y };
+          clearTimeout(touchTimer.current);
+          touchTimer.current = setTimeout(() => setMenu({ top: y, left: x }), 550);
+        }}
+        onTouchMove={(e) => {
+          const start = touchStart.current;
+          const touch = e.touches[0];
+          if (start && touch && (Math.abs(touch.clientX - start.x) > 10 ||
+              Math.abs(touch.clientY - start.y) > 10))
+            clearTimeout(touchTimer.current);
+        }}
+        onTouchEnd={() => { clearTimeout(touchTimer.current); touchStart.current = null; }}
+        onTouchCancel={() => { clearTimeout(touchTimer.current); touchStart.current = null; }}
         sx={{
           px: stickerOnly ? 0 : 1.5,
           py: stickerOnly ? 0.25 : 0.75,
@@ -588,7 +685,7 @@ function Bubble({ message, mine, first, last, socket }) {
             : theme.palette.mode === "dark"
             ? "rgba(255,255,255,0.1)"
             : "rgba(0,0,0,0.07)",
-          color: mine ? "primary.contrastText" : "text.primary",
+          color: textColor || (mine ? "primary.contrastText" : "text.primary"),
           "& a": { color: "inherit", textDecoration: "underline" },
           "& .emote": { verticalAlign: "middle" },
           // Stickers at 96px fit the 360px window (game chat uses up to 128).
@@ -601,6 +698,7 @@ function Bubble({ message, mine, first, last, socket }) {
           filterProfanity
           linkify
           emotify
+          roleify
           customEmotes={customEmotes}
           customStickers={customStickers}
         />
@@ -620,7 +718,7 @@ function Bubble({ message, mine, first, last, socket }) {
           sx={{ color: "error.main" }}
         >
           <ListItemIcon sx={{ color: "inherit", minWidth: 32 }}>
-            <DeleteOutlineIcon fontSize="small" />
+            <UiIcon name="trash" size={20} />
           </ListItemIcon>
           <ListItemText primary="Delete message" />
         </MenuItem>
