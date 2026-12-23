@@ -43,25 +43,18 @@ export default function HostMafia() {
       showIf: "anonymousGame",
     },
     {
-      label: "Allow Guests",
-      ref: "guests",
-      type: "boolean",
-      value: defaults.guests,
-      showIf: ["!ranked", "!competitive"],
-    },
-    {
       label: "Ranked",
       ref: "ranked",
       type: "boolean",
       value: defaults.ranked,
-      showIf: ["!private", "!guests", "!advancedHosting"],
+      showIf: ["!private", "!advancedHosting"],
     },
     {
       label: "Competitive",
       ref: "competitive",
       type: "boolean",
       value: defaults.competitive,
-      showIf: ["!private", "!guests", "!advancedHosting"],
+      showIf: ["!private", "!advancedHosting"],
     },
     {
       label: "Spectating",
@@ -171,7 +164,6 @@ export default function HostMafia() {
         setup: setupId,
         lobbyName: getFormFieldValue("lobbyName"),
         private: getFormFieldValue("private"),
-        guests: getFormFieldValue("guests"),
         ranked: getFormFieldValue("ranked"),
         competitive: getFormFieldValue("competitive"),
         spectating: getFormFieldValue("spectating"),
@@ -195,7 +187,6 @@ export default function HostMafia() {
       });
 
       defaults.private = getFormFieldValue("private");
-      defaults.guests = getFormFieldValue("guests");
       defaults.ranked = getFormFieldValue("ranked");
       defaults.competitive = getFormFieldValue("competitive");
       defaults.spectating = getFormFieldValue("spectating");

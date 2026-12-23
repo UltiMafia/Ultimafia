@@ -20,6 +20,7 @@ import { usePopoverOpen } from "hooks/usePopoverOpen";
 import { useViewActive } from "hooks/useViewActivity";
 import { useAvatarImageUrl, AvatarPhoto } from "utils/avatarUrl";
 import { observeNameAnimation } from "utils/nameAnimationViewport";
+import { rememberGuestStatus, useGuestStatus } from "utils/guestDirectory";
 import { nameGlowStyle, applyNameGlowStyle } from "utils/nameGlowStyle";
 
 import santaDir from "images/holiday/santahat.png";
@@ -607,6 +608,48 @@ export function Avatar(props) {
   );
 }
 
+// Small green leaf shown inline beside guest names so players know they are
+// new. Deliberately a plain inline SVG (not the white-circle group Badge): it
+// sits directly next to the name and sizes in em so it scales with whatever
+// text it is beside (chat captions, player list, sidebar, profile heading).
+export function GuestLeaf({ small, style }) {
+  return (
+    <span
+      className="guest-leaf"
+      role="img"
+      aria-label="Guest — new player"
+      title="Guest — new player"
+      style={{
+        display: "inline-block",
+        marginLeft: small ? "0.28em" : "0.32em",
+        lineHeight: 0,
+        verticalAlign: "middle",
+        flexShrink: 0,
+        ...style,
+      }}
+    >
+      <svg
+        viewBox="0 0 24 24"
+        aria-hidden="true"
+        focusable="false"
+        style={{ display: "block", width: "0.85em", height: "0.85em" }}
+      >
+        <path
+          fill="#4caf50"
+          d="M20.6 3.4C12 3.5 5.2 6.7 3.9 13.5c-.5 2.8.8 5.4 3.1 6.6.5-2.9 1.8-5.4 4.2-7.6-1.8 2.4-2.8 5-3.1 8 1 .2 2 .1 2.9-.2 5.3-1.6 8.5-8.1 9.6-16.9z"
+        />
+        <path
+          fill="none"
+          stroke="#2e7d32"
+          strokeWidth="1.2"
+          strokeLinecap="round"
+          d="M5.6 20.6c1.2-4.7 4.1-8.8 8.5-11.8"
+        />
+      </svg>
+    </span>
+  );
+}
+
 export function NameWithAvatar(props) {
   const id = props.id;
   const name = props.name || "[deleted]";
@@ -620,6 +663,9 @@ export function NameWithAvatar(props) {
   const active = props.active;
   const groups = props.groups;
   const dead = props.dead;
+  const guestHint = props.guest === true;
+  const directoryGuest = useGuestStatus(id, guestHint);
+  const guest = guestHint || directoryGuest;
   const avatarId = props.avatarId;
   const deckProfile = props.deckProfile;
   const includeMiniprofile = props.includeMiniprofile;
@@ -720,7 +766,10 @@ export function NameWithAvatar(props) {
       axios
         .get(`/api/user/${id}/profile`, { signal: controller.signal })
         .then((res) => {
-          if (!controller.signal.aborted) setUserProfile(res.data);
+          if (!controller.signal.aborted) {
+            setUserProfile(res.data);
+            rememberGuestStatus(id, res.data.guest === true);
+          }
         })
         .catch((error) => {
           if (controller.signal.aborted) return;
@@ -786,6 +835,7 @@ export function NameWithAvatar(props) {
             >
               {name}
             </Typography>
+            {guest && !dead && <GuestLeaf small={small} />}
             {groups && <Badges groups={groups} small={small} />}
           </Stack>
         </div>

@@ -296,6 +296,7 @@ export default function ReportDetail({
                           id={r.id}
                           name={r.name || r.id}
                           avatar={r.avatar}
+                          guest={r.guest === true}
                         />
                         {(r.rule || r.description) && (
                           <Box sx={{ mt: 1, pl: 0 }}>
@@ -335,6 +336,7 @@ export default function ReportDetail({
                       id={report.reporterId}
                       name={report.reporterName || report.reporterId}
                       avatar={report.reporterAvatar}
+                      guest={report.reporterGuest === true}
                     />
                   </>
                 )}
@@ -347,6 +349,7 @@ export default function ReportDetail({
                   id={report.reportedUserId}
                   name={report.reportedUserName || report.reportedUserId}
                   avatar={report.reportedUserAvatar}
+                  guest={report.reportedUserGuest === true}
                 />
               </Box>
               <RapSheet userId={report.reportedUserId} />
@@ -697,12 +700,15 @@ export default function ReportDetail({
                       : assignee.name || assigneeId;
                   const assigneeAvatar =
                     typeof assignee === "string" ? false : assignee.avatar;
+                  const assigneeGuest =
+                    typeof assignee === "string" ? false : assignee.guest === true;
                   return (
                     <NameWithAvatar
                       key={assigneeId}
                       id={assigneeId}
                       name={assigneeName}
                       avatar={assigneeAvatar}
+                      guest={assigneeGuest}
                     />
                   );
                 })}

@@ -66,6 +66,7 @@ test("unresponsive game server rejects and releases the pending leave", async ()
   let onTimeout;
   const leave = loadFunction("modules/gameLoadBalancer.js", "leaveGame", "cancelGame", {
     redis: { inGame: async () => "gone", getGamePort: async () => "3010" },
+    shortid: { generate: () => "timeout" },
     servers: { 3010: { send() {} } },
     waiting,
     process: { env: {} },
@@ -78,7 +79,7 @@ test("unresponsive game server rejects and releases the pending leave", async ()
   const rejected = assert.rejects(result, /Timeout leaving game/);
   onTimeout();
   await rejected;
-  assert.equal(waiting.stuck, undefined);
+  assert.deepEqual(waiting, {});
 });
 
 test("Break Game repairs orphan pointers across SCAN pages without clearing other games", async () => {
@@ -177,11 +178,8 @@ test("a successful server leave clears its timeout", async () => {
   let cleared;
   const leave = loadFunction("modules/gameLoadBalancer.js", "leaveGame", "cancelGame", {
     redis: { inGame: async () => "live", getGamePort: async () => "3010" },
-    servers: { 3010: { send: () => {
-      const request = waiting.user;
-      delete waiting.user;
-      request.resolve();
-    } } },
+    shortid: { generate: () => "success" },
+    servers: { 3010: { send: (_, { requestId }) => waiting[requestId].resolve() } },
     waiting,
     process: { env: {} },
     setTimeout: () => 123,
@@ -190,5 +188,33 @@ test("a successful server leave clears its timeout", async () => {
   });
   await leave("user");
   assert.equal(cleared, 123);
-  assert.equal(waiting.user, undefined);
+  assert.deepEqual(waiting, {});
+});
+
+test("overlapping leaves for one account settle independently in reverse order", async () => {
+  const { loadModule } = require("./helpers/vmModuleLoader");
+  const handlers = {};
+  const sent = [];
+  const { leaveGame } = loadModule("modules/gameLoadBalancer.js", {
+    shortid: require("shortid"),
+    "./logging": () => ({ error: assert.fail }),
+    "./redis": {
+      client: { duplicate: () => ({ subscribe() {}, on() {} }) },
+      getAllGameServerPorts: async () => [3010],
+      inGame: async () => "old",
+      getGamePort: async () => 3010,
+    },
+    "../lib/sockets": { ClientSocket: class {
+      on(event, handler) { handlers[event] = handler; }
+      send(event, data) { sent.push(data.requestId); }
+    } },
+  });
+  const first = leaveGame("member", "old");
+  const second = leaveGame("member");
+  await new Promise(setImmediate);
+  assert.equal(sent.length, 2);
+  assert.notEqual(sent[0], sent[1]);
+  handlers.gameLeft(sent[1]);
+  handlers.gameLeaveError({ requestId: sent[0], userId: "member", error: "closed" });
+  await Promise.all([assert.rejects(first, /closed/), second]);
 });

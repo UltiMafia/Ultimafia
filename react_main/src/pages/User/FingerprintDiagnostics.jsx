@@ -6,27 +6,53 @@ import {
   useMediaQuery, useTheme,
 } from "@mui/material";
 
+const sourceLabels = {
+  signup: "Signup",
+  login: "Login",
+  logout: "Logout",
+  guest: "Guest",
+  game: "Game join",
+};
 const labels = {
   allowed: "Allowed", restricted: "Restricted", "blocked-ip": "Blocked by IP",
   "blocked-fingerprint": "Blocked by fingerprint", "not-run": "Not run",
   "no-match": "No match", "exempt-match": "Match (exempt)", block: "Full match",
-  restrict: "Partial match", match: "Match", present: "Present", absent: "Absent",
+  restrict: "Locale-bound match", match: "Match", present: "Present", absent: "Absent",
   invalid: "Invalid", verified: "Verified", mismatch: "Hash mismatch", unsupported: "Unsupported",
   "ip-reputation": "IP reputation", "shared-ip": "Shared IP", "shared-email": "Shared email",
   fingerprint: "Fingerprint match",
 };
 const display = (value) => labels[value] ?? value ?? "—";
+// These are the exact hash input groups. The restrict tier is a different
+// selection: non-canvas stable fields plus time zone / language / languages.
 const fields = {
-  stable: [["platform", "Platform"], ["hardwareConcurrency", "Logical cores"], ["screenSize", "Screen size"], ["fonts", "Fonts"], ["navigatorKeyCount", "Navigator key count"], ["canvasDigest", "Canvas digest"], ["webgl", "WebGL"]],
-  unstable: [["userAgent", "User agent"], ["timeZone", "Time zone"], ["timezoneOffset", "UTC offset (minutes)"], ["language", "Language"], ["languages", "Languages"]],
+  stable: [
+    ["platform", "Platform", "Exact + Restrict"],
+    ["hardwareConcurrency", "Logical cores", "Exact + Restrict"],
+    ["screenSize", "Screen size", "Exact + Restrict"],
+    ["fonts", "Fonts", "Exact + Restrict"],
+    ["navigatorKeyCount", "Navigator key count", "Exact + Restrict"],
+    ["canvasDigest", "Canvas digest", "Diagnostic only (not matched)"],
+    ["webgl", "WebGL", "Exact + Restrict"],
+  ],
+  unstable: [
+    ["userAgent", "User agent", "Exact only"],
+    ["timeZone", "Time zone", "Exact + Restrict"],
+    ["timezoneOffset", "UTC offset (minutes)", "Exact only"],
+    ["language", "Language", "Exact + Restrict"],
+    ["languages", "Languages", "Exact + Restrict"],
+  ],
 };
 
-function Details({ values, rows }) {
+function Details({ values, rows, showTier = false }) {
   return <Box component="dl" sx={{ m: 0, mt: 1, display: "grid", gridTemplateColumns: "minmax(105px, 1fr) 2fr", gap: 0.75 }}>
-    {rows.map(([key, label]) => {
+    {rows.map(([key, label, tier]) => {
       const value = values?.[key];
       return <React.Fragment key={key}>
-        <Typography component="dt" variant="body2" color="text.secondary">{label}</Typography>
+        <Typography component="dt" variant="body2" color="text.secondary">
+          {label}
+          {showTier && tier && <Typography component="span" variant="caption" color="text.disabled" sx={{ display: "block" }}>{tier}</Typography>}
+        </Typography>
         <Typography component="dd" variant="body2" sx={{ m: 0, overflowWrap: "anywhere" }}>
           {Array.isArray(value) ? value.join(", ") || "None" : value && typeof value === "object" ? JSON.stringify(value) : display(value)}
         </Typography>
@@ -40,7 +66,9 @@ function Timeline({ rows, showComponents }) {
     {rows.map((row, index) => <Paper key={`${row.at}:${index}`} variant="outlined" sx={{ p: 2 }}>
       <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
         <Box>
-          <Typography variant="subtitle2">{row.source === "signup" ? "Signup" : "Login"}</Typography>
+          <Typography variant="subtitle2">
+            {sourceLabels[row.source] ?? row.source ?? "Event"}
+          </Typography>
           <Typography component="time" dateTime={row.at} variant="caption" color="text.secondary">
             {new Date(row.at).toLocaleString(undefined, { timeZone: "UTC", dateStyle: "medium", timeStyle: "medium" })} UTC
           </Typography>
@@ -53,10 +81,13 @@ function Timeline({ rows, showComponents }) {
       ].map(([key, label]) => key === "exemption" ? ["fingerprintExempt", label] : [key, label])} />
       {showComponents && (row.components ? <>
         <Divider sx={{ my: 1.5 }} />
-        <Typography variant="subtitle2">Stable components</Typography>
-        <Details values={row.components.stable} rows={fields.stable} />
-        <Typography variant="subtitle2" sx={{ mt: 1.5 }}>Unstable components</Typography>
-        <Details values={row.components.unstable} rows={fields.unstable} />
+        <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+          Exact fingerprint compares the client's stable hash (computed before raw canvas is discarded) plus its unstable hash. Restrict fingerprint compares non-canvas stable fields plus Time zone, Language and Languages. Canvas digest is stored only for diagnostics and is not used for matching; User agent and UTC offset are exact-only.
+        </Typography>
+        <Typography variant="subtitle2" sx={{ mt: 1.5 }}>Exact fingerprint — stable hash inputs</Typography>
+        <Details values={row.components.stable} rows={fields.stable} showTier />
+        <Typography variant="subtitle2" sx={{ mt: 1.5 }}>Exact fingerprint — unstable hash inputs</Typography>
+        <Details values={row.components.unstable} rows={fields.unstable} showTier />
       </> : <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>No component values captured for this event.</Typography>)}
     </Paper>)}
   </Stack>;
@@ -102,11 +133,11 @@ function DiagnosticDialog({ userId, close }) {
     <DialogTitle id="fingerprint-diagnostics-title">Fingerprint Diagnostics</DialogTitle>
     <DialogContent dividers sx={{ minHeight: 180 }}>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-        Account {userId} · Up to 20 events from the last seven days. Values are client-reported, not proof of identity.
+        Account {userId} · All events, kept permanently. Values are client-reported, not proof of identity.
       </Typography>
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
       {loading && <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }} role="status"><CircularProgress size={18} /><Typography variant="body2">Loading diagnostics…</Typography></Stack>}
-      {rows?.length ? <Timeline rows={rows} showComponents={showComponents} /> : !loading && !error && <Alert severity="info">No recent diagnostics. Collection may be disabled or the records may have expired.</Alert>}
+      {rows?.length ? <Timeline rows={rows} showComponents={showComponents} /> : !loading && !error && <Alert severity="info">No diagnostics recorded yet.</Alert>}
     </DialogContent>
     <DialogActions sx={{ px: 3, py: 1.5, flexWrap: "wrap" }}>
       {error && <Button disabled={loading} onClick={() => load(request.components)}>Retry</Button>}

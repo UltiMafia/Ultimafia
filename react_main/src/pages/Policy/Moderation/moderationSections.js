@@ -16,6 +16,9 @@ export function moderationSections(perms, banAppealsAccess) {
     perms?.approveGithubLinks && {
       to: `${base}/github-links`, label: "GitHub Links", value: "github-links",
     },
+    perms?.manageGuestSignups && {
+      to: `${base}/guest-play`, label: "Guest Play", value: "guest-play",
+    },
     banAppealsAccess && {
       to: `${base}/ban-appeals`, label: "Ban Appeals", value: "ban-appeals",
     },

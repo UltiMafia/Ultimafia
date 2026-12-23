@@ -10,6 +10,7 @@ const MafiaWinners = require("../../Games/types/Mafia/Winners");
 const User = require("../../Games/core/User");
 const Socket = require("../../lib/sockets").TestSocket;
 const models = require("../../db/models");
+const { Types } = require("mongoose");
 
 function makeUser() {
   return new User({
@@ -70,7 +71,7 @@ async function makeGame(
   // that onClientEvent doesn't have to replay any past "meeting" events
   // (which, combined with sync vote→meeting broadcasts, can spiral into a
   // runaway chain through the test socket).
-  if (preJoinHook) preJoinHook({ game, users });
+  if (preJoinHook) await preJoinHook({ game, users });
   for (const user of users) await game.userJoin(user);
   await waitForRolesAssigned(game);
   return { game, users };
@@ -220,6 +221,52 @@ describe("Stats recording", function () {
   });
 
   describe("Player stats — completed games", function () {
+    it("counts an anonymous guest at result time without counting again on persistence", async function () {
+      const setup = mafiaSetup({ id: `stats-${shortid.generate()}` });
+      await seedSetupAndVersion(setup);
+      let guestId;
+      const { game } = await makeGame(setup, {
+        stateLength: 60000,
+        async preJoinHook({ game, users }) {
+          game.anonymousGame = true;
+          game.anonymousDeck = [{
+            name: "Stats test deck",
+            profiles: users.map((_, index) => ({
+              _id: new Types.ObjectId(),
+              name: `Anonymous ${index}`,
+            })),
+          }];
+          const guest = users[0];
+          guest.guest = true;
+          guestId = guest.id;
+          for (const user of users) await seedUserDoc(user);
+          await models.User.updateOne({ id: guestId }, { guest: true, guestGamesPlayed: 19 });
+        },
+      });
+      game.isTest = false;
+      const guest = game.findJoinedPlayer({ id: guestId });
+      expect(guest.user.id).to.equal(undefined);
+      expect(guest.originalProfile.userId).to.equal(guestId);
+      let beforeReveal;
+      game.events.once("aboutToFinish", () => {
+        beforeReveal = models.User.findOne({ id: guestId }).lean().exec();
+      });
+      try {
+        const winners = new MafiaWinners(game);
+        winners.addGroup("No one");
+        await game.endGame(winners);
+        expect((await beforeReveal).guestGamesPlayed).to.equal(20);
+        expect(guest.user.id).to.equal(guestId);
+        await game.endPostgame();
+        const saved = await models.User.findOne({ id: guestId }).lean();
+        expect(saved.games).to.have.lengthOf(1);
+        expect(saved.guestGamesPlayed).to.equal(20);
+      } finally {
+        game.clearTimers();
+        await models.Game.deleteOne({ id: game.id });
+      }
+    });
+
     it("persists stat deltas without overwriting newer game results", async function () {
       const user = makeUser();
       await seedUserDoc(user);

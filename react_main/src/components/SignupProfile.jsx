@@ -1,27 +1,28 @@
-import React, { useEffect, useRef, useState } from "react";
-import {
-  Alert,
-  Box,
-  Button,
-  Paper,
-  Stack,
-  TextField,
-  Typography,
-} from "@mui/material";
-import { Avatar } from "../pages/User/UserWidgets";
+import React, { useContext, useEffect, useState } from "react";
 import axios from "axios";
-import banner from "../images/welcome_page/banner.webp";
+import { UserContext } from "Contexts";
+import UsernameSetupCard from "./UsernameSetupCard";
+import { isValidUsername, USERNAME_INVALID_MESSAGE } from "shared/username";
+import {
+  normalizeReturnPath,
+  welcomeRedirectTarget,
+  welcomeUrlFor,
+} from "utils/authReturn";
 
 export default function SignupProfile({ signupToken }) {
+  const user = useContext(UserContext);
   const [name, setName] = useState("");
   const [picture, setPicture] = useState(null);
   const [error, setError] = useState("");
   const [nameError, setNameError] = useState("");
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState(false);
-  const picker = useRef(null);
   const playerName = name.trim();
-  const valid = /^(?!.*[-_]{2})[\w-]{4,20}$/.test(playerName);
+  const valid = isValidUsername(playerName);
+  const redirectTo = welcomeRedirectTarget(window.location.search, "/play");
+  const redirectParam = normalizeReturnPath(
+    new URLSearchParams(window.location.search).get("redirect")
+  );
 
   useEffect(
     () => () => {
@@ -29,21 +30,6 @@ export default function SignupProfile({ signupToken }) {
     },
     [picture],
   );
-
-  function selectPicture(event) {
-    const file = event.target.files[0];
-    event.target.value = "";
-    if (!file) return;
-    if (
-      !["image/png", "image/jpeg", "image/webp"].includes(file.type) ||
-      file.size > 1024 * 1024
-    ) {
-      setError("Choose a PNG, JPG or WebP image up to 1 MB.");
-      return;
-    }
-    setError("");
-    setPicture({ file, url: URL.createObjectURL(file) });
-  }
 
   async function submit(event) {
     event.preventDefault();
@@ -79,154 +65,44 @@ export default function SignupProfile({ signupToken }) {
         return;
       }
     }
-    window.location.replace("/play");
+    const session = await user.refreshUser();
+    if (!session?.id || session.guest) window.location.replace(redirectTo);
   }
 
   return (
-    <Paper
-      component="form"
-      onSubmit={submit}
-      elevation={2}
-      sx={{
-        mx: "auto",
-        my: { xs: 2, md: 5 },
-        width: "min(440px, 94%)",
-        overflow: "hidden",
+    <UsernameSetupCard
+      name={name}
+      onNameChange={(value) => {
+        setName(value);
+        setNameError("");
       }}
-    >
-      <Box
-        component="img"
-        src={banner}
-        alt="UltiMafia"
-        sx={{ display: "block", width: "100%" }}
-      />
-      <Stack spacing={2.5} sx={{ p: { xs: 2.5, sm: 3.5 } }}>
-        <Typography
-          component="h1"
-          variant="h5"
-          sx={{
-            fontSize: { xs: 22, sm: 25 },
-            fontWeight: 700,
-            lineHeight: 1.25,
-          }}
-        >
-          Choose your username
-        </Typography>
-        <TextField
-          label="Username"
-          required
-          fullWidth
-          value={name}
-          disabled={busy || created}
-          autoComplete="username"
-          inputProps={{
-            maxLength: 20,
-            autoCapitalize: "none",
-            spellCheck: false,
-          }}
-          onChange={(event) => {
-            setName(event.target.value);
-            setNameError("");
-          }}
-          error={!!nameError || (!!name && !valid && playerName.length >= 4)}
-          onBlur={() => {
-            if (name && !valid)
-              setNameError(
-                "Use 4–20 letters, numbers or single hyphens and underscores.",
-              );
-          }}
-          helperText={
-            nameError ||
-            "4–20 characters. Use letters, numbers, and single hyphens or underscores."
-          }
-        />
-        <Stack direction="row" spacing={2} alignItems="center">
-          {picture ? (
-            <Box
-              component="img"
-              src={picture.url}
-              alt="Profile picture preview"
-              onError={() => {
-                setPicture(null);
-                setError("That image couldn’t be opened. Choose another picture.");
-              }}
-              sx={{ width: 60, height: 60, borderRadius: "50%", objectFit: "cover" }}
-            />
-          ) : (
-            <Avatar name={playerName} mediumlarge />
-          )}
-          <Box>
-            <Typography variant="body2" fontWeight={600}>
-              Profile picture{" "}
-              <Box component="span" color="text.secondary" fontWeight={400}>
-                (optional)
-              </Box>
-            </Typography>
-            <Typography variant="caption" color="text.secondary">
-              PNG, JPG or WebP · up to 1 MB
-            </Typography>
-            <input
-              ref={picker}
-              type="file"
-              hidden
-              accept="image/png,image/jpeg,image/webp"
-              onChange={selectPicture}
-            />
-            <Stack direction="row" spacing={1} sx={{ mt: 0.5 }}>
-              <Button
-                size="small"
-                variant="outlined"
-                disabled={busy}
-                onClick={() => picker.current.click()}
-              >
-                {picture ? "Change" : "Choose picture"}
-              </Button>
-              {picture && (
-                <Button
-                  size="small"
-                  variant="text"
-                  color="inherit"
-                  disabled={busy}
-                  onClick={() => {
-                    setPicture(null);
-                    setError("");
-                  }}
-                >
-                  Remove
-                </Button>
-              )}
-            </Stack>
-          </Box>
-        </Stack>
-        {error && (
-          <Alert severity={created ? "warning" : "error"}>{error}</Alert>
-        )}
-        <Button
-          type="submit"
-          size="large"
-          variant="contained"
-          disabled={busy || !valid || !!nameError}
-        >
-          {busy
-            ? "Saving…"
-            : created
-              ? picture
-                ? "Retry upload"
-                : "Continue"
-              : "Create account"}
-        </Button>
-        <Button
-          variant="text"
-          color="inherit"
-          sx={{ color: "text.secondary" }}
-          disabled={busy}
-          onClick={() =>
-            window.location.replace(created ? "/play" : "/welcome")
-          }
-        >
-          {created ? "Continue without picture" : "Back to sign in"}
-        </Button>
-      </Stack>
-    </Paper>
+      nameError={nameError}
+      onNameBlur={() => {
+        if (name && !valid) setNameError(USERNAME_INVALID_MESSAGE);
+      }}
+      nameDisabled={busy || created}
+      picture={picture}
+      onSelectPicture={setPicture}
+      onRemovePicture={() => {
+        setPicture(null);
+        setError("");
+      }}
+      onPictureError={setError}
+      pictureDisabled={busy}
+      error={error}
+      errorSeverity={created ? "warning" : "error"}
+      busy={busy}
+      busyLabel="Saving…"
+      submitLabel={created ? (picture ? "Retry upload" : "Continue") : "Create account"}
+      submitDisabled={!valid || !!nameError}
+      onSubmit={submit}
+      secondaryLabel={created ? "Continue without picture" : "Back to sign in"}
+      onSecondary={() =>
+        window.location.replace(
+          created ? redirectTo : welcomeUrlFor(redirectParam)
+        )
+      }
+      secondaryDisabled={busy}
+    />
   );
 }

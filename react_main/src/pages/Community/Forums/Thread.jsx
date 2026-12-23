@@ -925,6 +925,7 @@ function onAddTag(targetUserId) {
                       name={entry.user.name}
                       avatar={entry.user.avatar}
                       vanityUrl={entry.user.vanityUrl}
+                      guest={entry.user.guest === true}
                     />
                     <div className="roster-tags">
                       {(entry.tags || []).map((tag) => (
@@ -1119,6 +1120,7 @@ function onAddTag(targetUserId) {
                         name=" "
                         avatar={signer.avatar}
                         vanityUrl={signer.vanityUrl}
+                        guest={signer.guest === true}
                       />
                     </div>
                   ))}
@@ -1362,6 +1364,7 @@ const Post = React.memo(function Post(props) {
                   avatar={postInfo.author.avatar}
                   groups={postInfo.author.groups}
                   vanityUrl={postInfo.author.vanityUrl}
+                  guest={postInfo.author.guest === true}
                   includeMiniprofile
                   large
                   subContent={authorSubContent}
@@ -1380,6 +1383,7 @@ const Post = React.memo(function Post(props) {
             {!postInfo.deleted && (
               <>
                 {onReplyClick &&
+                  !user.guest &&
                   user.perms.postReply &&
                   (!locked || user.perms.postInLocked) &&
                   canReply && (

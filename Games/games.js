@@ -16,6 +16,8 @@ const gameContext = require("../modules/gameContext");
 const pushNotifications = require("../modules/pushNotifications");
 const gameEventLog = require("../modules/gameEventLog");
 const { devApiEnabled } = require("../modules/devApi/policy");
+const guestPolicy = require("../modules/guestPolicy");
+const { isBlockedIP } = require("../modules/blockedIpRange");
 
 const serverId = Number(process.env.NODE_APP_INSTANCE) || 0;
 const port = Number(process.env.GAME_PORT || "3010") + serverId;
@@ -99,7 +101,7 @@ var retiring = false;
         var user;
 
         socket.logId = shortid.generate();
-        socket.send("connected", { serverAuthentication: true });
+        socket.send("connected", { serverAuthentication: true, leaveRequestIds: true });
 
         socket.on("auth", async (token) => {
           try {
@@ -107,6 +109,7 @@ var retiring = false;
 
             const userId = await redis.authenticateToken(String(token));
             if (!userId) return;
+            const evidence = (await redis.getAuthTokenEvidence(String(token))) || {};
 
             const maxOwnedCustomEmotes =
               constants.maxOwnedCustomEmotes +
@@ -118,7 +121,7 @@ var retiring = false;
               deleted: false,
             })
               .select(
-                "id name avatar deathSound deathSoundExt settings customEmotes customStickers dev itemsOwned rankedCount competitiveCount stats achievements playedGame birthday referrer dailyChallenges dailyChallengesCompleted"
+                "id name avatar deathSound deathSoundExt settings customEmotes customStickers dev itemsOwned rankedCount competitiveCount stats achievements playedGame birthday referrer dailyChallenges dailyChallengesCompleted guest"
               )
               .populate([
                 {
@@ -151,6 +154,15 @@ var retiring = false;
                 (await routeUtils.verifyPermission(userId, "devApi")));
             user.socket = socket;
             user.settings = user.settings || {};
+            // Connection evidence comes from the HTTP /connect call that minted
+            // this token. It drives the guest-vs-account seat priority rule and
+            // binds this token to the one game/mode that /connect authorized.
+            user.guest = !!user.guest;
+            user.ip = evidence.ip || null;
+            user.fingerprint = evidence.fingerprint || null;
+            user.restrictDigest = typeof evidence.restrictDigest === "string" ? evidence.restrictDigest : null;
+            user.authGameId = typeof evidence.gameId === "string" ? evidence.gameId : null;
+            user.joinMode = typeof evidence.joinMode === "string" ? evidence.joinMode : null;
             utils.remapCustomEmotes(user, userId);
             utils.remapCustomStickers(user, userId);
 
@@ -172,16 +184,36 @@ var retiring = false;
           try {
             const gameId = String(info.gameId);
             const game = games[gameId];
-            var isBot = false;
 
-            if (!user && !game.guests) return;
-            else if (!user) {
-              var guestId = String(info.guestId).slice(0, 20);
-              user = new User({ socket, guestId });
-              isBot = true;
+            if (!game || !(await redis.gameExists(gameId))) {
+              socket.send("error", "Unable to join game.");
+              return;
             }
 
-            isBot = isBot || (user.dev && info.isBot);
+            // Guests are persistent guest accounts (created by /api/auth/guest)
+            // and authenticate with a token exactly like full accounts, so the
+            // old unauthenticated guest-id join path is gone.
+            if (!user || !user.id) return;
+            const wantsSpectate = info.spectate === true || info.spectate === "true";
+            const wantsBot = !!(user.dev && info.isBot);
+            const allowedModes = ["play", "spectate", "reconnect", "bot"];
+            if (user.authGameId !== gameId || !allowedModes.includes(user.joinMode)) {
+              socket.send("error", "Unable to join game.");
+              return;
+            }
+            if (wantsBot) {
+              if (user.joinMode !== "bot") {
+                socket.send("error", "Unable to join game.");
+                return;
+              }
+            } else if (user.joinMode === "play" && wantsSpectate) {
+              socket.send("error", "Unable to join game.");
+              return;
+            } else if (user.joinMode === "spectate" && !wantsSpectate) {
+              socket.send("error", "Unable to join game.");
+              return;
+            }
+            var isBot = wantsBot;
 
             if (isBot) {
               user.id = shortid.generate();
@@ -189,9 +221,46 @@ var retiring = false;
               user.avatar = false;
             }
 
-            if (!game || !(await redis.gameExists(gameId))) {
-              socket.send("error", "Unable to join game.");
-              return;
+            if (user.guest && !isBot) {
+              const currentGameId = await redis.inGame(user.id);
+              const rejoiningSameGame = currentGameId === gameId;
+              if (!rejoiningSameGame && user.joinMode !== "spectate" && !guestPolicy.guestsAllowedInGame(game)) {
+                socket.send(
+                  "error",
+                  game.competitive
+                    ? "Competitive games require an account. Sign in to play."
+                    : "You cannot join this game as a guest."
+                );
+                return;
+              }
+              if (!rejoiningSameGame) {
+                const guestDoc = await models.User.findOne({
+                  id: user.id,
+                  deleted: false,
+                })
+                  .select("guestGamesPlayed")
+                  .lean();
+                if (
+                  guestDoc &&
+                  user.joinMode !== "spectate" &&
+                  !game.isTutorial() &&
+                  Number(guestDoc.guestGamesPlayed || 0) >= constants.guestGameLimit
+                ) {
+                  socket.send("error", guestPolicy.guestLimitMessage());
+                  return;
+                }
+              }
+              // VPN/hosting refusal always applies; the blocked mobile carrier
+              // range only blocks new joins, not a guest already in this game.
+              const network = await guestPolicy.checkGuestNetwork(user.ip);
+              if (network.blocked) {
+                socket.send("error", guestPolicy.guestNetworkBlockMessage(network));
+                return;
+              }
+              if (!rejoiningSameGame && user.ip && isBlockedIP(user.ip)) {
+                socket.send("error", "Guest play is not available from this network. Please sign in.");
+                return;
+              }
             }
 
             if (game.scheduled) {
@@ -222,7 +291,7 @@ var retiring = false;
             socket.logUserId = user.id;
             game.userJoin(user, {
               isBot: isBot,
-              spectate: info.spectate === true || info.spectate === "true",
+              spectate: wantsSpectate,
             });
           } catch (e) {
             logger.error(e);
@@ -300,7 +369,7 @@ var retiring = false;
 
             const gameId = await redis.inGame(data.userId);
             if (data.gameId && gameId !== data.gameId) {
-              socket.send("gameLeft", data.userId);
+              socket.send("gameLeft", data.requestId || data.userId);
               return;
             }
             const game = games[gameId];
@@ -316,10 +385,11 @@ var retiring = false;
             // userLeave can be a no-op when Redis still lists a player that
             // the in-memory game no longer knows about.
             await redis.leaveGame(data.userId, gameId);
-            socket.send("gameLeft", data.userId);
+            socket.send("gameLeft", data.requestId || data.userId);
           } catch (e) {
             logger.error(e);
             socket.send("gameLeaveError", {
+              requestId: data.requestId,
               userId: data.userId,
               error: e.message,
             });

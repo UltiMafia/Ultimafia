@@ -88,12 +88,6 @@ export default function HostWackyWords() {
       showIf: "anonymousGame",
     },
     {
-      label: "Allow Guests",
-      ref: "guests",
-      type: "boolean",
-      value: defaults.guests,
-    },
-    {
       label: "Spectating",
       ref: "spectating",
       type: "boolean",
@@ -159,7 +153,6 @@ export default function HostWackyWords() {
         lobby: getFormFieldValue("lobby"),
         lobbyName: getFormFieldValue("lobbyName"),
         private: getFormFieldValue("private"),
-        guests: getFormFieldValue("guests"),
         spectating: getFormFieldValue("spectating"),
         scheduled:
           scheduled && new Date(getFormFieldValue("startDate")).getTime(),

@@ -99,6 +99,7 @@ export default function Board(props) {
           name={reply.author.name}
           avatar={reply.author.avatar}
           vanityUrl={reply.author.vanityUrl}
+          guest={reply.author.guest === true}
         />
         <Link
           className="reply-age"
@@ -139,6 +140,7 @@ export default function Board(props) {
             name={thread.author.name}
             groups={thread.author.groups}
             vanityUrl={thread.author.vanityUrl}
+            guest={thread.author.guest === true}
           />
           <div className="counts">
             <ViewsAndReplies
@@ -202,7 +204,7 @@ export default function Board(props) {
           className="create-thread"
           variant="contained"
           onClick={onCreateThreadClick}
-          disabled={!user.perms.createThread}
+          disabled={!user.perms.createThread || user.guest}
         >
           <i className="fas fa-plus" />
           Create Thread

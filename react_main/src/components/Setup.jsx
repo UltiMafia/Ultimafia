@@ -904,6 +904,7 @@ export function SetupManipulationButtons(props) {
   const navigate = useNavigate();
   const iconSize = isPhoneDevice ? "small" : "medium";
 
+  const isGuest = !!user.guest;
   const isOwner = props.setup.creator?.id === user.id;
   const hasEditAnySetupPerm = user.perms?.editAnySetup;
   const isRanked = props.setup.ranked || props.setup.competitive;
@@ -955,20 +956,22 @@ export function SetupManipulationButtons(props) {
       >
         <i className={`setup-btn fav-setup fa-star ${favIconFormat}`} />
       </IconButton>
-      {isRanked ? (
+      {!isGuest && (isRanked ? (
         <Tooltip title={rankedMsg}><span>{editButton}</span></Tooltip>
-      ) : editButton}
-      <IconButton
-        aria-label="copy"
-        size={iconSize}
-        onClick={() =>
-          navigate(
-            `/play/create?copy=${props.setup.id}&game=${props.setup.gameType}`
-          )
-        }
-      >
-        <i className={`setup-btn copy-setup fa-copy fas`} />
-      </IconButton>
+      ) : editButton)}
+      {!isGuest && (
+        <IconButton
+          aria-label="copy"
+          size={iconSize}
+          onClick={() =>
+            navigate(
+              `/play/create?copy=${props.setup.id}&game=${props.setup.gameType}`
+            )
+          }
+        >
+          <i className={`setup-btn copy-setup fa-copy fas`} />
+        </IconButton>
+      )}
       {deleteButton}
     </Stack>
   );

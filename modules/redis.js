@@ -186,7 +186,7 @@ async function cacheUserInfo(userId, reset) {
 
     var user = await models.User.findOne({ id: userId, deleted: false })
       .select(
-        "_id id name avatar deathSound deathSoundExt banner forumBanner profileBackground blockedUsers settings customEmotes customStickers itemsOwned nameChanged bdayChanged birthday pronouns achievements goldHearts points dailyChallengesCompleted dailyChallenges joined lastActive"
+        "_id id name avatar deathSound deathSoundExt banner forumBanner profileBackground blockedUsers settings customEmotes customStickers itemsOwned nameChanged bdayChanged birthday pronouns achievements goldHearts points dailyChallengesCompleted dailyChallenges joined lastActive guest"
       )
       .populate([
         {
@@ -281,6 +281,7 @@ async function cacheUserInfo(userId, reset) {
       groups = groups.filter((group) => group.name !== "Donor");
     }
     await client.setAsync(`user:${userId}:info:groups`, JSON.stringify(groups));
+    await client.setAsync(`user:${userId}:info:guest`, user.guest ? "true" : "false");
   }
 
   client.expire(`user:${userId}:info:id`, 3600);
@@ -305,6 +306,7 @@ async function cacheUserInfo(userId, reset) {
   client.expire(`user:${userId}:info:settings`, 3600);
   client.expire(`user:${userId}:info:itemsOwned`, 3600);
   client.expire(`user:${userId}:info:groups`, 3600);
+  client.expire(`user:${userId}:info:guest`, 3600);
 
   return true;
 }
@@ -333,6 +335,7 @@ async function deleteUserInfo(userId) {
   await client.delAsync(`user:${userId}:info:settings`);
   await client.delAsync(`user:${userId}:info:itemsOwned`);
   await client.delAsync(`user:${userId}:info:groups`);
+  await client.delAsync(`user:${userId}:info:guest`);
 }
 
 async function getUserInfo(userId) {
@@ -366,6 +369,7 @@ async function getUserInfo(userId) {
       `user:${userId}:info:groups`,
       `user:${userId}:info:achievements`,
       `user:${userId}:info:vanityUrl`,
+      `user:${userId}:info:guest`,
     ].map((k) => client.getAsync(k))
   );
 
@@ -394,6 +398,7 @@ async function getUserInfo(userId) {
     groups,
     achievements,
     vanityUrl,
+    guest,
   ] = fetchResults;
 
   const info = {};
@@ -430,6 +435,7 @@ async function getUserInfo(userId) {
   info.itemsOwned = JSON.parse(itemsOwned || "{}");
   info.groups = JSON.parse(groups || "[]");
   info.achievements = achievements;
+  if (guest === "true") info.guest = true;
 
   if (vanityUrl) info.vanityUrl = vanityUrl;
 
@@ -479,6 +485,7 @@ async function getBasicUserInfo(userId, delTemplate) {
   );
   info.status = await client.getAsync(`user:${userId}:info:status`);
   info.groups = JSON.parse(await client.getAsync(`user:${userId}:info:groups`));
+  if ((await client.getAsync(`user:${userId}:info:guest`)) === "true") info.guest = true;
 
   const vanityUrl = await client.getAsync(`user:${userId}:info:vanityUrl`);
   if (vanityUrl) {
@@ -555,12 +562,18 @@ async function getUserItemsOwned(userId) {
   return JSON.parse(settings || "{}");
 }
 
-async function createAuthToken(userId) {
+async function createAuthToken(userId, evidence) {
   const token = sha1(Random.randFloat());
   const key = `token:${token}`;
 
   await client.setAsync(key, userId);
   client.expire(key, 5);
+
+  if (evidence) {
+    const evidenceKey = `token:${token}:evidence`;
+    await client.setAsync(evidenceKey, JSON.stringify(evidence));
+    client.expire(evidenceKey, 5);
+  }
 
   return token;
 }
@@ -569,6 +582,18 @@ async function authenticateToken(token) {
   const key = `token:${token}`;
   const userId = await client.getAsync(key);
   return userId;
+}
+
+// IP/fingerprint evidence attached to an auth token by /api/game/:id/connect.
+async function getAuthTokenEvidence(token) {
+  const key = `token:${token}:evidence`;
+  const value = await client.getAsync(key);
+  if (!value) return null;
+  try {
+    return JSON.parse(value);
+  } catch (e) {
+    return null;
+  }
 }
 
 async function getLeaderBoardStat(field) {
@@ -1746,6 +1771,7 @@ module.exports = {
   getUserItemsOwned,
   createAuthToken,
   authenticateToken,
+  getAuthTokenEvidence,
   getLeaderBoardStat,
   getFeaturedSetup,
   getCompRoundInfo,

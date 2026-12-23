@@ -28,6 +28,7 @@ __pycache__/
 
 # Data.
 uploads/
+data/ip-reputation/
 
 # Firebase.
 *firebase-adminsdk*.json

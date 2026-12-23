@@ -149,6 +149,26 @@ describe("modules/hallOfFame - rated-games barrier", function () {
     tooFew.skillTier.should.equal("Unranked");
   });
 
+  it("includes rated guest accounts in the public rating leaderboard", async function () {
+    const filters = [];
+    models.User.find = (filter) => {
+      filters.push(filter);
+      return {
+        select: () => ({
+          lean: () => [
+            { ...mockUser("guestRated", MIN_RATED_GAMES, { mu: 30, sigma: 2 }), guest: true },
+          ],
+        }),
+      };
+    };
+
+    const result = await board();
+
+    result.total.should.equal(1);
+    result.users[0].userId.should.equal("guestRated");
+    filters[0].should.not.have.property("guest");
+  });
+
   it("leaves players who hide their statistics off the rating leaderboard", async function () {
     useUsers([
       mockUser("open", MIN_RATED_GAMES, { mu: 30, sigma: 2 }),

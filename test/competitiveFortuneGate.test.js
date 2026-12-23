@@ -81,6 +81,11 @@ function fixture({ points, goldHearts = 4, openPhaseEndedAt = null } = {}) {
     getSetCreatingGame: async () => false,
     unsetCreatingGame: async () => {},
     inGame: async () => state.gameId,
+    gameExists: async (id) => state.games.has(id),
+    leaveGame: async (userId, gameId) => {
+      state.cleared = { userId, gameId };
+      if (state.gameId === gameId) state.gameId = null;
+    },
     getGameState: async (id) => state.games.get(id)?.gameState,
     hostingScheduled: async () => false,
     getOpenGames: async () => [],
@@ -106,6 +111,7 @@ function fixture({ points, goldHearts = 4, openPhaseEndedAt = null } = {}) {
       verifyPermission: async () => true,
       validProp: (value) => /^[a-zA-Z0-9 -]+$/.test(value),
       rateLimit: async () => true,
+      getIP: () => "198.51.100.10",
     },
     "./gameListPaging": {},
     "../lib/Utils": {},
@@ -134,6 +140,14 @@ function fixture({ points, goldHearts = 4, openPhaseEndedAt = null } = {}) {
     "../modules/logging": () => ({ error: (error) => state.errors.push(String(error)) }),
     axios: () => { throw new Error("No external notifications allowed"); },
     "../modules/devApi/policy": { devApiEnabled: () => false },
+    "../modules/fingerprintBan": { normalizeFingerprint: () => null },
+    "../modules/fingerprintRecords": { prepareFingerprint: () => null },
+    "../modules/userEvidence": { recordUserEvidence: async () => null },
+    "../modules/blockedIpRange": { isBlockedIP: () => false },
+    "../modules/guestPolicy": {
+      guestsAllowedInGame: () => true,
+      guestLimitMessage: () => "",
+    },
     "../lib/errors": require("../lib/errors"),
   });
   const app = express();
@@ -218,7 +232,9 @@ describe("Competitive fortune gate over HTTP", function () {
     state.finishLeaving = new Promise(resolve => { finishLeaving = resolve; });
     state.onLeave = leaveStarted;
     let tokens = 0;
-    redis.createAuthToken = async () => {
+    redis.createAuthToken = async (userId, evidence) => {
+      assert.equal(evidence.gameId, "next");
+      assert.equal(evidence.joinMode, "play");
       tokens++;
       return "token";
     };
@@ -226,16 +242,23 @@ describe("Competitive fortune gate over HTTP", function () {
     const first = fetch(`${url}/next/connect`, { method: "POST", signal: AbortSignal.timeout(5000) });
     await started;
     const second = fetch(`${url}/next/connect`, { method: "POST", signal: AbortSignal.timeout(5000) });
+    const manual = fetch(`${url}/leave`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ gameId: "old" }),
+      signal: AbortSignal.timeout(5000),
+    });
     try {
-      while (state.authCalls < 2) await new Promise(setImmediate);
+      while (state.authCalls < 3) await new Promise(setImmediate);
       await new Promise(setImmediate);
       assert.equal(tokens, 0);
       assert.deepEqual(state.left, [{ userId: "host", gameId: "old" }]);
     } finally {
       finishLeaving();
     }
-    const responses = await Promise.all([first, second]);
-    assert.deepEqual(responses.map(response => response.status), [200, 200]);
+    const responses = await Promise.all([first, second, manual]);
+    assert.deepEqual(responses.map(response => response.status), [200, 200, 200]);
+    assert.equal(state.left.length, 1);
     assert.equal(tokens, 2);
   });
 
@@ -249,7 +272,23 @@ describe("Competitive fortune gate over HTTP", function () {
     assert.equal((await fetch(`${url}/old/connect`, { method: "POST" })).status, 200);
     assert.equal((await fetch(`${url}/next/connect`)).status, 200);
     assert.equal((await fetch(`${url}/next/connect?spectate=true`)).status, 200);
+    assert.equal((await fetch(`${url}/next/connect`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ spectate: true }),
+    })).status, 200);
     assert.equal(state.gameId, "old");
+    assert.deepEqual(state.left, []);
+  });
+
+  it("hosting clears a missing game by ID without contacting a worker", async function () {
+    const fixtureState = fixture({ points: 1000 });
+    const { state } = fixtureState;
+    state.gameId = "missing";
+    const url = await listen(fixtureState);
+    const hosted = await host(url, body);
+    assert.equal(hosted.status, 200, hosted.text);
+    assert.deepEqual(state.cleared, { userId: "host", gameId: "missing" });
     assert.deepEqual(state.left, []);
   });
 
