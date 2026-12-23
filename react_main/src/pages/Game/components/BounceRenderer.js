@@ -944,7 +944,17 @@ function drawCountdown(ctx, map, count, unit, age) {
   ctx.scale(scale, scale);
   ctx.font = `700 ${size}px ${BONK_NAME_FONT}`;
   ctx.fillStyle = "#fff";
-  ctx.fillText(String(count), 0, 0);
+  ctx.textBaseline = "alphabetic";
+  const label = String(count);
+  const metrics = ctx.measureText(label);
+  const ascent = Number.isFinite(metrics.actualBoundingBoxAscent)
+    ? metrics.actualBoundingBoxAscent
+    : size * 0.72;
+  const descent = Number.isFinite(metrics.actualBoundingBoxDescent)
+    ? metrics.actualBoundingBoxDescent
+    : 0;
+  // Center the visible glyph in the circle, not the font's line box.
+  ctx.fillText(label, 0, (ascent - descent) / 2);
 }
 
 function drawResult(ctx, map, snapshot, selfId, unit, age) {

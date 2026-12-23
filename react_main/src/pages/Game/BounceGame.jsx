@@ -154,6 +154,7 @@ export default function BounceGame() {
   const isHost = isParticipant && game.players?.[self]?.userId === game.hostId;
   const [init, setInit] = useState(null);
   const [panel, setPanel] = useState("arena");
+  const [expanded, setExpanded] = useState(false);
   const [mapError, setMapError] = useState("");
   const [pendingMap, setPendingMap] = useState(null);
   const applying = !!pendingMap;
@@ -376,17 +377,24 @@ export default function BounceGame() {
                   {roundTime ? ` · ${roundTime}s rounds` : ""} · first to {roundsToWin}
                 </Typography>
               </div>
-              {inMatch && snapshot && (
-                <Typography variant="body2">
-                  Round {snapshot.round}{snapshot.timeLeft != null && ` · ${snapshot.timeLeft}s`}
-                </Typography>
-              )}
-              {canEdit && (
-                <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
-                  {isHost && <Button size="small" variant="contained" onClick={() => setPanel("maps")}>Choose map</Button>}
-                  <Button size="small" variant="outlined" onClick={() => setPanel("editor")}>Map editor</Button>
-                </Stack>
-              )}
+              <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" alignItems="center" justifyContent="flex-end">
+                {inMatch && snapshot && (
+                  <Typography variant="body2">
+                    Round {snapshot.round}{snapshot.timeLeft != null && ` · ${snapshot.timeLeft}s`}
+                  </Typography>
+                )}
+                {!isPhone && (
+                  <Button size="small" variant="outlined" onClick={() => setExpanded((value) => !value)}>
+                    {expanded ? "Show panels" : "Expand arena"}
+                  </Button>
+                )}
+                {canEdit && (
+                  <>
+                    {isHost && <Button size="small" variant="contained" onClick={() => setPanel("maps")}>Choose map</Button>}
+                    <Button size="small" variant="outlined" onClick={() => setPanel("editor")}>Map editor</Button>
+                  </>
+                )}
+              </Stack>
             </div>
             {!!players.length && (teamsEnabled && teamScores.length ? (
               <div className="bounce-scoreboard bounce-team-scoreboard">
@@ -464,7 +472,7 @@ export default function BounceGame() {
   return (
     <GameTypeContext.Provider value={{ singleState: true }}>
       <TopBar />
-      <ThreePanelLayout className="bounce-layout" leftPanelContent={leftContent}
+      <ThreePanelLayout className={`bounce-layout${expanded && panel === "arena" ? " bounce-layout-expanded" : ""}`} leftPanelContent={leftContent}
         centerPanelContent={centerContent} rightPanelContent={<TextMeetingLayout />} />
       <MobileLayout
         chatTab hideInfoTab

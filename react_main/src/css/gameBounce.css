@@ -94,9 +94,21 @@
   margin-right: 6px;
 }
 
-/* Leave space for names beside the avatar, player color and host crown. */
+/* Keep Bounce side panels compact so the arena gets most of the width. */
 .game .bounce-layout .left-panel {
-  min-width: min(22%, 14.5rem);
+  width: clamp(13rem, 18vw, 16.5rem);
+  max-width: 20%;
+  min-width: 0;
+}
+
+.game .bounce-layout .right-panel {
+  width: clamp(14rem, 18vw, 17.5rem);
+  max-width: 25%;
+}
+
+.game .bounce-layout.bounce-layout-expanded .left-panel,
+.game .bounce-layout.bounce-layout-expanded .right-panel {
+  display: none;
 }
 
 .game .bounce-layout .player .name-with-avatar {
