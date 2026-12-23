@@ -8,6 +8,7 @@ const {
   GRAVITY,
   MOVE_FORCE,
   ROUND_INTERMISSION,
+  ROUND_COUNTDOWN,
 } = require("../../../shared/bouncePhysics");
 const {
   DEFAULT_MAPS,
@@ -142,6 +143,13 @@ describe("Games/Bounce", function () {
       expect(authors).to.include("JonesReal");
       expect(authors).to.include("Fantao");
       expect(authors).to.include("Official");
+      expect(authors).to.include("billioninjoe");
+      const gang = DEFAULT_MAPS.find((map) => map.name === "Gang Grounds 2.0");
+      expect(gang).to.exist;
+      expect(gang.nativeMap.physics.ppm).to.equal(10);
+      expect(gang.nativeMap.physics.shapes).to.have.length(22);
+      expect(gang.nativeMap.physics.bodies).to.have.length(5);
+      expect(gang.spawns).to.have.length(6);
       for (const map of DEFAULT_MAPS) {
         expect(validateMap(map).ok).to.equal(true);
         expect(map.spawns.length).to.be.greaterThan(0);
@@ -213,12 +221,16 @@ describe("Games/Bounce", function () {
         copy.name = "Edited";
         copy.spawns[0].x += 5;
         copy.shapes[0].color = "#ffdd00";
-        const updated = normalizeNativeMap(toNativeMap(copy));
+        const updatedRaw = toNativeMap(copy);
+        const updated = normalizeNativeMap(updatedRaw);
+        const editedFixture = copy.shapes[0].nativeIndex ?? 0;
         expect(updated.bodies).to.deep.equal(original.bodies);
         expect(updated.shapes).to.deep.equal(original.shapes);
         expect(updated.joints).to.deep.equal(original.joints);
-        expect(updated.fixtures[0].f).to.equal(0xffdd00);
-        expect(updated.fixtures[0].sh).to.equal(original.fixtures[0].sh);
+        expect(updated.bro).to.deep.equal(original.bro);
+        expect(updated.fixtures[editedFixture].f).to.equal(0xffdd00);
+        expect(updated.fixtures[editedFixture].sh).to.equal(original.fixtures[editedFixture].sh);
+        expect(updatedRaw.capZones).to.deep.equal(copy.nativeMap.capZones || []);
         copy.nativeMap.physics.ppm = 0;
         expect(validateMap(copy).ok).to.equal(false);
       }
@@ -435,6 +447,38 @@ describe("Games/Bounce", function () {
       });
     }
 
+    it("rate-limits client-side aim against instant snaps while honoring legitimate angles", function () {
+      const snapped = makeWorld({ map: arenaMap(), mode: "Arrows" });
+      step(snapped, Math.ceil(snapped.snapshot().players[0].cooldown * 30));
+      // Trying to snap 180 deg instantly is clamped by the leaky-bucket budget.
+      snapped.setAim("a", 90);
+      expect(Math.abs(snapped.snapshot().players[0].aimDegrees - 270)).to.be.at.most(25.001);
+      snapped.dispose();
+
+      // Legitimate continuous rotation over ticks reaches the exact fractional angle.
+      const world = makeWorld({ map: arenaMap(), mode: "Arrows" });
+      step(world, Math.ceil(world.snapshot().players[0].cooldown * 30));
+      world.setInput("a", { special: true, right: true });
+      world.setAim("a", 270);
+      let angle = 270;
+      for (let i = 0; i < 6; i++) {
+        angle += 4.9;
+        world.step(1 / 30);
+        world.setAim("a", angle);
+      }
+      // Fire at exact angle even while right is still held during RTT.
+      world.setInput("a", { right: true });
+      world.step(1 / 30);
+      const arrow = world.snapshot().arrows[0];
+      expect(arrow).to.be.an("object");
+      const firedDeg = (Math.atan2(arrow.vy, arrow.vx) * 180) / Math.PI;
+      const expected = ((angle % 360) + 360) % 360;
+      let diff = (firedDeg - expected + 540) % 360 - 180;
+      expect(Math.abs(diff)).to.be.lessThan(0.5);
+      expect(world.snapshot().players[0].aimDegrees).to.be.closeTo(expected, 0.01);
+      world.dispose();
+    });
+
     it("captures a quick special tap between server ticks", function () {
       const world = makeWorld({ mode: "Arrows" });
       step(world, 32);
@@ -475,8 +519,8 @@ describe("Games/Bounce", function () {
       ] });
       const world = makeWorld({ map });
       expect(world.getPlayer("a").x).to.be.closeTo(900, 0.01);
-      expect(world.discs[0].xv).to.equal(-3);
-      expect(world.discs[1].xv).to.equal(3);
+      expect(world.discs[0].xv).to.be.closeTo(-3 / world.ppm, 1e-9);
+      expect(world.discs[1].xv).to.be.closeTo(3 / world.ppm, 1e-9);
       const other = makeWorld({ map, seed: 4 });
       expect(other.getPlayer("a").x).to.be.closeTo(150, 0.01);
       world.dispose();
@@ -548,6 +592,9 @@ describe("Games/Bounce", function () {
       expect(world.winnerId).to.equal(null);
       check(30);
       for (let i = 0; i < 90 && world.phase === "intermission"; i++) world.step();
+      expect(world.phase).to.equal("countdown");
+      check(0);
+      for (let i = 0; i < 100 && world.phase === "countdown"; i++) world.step();
       expect(world.phase).to.equal("playing");
       check(0);
       world.dispose();
@@ -689,6 +736,123 @@ describe("Games/Bounce", function () {
       cw.dispose();
     });
 
+    it("runs Bonk Prisons verbatim with its bro order, capZones, gates and shape bindings", function () {
+      const prisons = DEFAULT_MAPS.find((m) => m.id === "bonk-prisons-gudstrat");
+      expect(prisons).to.be.an("object");
+      const world = makeWorld({ map: prisons, mode: "Arrows", roundsToWin: 1 });
+      expect(world.capZones).to.have.lengthOf(4);
+      expect(world.rawNativeMap.physics.bro).to.deep.equal(
+        prisons.nativeMap.physics.bro
+      );
+      const door2Binding = world.shapeBindings.find((b) => b.fixtureIndex === 21);
+      expect(door2Binding.shapeId).to.equal("f21");
+      expect(prisons.shapes[door2Binding.mapShapeIndex].nativeIndex).to.equal(21);
+
+      const initial = world.snapshot();
+      const door1Y0 = world.physics.bodies[2].p[1];
+      const door2Y0 = world.physics.bodies[8].p[1];
+      const door2SnapY0 = initial.shapes.f21.y;
+      const exec1Y0 = world.physics.bodies[9].p[1];
+      const exec2Y0 = world.physics.bodies[12].p[1];
+
+      for (let i = 0; i < 150; i++) world.step(1 / 30);
+      expect(world.phase).to.equal("playing");
+      expect(world.getPlayer("a").alive).to.equal(true);
+      expect(world.getPlayer("b").alive).to.equal(true);
+      expect(world.physics.bodies[2].p[1]).to.be.closeTo(door1Y0, 1);
+      expect(world.physics.bodies[8].p[1]).to.be.closeTo(door2Y0, 1);
+      expect(world.physics.bodies[9].p[1]).to.be.closeTo(exec1Y0, 1);
+      expect(world.physics.bodies[12].p[1]).to.be.closeTo(exec2Y0, 1);
+
+      world.setInput("a", { right: true });
+      for (let i = 0; i < 180; i++) world.step(1 / 30);
+      const after = world.snapshot();
+      expect(world.physics.bodies[8].p[1]).to.be.greaterThan(door2Y0 + 10);
+      expect(after.shapes.f21.y).to.be.greaterThan(door2SnapY0 + 100);
+      expect(world.physics.bodies[2].p[1]).to.be.closeTo(door1Y0, 1);
+      world.dispose();
+    });
+
+    it("supports team spawn dealing, team collision immunity and team match scoring", function () {
+      const map = flatMap({
+        spawns: [
+          { x: 400, y: 300, priority: 10, red: true, ffa: true },
+          { x: 500, y: 300, priority: 9, red: true, ffa: true },
+          { x: 800, y: 300, priority: 10, blue: true, ffa: true },
+          { x: 900, y: 300, priority: 9, blue: true, ffa: true },
+        ],
+        shapes: [{ id: "floor", type: "rect", x: 600, y: 760, width: 1100, height: 32, bounce: 0, friction: 0.5 }],
+      });
+      const world = new BounceWorld({
+        seed: 1, map, mode: "Classic", teams: 2, roundsToWin: 2,
+        players: [
+          { id: "r1", name: "Red 1" }, { id: "b1", name: "Blue 1" },
+          { id: "r2", name: "Red 2" }, { id: "b2", name: "Blue 2" },
+        ],
+      });
+      expect(world.teams).to.deep.equal([2, 3, 2, 3]);
+      expect(world.teamsEnabled).to.equal(true);
+      expect(world.getPlayer("r1").color).to.equal("#f44336");
+      expect(world.getPlayer("b1").color).to.equal("#2196f3");
+      expect(world.players.get("r1").x).to.be.within(399.9, 500.1);
+      expect(world.players.get("b1").x).to.be.within(799.9, 900.1);
+      expect(world.players.get("r2").x).to.be.within(399.9, 500.1);
+      expect(world.players.get("b2").x).to.be.within(799.9, 900.1);
+      const r1 = world.discs[world.getPlayer("r1").numericId];
+      const r2 = world.discs[world.getPlayer("r2").numericId];
+      r1.x = r2.x;
+      r1.y = r2.y;
+      r1.xv = 1;
+      r2.xv = -1;
+      world.step();
+      expect(r1.xv).to.be.greaterThan(0.9);
+      expect(r2.xv).to.be.lessThan(-0.9);
+      world.killPlayer("b1");
+      world.killPlayer("b2");
+      world.step();
+      expect(world.phase).to.equal("intermission");
+      expect(world.winnerTeam).to.equal(2);
+      expect(world.teamScores[2]).to.equal(1);
+      const roundEnd = world.drainEvents().find((event) => event.type === "roundEnd");
+      expect(roundEnd).to.include({ winnerTeam: 2, winnerName: "Red team", score: 1 });
+      const snapshot = world.snapshot();
+      expect(snapshot.winnerTeam).to.equal(2);
+      expect(snapshot.teamScores).to.deep.equal([
+        { team: 2, name: "Red", color: "#f44336", score: 1 },
+        { team: 3, name: "Blue", color: "#2196f3", score: 0 },
+      ]);
+      expect(world.getLeaderIds()).to.have.members(["r1", "r2"]);
+      world.dispose();
+    });
+
+    it("round-trips editor capture zones and team spawn flags into native physics", function () {
+      const map = normalizeMap({
+        name: "Zones",
+        width: 1200,
+        height: 820,
+        spawns: [
+          { x: 300, y: 300, priority: 2, ffa: false, red: true, blue: true, green: false, yellow: false },
+          { x: 900, y: 300, priority: 2, ffa: true, red: false, blue: true, green: false, yellow: false },
+        ],
+        shapes: [{
+          id: "zone", type: "rect", x: 600, y: 600, width: 200, height: 100,
+          capZone: { name: "Goal", type: 1, time: 2 },
+        }],
+      });
+      expect(validateMap(map).ok).to.equal(true);
+      const raw = toNativeMap(map);
+      expect(raw.capZones).to.deep.equal([{ n: "Goal", ty: 1, l: 2, i: 0 }]);
+      expect(raw.spawns[0]).to.include({ f: false, r: true, b: true, gr: false, ye: false });
+      const world = new BounceWorld({
+        map, mode: "Classic", teams: 2, seed: 1,
+        players: [{ id: "a", name: "A", team: 2 }, { id: "b", name: "B", team: 3 }],
+      });
+      expect(world.capZones).to.have.length(1);
+      expect(world.capZones[0]).to.include({ ty: 1, l: 60, i: 0 });
+      expect(world.snapshot().capZones[0]).to.include({ shapeId: "zone", progress: 0 });
+      world.dispose();
+    });
+
     it("kills a disc on lethal maps, advances rounds and ends the match", function () {
       const map = flatMap({
         spawns: [
@@ -716,14 +880,36 @@ describe("Games/Bounce", function () {
       expect(world.phase).to.equal("intermission");
       expect(world.getPlayer("b").alive).to.equal(false);
       expect(world.getPlayer("a").roundWins).to.equal(1);
-      const ticks = Math.ceil(ROUND_INTERMISSION * 30) + 2;
-      for (let i = 0; i < ticks; i++) world.step(1 / 30);
+
+      // Winner can still move during the winner celebration.
+      const startX = world.getPlayer("a").x;
+      world.setInput("a", { right: true });
+      for (let i = 0; i < 10; i++) world.step(1 / 30);
+      expect(world.getPlayer("a").x).to.be.greaterThan(startX + 5);
+
+      const intermissionTicks = Math.ceil(ROUND_INTERMISSION * 30) + 2;
+      for (let i = 10; i < intermissionTicks; i++) world.step(1 / 30);
+
+      // Resets to starting position and freezes during the 3s countdown, while Heavy still toggles.
+      expect(world.phase).to.equal("countdown");
+      expect(world.round).to.equal(2);
+      const frozenA = { x: world.getPlayer("a").x, y: world.getPlayer("a").y };
+      world.setInput("a", { right: true, heavy: true });
+      for (let i = 0; i < 10; i++) world.step(1 / 30);
+      expect(world.getPlayer("a").x).to.equal(frozenA.x);
+      expect(world.getPlayer("a").y).to.equal(frozenA.y);
+      expect(world.getPlayer("a").heavy).to.equal(true);
+      expect(world.snapshot().countdownLeft).to.be.within(1, 3);
+      world.setInput("a", { heavy: false });
+
+      const countdownTicks = Math.ceil(ROUND_COUNTDOWN * 30) + 2;
+      for (let i = 10; i < countdownTicks; i++) world.step(1 / 30);
       expect(world.phase).to.equal("playing");
       expect(world.round).to.equal(2);
       killB();
       expect(world.matchOver).to.equal(true);
       expect(world.getPlayer("a").roundWins).to.equal(2);
-      for (let i = 0; i < ticks; i++) world.step(1 / 30);
+      for (let i = 0; i < intermissionTicks; i++) world.step(1 / 30);
       expect(world.phase).to.equal("ended");
       expect(world.getLeaderIds()).to.deep.equal(["a"]);
       world.dispose();

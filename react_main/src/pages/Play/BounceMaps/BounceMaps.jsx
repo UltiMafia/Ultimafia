@@ -1,15 +1,16 @@
-import React, { useContext, useEffect, useState } from "react";
+import React, { useContext, useEffect, useMemo, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import axios from "axios";
 import {
   Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle,
-  Stack, TextField, Typography,
+  IconButton, Stack, TextField, Tooltip, Typography,
 } from "@mui/material";
+import UiIcon from "components/ui/UiIcon";
 import { UserContext } from "Contexts";
 import { useViewActive, useViewNavigate } from "hooks/useViewActivity";
 import { Loading } from "components/Loading";
 import BounceMapBrowser, {
-  BounceMapRow, mapError, useBounceMap,
+  BounceMapRow, mapError, useBounceMap, useBounceMapRatings,
 } from "components/BounceMapBrowser";
 import { filterProfanity } from "components/Basic";
 
@@ -21,6 +22,8 @@ export default function BounceMaps() {
   const params = new URLSearchParams(location.search);
   const id = params.get("map");
   const { entry, error, retry, loading } = useBounceMap(id);
+  const ratings = useBounceMapRatings(useMemo(() => (id ? [id] : []), [id]), active);
+  const ratedEntry = entry && ratings[entry.id] ? { ...entry, ...ratings[entry.id] } : entry;
   const [refresh, setRefresh] = useState(0);
   const [deleting, setDeleting] = useState(null);
   const [pending, setPending] = useState(false);
@@ -83,7 +86,11 @@ export default function BounceMaps() {
           {item.bundled ? "Use template" : "Make a copy"}
         </Button>
         {(item.listed || item.bundled) && (
-          <Button size="small" onClick={() => copyLink(item.id)}>Copy link</Button>
+          <Tooltip title="Copy link">
+            <IconButton size="small" aria-label="Copy link" onClick={() => copyLink(item.id)}>
+              <UiIcon name="link" size={20} />
+            </IconButton>
+          </Tooltip>
         )}
         {owned && (
           <Button size="small" color="error" disabled={pending}
@@ -106,8 +113,8 @@ export default function BounceMaps() {
       {id ? (
         loading ? <Loading extraSmall /> : error ? (
           <Alert severity="error" action={retry && <Button onClick={retry}>Retry</Button>}>{error}</Alert>
-        ) : entry ? (
-          <BounceMapRow entry={entry}>{actions(entry)}</BounceMapRow>
+        ) : ratedEntry ? (
+          <BounceMapRow entry={ratedEntry}>{actions(ratedEntry)}</BounceMapRow>
         ) : <Alert severity="error">Unknown map.</Alert>
       ) : (
         <BounceMapBrowser active={active} refresh={refresh} renderActions={actions}

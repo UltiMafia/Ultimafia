@@ -20,7 +20,7 @@ const ObjectID = mongo.ObjectID;
 const Diff = require("diff");
 const errors = require("../lib/errors");
 const { requestUserObjectId } = require("../modules/devApi/requestUser");
-const { normalizeMode, normalizeMap } = require("../shared/bounceMaps");
+const { normalizeMode, normalizeTeams, normalizeMap } = require("../shared/bounceMaps");
 
 function canModifySetup(setup) {
   return !setup.ranked && !setup.competitive;
@@ -1824,6 +1824,7 @@ const optionsChecks = {
     return {
       ...setup,
       mode: normalizeMode(setup.mode ?? source.mode),
+      teams: normalizeTeams(setup.teams ?? source.teams),
       roundsToWin: Number.isFinite(rounds)
         ? Math.max(1, Math.min(20, Math.floor(rounds)))
         : 3,

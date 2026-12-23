@@ -5,6 +5,7 @@ const shortid = require("shortid");
 const db = require("../../../db/db");
 const models = require("../../../db/models");
 const router = require("../../../routes/bounceMap");
+const votesRouter = require("../../../routes/votes");
 const gameRouter = require("../../../routes/game");
 const routeUtils = require("../../../routes/utils");
 const gameLoadBalancer = require("../../../modules/gameLoadBalancer");
@@ -30,6 +31,7 @@ describe("Bounce map library", function () {
       next();
     });
     app.use("/game", gameRouter);
+    app.use("/api/votes", votesRouter);
     app.use(router);
     await new Promise((resolve) => {
       server = app.listen(0, "127.0.0.1", resolve);
@@ -42,6 +44,8 @@ describe("Bounce map library", function () {
     if (owner) {
       const filter = { $in: [owner._id, visitor._id] };
       await models.BounceMap.deleteMany({ creator: filter });
+      await models.BounceMapVote.deleteMany({});
+      await models.ForumVote.deleteMany({ voter: { $in: [owner.id, visitor.id] } });
       await models.User.deleteMany({ _id: filter });
     }
   });
@@ -65,6 +69,34 @@ describe("Bounce map library", function () {
       code: JSON.stringify({ ...DEFAULT_MAPS[0], shapes: [{ type: "bad" }] }), listed: true,
     }, 422);
     expect((await request("/list?scope=mine", owner)).maps).to.have.length(0);
+  });
+
+  it("votes on bundled and saved maps and exposes ratings on library records", async () => {
+    const bundledId = DEFAULT_MAPS[0].id;
+    expect(await request("/api/votes", owner, {
+      item: bundledId, itemType: "bounceMap", direction: 1,
+    })).to.equal(1);
+    let ratings = await request(`/ratings?ids=${bundledId}`, visitor);
+    expect(ratings[bundledId]).to.include({ voteCount: 1, upVotes: 1, vote: 0 });
+    ratings = await request(`/ratings?ids=${bundledId}`, owner);
+    expect(ratings[bundledId]).to.include({ voteCount: 1, upVotes: 1, vote: 1 });
+
+    const created = await request("/create", owner, {
+      code: encodeMapCode(DEFAULT_MAPS[0]), listed: true,
+    });
+    expect(await request("/api/votes", visitor, {
+      item: created.id, itemType: "bounceMap", direction: -1,
+    })).to.equal(-1);
+    const list = await request(`/list?q=${created.id}`, visitor);
+    expect(list.maps[0]).to.include({ id: created.id, voteCount: -1, vote: -1 });
+    const detail = await request(`/${created.id}`, visitor);
+    expect(detail).to.include({ voteCount: -1, vote: -1 });
+    await request("/api/votes", owner, {
+      item: "not-a-map", itemType: "bounceMap", direction: 1,
+    }, 404);
+    await request("/delete", owner, { id: created.id, revision: created.revision });
+    await models.BounceMapVote.deleteMany({ id: { $in: [bundledId, created.id] } });
+    await models.ForumVote.deleteMany({ voter: { $in: [owner.id, visitor.id] } });
   });
 
   it("creates private maps, checks the owner, publishes, copies, hosts and deletes by revision", async () => {

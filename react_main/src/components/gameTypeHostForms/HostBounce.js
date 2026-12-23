@@ -6,7 +6,7 @@ import {
   sortInitialFormFields,
 } from "./DefaultValues";
 import { Lobbies } from "Constants";
-import { BOUNCE_MODES, DEFAULT_MAP_IDS, decodeMapCode, encodeMapCode } from "shared/bounceMaps";
+import { BOUNCE_MODES, DEFAULT_MAP_IDS, decodeMapCode, encodeMapCode, normalizeTeams } from "shared/bounceMaps";
 
 export default function HostBounce(preSelectedMap) {
   const gameType = "Bounce";
@@ -19,6 +19,18 @@ export default function HostBounce(preSelectedMap) {
       type: "select",
       value: defaults.mode,
       options: BOUNCE_MODES.map((mode) => ({ label: mode, value: mode })),
+    },
+    {
+      label: "Teams",
+      ref: "teams",
+      type: "select",
+      value: normalizeTeams(defaults.teams),
+      options: [
+        { label: "Free-for-all", value: 0 },
+        { label: "2 teams (Red / Blue)", value: 2 },
+        { label: "3 teams (Red / Blue / Green)", value: 3 },
+        { label: "4 teams (Red / Blue / Green / Yellow)", value: 4 },
+      ],
     },
     {
       label: "Rounds to Win",
@@ -146,6 +158,7 @@ export default function HostBounce(preSelectedMap) {
           scheduled && new Date(getFormFieldValue("startDate")).getTime(),
         readyCheck: getFormFieldValue("readyCheck"),
         mode: getFormFieldValue("mode"),
+        teams: normalizeTeams(getFormFieldValue("teams")),
         roundsToWin: Number(getFormFieldValue("roundsToWin")) || 3,
         roundTime: Number(getFormFieldValue("roundTime")) || 0,
         mapId,

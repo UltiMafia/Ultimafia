@@ -6,7 +6,7 @@ import CreateBrowser from "./CreateBrowser";
 import { SiteInfoContext } from "../../../Contexts";
 import { useForm } from "../../../components/Form";
 import { useErrorAlert } from "../../../components/Alerts";
-import { BOUNCE_MODES } from "shared/bounceMaps";
+import { BOUNCE_MODES, normalizeTeams } from "shared/bounceMaps";
 
 export default function CreateBounceSetup() {
   const gameType = "Bounce";
@@ -25,6 +25,18 @@ export default function CreateBounceSetup() {
       type: "select",
       value: "Classic",
       options: BOUNCE_MODES.map((mode) => ({ label: mode, value: mode })),
+    },
+    {
+      label: "Default Teams",
+      ref: "teams",
+      type: "select",
+      value: 0,
+      options: [
+        { label: "Free-for-all", value: 0 },
+        { label: "2 teams (Red / Blue)", value: 2 },
+        { label: "3 teams (Red / Blue / Green)", value: 3 },
+        { label: "4 teams (Red / Blue / Green / Yellow)", value: 4 },
+      ],
     },
     {
       label: "Rounds to Win",
@@ -53,23 +65,25 @@ export default function CreateBounceSetup() {
 
   function onCreateSetup(roleData, editing, setRedirect, gameSettings) {
     const mode = formFields[1].value;
+    const teams = normalizeTeams(formFields[2].value);
     const roundsToWin = Math.max(
       1,
-      Math.min(20, Math.floor(Number(formFields[2].value) || 3))
+      Math.min(20, Math.floor(Number(formFields[3].value) || 3))
     );
     const roundTime = Math.max(
       0,
-      Math.min(900, Math.floor(Number(formFields[3].value) || 0))
+      Math.min(900, Math.floor(Number(formFields[4].value) || 0))
     );
 
     axios
       .post("/api/setup/create", {
         gameType: gameType,
         roles: roleData.roles,
-        gameSettings: { ...gameSettings, mode, roundsToWin, roundTime },
+        gameSettings: { ...gameSettings, mode, teams, roundsToWin, roundTime },
         name: formFields[0].value,
         startState: "Match",
         mode,
+        teams,
         roundsToWin,
         roundTime,
         whispers: false,

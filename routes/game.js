@@ -22,7 +22,7 @@ const FINISHED_DEDUPE_SLACK = 5;
 const axios = require("axios");
 const { devApiEnabled } = require("../modules/devApi/policy");
 const errors = require("../lib/errors");
-const { normalizeMode } = require("../shared/bounceMaps");
+const { normalizeMode, normalizeTeams } = require("../shared/bounceMaps");
 const { resolveSelection } = require("../modules/bounceMap");
 
 const isTestingLobby = (lobby) => lobby == constants.testingLobby;
@@ -1706,6 +1706,10 @@ const settingsChecks = {
   },
   Bounce: async (settings, setup, userId) => {
     const mode = normalizeMode(settings.mode || setup.mode);
+    const teams = normalizeTeams(settings.teams ?? setup.teams);
+    if (teams >= 2 && setup && Number(setup.total) < teams) {
+      return `Bounce with ${teams} teams needs a setup with at least ${teams} players.`;
+    }
     const roundsRaw = Number(settings.roundsToWin ?? setup.roundsToWin ?? 3);
     const roundsToWin = Number.isFinite(roundsRaw)
       ? Math.max(1, Math.min(20, Math.floor(roundsRaw)))
@@ -1721,7 +1725,7 @@ const settingsChecks = {
       revision: settings.mapRevision,
     }, userId);
     if (!selection.ok) return selection.error;
-    return { mode, roundsToWin, roundTime, mapId: selection.mapId, mapCode: selection.mapCode };
+    return { mode, teams, roundsToWin, roundTime, mapId: selection.mapId, mapCode: selection.mapCode };
   },
 };
 

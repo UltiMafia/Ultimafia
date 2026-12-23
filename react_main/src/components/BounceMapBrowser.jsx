@@ -10,6 +10,7 @@ import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
 import { LatestRequest } from "lib/latestRequest";
 import { DEFAULT_MAPS, decodeMapCode, isSavedMapId } from "shared/bounceMaps";
 import { drawMap } from "pages/Game/components/BounceRenderer";
+import { VoteWidget } from "./VoteWidget";
 import { filterProfanity } from "./Basic";
 import { Loading } from "./Loading";
 import { PageNav } from "./Nav";
@@ -68,12 +69,53 @@ function Preview({ map }) {
   return <canvas className="bounce-map-preview" aria-label="Map preview" ref={ref} />;
 }
 
+export function useBounceMapRatings(ids, active = true) {
+  const [ratings, setRatings] = useState({});
+  const key = ids.filter(Boolean).join(",");
+  useEffect(() => {
+    if (!active || !key) {
+      setRatings({});
+      return undefined;
+    }
+    let cancelled = false;
+    const request = new LatestRequest();
+    const { signal, isCurrent } = request.begin();
+    axios.get("/api/bounceMap/ratings", { params: { ids: key }, signal })
+      .then(({ data }) => {
+        if (!cancelled && isCurrent()) setRatings(data || {});
+      })
+      .catch(() => {
+        if (!cancelled && isCurrent()) setRatings({});
+      });
+    return () => {
+      cancelled = true;
+      request.invalidate();
+    };
+  }, [active, key]);
+  return ratings;
+}
+
 export function BounceMapRow({ entry, children, compact = false }) {
   const user = useContext(UserContext);
   const { map } = entry;
+  const mapId = entry.id || map.id;
+  const [vote, setVote] = useState({ vote: entry.vote ?? 0, voteCount: entry.voteCount ?? 0 });
+  useEffect(() => {
+    setVote({ vote: entry.vote ?? 0, voteCount: entry.voteCount ?? 0 });
+  }, [mapId, entry.vote, entry.voteCount]);
   const words = (value) => filterProfanity(value, user.settings);
   return (
-    <div className={`bounce-map-row${compact ? " bounce-map-compact" : ""}`}>
+    <div className={`bounce-map-row${compact ? " bounce-map-compact" : ""}${mapId ? " bounce-map-row-votable" : ""}`}>
+      {mapId && (
+        <div className="bounce-map-vote">
+          <VoteWidget
+            item={{ id: mapId, vote: vote.vote, voteCount: vote.voteCount }}
+            itemHolder={null}
+            setItemHolder={setVote}
+            itemType="bounceMap"
+          />
+        </div>
+      )}
       <Preview map={map} />
       <div className="bounce-map-details">
         <Typography variant="subtitle1" component="div" fontWeight="bold">
@@ -129,10 +171,23 @@ export default function BounceMapBrowser({
   }, [active, filter, scope, reload, refresh, user.id]);
 
   const search = filter.q.toLowerCase();
-  const data = scope === "bundled"
-    ? { maps: bundled.filter(({ map }) =>
-        [map.name, map.author, map.description].some((text) => text.toLowerCase().includes(search))) }
-    : result?.filter === filter && result.userId === user.id ? result : null;
+  const rawData = useMemo(() => (
+    scope === "bundled"
+      ? { maps: bundled.filter(({ map }) =>
+          [map.name, map.author, map.description].some((text) => text.toLowerCase().includes(search))) }
+      : result?.filter === filter && result.userId === user.id ? result : null
+  ), [scope, search, result, filter, user.id]);
+  const visibleIds = useMemo(() => (rawData?.maps || []).map((entry) => entry.id), [rawData]);
+  const ratings = useBounceMapRatings(visibleIds, active);
+  const data = useMemo(() => {
+    if (!rawData) return null;
+    return {
+      ...rawData,
+      maps: rawData.maps.map((entry) => (
+        ratings[entry.id] ? { ...entry, ...ratings[entry.id] } : entry
+      )),
+    };
+  }, [rawData, ratings]);
 
   return (
     <Stack className="bounce-map-browser" spacing={1.5}>

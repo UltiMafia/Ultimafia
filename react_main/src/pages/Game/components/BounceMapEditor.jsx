@@ -178,7 +178,7 @@ function EditorCanvas({ map, selection, shape, snap, zoom, dispatch, active }) {
 
 export default function BounceMapEditor({
   initialMap, saved, active = true, draftKey, onClose, onSaved,
-  onUseInLobby, canUseInLobby, applying, initialMode = "Classic",
+  onUseInLobby, canUseInLobby, applying, initialMode = "Classic", initialTeams = 0,
 }) {
   const user = useContext(UserContext);
   const [clean, setClean] = useState(() => initialMap || blankMap(user.name));
@@ -279,7 +279,7 @@ export default function BounceMapEditor({
   if (test) {
     return (
       <Suspense fallback={<Loading small />}>
-        <BouncePlaytest map={test} active={active} initialMode={initialMode} onClose={() => setTest(null)} />
+        <BouncePlaytest map={test} active={active} initialMode={initialMode} initialTeams={initialTeams} onClose={() => setTest(null)} />
       </Suspense>
     );
   }
@@ -333,7 +333,7 @@ export default function BounceMapEditor({
             </Typography>
           </div>
           <Typography variant="caption" color="text.secondary" className="bounce-editor-hint">
-            Drag to move or resize handles · Drag empty space to pan · Arrows nudge 1 px (Shift for grid) · Ctrl+D duplicate · Del remove
+            Drag to move or resize. Drag empty space to pan. Arrow keys nudge 1 px (Shift uses the grid). Ctrl+D duplicates. Del removes.
           </Typography>
         </div>
         <Stack spacing={1.5} className="bounce-editor-side">

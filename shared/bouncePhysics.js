@@ -16,11 +16,11 @@ const {
   normalizeMode,
   toNativeMap,
   DISPLAY_SCALE,
-  DISPLAY_CX,
-  DISPLAY_CY,
-  RAW_WIDTH,
-  RAW_HEIGHT,
   DEFAULT_GRAVITY,
+  TEAM_NAMES,
+  TEAM_COLORS,
+  normalizeTeams,
+  nativeGeometry,
   getShapeTransform,
 } = require("./bounceMaps");
 const {
@@ -47,15 +47,18 @@ const PLAYER_RADIUS = 1;
 const HEAVY_MASS = 1 + HEAVY_DENSITY_MULTIPLIER;
 const BASE_PLAYER_MASS = 1;
 const ROUND_INTERMISSION = 2.4;
+const ROUND_COUNTDOWN = 3;
+const AIM_MAX_DEG_PER_SEC = 165; // 150 deg/s + 10% clock jitter slack
+const AIM_BURST_SLACK_DEG = 25;
 const PLAYER_COLORS = [
-  "#3b82f6",
-  "#e53935",
-  "#43a047",
-  "#facc15",
-  "#9c27b0",
-  "#fb8c00",
-  "#06b6d4",
-  "#ec4899",
+  "#4386f7",
+  "#d12f2f",
+  "#52b74a",
+  "#f1c40f",
+  "#9b59b6",
+  "#e67e22",
+  "#1abc9c",
+  "#e84393",
 ];
 
 const MODE_TO_NATIVE = {
@@ -77,21 +80,21 @@ function round3(value) {
   return Math.round(value * 1000) / 1000;
 }
 
-function displayToNative(wx, wy, ppm) {
-  const rawX = (wx - DISPLAY_CX) / DISPLAY_SCALE;
-  const rawY = (wy - DISPLAY_CY) / DISPLAY_SCALE;
+function displayToNativeForMap(map, geometry, wx, wy, ppm) {
+  const rawX = (wx - map.width / 2) / DISPLAY_SCALE;
+  const rawY = (wy - map.height / 2) / DISPLAY_SCALE;
   return {
-    x: (rawX + 365) / ppm,
-    y: (rawY + 250) / ppm,
+    x: (rawX + geometry.cx) / ppm,
+    y: (rawY + geometry.cy) / ppm,
   };
 }
 
-function nativeToDisplay(nx, ny, ppm) {
-  const rawX = nx * ppm - 365;
-  const rawY = ny * ppm - 250;
+function nativeToDisplayForMap(map, geometry, nx, ny, ppm) {
+  const rawX = nx * ppm - geometry.cx;
+  const rawY = ny * ppm - geometry.cy;
   return {
-    x: DISPLAY_CX + rawX * DISPLAY_SCALE,
-    y: DISPLAY_CY + rawY * DISPLAY_SCALE,
+    x: map.width / 2 + rawX * DISPLAY_SCALE,
+    y: map.height / 2 + rawY * DISPLAY_SCALE,
   };
 }
 
@@ -114,6 +117,7 @@ class BounceWorld {
     this.winnerId = null;
     this.matchOver = false;
     this.intermissionTimer = 0;
+    this.countdownTimer = 0;
     this.roundTimeLeft = this.roundTime || Infinity;
     this.events = [];
     this.projectiles = [];
@@ -121,10 +125,11 @@ class BounceWorld {
     this.numericToId = new Map();
     this.idToNumeric = new Map();
     this.spawnSeed = options.seed ?? Math.floor(Math.random() * 0x100000000);
+    this.geometry = nativeGeometry(this.map);
     this.world = createNativeClassicWorld({
       gravity: GRAVITY * this.map.gravity / DEFAULT_GRAVITY,
-      width: RAW_WIDTH * this.map.width / (2 * DISPLAY_CX),
-      height: RAW_HEIGHT * this.map.height / (2 * DISPLAY_CY),
+      width: this.geometry.width,
+      height: this.geometry.height,
     });
 
     this.rawNativeMap = toNativeMap(this.map);
@@ -134,12 +139,12 @@ class BounceWorld {
     this.ppm = this.basePhysics.ppm;
     this.displayScale = this.ppm * DISPLAY_SCALE;
     this.spawns = this.rawNativeMap.spawns.map((spawn) => ({
-      x: (spawn.x + 365) / this.ppm,
-      y: (spawn.y + 250) / this.ppm,
-      xv: spawn.xv,
-      yv: spawn.yv,
+      x: (spawn.x + this.geometry.cx) / this.ppm,
+      y: (spawn.y + this.geometry.cy) / this.ppm,
+      xv: (Number(spawn.xv) || 0) / this.ppm,
+      yv: (Number(spawn.yv) || 0) / this.ppm,
       priority: spawn.priority,
-      ffa: spawn.f, red: !!spawn.r, blue: !!spawn.b,
+      ffa: spawn.f !== false, red: !!spawn.r, blue: !!spawn.b,
       green: !!spawn.gr, yellow: !!spawn.ye,
     }));
     this.nativeSettings = {
@@ -149,21 +154,41 @@ class BounceWorld {
       quality: this.rawNativeMap.s && this.rawNativeMap.s.pq === 2 ? 2 : 1,
     };
     this.shapeBindings = this.buildShapeBindings();
-    this.movingShapes = this.shapeBindings.filter(({ fixtureIndex }) => {
-      const shape = this.map.shapes[fixtureIndex];
-      return shape.moving || shape.sink;
+    this.movingShapes = this.shapeBindings.filter(({ mapShapeIndex }) => {
+      const shape = this.map.shapes[mapShapeIndex];
+      return shape && (shape.moving || shape.sink);
     });
     this.capZones = this.createCapZones();
 
     const roster = Array.isArray(options.players) ? options.players : [];
+    const explicitTeamMax = roster.reduce((max, entry) => {
+      const team = Number(entry.team);
+      return Number.isInteger(team) && team >= 2 && team <= 5 ? Math.max(max, team) : max;
+    }, 0);
+    const requestedTeamCount = normalizeTeams(options.teams) ||
+      (options.teamsEnabled ? 2 : 0);
+    this.teamCount = requestedTeamCount >= 2
+      ? requestedTeamCount
+      : explicitTeamMax >= 2
+        ? Math.min(4, explicitTeamMax - 1)
+        : 0;
+    this.teamsEnabled = this.teamCount >= 2;
+    const teamFor = (entry, index) => {
+      if (!this.teamsEnabled) return 1;
+      const explicit = Number(entry.team);
+      if (Number.isInteger(explicit) && explicit >= 2 && explicit <= 5) return explicit;
+      return 2 + (index % this.teamCount);
+    };
     roster.forEach((entry, index) => {
       const id = String(entry.id);
       const numericId = index;
+      const team = teamFor(entry, index);
       const player = {
         id,
         numericId,
+        team,
         name: String(entry.name || `Player ${index + 1}`),
-        color: entry.color || PLAYER_COLORS[index % PLAYER_COLORS.length],
+        color: entry.color || (this.teamsEnabled ? TEAM_COLORS[team] : PLAYER_COLORS[index % PLAYER_COLORS.length]),
         r: this.displayScale,
         x: 0,
         y: 0,
@@ -193,7 +218,12 @@ class BounceWorld {
     });
 
     this.maxNumericId = roster.length - 1;
-    this.teams = new Array(roster.length).fill(1);
+    this.teams = roster.map((entry, index) => teamFor(entry, index));
+    this.teamScores = {};
+    for (const player of this.players.values()) this.teamScores[player.team] = 0;
+    this.teamIds = Array.from(new Set(this.teams)).sort((a, b) => a - b);
+    this.winnerTeam = null;
+    this.roundTeams = new Set(this.teamIds);
     this.balances = new Array(roster.length).fill(0);
     this.knownPlayerIds = Array.from({ length: roster.length }, (_, i) => i);
     this.startRound();
@@ -210,16 +240,49 @@ class BounceWorld {
         ownerByFixture.set(fixtureIndex, bodyIndex);
       }
     });
+    const mapIndexByNative = new Map();
+    const usedMapIndices = new Set();
+    if (this.map.nativeMap) {
+      this.map.shapes.forEach((entry, index) => {
+        if (entry?.nativeIndex !== undefined && !mapIndexByNative.has(entry.nativeIndex)) {
+          mapIndexByNative.set(entry.nativeIndex, index);
+        }
+      });
+    }
     const bindings = [];
+    let nextExtraIndex = 0;
+    const takeExtraMapIndex = () => {
+      while (nextExtraIndex < this.map.shapes.length && usedMapIndices.has(nextExtraIndex)) {
+        nextExtraIndex += 1;
+      }
+      if (nextExtraIndex >= this.map.shapes.length) return -1;
+      const idx = nextExtraIndex;
+      usedMapIndices.add(idx);
+      nextExtraIndex += 1;
+      return idx;
+    };
     rawFixtures.forEach((fixture, fixtureIndex) => {
       if (!fixture) return;
       const shape = rawShapes[fixture.sh];
       const bodyIndex = ownerByFixture.get(fixtureIndex);
       if (!shape || bodyIndex === undefined) return;
-      const shapeId = this.map.shapes[fixtureIndex]?.id;
+      let mapShapeIndex = -1;
+      if (this.map.nativeMap) {
+        const matched = mapIndexByNative.get(fixtureIndex);
+        if (matched !== undefined && !usedMapIndices.has(matched)) {
+          mapShapeIndex = matched;
+          usedMapIndices.add(matched);
+        } else {
+          mapShapeIndex = takeExtraMapIndex();
+        }
+      } else {
+        mapShapeIndex = fixtureIndex;
+      }
+      const shapeId = this.map.shapes[mapShapeIndex]?.id;
       if (!shapeId) return;
       bindings.push({
         shapeId,
+        mapShapeIndex,
         fixtureIndex,
         bodyIndex,
         shapeIndex: fixture.sh,
@@ -240,6 +303,14 @@ class BounceWorld {
     return this.players.get(String(id));
   }
 
+  displayToNative(wx, wy) {
+    return displayToNativeForMap(this.map, this.geometry, wx, wy, this.ppm);
+  }
+
+  nativeToDisplay(nx, ny) {
+    return nativeToDisplayForMap(this.map, this.geometry, nx, ny, this.ppm);
+  }
+
   setInput(id, payload) {
     const player = this.getPlayer(id);
     if (!player || !payload || typeof payload !== "object") return;
@@ -253,6 +324,36 @@ class BounceWorld {
       }
       input[key] = pressed;
     }
+  }
+
+  setAim(id, angleDegrees) {
+    const player = this.getPlayer(id);
+    const angle = Number(angleDegrees);
+    if (!player || !Number.isFinite(angle)) return;
+    let wrapped = angle % 360;
+    if (wrapped < 0) wrapped += 360;
+    if (!player.clientAim) {
+      player.clientAim = true;
+      player.aimBudget = AIM_BURST_SLACK_DEG;
+      player.lastAimTime = this.time;
+    } else {
+      const dt = Math.max(0, this.time - (player.lastAimTime ?? this.time));
+      player.aimBudget = Math.min(
+        AIM_BURST_SLACK_DEG,
+        (player.aimBudget ?? AIM_BURST_SLACK_DEG) + dt * AIM_MAX_DEG_PER_SEC
+      );
+      player.lastAimTime = this.time;
+    }
+    let diff = (wrapped - player.aimDegrees) % 360;
+    if (diff > 180) diff -= 360;
+    if (diff < -180) diff += 360;
+    const step = clamp(diff, -player.aimBudget, player.aimBudget);
+    let next = (player.aimDegrees + step) % 360;
+    if (next < 0) next += 360;
+    player.aimDegrees = next;
+    player.aimBudget -= Math.abs(step);
+    const disc = this.discs && this.discs[player.numericId];
+    if (disc) disc.da = next;
   }
 
   clearInput(id) {
@@ -281,9 +382,11 @@ class BounceWorld {
     return events;
   }
 
-  startRound() {
-    this.phase = "playing";
+  startRound({ countdown = false } = {}) {
+    this.phase = countdown ? "countdown" : "playing";
+    this.countdownTimer = countdown ? ROUND_COUNTDOWN : 0;
     this.winnerId = null;
+    this.winnerTeam = null;
     this.roundTimeLeft = this.roundTime || Infinity;
     this.roundClock = 0;
     this.roundStartTick = this.tick;
@@ -302,10 +405,14 @@ class BounceWorld {
 
     const roster = Array.from(this.players.values());
     if (!roster.length) return;
+    this.roundTeams = new Set(
+      roster.filter((player) => !player.removed).map((player) => player.team)
+    );
     const { assignments, seed } = dealNativeSpawns({
       spawns: this.spawns,
-      players: roster.map(({ numericId }) => ({ id: numericId, team: 1 })),
+      players: roster.map(({ numericId, team }) => ({ id: numericId, team })),
       seed: this.spawnSeed,
+      teamsEnabled: this.teamsEnabled,
     });
     this.spawnSeed = seed;
     for (const spawn of assignments) {
@@ -318,7 +425,10 @@ class BounceWorld {
       player.grapple = null;
       player.pendingPresses.clear();
       player.aimDegrees = 270;
-      const position = nativeToDisplay(spawn.x, spawn.y, this.ppm);
+      player.clientAim = false;
+      player.aimBudget = AIM_BURST_SLACK_DEG;
+      player.lastAimTime = this.time;
+      const position = this.nativeToDisplay(spawn.x, spawn.y);
       player.x = position.x;
       player.y = position.y;
       player.vx = spawn.xv * this.displayScale;
@@ -358,7 +468,7 @@ class BounceWorld {
     if (this.discs) {
       const disc = this.discs[player.numericId];
       if (disc) {
-        const pos = nativeToDisplay(disc.x, disc.y, this.ppm);
+        const pos = this.nativeToDisplay(disc.x, disc.y);
         player.x = pos.x;
         player.y = pos.y;
       }
@@ -372,6 +482,9 @@ class BounceWorld {
       playerId: player.id,
       name: player.name,
       source,
+      x: round2(player.x),
+      y: round2(player.y),
+      color: player.color,
     });
   }
 
@@ -420,13 +533,13 @@ class BounceWorld {
   setPlatformMotion(time, nextTime) {
     let stepScale = 1;
     for (const binding of this.movingShapes) {
-      const { fixtureIndex, bodyIndex, shapeIndex } = binding;
-      const shape = this.map.shapes[fixtureIndex];
+      const { mapShapeIndex, bodyIndex, shapeIndex } = binding;
+      const shape = this.map.shapes[mapShapeIndex];
       if (shape.decorative) continue;
       const body = this.physics.bodies[bodyIndex];
       const current = getShapeTransform(shape, time);
       const next = getShapeTransform(shape, nextTime);
-      const pos = displayToNative(current.x, current.y, this.ppm);
+      const pos = this.displayToNative(current.x, current.y);
       body.p = [pos.x, pos.y];
       body.a = current.angle;
       const dx = (next.x - current.x) / this.displayScale;
@@ -471,11 +584,11 @@ class BounceWorld {
       const sin = Math.sin(body.a || 0);
       const wx = body.p[0] + c[0] * cos - c[1] * sin;
       const wy = body.p[1] + c[0] * sin + c[1] * cos;
-      const authored = this.map.shapes[binding.fixtureIndex];
+      const authored = this.map.shapes[binding.mapShapeIndex];
       // A no-physics fixture has no moving Box2D body. Animate its decoration
       // at the same instant as the solved bodies, including during pauses.
       const animated = authored.decorative && (authored.moving || authored.sink);
-      const display = animated ? getShapeTransform(authored, this.roundClock) : nativeToDisplay(wx, wy, this.ppm);
+      const display = animated ? getShapeTransform(authored, this.roundClock) : this.nativeToDisplay(wx, wy);
       let scaleX = display.scale ?? (authored.sink?.shrink ? getShapeTransform(authored, this.roundClock).scale : 1);
       let scaleY = scaleX;
       if (shape.sk && shape.type !== "po") {
@@ -501,26 +614,46 @@ class BounceWorld {
   }
 
   step(dt) {
-    if (this.phase === "intermission") {
+    if (this.phase === "countdown") {
+      // Arena and players stay frozen at spawn during the 3s countdown,
+      // while players may still toggle Heavy.
+      for (const player of this.players.values()) {
+        if (player.removed || !player.alive) continue;
+        player.heavy = Boolean(player.input.heavy);
+        const disc = this.discs && this.discs[player.numericId];
+        if (disc) disc.heavy = player.heavy;
+      }
+      this.countdownTimer -= NATIVE_DT;
+      if (this.countdownTimer <= 0) {
+        this.countdownTimer = 0;
+        this.phase = "playing";
+      }
+      return;
+    }
+    const inIntermission = this.phase === "intermission";
+    if (inIntermission) {
       this.intermissionTimer -= NATIVE_DT;
       if (this.intermissionTimer <= 0) {
         if (this.matchOver) {
           this.phase = "ended";
-        } else {
-          this.round += 1;
-          this.startRound();
+          return;
         }
+        this.round += 1;
+        this.startRound({ countdown: true });
+        return;
       }
+      // Keep running simulation so remaining player(s) can still act while
+      // the winner banner is shown.
+    } else if (this.phase !== "playing") {
       return;
     }
-    if (this.phase !== "playing") return;
 
-    const alivePlayers = Array.from(this.players.values()).filter(
-      (player) => !player.removed && player.alive
-    );
-    if (alivePlayers.length <= 1) {
-      this.endRound(alivePlayers.length === 1 ? alivePlayers[0].id : null);
-      return;
+    if (!inIntermission) {
+      const outcome = this.getRoundOutcome();
+      if (outcome) {
+        this.endRound(outcome);
+        return;
+      }
     }
 
     this.tick += 1;
@@ -551,7 +684,7 @@ class BounceWorld {
         respawn: false,
         radialBounds: true,
         teams: this.teams,
-        teamCollision: false,
+        teamCollision: this.teamsEnabled,
         balances: this.balances,
         knownPlayerIds: this.knownPlayerIds,
       },
@@ -572,7 +705,7 @@ class BounceWorld {
       const id = this.numericToId.get(death.id);
       const player = id ? this.getPlayer(id) : null;
       if (!player) continue;
-      const display = nativeToDisplay(death.x, death.y, this.ppm);
+      const display = this.nativeToDisplay(death.x, death.y);
       deathByNumericId.set(death.id, { display, death });
       const source =
         death.cause === "arrow"
@@ -589,14 +722,18 @@ class BounceWorld {
       if (player.removed) continue;
       const disc = this.discs[player.numericId];
       if (disc) {
-        const display = nativeToDisplay(disc.x, disc.y, this.ppm);
+        const display = this.nativeToDisplay(disc.x, disc.y);
         player.x = display.x;
         player.y = display.y;
         player.vx = disc.xv * this.displayScale;
         player.vy = disc.yv * this.displayScale;
         player.alive = true;
         player.heavy = Boolean(disc.heavy);
-        player.aimDegrees = disc.da;
+        if (player.clientAim) {
+          disc.da = player.aimDegrees;
+        } else {
+          player.aimDegrees = disc.da;
+        }
         player.charge =
           this.nativeMode === "ar" || this.nativeMode === "ard"
             ? clamp(disc.ds / 100, 0, 1)
@@ -609,10 +746,9 @@ class BounceWorld {
             const py = disc.swing.p[1];
             const cos = Math.cos(body.a || 0);
             const sin = Math.sin(body.a || 0);
-            const anchor = nativeToDisplay(
+            const anchor = this.nativeToDisplay(
               body.p[0] + px * cos - py * sin,
-              body.p[1] + px * sin + py * cos,
-              this.ppm
+              body.p[1] + px * sin + py * cos
             );
             player.grapple = {
               x: anchor.x,
@@ -640,56 +776,101 @@ class BounceWorld {
       const ownerId = projectile
         ? this.numericToId.get(projectile.did)
         : null;
+      const target = this.getPlayer(targetId);
       this.events.push({
         type: "arrowHit",
         playerId: targetId,
         ownerId: ownerId || null,
+        x: target ? round2(target.x) : null,
+        y: target ? round2(target.y) : null,
+        color: target ? target.color : null,
       });
     }
 
-    const alive = Array.from(this.players.values()).filter(
-      (player) => !player.removed && player.alive
-    );
-    if (this.phase === "playing" && alive.length <= 1) {
-      this.endRound(alive.length === 1 ? alive[0].id : null);
-    } else if (this.roundTimeLeft <= 0) {
-      this.endRound(null);
+    if (!inIntermission && this.phase === "playing") {
+      const outcome = this.getRoundOutcome();
+      if (outcome) {
+        this.endRound(outcome);
+      } else if (this.roundTimeLeft <= 0) {
+        this.endRound({});
+      }
     }
   }
 
-  endRound(winnerId) {
-    if (this.phase !== "playing") return;
-    this.phase = "intermission";
-    this.winnerId = winnerId || null;
-    this.intermissionTimer = ROUND_INTERMISSION;
-    this.projectiles = [];
+  getRoundOutcome() {
+    const alive = Array.from(this.players.values()).filter(
+      (player) => !player.removed && player.alive
+    );
+    if (this.teamsEnabled) {
+      const aliveTeams = new Set(alive.map((player) => player.team));
+      const startedTeams = this.roundTeams.size;
+      if (aliveTeams.size === 0) return { draw: true };
+      if (aliveTeams.size > 1) return null;
+      if (startedTeams <= 1) return null;
+      return { winnerTeam: Array.from(aliveTeams)[0] };
+    }
+    if (alive.length > 1) return null;
+    return alive.length === 1 ? { winnerId: alive[0].id } : { draw: true };
+  }
 
-    if (this.winnerId) {
-      const winner = this.getPlayer(this.winnerId);
+  endRound(outcome = {}) {
+    if (this.phase !== "playing") return;
+    const winnerId = !this.teamsEnabled ? outcome.winnerId || null : null;
+    const winnerTeam = this.teamsEnabled ? outcome.winnerTeam || null : null;
+    this.phase = "intermission";
+    this.winnerId = winnerId;
+    this.winnerTeam = winnerTeam;
+    this.intermissionTimer = ROUND_INTERMISSION;
+    // Keep live projectiles flying during the winner celebration.
+
+    let winnerName = null;
+    let score = null;
+    if (winnerId) {
+      const winner = this.getPlayer(winnerId);
       if (winner) {
         winner.roundWins += 1;
         if (winner.roundWins >= this.roundsToWin) {
           this.matchOver = true;
         }
+        winnerName = winner.name;
+        score = winner.roundWins;
       }
+    } else if (winnerTeam) {
+      this.teamScores[winnerTeam] = (this.teamScores[winnerTeam] || 0) + 1;
+      if (this.teamScores[winnerTeam] >= this.roundsToWin) {
+        this.matchOver = true;
+      }
+      winnerName = this.teamName(winnerTeam);
+      score = this.teamScores[winnerTeam];
     }
 
     this.events.push({
       type: "roundEnd",
       round: this.round,
-      winnerId: this.winnerId,
-      winnerName: this.winnerId
-        ? this.getPlayer(this.winnerId)?.name || null
-        : null,
+      winnerId,
+      winnerTeam,
+      winnerName,
       matchOver: this.matchOver,
-      draw: !this.winnerId,
-      score: this.winnerId
-        ? this.getPlayer(this.winnerId)?.roundWins ?? null
-        : null,
+      draw: !winnerId && !winnerTeam,
+      score,
     });
   }
 
+  teamName(team) {
+    return `${TEAM_NAMES[team] || "Team"} team`;
+  }
+
   getLeaderIds() {
+    if (this.teamsEnabled) {
+      const best = Math.max(0, ...this.teamIds.map((team) => this.teamScores[team] || 0));
+      if (best <= 0) return [];
+      const winners = new Set(
+        this.teamIds.filter((team) => (this.teamScores[team] || 0) === best)
+      );
+      return Array.from(this.players.values())
+        .filter((player) => winners.has(player.team))
+        .map((player) => player.id);
+    }
     let best = -1;
     const leaders = [];
     for (const player of this.players.values()) {
@@ -704,6 +885,55 @@ class BounceWorld {
     return best > 0 ? leaders : [];
   }
 
+  snapshotJoints() {
+    const segments = [];
+    const bodies = this.physics?.bodies || [];
+    const joints = this.physics?.joints || [];
+    const point = (body, x, y) => {
+      const cos = Math.cos(body.a || 0);
+      const sin = Math.sin(body.a || 0);
+      return this.nativeToDisplay(
+        body.p[0] + x * cos - y * sin,
+        body.p[1] + x * sin + y * cos
+      );
+    };
+    for (const joint of joints) {
+      if (!joint || joint.d?.dl !== true) continue;
+      if (joint.type === "rv" && joint.ba >= 0) {
+        const body = bodies[joint.ba];
+        if (!body) continue;
+        const a = point(body, 0, 0);
+        const b = point(body, joint.aa[0], joint.aa[1]);
+        if (Math.hypot(b.x - a.x, b.y - a.y) < 0.25) continue;
+        segments.push({
+          x1: round2(a.x), y1: round2(a.y),
+          x2: round2(b.x), y2: round2(b.y),
+        });
+      }
+    }
+    return segments;
+  }
+
+  snapshotCapZones() {
+    if (!Array.isArray(this.capZones) || this.capZones.length === 0) return [];
+    return this.capZones.map((zone) => ({
+      i: zone.i,
+      shapeId: this.shapeBindings.find((binding) => binding.fixtureIndex === zone.i)?.shapeId || null,
+      ty: zone.ty,
+      p: round2(zone.p),
+      l: round2(zone.l),
+      progress: zone.l > 0 ? round3(clamp(zone.p / zone.l, 0, 1)) : 0,
+      o: zone.o,
+      ot: zone.ot,
+      ownerId: this.teamsEnabled
+        ? null
+        : zone.o >= 0
+          ? this.numericToId.get(zone.o) || null
+          : null,
+      team: this.teamsEnabled && zone.o >= 2 && zone.o <= 5 ? zone.o : null,
+    }));
+  }
+
   snapshot() {
     let arrows = [];
     if (
@@ -714,7 +944,7 @@ class BounceWorld {
       for (let index = 0; index < this.projectiles.length; index++) {
         const arrow = this.projectiles[index];
         if (!arrow) continue;
-        const display = nativeToDisplay(arrow.x, arrow.y, this.ppm);
+        const display = this.nativeToDisplay(arrow.x, arrow.y);
         const speed = Math.hypot(arrow.xv, arrow.yv);
         const ownerId = this.numericToId.get(arrow.did);
         arrows.push({
@@ -749,12 +979,29 @@ class BounceWorld {
         this.phase === "intermission"
           ? Math.max(0, Math.round(this.intermissionTimer * 10) / 10)
           : 0,
+      countdownLeft:
+        this.phase === "countdown"
+          ? Math.max(1, Math.ceil(this.countdownTimer))
+          : 0,
       winnerId: this.winnerId,
+      winnerTeam: this.winnerTeam,
+      teamsEnabled: this.teamsEnabled,
+      teamScores: this.teamsEnabled
+        ? this.teamIds.map((team) => ({
+            team,
+            name: TEAM_NAMES[team] || `Team ${team}`,
+            color: TEAM_COLORS[team] || "#ffffff",
+            score: this.teamScores[team] || 0,
+          }))
+        : [],
       shapes: this.snapshotShapeTransforms(),
+      joints: this.snapshotJoints(),
+      capZones: this.snapshotCapZones(),
       players: Array.from(this.players.values()).map((player) => ({
         id: player.id,
         name: player.name,
         color: player.color,
+        team: player.team,
         x: round2(player.x),
         y: round2(player.y),
         vx: round2(player.vx),
@@ -770,6 +1017,7 @@ class BounceWorld {
               ropeLen: round2(player.grapple.ropeLen),
             }
           : null,
+        aimDegrees: player.aimDegrees,
         aim: {
           x: round3(Math.cos(player.aimDegrees * Math.PI / 180)),
           y: round3(Math.sin(player.aimDegrees * Math.PI / 180)),
@@ -805,6 +1053,7 @@ module.exports = {
   HEAVY_MASS,
   BASE_PLAYER_MASS,
   ROUND_INTERMISSION,
+  ROUND_COUNTDOWN,
   NATIVE_TPS,
   NATIVE_DT,
 };

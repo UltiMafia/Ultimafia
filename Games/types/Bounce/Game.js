@@ -7,6 +7,7 @@ const {
 } = require("../../../shared/bouncePhysics");
 const {
   normalizeMode,
+  normalizeTeams,
   resolveMap,
   isSavedMapId,
   DEFAULT_MAPS,
@@ -44,6 +45,7 @@ module.exports = class BounceGame extends Game {
     ];
 
     this.mode = normalizeMode(this.settings.mode);
+    this.teams = normalizeTeams(this.settings.teams);
     this.roundsToWin = clampInt(this.settings.roundsToWin, 1, 20, 3);
     this.roundTime = this.parseRoundTime(this.settings.roundTime);
     this.mapId = String(this.settings.mapId || DEFAULT_MAP_ID);
@@ -93,8 +95,13 @@ module.exports = class BounceGame extends Game {
     }
 
     this.mode = normalizeMode(this.settings.mode);
+    this.teams = normalizeTeams(this.settings.teams);
     this.roundsToWin = clampInt(this.settings.roundsToWin, 1, 20, 3);
     this.roundTime = this.parseRoundTime(this.settings.roundTime);
+    if (this.teams >= 2 && this.players.length < this.teams) {
+      this.sendAlert(`Bounce with ${this.teams} teams needs at least ${this.teams} players.`);
+      return;
+    }
     this.activeMap = this.resolveConfiguredMap();
     this._matchEnded = false;
 
@@ -130,11 +137,11 @@ module.exports = class BounceGame extends Game {
       mode: this.mode,
       roundsToWin: this.roundsToWin,
       roundTime: this.roundTime,
+      teams: this.teams,
       players: roster.map((player, index) => ({
         id: player.id,
         name: player.name,
-        color:
-          (player.user && player.user.textColor) || PLAYER_COLORS[index % PLAYER_COLORS.length],
+        ...(this.teams >= 2 ? {} : { color: PLAYER_COLORS[index % PLAYER_COLORS.length] }),
       })),
     });
     this._matchStartedAt = Date.now();
@@ -144,13 +151,13 @@ module.exports = class BounceGame extends Game {
     // Queue alerts: beginMatch runs inside incrementState, before gotoNextState
     // records the Match state in history, and sendAlert writes to history.
     this.queueAlert(
-      `Bounce — ${this.mode} on ${this.activeMap.name} by ${this.activeMap.author}. First to ${this.roundsToWin} round${this.roundsToWin === 1 ? "" : "s"} wins!`,
+      `Bounce: ${this.mode} on ${this.activeMap.name} by ${this.activeMap.author}. First to ${this.roundsToWin} round${this.roundsToWin === 1 ? "" : "s"} wins.`,
       undefined,
       undefined,
       ["info"]
     );
     this.queueAlert(
-      "Bounce is inspired by bonk.io by Chaz; bundled maps are decoded from the original bonk.io maps by Crabiki, Official, JonesReal, Fantao and Chaz.",
+      "Inspired by bonk.io by Chaz. Bundled maps are original bonk.io maps by Crabiki, Official, JonesReal, Fantao, billioninjoe and Chaz.",
       undefined,
       undefined,
       ["info"]
@@ -293,6 +300,7 @@ module.exports = class BounceGame extends Game {
     const map = this.activeMap;
     return {
       mode: this.mode,
+      teams: this.teams,
       roundsToWin: this.roundsToWin,
       roundTime: this.roundTime,
       map,
@@ -300,8 +308,8 @@ module.exports = class BounceGame extends Game {
       credits: {
         bonk: "Inspired by bonk.io, created and developed by Chaz.",
         physics:
-          "Server physics runs bonk.io's modified Box2DWeb solver (github.com/bonk-io/bonk1-box2d, a port of Box2DFlash by Boris the Brave) at bonk.io's exact 30 Hz/original constants.",
-        maps: "Bundled maps are decoded from the original bonk.io map records; original creators are credited per map.",
+          "Runs bonk.io's Box2DWeb solver (bonk1-box2d, a port of Box2DFlash) at 30 Hz with bonk.io's original constants.",
+        maps: "Bundled maps are decoded from original bonk.io map records. Original creators are credited on each map.",
         map: `${map.name} by ${map.author}`,
       },
     };
@@ -310,6 +318,7 @@ module.exports = class BounceGame extends Game {
   getGameTypeOptions() {
     return {
       mode: this.mode,
+      teams: this.teams,
       roundsToWin: this.roundsToWin,
       roundTime: this.roundTime,
       mapId: this.mapId,
@@ -332,6 +341,7 @@ module.exports = class BounceGame extends Game {
     const snapshot = this.world ? this.world.snapshot() : null;
     info.extraInfo = {
       mode: this.mode,
+      teams: this.teams,
       roundsToWin: this.roundsToWin,
       mapName: this.activeMap.name,
       mapAuthor: this.activeMap.author,
@@ -358,6 +368,12 @@ module.exports = class BounceGame extends Game {
     if (this.getStateName() !== "Match") return;
     if (!payload || typeof payload !== "object") return;
     this.world.setInput(player.id, payload);
+  }
+
+  setPlayerAim(player, angleDegrees) {
+    if (!this.started || this.finished || !this.world) return;
+    if (this.getStateName() !== "Match") return;
+    this.world.setAim(player.id, angleDegrees);
   }
 
   async setLobbyMap(player, payload) {

@@ -167,6 +167,9 @@ async function run(browser) {
       maps.delete(body.id);
       return route.fulfill({ json: { id: body.id } });
     }
+    if (p === "/api/bounceMap/ratings") {
+      return route.fulfill({ json: {} });
+    }
     if (p === "/api/bounceMap/list") {
       const query = url.searchParams.get("q");
       const rows = [...maps.values()].filter((row) =>

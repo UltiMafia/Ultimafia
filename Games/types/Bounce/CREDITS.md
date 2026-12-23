@@ -12,7 +12,7 @@ reverse-engineered and packaged by
 [Varuu-0/bonk-rl-env](https://github.com/Varuu-0/bonk-rl-env) (MIT, Copyright
 (c) 2024 SneezingCactus):
 
-- [bonk-io/bonk1-box2d](https://github.com/bonk-io/bonk1-box2d) — bonk.io's
+- [bonk-io/bonk1-box2d](https://github.com/bonk-io/bonk1-box2d): bonk.io's
   modified Box2D fork (`Box2DModuleGJMod.js`, based on Box2DFlash by **Boris the
   Brave** and Box2D by **Erin Catto**; zlib-style license retained in
   `shared/bonk_native/vendor/box2d.js`).
@@ -29,17 +29,19 @@ the native world defaults. The map editor playtest runs the same solver locally.
 ## Map format and map provenance
 
 - [UnmatchedBracket/DemystifyBonk](https://github.com/UnmatchedBracket/DemystifyBonk)
-  — bonk.io map format/mechanics documentation.
-- [PixelMelt/bonk-map](https://github.com/PixelMelt/bonk-map) — bonk.io map
+ : bonk.io map format/mechanics documentation.
+- [PixelMelt/bonk-map](https://github.com/PixelMelt/bonk-map): bonk.io map
   encoding/decoding reference.
-- [Varuu-0/bonk-rl-env](https://github.com/Varuu-0/bonk-rl-env) — legacy Flash
+- [Varuu-0/bonk-rl-env](https://github.com/Varuu-0/bonk-rl-env): legacy Flash
   map codec and exact decoded bonk.io map records.
 
 Bundled maps (decoded from original bonk.io map records):
 
-- **Overhead** — original bonk.io map by **Official**
-- **Duck and Cover** — original bonk.io map by **JonesReal**
-- **Meridian** — original bonk.io map by **Fantao**
-- **Climb** — original bonk.io map by **Fantao**
-- **Classic** — bonk.io Classic layout by **Chaz**
-- **Twin Spin** — bonk.io map by **Chaz**
+- **Overhead**: original bonk.io map by **Official**
+- **Duck and Cover**: original bonk.io map by **JonesReal**
+- **Meridian**: original bonk.io map by **Fantao**
+- **Climb**: original bonk.io map by **Fantao**
+- **Bonk Prisons**: original bonk.io map by **GudStrat**
+- **Gang Grounds 2.0**: original bonk.io map by **billioninjoe**
+- **Classic**: bonk.io Classic layout by **Chaz**
+- **Twin Spin**: bonk.io map by **Chaz**

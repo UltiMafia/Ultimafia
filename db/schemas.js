@@ -799,6 +799,13 @@ var schemas = {
     downVotes: { type: Number, default: 0 },
     controversialScore: { type: Number, default: 0, index: true },
   }),
+  BounceMapVote: new mongoose.Schema({
+    id: { type: String, index: true, unique: true },
+    voteCount: { type: Number, default: 0 },
+    upVotes: { type: Number, default: 0 },
+    downVotes: { type: Number, default: 0 },
+    controversialScore: { type: Number, default: 0, index: true },
+  }),
   Comment: new mongoose.Schema({
     id: { type: String, index: true },
     author: { type: mongoose.Schema.Types.ObjectId, ref: "User" },

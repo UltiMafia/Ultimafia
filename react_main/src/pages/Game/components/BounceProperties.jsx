@@ -2,19 +2,19 @@ import React, { useState } from "react";
 import {
   Button, Checkbox, Divider, FormControlLabel, MenuItem, Stack, TextField, Typography,
 } from "@mui/material";
-import { MAX_VERTICES } from "shared/bounceMaps";
+import { MAX_VERTICES, mapPpm } from "shared/bounceMaps";
 import {
   clamp, motionOf, motionSettings, round, shapeGeometry, shapeNames, splitVertex,
 } from "./bounceEditor";
 
 const BONK_SHAPE_SWATCHES = [
-  "#8bc34a", "#58b173", "#cff0a1", "#cdb380",
-  "#c93c3e", "#5a1b1c", "#3b82f6", "#fb8c00",
+  "#89c04d", "#58b173", "#cff0a1", "#cdb380",
+  "#c93c3e", "#5a1b1c", "#4386f7", "#e67e22",
   "#262626", "#f8fafc",
 ];
 
 const BONK_BG_SWATCHES = [
-  "#b0e1f7", "#cfe4f2", "#e8eff2", "#263238", "#18181b",
+  "#2c3e50", "#3b536b", "#38101c", "#1c2128", "#e8eff2",
 ];
 
 function Section({ title, children }) {
@@ -158,15 +158,29 @@ export function MapProperties({ map, patch }) {
 }
 
 export function SpawnProperties({ map, spawn, patch }) {
+  const ppm = mapPpm(map);
   return (
     <Stack spacing={1.5} divider={<Divider />}>
       <Section title="Position & Velocity">
         <div className="bounce-fields">
           <Numeric label="X" value={spawn.x} min={20} max={map.width - 20} onChange={(x) => patch({ x })} />
           <Numeric label="Y" value={spawn.y} min={20} max={map.height - 20} onChange={(y) => patch({ y })} />
-          <Numeric label="X speed (m/s)" value={spawn.xv} min={-60} max={60} onChange={(xv) => patch({ xv })} />
-          <Numeric label="Y speed (m/s)" value={spawn.yv} min={-60} max={60} onChange={(yv) => patch({ yv })} />
+          <Numeric label="X speed (m/s)" value={spawn.xv / ppm} min={-60 / ppm} max={60 / ppm}
+            onChange={(xv) => patch({ xv: xv * ppm })} />
+          <Numeric label="Y speed (m/s)" value={spawn.yv / ppm} min={-60 / ppm} max={60 / ppm}
+            onChange={(yv) => patch({ yv: yv * ppm })} />
         </div>
+      </Section>
+      <Section title="Teams">
+        <Flag label="Free-for-all spawn" checked={spawn.ffa !== false}
+          onChange={(ffa) => patch({ ffa })} />
+        <Flag label="Red team spawn" checked={!!spawn.red} onChange={(red) => patch({ red })} />
+        <Flag label="Blue team spawn" checked={!!spawn.blue} onChange={(blue) => patch({ blue })} />
+        <Flag label="Green team spawn" checked={!!spawn.green} onChange={(green) => patch({ green })} />
+        <Flag label="Yellow team spawn" checked={!!spawn.yellow} onChange={(yellow) => patch({ yellow })} />
+        <Typography variant="caption" color="text.secondary">
+          Choose which teams may use this spawn. At least one team is required.
+        </Typography>
       </Section>
       <Section title="Priority">
         <Numeric label="Priority" value={spawn.priority} min={-1000} max={1000} step={1}
@@ -332,6 +346,36 @@ export function ShapeProperties({ map, shape, patch, rename }) {
             </>
           )}
         </Stack>
+      </Section>
+      <Section title="Capture zone">
+        <Flag label="This shape is a capture zone" checked={!!shape.capZone}
+          onChange={(enabled) => patch({
+            capZone: enabled ? { name: "Cap Zone", type: 1, time: 10 } : undefined,
+          })} />
+        {shape.capZone && (
+          <>
+            <TextField size="small" label="Zone name" value={shape.capZone.name}
+              inputProps={{ maxLength: 40 }}
+              onChange={(event) => patch({ capZone: { ...shape.capZone, name: event.target.value } })} />
+            <TextField select size="small" label="Capture type" value={shape.capZone.type}
+              onChange={(event) => patch({
+                capZone: { ...shape.capZone, type: Number(event.target.value) },
+              })}>
+              <MenuItem value={1}>Timed capture</MenuItem>
+              <MenuItem value={2}>Red goal (instant win)</MenuItem>
+              <MenuItem value={3}>Blue goal (instant win)</MenuItem>
+              <MenuItem value={4}>Green goal (instant win)</MenuItem>
+              <MenuItem value={5}>Yellow goal (instant win)</MenuItem>
+            </TextField>
+            {shape.capZone.type === 1 && (
+              <Numeric label="Capture time (s)" value={shape.capZone.time} min={0.05} max={9999}
+                onChange={(time) => patch({ capZone: { ...shape.capZone, time } })} />
+            )}
+            <Typography variant="caption" color="text.secondary">
+              Stand inside a timed zone alone to capture it. Everyone outside is eliminated.
+            </Typography>
+          </>
+        )}
       </Section>
       <MotionProperties shape={shape} patch={patch} />
       {shape.type === "poly" && <PolygonProperties points={shape.points} patch={patch} />}

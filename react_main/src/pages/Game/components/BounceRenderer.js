@@ -1,15 +1,254 @@
-import { getShapeTransform, playerRadius } from "shared/bounceMaps";
+import { DISPLAY_SCALE, TEAM_COLORS, getShapeTransform, playerRadius } from "shared/bounceMaps";
+import defaultAvatarUrl from "images/avatar.webp";
 import { editorHandles } from "./bounceEditor";
 
 const TAU = 2 * Math.PI;
-const BONK_INK = "#111111";
-const BONK_DEATH_RED = "#d92626";
-const BONK_DEATH_OUTLINE = "#5c0d0d";
 const BONK_GOLD = "#ffd43b";
+const BONK_NAME_FONT = '"Roboto", "Helvetica Neue", Arial, sans-serif';
 const MAX_EXTRAPOLATION = 0.05;
+const BONK_SCALE = DISPLAY_SCALE;
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const lerp = (a, b, t) => a + (b - a) * t;
 const lerpAngle = (a, b, t) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t;
+
+export function createEffects() {
+  return { bursts: [], shake: { time: 0, duration: 0, power: 0, x: 0, y: 0 } };
+}
+
+export function clearEffects(effects) {
+  if (!effects) return;
+  effects.bursts.length = 0;
+  effects.shake.time = 0;
+  effects.shake.duration = 0;
+  effects.shake.power = 0;
+  effects.shake.x = 0;
+  effects.shake.y = 0;
+}
+
+export function hasActiveEffects(effects) {
+  return Boolean(effects && (effects.bursts.length > 0 || effects.shake.time > 0));
+}
+
+function addShake(effects, power, duration) {
+  if (!effects) return;
+  const s = effects.shake;
+  if (power >= s.power || s.time <= 0) {
+    s.power = power;
+    s.duration = duration;
+    s.time = duration;
+  }
+}
+
+export function spawnDeathEffect(effects, event, map) {
+  if (!effects || !map) return;
+  const r = playerRadius(map);
+  const rawX = Number.isFinite(event.x) ? event.x : map.width / 2;
+  const rawY = Number.isFinite(event.y) ? event.y : map.height / 2;
+  const offscreen = rawX < 0 || rawX > map.width || rawY < 0 || rawY > map.height;
+  const x = clamp(rawX, r * 0.8, map.width - r * 0.8);
+  const y = clamp(rawY, r * 0.8, map.height - r * 0.8);
+  const baseColor = event.color || "#4386f7";
+  const isDeathArrow = event.source === "deathArrow" || event.source === "arrow";
+  const inward = Math.atan2(map.height / 2 - rawY, map.width / 2 - rawX);
+
+  const particles = [];
+  const count = 20;
+  for (let i = 0; i < count; i++) {
+    const spread = offscreen
+      ? inward + (Math.random() - 0.5) * 1.65
+      : (TAU * i) / count + (Math.random() - 0.5) * 0.35;
+    const speed = (offscreen ? 260 : 190) + Math.random() * 340;
+    const roll = Math.random();
+    const color = roll < 0.56 ? baseColor : (roll < 0.86 || !isDeathArrow ? "#ffffff" : "#111111");
+    particles.push({
+      x,
+      y,
+      vx: Math.cos(spread) * speed,
+      vy: Math.sin(spread) * speed - (offscreen ? 40 : 60),
+      size: r * (0.18 + Math.random() * 0.3),
+      angle: Math.random() * TAU,
+      spin: (Math.random() - 0.5) * 10,
+      life: 0,
+      maxLife: 0.48 + Math.random() * 0.38,
+      color,
+      square: Math.random() < 0.42,
+      gravity: 460,
+      drag: 3.1,
+    });
+  }
+
+  effects.bursts.push({
+    x,
+    y,
+    color: baseColor,
+    life: 0,
+    maxLife: 0.86,
+    ringStart: r * 0.9,
+    ringEnd: r * (offscreen ? 4.8 : 3.9),
+    ringLife: 0.42,
+    flashLife: 0.18,
+    flashRadius: r * 1.65,
+    particles,
+  });
+  addShake(effects, offscreen ? 9 : 7, 0.24);
+}
+
+export function spawnHitEffect(effects, event, map) {
+  if (!effects || !map || !Number.isFinite(event.x) || !Number.isFinite(event.y)) return;
+  const r = playerRadius(map);
+  const x = clamp(event.x, 0, map.width);
+  const y = clamp(event.y, 0, map.height);
+  const baseColor = event.color || "#ffffff";
+  const particles = [];
+  for (let i = 0; i < 8; i++) {
+    const a = (TAU * i) / 8 + (Math.random() - 0.5) * 0.5;
+    const speed = 130 + Math.random() * 190;
+    particles.push({
+      x,
+      y,
+      vx: Math.cos(a) * speed,
+      vy: Math.sin(a) * speed,
+      size: r * (0.14 + Math.random() * 0.16),
+      angle: Math.random() * TAU,
+      spin: (Math.random() - 0.5) * 8,
+      life: 0,
+      maxLife: 0.26 + Math.random() * 0.16,
+      color: i % 2 === 0 ? baseColor : "#ffffff",
+      square: Math.random() < 0.5,
+      gravity: 220,
+      drag: 4.5,
+    });
+  }
+  effects.bursts.push({
+    x,
+    y,
+    color: baseColor,
+    life: 0,
+    maxLife: 0.42,
+    ringStart: r * 0.65,
+    ringEnd: r * 2.1,
+    ringLife: 0.22,
+    flashLife: 0.08,
+    flashRadius: r * 0.9,
+    particles,
+  });
+  addShake(effects, 3.2, 0.12);
+}
+
+export function spawnShotEffect(effects, x, y, angle, color, r) {
+  if (!effects) return;
+  const particles = [];
+  for (let i = 0; i < 4; i++) {
+    const a = angle + (Math.random() - 0.5) * 0.7;
+    const speed = 90 + Math.random() * 140;
+    particles.push({
+      x: x + Math.cos(angle) * r * 0.9,
+      y: y + Math.sin(angle) * r * 0.9,
+      vx: Math.cos(a) * speed,
+      vy: Math.sin(a) * speed,
+      size: r * (0.12 + Math.random() * 0.1),
+      angle: 0,
+      spin: 0,
+      life: 0,
+      maxLife: 0.18 + Math.random() * 0.1,
+      color: i === 0 ? "#ffffff" : (color || "#ffffff"),
+      square: false,
+      gravity: 40,
+      drag: 6,
+    });
+  }
+  effects.bursts.push({
+    x,
+    y,
+    color: color || "#ffffff",
+    life: 0,
+    maxLife: 0.3,
+    ringStart: 0,
+    ringEnd: 0,
+    ringLife: 0,
+    flashLife: 0,
+    flashRadius: 0,
+    particles,
+  });
+}
+
+export function stepEffects(effects, rawDt) {
+  if (!effects) return;
+  const dt = Math.min(0.05, Math.max(0, rawDt));
+  if (effects.shake.time > 0) {
+    effects.shake.time = Math.max(0, effects.shake.time - dt);
+    const ratio = effects.shake.duration > 0 ? effects.shake.time / effects.shake.duration : 0;
+    const mag = effects.shake.power * ratio * ratio;
+    effects.shake.x = (Math.random() * 2 - 1) * mag;
+    effects.shake.y = (Math.random() * 2 - 1) * mag;
+  } else {
+    effects.shake.x = 0;
+    effects.shake.y = 0;
+  }
+  for (let i = effects.bursts.length - 1; i >= 0; i--) {
+    const burst = effects.bursts[i];
+    burst.life += dt;
+    for (let j = burst.particles.length - 1; j >= 0; j--) {
+      const pt = burst.particles[j];
+      pt.life += dt;
+      if (pt.life >= pt.maxLife) {
+        burst.particles.splice(j, 1);
+        continue;
+      }
+      const damp = Math.exp(-pt.drag * dt);
+      pt.vx *= damp;
+      pt.vy = pt.vy * damp + pt.gravity * dt;
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      pt.angle += pt.spin * dt;
+    }
+    if (burst.life >= burst.maxLife && burst.particles.length === 0) {
+      effects.bursts.splice(i, 1);
+    }
+  }
+}
+
+function drawEffects(ctx, effects) {
+  if (!effects || !effects.bursts.length) return;
+  ctx.save();
+  for (const burst of effects.bursts) {
+    if (burst.flashLife > 0 && burst.life < burst.flashLife) {
+      const t = burst.life / burst.flashLife;
+      const alpha = (1 - t) * (1 - t);
+      circle(ctx, burst.x, burst.y, lerp(burst.flashRadius * 0.45, burst.flashRadius, t));
+      ctx.fillStyle = `rgba(255, 255, 255, ${alpha * 0.85})`;
+      ctx.fill();
+    }
+    if (burst.ringLife > 0 && burst.life < burst.ringLife) {
+      const t = burst.life / burst.ringLife;
+      const eased = 1 - Math.pow(1 - t, 3);
+      circle(ctx, burst.x, burst.y, lerp(burst.ringStart, burst.ringEnd, eased));
+      ctx.strokeStyle = burst.color;
+      ctx.globalAlpha = 1 - t;
+      ctx.lineWidth = Math.max(1.5, (1 - t) * 8);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+    for (const pt of burst.particles) {
+      const t = clamp(pt.life / pt.maxLife, 0, 1);
+      const alpha = 1 - t * t;
+      const scale = 1 - t * 0.35;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(pt.x, pt.y);
+      ctx.rotate(pt.angle);
+      ctx.fillStyle = pt.color;
+      const s = pt.size * scale;
+      if (pt.square) ctx.fillRect(-s, -s, s * 2, s * 2);
+      else {
+        circle(ctx, 0, 0, s);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+  ctx.restore();
+}
 
 const avatarCache = new Map();
 
@@ -83,7 +322,17 @@ export function interpolateSnapshots(prev, next, alpha, renderT = next.t) {
       angle: lerpAngle(a.angle, arrow.angle, alpha),
     };
   });
-  return { ...next, shapes, players, arrows };
+  const prevZones = new Map((prev.capZones || []).map((zone) => [zone.i, zone]));
+  const capZones = (next.capZones || []).map((zone) => {
+    const a = prevZones.get(zone.i);
+    if (!a) return zone;
+    return {
+      ...zone,
+      p: lerp(a.p, zone.p, alpha),
+      progress: lerp(a.progress || 0, zone.progress || 0, alpha),
+    };
+  });
+  return { ...next, shapes, players, arrows, capZones };
 }
 
 export function shapePath(ctx, shape) {
@@ -124,7 +373,7 @@ function drawSelection(ctx, map, selected, unit) {
     ctx.restore();
     return;
   }
-  ctx.strokeStyle = BONK_INK;
+  ctx.strokeStyle = "#000000";
   ctx.lineWidth = 3 * unit;
   ctx.stroke();
   ctx.strokeStyle = BONK_GOLD;
@@ -135,23 +384,73 @@ function drawSelection(ctx, map, selected, unit) {
       circle(ctx, x, y, 4.5 * unit);
       ctx.fillStyle = "#fff";
       ctx.fill();
-      ctx.strokeStyle = BONK_INK;
+      ctx.strokeStyle = "#000000";
       ctx.stroke();
     }
   }
   ctx.restore();
 }
 
+const bgCache = new Map();
+const MAX_BG_CACHE = 8;
+
+function lighten(hex, amount) {
+  const match = /^#?([0-9a-fA-F]{6})$/.exec(hex || "");
+  if (!match) return hex;
+  const value = parseInt(match[1], 16);
+  const mix = (c) => Math.round(c + (255 - c) * amount);
+  const r = mix((value >> 16) & 255);
+  const g = mix((value >> 8) & 255);
+  const b = mix(value & 255);
+  return `#${((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1)}`;
+}
+
+function getCachedBackdrop(width, height, background, vignette) {
+  const key = `${width}x${height}:${background}:${vignette ? 1 : 0}`;
+  const hit = bgCache.get(key);
+  if (hit) return hit;
+  if (typeof document === "undefined") return null;
+  const off = document.createElement("canvas");
+  off.width = width;
+  off.height = height;
+  const octx = off.getContext("2d");
+  octx.fillStyle = background;
+  octx.fillRect(0, 0, width, height);
+  // bonk.io's radial backdrop: #3b536b centre fading to #2c3e50 at the edge.
+  const cx = width / 2;
+  const cy = height / 2;
+  const scale = width / 730;
+  const outer = 540 * scale;
+  const inner = background.toLowerCase() === "#2c3e50" ? "#3b536b" : lighten(background, 0.14);
+  const grad = octx.createRadialGradient(cx, cy, 10 * scale, cx, cy, outer);
+  grad.addColorStop(0, inner);
+  grad.addColorStop(1, background);
+  octx.fillStyle = grad;
+  octx.fillRect(0, 0, width, height);
+  if (bgCache.size >= MAX_BG_CACHE) bgCache.delete(bgCache.keys().next().value);
+  bgCache.set(key, off);
+  return off;
+}
+
 // Maps, library thumbnails, lobby previews and live games share the paint
 // order. Only the editor adds selection, grid and lethal-surface markings.
 export function drawMap(ctx, map, options = {}) {
-  const { time = 0, showSpawns, selected, editor, grid, shapeTransforms } = options;
+  const {
+    time = 0, showSpawns, selected, editor, grid, shapeTransforms,
+    capZones, capZoneColors,
+  } = options;
   const { canvas } = ctx;
   if (canvas.width !== map.width) canvas.width = map.width;
   if (canvas.height !== map.height) canvas.height = map.height;
   const unit = options.unit || 1;
-  ctx.fillStyle = map.background;
-  ctx.fillRect(0, 0, map.width, map.height);
+  const scale = BONK_SCALE;
+  const backdrop = getCachedBackdrop(map.width, map.height, map.background, true);
+  if (backdrop) {
+    ctx.drawImage(backdrop, 0, 0);
+  } else {
+    ctx.fillStyle = map.background;
+    ctx.fillRect(0, 0, map.width, map.height);
+  }
 
   if (editor && grid) {
     const spacing = grid * Math.max(1, Math.ceil(12 * unit / grid));
@@ -164,23 +463,110 @@ export function drawMap(ctx, map, options = {}) {
       ctx.moveTo(0, y);
       ctx.lineTo(map.width, y);
     }
-    ctx.strokeStyle = "rgba(17, 17, 17, 0.12)";
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.09)";
     ctx.lineWidth = unit;
     ctx.stroke();
   }
 
+  const zonesByShape = new Map();
+  for (const [index, shape] of map.shapes.entries()) {
+    if (!shape.capZone) continue;
+    zonesByShape.set(shape.id, {
+      i: shape.nativeIndex ?? index,
+      shapeId: shape.id,
+      ty: shape.capZone.type || 1,
+      progress: 0,
+      ownerId: null,
+      team: null,
+    });
+  }
+  for (const zone of capZones || []) {
+    if (!zone) continue;
+    if (zone.shapeId) zonesByShape.set(zone.shapeId, zone);
+  }
+  const isCapZone = (shape) => zonesByShape.has(shape.id);
+
+  // bonk.io offsets every solid fixture's black silhouette by 2 px.
   for (const shape of map.shapes) {
+    if (shape.decorative || shape.sink?.shrink) continue;
     ctx.save();
-    positionShape(ctx, shapeTransforms?.[shape.id] || getShapeTransform(shape, time));
+    const pose = shapeTransforms?.[shape.id] || getShapeTransform(shape, time);
+    ctx.translate(pose.x + 2, pose.y + 2);
+    ctx.rotate(pose.angle || 0);
+    ctx.scale(pose.scaleX ?? pose.scale ?? 1, pose.scaleY ?? pose.scale ?? 1);
     shapePath(ctx, shape);
-    ctx.fillStyle = shape.color;
-    ctx.fill();
+    if (isCapZone(shape)) {
+      ctx.strokeStyle = "rgba(0, 0, 0, 0.17)";
+      ctx.lineWidth = 3 * scale;
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = "rgba(0, 0, 0, 0.17)";
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  for (const shape of map.shapes) {
+    const capZone = isCapZone(shape) ? zonesByShape.get(shape.id) : null;
+    const pose = shapeTransforms?.[shape.id] || getShapeTransform(shape, time);
+    ctx.save();
+    positionShape(ctx, pose);
+    shapePath(ctx, shape);
+    if (capZone) {
+      ctx.strokeStyle = capZone.progress >= 1 ? "#99ff99" : "#ffffff";
+      ctx.lineWidth = 3 * scale;
+      ctx.stroke();
+      if (capZone.progress > 0) {
+        const inset = 1.2 * scale;
+        let color = "#f44336";
+        if (capZoneColors?.[capZone.i]) color = capZoneColors[capZone.i];
+        else if (capZone.team && TEAM_COLORS[capZone.team]) color = TEAM_COLORS[capZone.team];
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        if (shape.type === "circle") {
+          const radius = Math.max(0, (shape.radius - inset) * capZone.progress);
+          ctx.arc(0, 0, radius, 0, TAU);
+        } else if (shape.type === "rect") {
+          const w = Math.max(0, (shape.width - inset) * capZone.progress);
+          const h = Math.max(0, (shape.height - inset) * capZone.progress);
+          ctx.rect(-w / 2, -h / 2, w, h);
+        } else {
+          let cx = 0;
+          let cy = 0;
+          for (const [x, y] of shape.points) { cx += x; cy += y; }
+          cx /= shape.points.length;
+          cy /= shape.points.length;
+          shape.points.forEach(([x, y], index) => {
+            const px = cx * (1 - capZone.progress) + x * capZone.progress;
+            const py = cy * (1 - capZone.progress) + y * capZone.progress;
+            if (index) ctx.lineTo(px, py);
+            else ctx.moveTo(px, py);
+          });
+          ctx.closePath();
+        }
+        ctx.fill();
+      }
+    } else {
+      ctx.fillStyle = shape.color;
+      ctx.fill();
+    }
     if (editor && (shape.death || shape.decorative)) {
       ctx.setLineDash([5 * unit, 3 * unit]);
-      ctx.strokeStyle = shape.death ? BONK_DEATH_RED : "#fff";
+      ctx.strokeStyle = shape.death ? "#ff4d4f" : "#ffffff";
       ctx.lineWidth = unit * 2;
       ctx.stroke();
     }
+    ctx.restore();
+  }
+
+  for (const joint of options.joints || []) {
+    ctx.save();
+    ctx.strokeStyle = "rgba(204, 204, 204, 0.5)";
+    ctx.lineWidth = Math.max(1, 1 * scale);
+    ctx.beginPath();
+    ctx.moveTo(joint.x1, joint.y1);
+    ctx.lineTo(joint.x2, joint.y2);
+    ctx.stroke();
     ctx.restore();
   }
 
@@ -189,16 +575,30 @@ export function drawMap(ctx, map, options = {}) {
     const r = playerRadius(map);
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.font = `bold ${r * 1.15}px sans-serif`;
+    ctx.font = `600 ${r * 1.1}px ${BONK_NAME_FONT}`;
     for (const [i, spawn] of map.spawns.entries()) {
       circle(ctx, spawn.x, spawn.y, r);
-      ctx.fillStyle = "rgba(255,255,255,0.82)";
+      ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
       ctx.fill();
-      ctx.strokeStyle = BONK_INK;
-      ctx.lineWidth = Math.max(1.5, r / 8);
+      ctx.strokeStyle = "rgba(0, 0, 0, 0.6)";
+      ctx.lineWidth = Math.max(1.2, r / 9);
       ctx.stroke();
-      ctx.fillStyle = BONK_INK;
-      ctx.fillText(String(i + 1), spawn.x, spawn.y + 1);
+      ctx.fillStyle = "#111111";
+      ctx.fillText(String(i + 1), spawn.x, spawn.y + 0.5);
+      if (editor) {
+        const flags = [
+          ["ffa", "#d0d0d0"], ["red", "#f44336"], ["blue", "#2196f3"],
+          ["green", "#4caf50"], ["yellow", "#ffeb3b"],
+        ].filter(([key]) => spawn[key] !== false);
+        const step = TAU / Math.max(1, flags.length);
+        flags.forEach(([, color], index) => {
+          const angle = -Math.PI / 2 + index * step;
+          circle(ctx, spawn.x + Math.cos(angle) * (r + 5 * unit),
+            spawn.y + Math.sin(angle) * (r + 5 * unit), 3 * unit);
+          ctx.fillStyle = color;
+          ctx.fill();
+        });
+      }
     }
     ctx.restore();
   }
@@ -207,59 +607,122 @@ export function drawMap(ctx, map, options = {}) {
 
 // Match bonk.io's native Box2D arrow fixture (ARROW_HALF_WIDTH = 0.5,
 // ARROW_HALF_HEIGHT = 0.25 metres, where 1 metre = playerRadius).
+// Regular Arrows are tinted rectangles with no outline; Death Arrows use the
+// same shape with a thick black border.
 function drawArrowRect(ctx, arrow, r, ownerColor, unit) {
   const width = r;
   const height = r * 0.5;
   ctx.save();
   ctx.translate(arrow.x, arrow.y);
   ctx.rotate(arrow.angle);
-  ctx.fillStyle = arrow.death ? BONK_DEATH_RED : (ownerColor || "#262626");
-  ctx.strokeStyle = arrow.death ? BONK_DEATH_OUTLINE : BONK_INK;
-  ctx.lineWidth = Math.max(1.2, Math.min(unit * 1.4, r * 0.1));
+  ctx.fillStyle = ownerColor || "#4386f7";
   ctx.beginPath();
   ctx.rect(-width / 2, -height / 2, width, height);
   ctx.fill();
+  if (arrow.death) {
+    ctx.strokeStyle = "#000000";
+    ctx.lineWidth = Math.max(2, r * 0.17);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+const BOW_PATH_DATA = "m114.05 30.11c-0.0803 0.74407-0.64894 2.1252 0.91901 3.1704 2.7413 1.8273 9.0233 3.9185 11.991 5.1753 10.039 4.6824 14.447 13.672 14.909 23.6-0.713 6.6337-2.2823 8.9108-4.2522 12.473-2.2641 3.7577-5.1172 7.3068-10.205 9.2368-5.5936 2.1734-11.892 4.4776-12.888 5.525-0.9953 1.1108-1.1385 2.0264-0.81347 3.003 0.46674 1.2346 1.8329 2.0383 1.0661 2.6348-0.47838 0.48093-2.3609-1.7505-2.5721-3.0512-0.44096-2.7157 0.9776-4.6861 3.6794-5.742 4.7609-2.0121 10.509-4.036 13.796-6.6929 3.2945-3.1048 6.628-10.107 6.6585-15.464 0.28839-9.9814-1.8154-15.057-3.3235-16.942-2.8508-4.958-9.0618-6.9388-15.43-10.117-4.6088-2.4494-4.897-2.9946-5.0595-5.3264-0.0552-0.94254 1.4023-4.505 2.5416-4.0908 0.77534 0.29507-0.76917 1.1512-1.0158 2.6073z";
+let bowPath;
+function drawBowSprite(ctx, radius) {
+  if (typeof Path2D !== "undefined") {
+    if (bowPath === undefined) {
+      try { bowPath = new Path2D(BOW_PATH_DATA); } catch { bowPath = null; }
+    }
+    if (bowPath) {
+      const scale = radius * 4 / 255;
+      ctx.save();
+      ctx.translate(radius / 2 - 112.13 * scale, -67.526 * scale / 2 - 27.469 * scale);
+      ctx.scale(scale, scale);
+      ctx.fillStyle = "#e4e4d8";
+      ctx.fill(bowPath);
+      ctx.restore();
+      return;
+    }
+  }
+  ctx.save();
+  ctx.strokeStyle = "#e4e4d8";
+  ctx.lineWidth = Math.max(2, radius * 0.12);
+  ctx.beginPath();
+  ctx.arc(radius * 0.55, 0, radius * 0.5, -1.15, 1.15);
   ctx.stroke();
   ctx.restore();
 }
 
-function drawAimLine(ctx, p, death, unit) {
-  const start = p.r + Math.max(2, p.r * 0.12);
-  const length = (1.15 + 2.4 * p.charge) * p.r;
-  const endX = p.x + p.aim.x * (start + length);
-  const endY = p.y + p.aim.y * (start + length);
-  const startX = p.x + p.aim.x * start;
-  const startY = p.y + p.aim.y * start;
-  const lineWidth = Math.max(2.2, p.r * 0.14);
+function drawSpecialRing(ctx, p, mode, map, scale) {
+  if (mode === "Classic") return;
+  const radius = p.r + 1 * scale;
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  if (mode === "Grapple" && p.energy < 500) {
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, TAU);
+    ctx.strokeStyle = "rgba(255, 51, 51, 0.5)";
+    ctx.lineWidth = 2 * scale;
+    ctx.stroke();
+  }
+  const progress = clamp((p.energy - 500) / 500, 0, 1);
+  if (progress > 0 && (mode === "Grapple" || !(p.charge > 0))) {
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, -Math.PI / 2, -Math.PI / 2 + TAU * progress);
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.3)";
+    ctx.lineWidth = 2 * scale;
+    ctx.stroke();
+  } else if (progress > 0 && mode !== "Grapple") {
+    // While drawing, the ready ring stays visible (bonk.io does not clear it).
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, TAU);
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.3)";
+    ctx.lineWidth = 2 * scale;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// Matches bonk.io's arrow aim graphic from doArrows: the bow SVG sprite sits
+// at radius/2, the arrow rectangle slides from radius/2 to well behind the
+// ball as charge grows, and thin white string/aim lines connect them.
+function drawBowAndAim(ctx, p, mode, scale) {
+  const death = mode === "Death Arrows";
+  const angle = Math.atan2(p.aim.y, p.aim.x);
+  const charge = clamp(p.charge || 0, 0, 1);
+  const R = p.r;
+  const offset = Math.sqrt(charge * 100) / 4 * R;
+  const arrowX = R / 2 - offset;
+  const arrowY = -R / 4;
+  const arrowW = R;
+  const arrowH = R / 2;
 
   ctx.save();
-  ctx.lineCap = "round";
-  // Subtle light casing keeps the aim line readable over both sky and dark maps.
-  ctx.beginPath();
-  ctx.moveTo(startX, startY);
-  ctx.lineTo(endX, endY);
-  ctx.lineWidth = lineWidth + Math.max(1.6, unit * 1.4);
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.72)";
-  ctx.stroke();
+  ctx.translate(p.x, p.y);
+  ctx.rotate(angle);
 
-  ctx.beginPath();
-  ctx.moveTo(startX, startY);
-  ctx.lineTo(endX, endY);
-  ctx.lineWidth = lineWidth;
-  ctx.strokeStyle = death ? BONK_DEATH_RED : BONK_INK;
-  ctx.stroke();
+  drawBowSprite(ctx, R);
 
-  // Small rectangular sight marker at the tip echoing bonk.io's arrow shape.
-  ctx.translate(endX, endY);
-  ctx.rotate(Math.atan2(p.aim.y, p.aim.x));
-  const tipW = Math.max(5, p.r * 0.36);
-  const tipH = Math.max(2.8, p.r * 0.18);
-  ctx.fillStyle = death ? BONK_DEATH_RED : (p.color || BONK_INK);
-  ctx.strokeStyle = death ? BONK_DEATH_OUTLINE : BONK_INK;
-  ctx.lineWidth = Math.max(1, unit * 0.9);
+  ctx.fillStyle = p.color || "#d32f2f";
   ctx.beginPath();
-  ctx.rect(-tipW / 2, -tipH / 2, tipW, tipH);
+  ctx.rect(arrowX, arrowY, arrowW, arrowH);
   ctx.fill();
+  if (death) {
+    ctx.strokeStyle = "#000000";
+    ctx.lineWidth = Math.max(1, scale * 0.6);
+    ctx.stroke();
+  }
+
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.3)";
+  ctx.lineWidth = Math.max(1, scale * 0.6);
+  ctx.beginPath();
+  ctx.moveTo(0.6 * R, -1.6 * R);
+  ctx.lineTo(arrowX, -R / 4);
+  ctx.moveTo(0.6 * R, 1.6 * R);
+  ctx.lineTo(arrowX, R / 4);
+  ctx.moveTo(0, 0);
+  ctx.lineTo(5 * R, 0);
   ctx.stroke();
   ctx.restore();
 }
@@ -278,39 +741,29 @@ function drawOutside(ctx, map, p, unit) {
   ctx.closePath();
   ctx.fillStyle = p.color;
   ctx.fill();
-  ctx.strokeStyle = BONK_INK;
+  ctx.strokeStyle = "#ffffff";
   ctx.lineWidth = Math.max(1.2, unit);
   ctx.stroke();
   ctx.restore();
 }
 
-function drawName(ctx, player, map, occupied, unit, self) {
-  const fontSize = Math.max(16, 10.5 * unit);
-  ctx.font = `${self ? "bold " : ""}${fontSize}px sans-serif`;
-  const w = Math.min(ctx.measureText(player.name).width + 6 * unit, map.width - 8 * unit);
-  const x = clamp(player.x, w / 2 + unit, map.width - w / 2 - unit);
-  const h = fontSize * 1.25;
-  const above = player.y - player.r - h * 0.8;
-  const below = player.y + player.r + h * 0.8;
-  // Avoid covering another disc, a drawn aim line or an earlier label.
-  const clear = (y) => y >= h / 2 && y <= map.height - h / 2 &&
-    occupied.every((other) => Math.abs(y - other.y) >= (h + other.h) / 2 - 0.01 ||
-      Math.abs(x - other.x) >= (w + other.w) / 2);
-  let y;
-  for (let row = 0; row < 8; row++) {
-    y = [above - row * h, below + row * h].find(clear);
-    if (y !== undefined) break;
-  }
-  if (y === undefined) return;
-  occupied.push({ x, y, w, h });
+// bonk.io player names: 11 * scaleRatio white text centred below the ball.
+function drawName(ctx, player, map, unit) {
+  const scale = BONK_SCALE;
+  const fontSize = Math.max(11, 11 * scale);
+  ctx.save();
+  ctx.font = `400 ${fontSize}px ${BONK_NAME_FONT}`;
+  const maxWidth = map.width - 12 * unit;
+  const x = clamp(player.x + 1, 8 * unit, map.width - 8 * unit);
+  const y = clamp(player.y + 1.2 * player.r, fontSize * 0.7, map.height - fontSize * 0.65);
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.lineWidth = 2.4 * unit;
-  ctx.lineJoin = "round";
-  ctx.strokeStyle = "rgba(255,255,255,0.88)";
-  ctx.strokeText(player.name, x, y, w);
-  ctx.fillStyle = BONK_INK;
-  ctx.fillText(player.name, x, y, w);
+  ctx.shadowColor = "rgba(0, 0, 0, 0.3)";
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = Math.max(1, 3 * scale * 0.6);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText(player.name, x, y, maxWidth);
+  ctx.restore();
 }
 
 function drawMeter(ctx, player, mode, unit) {
@@ -324,140 +777,278 @@ function drawMeter(ctx, player, mode, unit) {
   }
   ctx.save();
   ctx.scale(unit, unit);
-  ctx.font = "bold 11px sans-serif";
-  ctx.fillStyle = "rgba(17, 17, 17, 0.82)";
+  ctx.font = `600 11px ${BONK_NAME_FONT}`;
+  ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
   ctx.beginPath();
-  if (ctx.roundRect) ctx.roundRect(6, 6, 102, 30, 4);
-  else ctx.rect(6, 6, 102, 30);
+  if (ctx.roundRect) ctx.roundRect(8, 8, 104, 30, 4);
+  else ctx.rect(8, 8, 104, 30);
   ctx.fill();
-  ctx.fillStyle = "#fff";
+  ctx.fillStyle = "#f1f5f9";
   ctx.textBaseline = "top";
   ctx.textAlign = "left";
-  ctx.fillText(label, 13, 11, 88);
-  ctx.fillStyle = "#3f3f46";
-  ctx.fillRect(13, 26, 88, 4);
-  ctx.fillStyle = player.cooldown > 0 ? BONK_GOLD : "#69db7c";
-  ctx.fillRect(13, 26, value * 88, 4);
+  ctx.fillText(label, 15, 13, 90);
+  ctx.fillStyle = "rgba(255, 255, 255, 0.18)";
+  ctx.fillRect(15, 28, 90, 3);
+  ctx.fillStyle = player.cooldown > 0 ? "rgba(255, 255, 255, 0.65)" : "#89c04d";
+  ctx.fillRect(15, 28, value * 90, 3);
   ctx.restore();
 }
 
-function drawBall(ctx, p, avatarImg) {
-  const isHeavy = p.heavy && !p.charge;
-  const outerBorder = isHeavy ? p.r * 0.34 : Math.max(1.6, p.r * 0.1);
-  const colorRim = Math.max(2, p.r * 0.12);
+// Matches UltiMafia's real default no-avatar background (UserWidgets.jsx).
+export const NO_AVATAR_COLORS = [
+  "#fff59d",
+  "#ef9a9a",
+  "#9fa8da",
+  "#ce93d8",
+  "#a5d6a7",
+  "#f48fb1",
+  "#ffcc80",
+  "#90deea",
+  "#80cbc4",
+];
 
-  // Base fill uses the player's color so missing/transparent avatars stay distinct.
-  circle(ctx, p.x, p.y, p.r - outerBorder / 2);
-  ctx.fillStyle = p.color;
+export function noAvatarColor(name) {
+  const text = String(name || "");
+  if (!text) return NO_AVATAR_COLORS[0];
+  let rand = 0;
+  for (let i = 0; i < text.length; i++) rand ^= text.charCodeAt(i);
+  rand ^= text.charCodeAt(1);
+  rand ^= rand << 13;
+  rand ^= rand >> 7;
+  rand ^= rand << 17;
+  rand = Math.abs(rand) / Math.pow(2, 31);
+  return NO_AVATAR_COLORS[Math.floor(rand * NO_AVATAR_COLORS.length)];
+}
+
+const avatarColorCache = new Map();
+
+function rgbToHex(r, g, b) {
+  return `#${((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1)}`;
+}
+
+function sampleAvatarColor(img, cacheKey) {
+  if (avatarColorCache.has(cacheKey)) return avatarColorCache.get(cacheKey);
+  if (typeof document === "undefined" || !img?.naturalWidth) return null;
+  try {
+    const size = 16;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const sctx = canvas.getContext("2d");
+    sctx.drawImage(img, 0, 0, size, size);
+    const { data } = sctx.getImageData(0, 0, size, size);
+    let rSum = 0, gSum = 0, bSum = 0, weightSum = 0;
+    let rAll = 0, gAll = 0, bAll = 0, countAll = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const a = data[i + 3];
+      if (a < 128) continue;
+      const r = data[i], g = data[i + 1], b = data[i + 2];
+      rAll += r; gAll += g; bAll += b; countAll += 1;
+      const max = Math.max(r, g, b);
+      const min = Math.min(r, g, b);
+      const sat = max === 0 ? 0 : (max - min) / max;
+      // Prefer vibrant pixels so avatars on white/black backgrounds pick their real color.
+      const weight = sat > 0.12 && max > 35 && min < 235 ? 1 + sat * 3 : 0;
+      if (weight > 0) {
+        rSum += r * weight; gSum += g * weight; bSum += b * weight; weightSum += weight;
+      }
+    }
+    let hex = null;
+    if (weightSum > 0) {
+      hex = rgbToHex(Math.round(rSum / weightSum), Math.round(gSum / weightSum), Math.round(bSum / weightSum));
+    } else if (countAll > 0) {
+      hex = rgbToHex(Math.round(rAll / countAll), Math.round(gAll / countAll), Math.round(bAll / countAll));
+    }
+    if (hex) avatarColorCache.set(cacheKey, hex);
+    return hex;
+  } catch {
+    return null;
+  }
+}
+
+export function getAvatarColor(avatarUrl, name, onLoad) {
+  if (!avatarUrl) return noAvatarColor(name);
+  const img = getCachedAvatar(avatarUrl, onLoad);
+  if (img) return sampleAvatarColor(img, avatarUrl) || noAvatarColor(name);
+  return noAvatarColor(name);
+}
+
+function drawBall(ctx, p, avatarImg, mode, color, teamsEnabled) {
+  const scale = BONK_SCALE;
+  // Soft drop shadow, 1.5*scaleRatio down-right with 1.05x radius (bonk.io).
+  circle(ctx, p.x + 1.5 * scale, p.y + 1.5 * scale, p.r * 1.05);
+  ctx.fillStyle = "rgba(0, 0, 0, 0.12)";
+  ctx.fill();
+
+  circle(ctx, p.x, p.y, p.r);
+  ctx.fillStyle = color;
   ctx.fill();
 
   if (avatarImg) {
-    const innerR = Math.max(2, p.r - outerBorder - (isHeavy ? 0 : colorRim * 0.45));
-    const diameter = innerR * 2;
-    const scale = Math.max(diameter / avatarImg.naturalWidth, diameter / avatarImg.naturalHeight);
-    const drawW = avatarImg.naturalWidth * scale;
-    const drawH = avatarImg.naturalHeight * scale;
+    const diameter = p.r * 2;
+    const imgScale = Math.max(diameter / avatarImg.naturalWidth, diameter / avatarImg.naturalHeight);
+    const drawW = avatarImg.naturalWidth * imgScale;
+    const drawH = avatarImg.naturalHeight * imgScale;
     ctx.save();
-    circle(ctx, p.x, p.y, innerR);
+    circle(ctx, p.x, p.y, p.r);
     ctx.clip();
     ctx.drawImage(avatarImg, p.x - drawW / 2, p.y - drawH / 2, drawW, drawH);
     ctx.restore();
-
-    if (!isHeavy) {
-      // Subtle colored rim keeps player identity clear around the avatar.
-      circle(ctx, p.x, p.y, innerR + colorRim * 0.25);
-      ctx.lineWidth = colorRim;
-      ctx.strokeStyle = p.color;
-      ctx.stroke();
-    }
   }
 
-  // Crisp bonk.io outer outline (thick dark ring when Heavy).
-  circle(ctx, p.x, p.y, p.r - outerBorder / 2);
-  ctx.lineWidth = outerBorder;
-  ctx.strokeStyle = BONK_INK;
-  ctx.stroke();
+  if (teamsEnabled && p.team >= 2 && p.team <= 5) {
+    circle(ctx, p.x, p.y, p.r);
+    ctx.strokeStyle = TEAM_COLORS[p.team] || "#ffffff";
+    ctx.lineWidth = 0.15 * p.r;
+    ctx.stroke();
+  }
 
-  if (p.charge > 0 || p.energy < 1000) {
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, p.r + 2.5, -Math.PI / 2, -Math.PI / 2 + TAU * (p.charge || p.energy / 1000));
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = p.charge ? BONK_GOLD : "#fff";
+  // Heavy outline: bonk.io's white ring fades with remaining heavy energy.
+  const heavyVisible = p.heavy && !(p.charge > 0);
+  if (heavyVisible) {
+    const alpha = Math.max(clamp((p.energy ?? 1000) / 1000, 0, 1), 0.25);
+    circle(ctx, p.x, p.y, p.r + 1 * scale);
+    ctx.strokeStyle = `rgba(255, 255, 255, ${alpha})`;
+    ctx.lineWidth = 2 * scale;
     ctx.stroke();
   }
 }
 
-export function drawScene(ctx, map, snapshot, { selfId, unit = 1, avatarUrls, onAvatarLoad } = {}) {
-  drawMap(ctx, map, { time: snapshot.t, shapeTransforms: snapshot.shapes });
+export function drawScene(ctx, map, snapshot, { selfId, unit = 1, avatarUrls, onAvatarLoad, effects } = {}) {
+  ctx.save();
+  if (effects && effects.shake.time > 0) {
+    ctx.translate(effects.shake.x, effects.shake.y);
+  }
   const players = snapshot.players.filter((player) => player.alive);
-  const colorById = new Map(snapshot.players.map((p) => [p.id, p.color]));
+  const scale = BONK_SCALE;
+  const teamsEnabled = Boolean(snapshot.teamsEnabled);
+  const colorById = new Map(
+    snapshot.players.map((p) => [
+      p.id,
+      teamsEnabled && TEAM_COLORS[p.team]
+        ? TEAM_COLORS[p.team]
+        : getAvatarColor(avatarUrls?.[p.id], p.name, onAvatarLoad),
+    ])
+  );
+  const capZoneColors = {};
+  for (const zone of snapshot.capZones || []) {
+    if (zone.ownerId && colorById.has(zone.ownerId)) {
+      capZoneColors[zone.i] = colorById.get(zone.ownerId);
+    } else if (zone.team && TEAM_COLORS[zone.team]) {
+      capZoneColors[zone.i] = TEAM_COLORS[zone.team];
+    } else if (teamsEnabled && TEAM_COLORS[zone.o]) {
+      capZoneColors[zone.i] = TEAM_COLORS[zone.o];
+    }
+  }
+  drawMap(ctx, map, {
+    time: snapshot.t,
+    shapeTransforms: snapshot.shapes,
+    capZones: snapshot.capZones,
+    capZoneColors,
+    joints: snapshot.joints,
+    vignette: true,
+  });
   const self = players.find((p) => p.id === selfId);
   const playing = snapshot.phase === "playing";
-  const occupied = [];
-  const names = [];
+  const intermission = snapshot.phase === "intermission";
+  const countdown = snapshot.phase === "countdown";
+  const live = playing || intermission;
   const r = playerRadius(map);
-  ctx.save();
-  if (playing && self) {
-    const meterUnit = Math.min(unit, map.width / 114, map.height / 42);
+  if (live && self) {
+    const meterUnit = Math.min(unit, map.width / 118, map.height / 44);
     drawMeter(ctx, self, snapshot.mode, meterUnit);
-    occupied.push({ x: 57 * meterUnit, y: 21 * meterUnit, w: 102 * meterUnit, h: 30 * meterUnit });
   }
+
+  // Grapple lines are grey translucent lines with a small stroked anchor ring.
   for (const p of players) {
     if (!p.grapple) continue;
-    ctx.lineWidth = Math.max(3, unit);
-    ctx.strokeStyle = BONK_INK;
+    ctx.save();
+    ctx.strokeStyle = "rgba(204, 204, 204, 0.5)";
+    ctx.lineWidth = 2 * scale;
     ctx.beginPath();
     ctx.moveTo(p.x, p.y);
     ctx.lineTo(p.grapple.x, p.grapple.y);
     ctx.stroke();
-    circle(ctx, p.grapple.x, p.grapple.y, Math.max(4, unit * 2.5));
-    ctx.fillStyle = BONK_INK;
-    ctx.fill();
+    circle(ctx, p.grapple.x, p.grapple.y, 0.2 * p.r);
+    ctx.lineWidth = 2 * scale;
+    ctx.stroke();
+    ctx.restore();
   }
 
   for (const arrow of snapshot.arrows) {
     drawArrowRect(ctx, arrow, r, colorById.get(arrow.ownerId), unit);
   }
+
   for (const p of players) {
+    const playerColor = colorById.get(p.id);
     if (p.x < 0 || p.x > map.width || p.y < 0 || p.y > map.height) {
-      drawOutside(ctx, map, p, unit);
+      drawOutside(ctx, map, { ...p, color: playerColor }, unit);
       continue;
     }
-    if (playing && p.charge > 0) {
-      drawAimLine(ctx, p, snapshot.mode === "Death Arrows", unit);
-      const length = (1.2 + 2.4 * p.charge) * p.r;
-      occupied.push({
-        x: p.x + p.aim.x * (p.r + length / 2), y: p.y + p.aim.y * (p.r + length / 2),
-        w: (Math.abs(p.aim.x) + 0.35) * length, h: (Math.abs(p.aim.y) + 0.35) * length,
-      });
-    }
+    if (live) drawSpecialRing(ctx, p, snapshot.mode, map, scale);
     const avatarUrl = avatarUrls?.[p.id];
-    const avatarImg = avatarUrl ? getCachedAvatar(avatarUrl, onAvatarLoad) : null;
-    drawBall(ctx, p, avatarImg);
-    occupied.push({ x: p.x, y: p.y, w: 2 * p.r, h: 2 * p.r });
-    if (p === self) names.unshift(p);
-    else names.push(p);
+    const customAvatar = avatarUrl ? getCachedAvatar(avatarUrl, onAvatarLoad) : null;
+    const avatarImg = customAvatar || getCachedAvatar(defaultAvatarUrl, onAvatarLoad);
+    drawBall(ctx, p, avatarImg, snapshot.mode, playerColor, teamsEnabled);
+    if (live && p.charge > 0) {
+      drawBowAndAim(ctx, { ...p, color: playerColor }, snapshot.mode, scale);
+    }
   }
 
-  if (playing) {
-    for (const p of names) drawName(ctx, p, map, occupied, unit, p === self);
-  } else {
-    const winner = players.find((p) => p.id === snapshot.winnerId);
-    const ended = snapshot.phase === "ended" || snapshot.matchOver;
-    const title = winner ? `${winner.name} wins${ended ? "!" : ` round ${snapshot.round}`}` :
-      `Round ${snapshot.round} draw`;
-    const subtitle = ended ? "Match complete" : `Next round in ${Math.ceil(snapshot.intermissionTimeLeft)}`;
+  drawEffects(ctx, effects);
+
+  for (const p of players) {
+    if (p.x < 0 || p.x > map.width || p.y < 0 || p.y > map.height) continue;
+    drawName(ctx, p, map, unit);
+  }
+
+  const winnerTeam = snapshot.winnerTeam
+    ? (snapshot.teamScores || []).find((item) => item.team === snapshot.winnerTeam)
+    : null;
+  const winnerText = (suffix = "") => {
+    if (winnerTeam) return `${winnerTeam.name} team wins${suffix}`;
+    const winner = snapshot.players.find((p) => p.id === snapshot.winnerId);
+    const verb = winner?.name === "You" ? "win" : "wins";
+    return winner ? `${winner.name} ${verb}${suffix}` : `Round ${snapshot.round} draw`;
+  };
+  if (intermission) {
+    const ended = Boolean(snapshot.matchOver);
+    const title = winnerText(ended ? "!" : ` round ${snapshot.round}`);
+    const size = Math.min(map.height / 14, Math.max(18 * unit, map.width / 30));
+    const topY = size * 1.45;
+    ctx.fillStyle = "rgba(18, 26, 34, 0.72)";
+    ctx.fillRect(0, topY - size * 0.9, map.width, size * 1.8);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#ffffff";
+    ctx.font = `400 ${size}px ${BONK_NAME_FONT}`;
+    ctx.fillText(title, map.width / 2, topY, map.width * 0.92);
+  } else if (countdown) {
+    const count = Math.max(1, snapshot.countdownLeft || 3);
+    const size = Math.min(map.height / 4.5, Math.max(48 * unit, map.width / 10));
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.shadowColor = "rgba(0, 0, 0, 0.5)";
+    ctx.shadowBlur = 10 * unit;
+    ctx.fillStyle = "#ffffff";
+    ctx.font = `400 ${size}px ${BONK_NAME_FONT}`;
+    ctx.fillText(String(count), map.width / 2, map.height / 2);
+    ctx.restore();
+  } else if (!playing) {
+    const title = winnerText("!");
     const center = map.height / 2;
     const size = Math.min(map.height / 11, Math.max(18 * unit, map.width / 24));
-    ctx.fillStyle = "rgba(17, 17, 17, 0.84)";
+    ctx.fillStyle = "rgba(18, 26, 34, 0.78)";
     ctx.fillRect(0, center - 1.5 * size, map.width, 3 * size);
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillStyle = "#fff";
-    ctx.font = `bold ${size}px sans-serif`;
-    ctx.fillText(title, map.width / 2, center - size / 2, map.width * 0.94);
-    ctx.font = `${size * 0.65}px sans-serif`;
-    ctx.fillText(subtitle, map.width / 2, center + size * 0.6, map.width * 0.94);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = `400 ${size}px ${BONK_NAME_FONT}`;
+    ctx.fillText(title, map.width / 2, center - size * 0.45, map.width * 0.94);
+    ctx.font = `400 ${size * 0.58}px ${BONK_NAME_FONT}`;
+    ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
+    ctx.fillText("Match complete", map.width / 2, center + size * 0.55, map.width * 0.94);
   }
   ctx.restore();
 }

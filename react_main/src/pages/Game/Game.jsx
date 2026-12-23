@@ -815,7 +815,23 @@ export default function Game(props) {
           e.target?.id === "speechInput" && !replyTargetRef.current) {
         e.preventDefault();
         e.target.blur();
+        document.querySelector(".bounce-canvas")?.focus?.({ preventScroll: true });
         return;
+      }
+      if (bounceLiveRef.current && e.key === "Enter" &&
+          !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey &&
+          !e.isComposing && !e.repeat &&
+          !e.target?.isContentEditable &&
+          !e.target?.closest?.("input, textarea, select, button, a, [role=combobox], [role=slider], [role=menu], [role=listbox], [role=dialog]")) {
+        const visibleModal = Array.from(document.querySelectorAll(".MuiModal-root")).some(
+          (el) => el.getClientRects().length && getComputedStyle(el).visibility !== "hidden"
+        );
+        const input = document.getElementById("speechInput");
+        if (!visibleModal && input && !input.disabled && input.getClientRects().length) {
+          e.preventDefault();
+          input.focus();
+          return;
+        }
       }
       handleGameEscape(e, {
         replyPending: Boolean(replyTargetRef.current),
@@ -4796,6 +4812,20 @@ function SpeechInput(props) {
     if (e.key !== "Tab" || e.shiftKey) completionRef.current = null;
     if (isSpeakCooldownActive) return;
 
+    const bounceLive =
+      game.gameType === "Bounce" && !game.finished && game.history.currentState >= 0;
+    const returnFocusToBounce = (target) => {
+      if (!bounceLive) return;
+      target?.blur?.();
+      document.querySelector(".bounce-canvas")?.focus?.({ preventScroll: true });
+    };
+
+    if (e.key === "Enter" && !e.shiftKey && bounceLive && !speechInput.length) {
+      e.preventDefault();
+      returnFocusToBounce(e.target);
+      return;
+    }
+
     if (e.key === "Enter" && selTab && speechInput.length) {
       setLastTyped(0);
       if (replyTarget?.deliveryMeetingId != null &&
@@ -4874,6 +4904,10 @@ function SpeechInput(props) {
         if (isCommand) {
           setSpeechInput("");
         }
+      }
+      if (!e.shiftKey && bounceLive) {
+        e.preventDefault();
+        returnFocusToBounce(e.target);
       }
     } else if (e.key === "Tab" && !e.shiftKey) {
       // Tab completes a name; Shift+Tab leaves the chat box as usual (back

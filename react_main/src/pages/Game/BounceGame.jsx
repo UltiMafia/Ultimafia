@@ -8,9 +8,14 @@ import {
 import { GameContext, SiteInfoContext } from "../../Contexts";
 import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
 import { useAvatarUrlMap } from "utils/avatarUrl";
-import { DEFAULT_MAPS, encodeMapCode, resolveMap } from "shared/bounceMaps";
-import { drawScene, drawMap, interpolateSnapshots } from "./components/BounceRenderer";
+import { DEFAULT_MAPS, TEAM_COLORS, encodeMapCode, normalizeTeams, resolveMap } from "shared/bounceMaps";
+import {
+  drawScene, drawMap, interpolateSnapshots, getAvatarColor,
+  createEffects, clearEffects, hasActiveEffects,
+  spawnDeathEffect, spawnHitEffect, spawnShotEffect, stepEffects,
+} from "./components/BounceRenderer";
 import BounceControls, { BounceInstructions } from "./components/BounceControls";
+import { BounceAimPredictor, applyPredictedSelf } from "./components/bounceAimPredict";
 import BounceMapEditor from "./components/BounceMapEditor";
 import BounceMapBrowser from "components/BounceMapBrowser";
 import "css/game.css";
@@ -22,7 +27,7 @@ function lerp(a, b, t) {
   return a + (b - a) * t;
 }
 
-function BounceCanvas({ map, frames, selfId, active, live, finalSnapshot, avatarUrls }) {
+function BounceCanvas({ map, frames, selfId, active, live, finalSnapshot, avatarUrls, effectsRef, aimPredictorRef, onSyncAim }) {
   const canvasRef = useRef(null);
   useEffect(() => {
     if (!active) return;
@@ -31,34 +36,43 @@ function BounceCanvas({ map, frames, selfId, active, live, finalSnapshot, avatar
     let raf;
     let offset;
     let lastFrame;
+    let lastNow;
     const onAvatarLoad = () => {
       lastFrame = null;
-      if (!live) render();
+      if (!live) render(performance.now());
     };
     const resize = new ResizeObserver(() => {
       const { clientWidth, clientHeight } = ctx.canvas;
       if (!clientWidth || !clientHeight) return;
       unit = Math.max(map.width / clientWidth, map.height / clientHeight);
       lastFrame = null;
-      if (!live) render();
+      if (!live) render(performance.now());
     });
     resize.observe(ctx.canvas);
-    function render() {
+    function render(now = performance.now()) {
+      const dt = lastNow === undefined ? 0 : (now - lastNow) / 1000;
+      lastNow = now;
       if (live) raf = requestAnimationFrame(render);
+      const effects = effectsRef?.current;
+      if (effects && hasActiveEffects(effects)) stepEffects(effects, dt);
       if (finalSnapshot) {
-        drawScene(ctx, map, finalSnapshot, { selfId, unit, avatarUrls, onAvatarLoad });
+        drawScene(ctx, map, finalSnapshot, { selfId, unit, avatarUrls, onAvatarLoad, effects });
         return;
       }
       const history = frames.current;
       const latest = history.at(-1);
       if (!latest) {
-        drawMap(ctx, map, { showSpawns: true });
+        drawMap(ctx, map, { showSpawns: true, vignette: true });
         return;
       }
-      // The simulation clock stops during intermission. Never extrapolate
-      // from a frozen disc or interpolate across two different rounds.
-      if (latest.data.phase !== "playing" || history.length === 1 || !live) {
-        if (latest !== lastFrame) drawScene(ctx, map, latest.data, { selfId, unit, avatarUrls, onAvatarLoad });
+      const liveMove = latest.data.phase === "playing" || latest.data.phase === "intermission";
+      // During countdown, positions are frozen while Heavy toggles live. Render
+      // the latest snapshot immediately without interpolation lag.
+      if (!liveMove || history.length === 1 || !live) {
+        const animating = effects && hasActiveEffects(effects);
+        if (latest !== lastFrame || animating) {
+          drawScene(ctx, map, latest.data, { selfId, unit, avatarUrls, onAvatarLoad, effects });
+        }
         lastFrame = latest;
         offset = undefined;
         return;
@@ -66,20 +80,29 @@ function BounceCanvas({ map, frames, selfId, active, live, finalSnapshot, avatar
       const target = latest.data.t - latest.arrival;
       if (offset == null || Math.abs(target - offset) > 0.25) offset = target;
       else offset = lerp(offset, target, 0.08);
-      const renderT = performance.now() / 1000 + offset - INTERP_DELAY;
+      const renderNow = performance.now() / 1000;
+      const renderT = renderNow + offset - INTERP_DELAY;
       let i = history.length - 1;
       while (i > 1 && history[i - 1].data.t > renderT) i--;
       const prev = history[i - 1].data;
       const next = history[i].data;
       const alpha = Math.max(0, Math.min(1, (renderT - prev.t) / (next.t - prev.t)));
-      drawScene(ctx, map, interpolateSnapshots(prev, next, alpha, renderT), { selfId, unit, avatarUrls, onAvatarLoad });
+      const scene = interpolateSnapshots(prev, next, alpha, renderT);
+      const predicted = aimPredictorRef?.current?.sample(renderNow);
+      if (predicted && aimPredictorRef.current.shouldSyncAim(renderNow)) {
+        aimPredictorRef.current.markAimSent(renderNow);
+        onSyncAim?.(predicted.angleDeg);
+      }
+      drawScene(ctx, map, applyPredictedSelf(scene, selfId, predicted), {
+        selfId, unit, avatarUrls, onAvatarLoad, effects,
+      });
     }
-    render();
+    render(performance.now());
     return () => {
       cancelAnimationFrame(raf);
       resize.disconnect();
     };
-  }, [active, map, frames, selfId, live, finalSnapshot, avatarUrls]);
+  }, [active, map, frames, selfId, live, finalSnapshot, avatarUrls, effectsRef, aimPredictorRef, onSyncAim]);
 
   return <canvas ref={canvasRef} aria-label={`${map.name} arena`} className="bounce-canvas" tabIndex={-1} />;
 }
@@ -114,6 +137,10 @@ export default function BounceGame() {
     }
     return result;
   }, [anonymousGame, game.players, siteInfo?.cacheVal, userAvatarMap]);
+  const [avatarTick, setAvatarTick] = useState(0);
+  const bumpAvatarTick = useCallback(() => setAvatarTick((v) => v + 1), []);
+  const avatarUrlsRef = useRef(avatarUrls);
+  avatarUrlsRef.current = avatarUrls;
   const inMatch = history.currentState >= 0 && !finished && !review;
   const active = game.active && (!isPhone || selectedPanel === "actions");
   const canEdit = history.currentState === -1 && !finished && !review;
@@ -127,6 +154,11 @@ export default function BounceGame() {
   const [initializedSocket, setInitializedSocket] = useState(null);
   const connected = initializedSocket === socket.id && socket.readyState === 1;
   const frames = useRef([]);
+  const effectsRef = useRef(createEffects());
+  const aimPredictorRef = useRef(new BounceAimPredictor());
+  const selfRef = useRef(self);
+  selfRef.current = self;
+  const activeMapRef = useRef(null);
   const scoreKey = useRef("");
   const [refresh, setRefresh] = useState(0);
 
@@ -138,9 +170,35 @@ export default function BounceGame() {
     transport.on("bounceInit", (payload) => {
       if (!payload?.map) return;
       frames.current = [];
+      clearEffects(effectsRef.current);
+      aimPredictorRef.current.reset();
+      activeMapRef.current = payload.map;
       setInitializedSocket(socket.id);
       setInit(payload);
       setMapError("");
+    });
+    transport.on("bounceEvent", (event) => {
+      const currentMap = activeMapRef.current;
+      if (!event || !currentMap) return;
+      const last = frames.current.at(-1)?.data;
+      const target = last?.players?.find((p) => p.id === event.playerId);
+      if (event.type === "eliminated") {
+        const pColor = getAvatarColor(avatarUrlsRef.current?.[event.playerId], target?.name || event.name, bumpAvatarTick);
+        spawnDeathEffect(effectsRef.current, {
+          ...event,
+          x: Number.isFinite(event.x) ? event.x : target?.x,
+          y: Number.isFinite(event.y) ? event.y : target?.y,
+          color: pColor,
+        }, currentMap);
+      } else if (event.type === "arrowHit") {
+        const pColor = getAvatarColor(avatarUrlsRef.current?.[event.playerId], target?.name, bumpAvatarTick);
+        spawnHitEffect(effectsRef.current, {
+          ...event,
+          x: Number.isFinite(event.x) ? event.x : target?.x,
+          y: Number.isFinite(event.y) ? event.y : target?.y,
+          color: pColor,
+        }, currentMap);
+      }
     });
     transport.on("bounceMapError", (message) => {
       setPendingMap(null);
@@ -151,16 +209,36 @@ export default function BounceGame() {
       if (!Array.isArray(data?.players)) return;
       const last = frames.current.at(-1)?.data;
       if (!last || last.round !== data.round || last.phase !== data.phase || last.t >= data.t) {
+        if (!last || last.round !== data.round) clearEffects(effectsRef.current);
         frames.current = [];
+      } else if (activeMapRef.current && (data.phase === "playing" || data.phase === "intermission")) {
+        const prevArrows = new Set((last.arrows || []).map((a) => a.id));
+        const hasNewArrow = (data.arrows || []).some((a) => !prevArrows.has(a.id));
+        if (hasNewArrow) {
+          for (const p of data.players) {
+            const prevP = last.players.find((item) => item.id === p.id);
+            if (prevP && prevP.charge > 0 && p.charge === 0 && p.alive) {
+              const pColor = getAvatarColor(avatarUrlsRef.current?.[p.id], p.name, bumpAvatarTick);
+              spawnShotEffect(
+                effectsRef.current, p.x, p.y,
+                Math.atan2(prevP.aim.y, prevP.aim.x), pColor, p.r
+              );
+            }
+          }
+        }
       }
-      frames.current.push({ data, arrival: performance.now() / 1000 });
+      const arrival = performance.now() / 1000;
+      frames.current.push({ data, arrival });
       if (frames.current.length > 12) frames.current.shift();
+      aimPredictorRef.current.reconcile(data, selfRef.current, arrival);
       // Keep all physics samples off the React render path.
       const score = {
-        phase: data.phase, round: data.round, winnerId: data.winnerId, matchOver: data.matchOver,
+        phase: data.phase, round: data.round, winnerId: data.winnerId,
+        winnerTeam: data.winnerTeam, matchOver: data.matchOver,
+        teamsEnabled: Boolean(data.teamsEnabled), teamScores: data.teamScores || [],
         timeLeft: data.roundTimeLeft == null ? null : Math.ceil(data.roundTimeLeft),
-        players: data.players.map(({ id, name, color, roundWins, alive }) =>
-          ({ id, name, color, roundWins, alive })),
+        players: data.players.map(({ id, name, color, team, roundWins, alive }) =>
+          ({ id, name, color, team, roundWins, alive })),
       };
       const key = JSON.stringify(score);
       if (key !== scoreKey.current) {
@@ -205,8 +283,21 @@ export default function BounceGame() {
     }
   }, [inMatch, isPhone, setSelectedPanel]);
 
+  const onSyncAim = useCallback((angleDeg) => {
+    if (socket.readyState === 1) socket.send("bounceAim", Math.round(angleDeg * 100) / 100);
+  }, [socket]);
+
   const onInput = useCallback((input) => {
-    if (socket.readyState === 1) socket.send("bounceInput", input);
+    const now = performance.now() / 1000;
+    const { fireAngle, sendAim } = aimPredictorRef.current.setInput(input, now);
+    if (socket.readyState === 1) {
+      if (sendAim) {
+        const angle = fireAngle ?? aimPredictorRef.current.angleDeg;
+        aimPredictorRef.current.markAimSent(now);
+        socket.send("bounceAim", Math.round(angle * 100) / 100);
+      }
+      socket.send("bounceInput", input);
+    }
   }, [socket]);
 
   const extra = history.states?.[history.currentState]?.extraInfo || {};
@@ -219,6 +310,7 @@ export default function BounceGame() {
   }, [review, settings, extra.mapName]);
   const map = review ? recordedMap : init?.map || DEFAULT_MAPS[0];
   const mode = init?.mode || extra.mode || settings?.mode || "Classic";
+  const teams = normalizeTeams(init?.teams ?? extra.teams ?? settings?.teams);
   const roundsToWin = init?.roundsToWin || extra.roundsToWin || settings?.roundsToWin || 3;
   const roundTime = init?.roundTime ?? extra.roundTime ?? settings?.roundTime ?? 0;
   const canControl = active && connected && isParticipant && inMatch &&
@@ -226,6 +318,18 @@ export default function BounceGame() {
   const players = [...(extra.finalSnapshot?.players || snapshot?.players || [])].sort(
     (a, b) => b.roundWins - a.roundWins || a.name.localeCompare(b.name)
   );
+  const finalSnapshot = extra.finalSnapshot;
+  const teamsEnabled = Boolean(
+    finalSnapshot?.teamsEnabled ?? snapshot?.teamsEnabled ?? (teams >= 2)
+  );
+  const teamScores = finalSnapshot?.teamScores || snapshot?.teamScores || [];
+  // avatarTick forces recomputation when an uploaded avatar finishes loading so
+  // roster/scoreboard dots pick up the sampled avatar color immediately.
+  const dotColor = (player) => {
+    void avatarTick;
+    if (teamsEnabled && TEAM_COLORS[player.team]) return TEAM_COLORS[player.team];
+    return getAvatarColor(avatarUrls[player.id], player.name, bumpAvatarTick);
+  };
 
   function closePanel() {
     setPanel("arena");
@@ -247,7 +351,7 @@ export default function BounceGame() {
     <div className="bounce-stage">
       {canEdit && mapError && <Alert severity="error">{mapError}</Alert>}
       {canEdit && panel === "editor" ? (
-        <BounceMapEditor initialMap={map} initialMode={mode} active={active} canUseInLobby={isHost}
+        <BounceMapEditor initialMap={map} initialMode={mode} initialTeams={teams} active={active} canUseInLobby={isHost}
           onUseInLobby={(map, clearDraft) => applyMap({ mapCode: encodeMapCode(map) }, clearDraft)}
           onClose={closePanel} applying={applying}
           draftKey={`lobby-${game.gameId}`} />
@@ -285,23 +389,43 @@ export default function BounceGame() {
                 </Stack>
               )}
             </div>
-            {!!players.length && (
+            {!!players.length && (teamsEnabled && teamScores.length ? (
+              <div className="bounce-scoreboard bounce-team-scoreboard">
+                {teamScores.map((team) => {
+                  const members = players.filter((p) => p.team === team.team);
+                  return (
+                    <div key={team.team} className="bounce-team-chip"
+                      style={{ borderColor: team.color, color: team.color }}>
+                      <span className="bounce-score-dot" style={{ backgroundColor: team.color }} />
+                      <strong>{team.name}</strong>
+                      <span className="bounce-team-score">{team.score}{team.score >= roundsToWin && " ★"}</span>
+                      <span className="bounce-team-members">
+                        {members.map((p) => (
+                          <span key={p.id} className={p.alive ? "" : "bounce-score-chip-out"}>{p.name}</span>
+                        ))}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
               <div className="bounce-scoreboard">
                 {players.map((p) => (
                   <div key={p.id} className={`bounce-score-chip${p.alive ? "" : " bounce-score-chip-out"}`}>
-                    <span className="bounce-score-dot" style={{ backgroundColor: p.color }} />
+                    <span className="bounce-score-dot" style={{ backgroundColor: dotColor(p) }} />
                     <span className="bounce-score-name">{p.name}</span>
                     <strong>{p.roundWins}{p.roundWins >= roundsToWin && " ★"}</strong>
                   </div>
                 ))}
               </div>
-            )}
+            ))}
           </div>
           <div className="bounce-playfield">
             {map ? (
               <div className="bounce-canvas-wrap">
                 <BounceCanvas map={map} frames={frames} active={active} live={inMatch && connected}
-                  selfId={self} finalSnapshot={extra.finalSnapshot} avatarUrls={avatarUrls} />
+                  selfId={self} finalSnapshot={extra.finalSnapshot} avatarUrls={avatarUrls}
+                  effectsRef={effectsRef} aimPredictorRef={aimPredictorRef} onSyncAim={onSyncAim} />
               </div>
             ) : <Alert severity="info">The arena layout was not saved with this game.</Alert>}
             {(canEdit || canControl) && (
@@ -312,8 +436,8 @@ export default function BounceGame() {
           {!connected && init && !review && !finished && <Alert severity="warning">Reconnecting…</Alert>}
           {canEdit && (
             <Typography variant="caption" color="text.secondary" className="bounce-credits">
-              Waiting to start · Inspired by bonk.io by Chaz. Box2DWeb physics at 30 Hz.
-              Bundled maps by Crabiki, Official, JonesReal, Fantao and Chaz.
+              Waiting to start. Physics uses bonk.io's Box2DWeb solver at 30 Hz.
+              Bundled maps by Crabiki, Official, JonesReal, Fantao, billioninjoe and Chaz.
             </Typography>
           )}
         </>
@@ -327,7 +451,10 @@ export default function BounceGame() {
         const disc = players.find((p) => p.id === player.id);
         return disc ? (
           <span className="bounce-score-dot bounce-roster-dot"
-            style={{ backgroundColor: disc.color }} title={`${disc.roundWins} rounds won`} />
+            style={{ backgroundColor: dotColor(disc) }}
+            title={teamsEnabled && TEAM_COLORS[disc.team]
+              ? `${teamScores.find((item) => item.team === disc.team)?.name || "Team"} team`
+              : `${disc.roundWins} rounds won`} />
         ) : null;
       }} />
       <ActionList meetingFilter={(m) => m.name === "Vote Kick"} hideIfEmpty scrollable={false} />

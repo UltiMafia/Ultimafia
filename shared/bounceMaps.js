@@ -29,6 +29,25 @@ function isSavedMapId(id) {
 }
 
 const BOUNCE_MODES = ["Classic", "Arrows", "Death Arrows", "Grapple"];
+const BOUNCE_TEAM_COUNTS = [0, 2, 3, 4];
+const TEAM_NAMES = { 2: "Red", 3: "Blue", 4: "Green", 5: "Yellow" };
+const TEAM_COLORS = {
+  2: "#f44336",
+  3: "#2196f3",
+  4: "#4caf50",
+  5: "#ffeb3b",
+};
+
+function normalizeTeams(value) {
+  const number = Number(value);
+  if (value === true || String(value).toLowerCase() === "true" || String(value).toLowerCase() === "teams") {
+    return 2;
+  }
+  if (!Number.isFinite(number)) return 0;
+  if (number <= 0) return 0;
+  if (number === 1) return 0;
+  return Math.min(4, Math.max(2, Math.floor(number)));
+}
 
 const BOUNCE_MODE_INFO = {
   Classic: {
@@ -39,12 +58,12 @@ const BOUNCE_MODE_INFO = {
   Arrows: {
     id: "Arrows",
     label: "Arrows",
-    description: "Hold Z or Y to draw, rotate with Left/Right or A/D, then release to fire. Arrows knock opponents back.",
+    description: "Hold Z or Y to draw, rotate with Left/Right or A/D, and release to fire. Arrows knock opponents back.",
   },
   "Death Arrows": {
     id: "Death Arrows",
     label: "Death Arrows",
-    description: "Hold Z or Y to draw, rotate with Left/Right or A/D, then release to fire. One hit eliminates a player.",
+    description: "Hold Z or Y to draw, rotate with Left/Right or A/D, and release to fire. One hit eliminates a player.",
   },
   Grapple: {
     id: "Grapple",
@@ -83,7 +102,7 @@ function cleanText(value, fallback, maxLength = 40) {
   return text.slice(0, maxLength);
 }
 
-function cleanColor(value, fallback = "#5c7cfa") {
+function cleanColor(value, fallback = "#89c04d") {
   return typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value)
     ? value.toLowerCase()
     : fallback;
@@ -110,6 +129,15 @@ function sanitizeMoving(moving) {
         : clamp(finite(moving.amplitude, 80), 4, 600),
     period: clamp(finite(moving.period, 6), 0.5, 60),
     phase: clamp(finite(moving.phase, 0), -100, 100),
+  };
+}
+
+function sanitizeCapZone(capZone) {
+  if (!capZone || typeof capZone !== "object") return undefined;
+  return {
+    name: cleanText(capZone.name, "Cap Zone", 40),
+    type: Math.round(clamp(finite(capZone.type, 1), 1, 5)),
+    time: clamp(finite(capZone.time, 10), 0.05, 9999),
   };
 }
 
@@ -154,6 +182,8 @@ function sanitizeShape(raw, index, template, legacy) {
       shrink: clamp(finite(raw.sink.shrink, 0), 0, 0.5),
     };
   }
+  const capZone = sanitizeCapZone(raw.capZone);
+  if (capZone) shape.capZone = capZone;
 
   // A template fixture keeps its authored body, including shared pivots,
   // motors and damping. Choosing a different motion detaches just this shape.
@@ -217,12 +247,29 @@ function normalizeMap(raw) {
           const original = legacy && template.raw.spawns.find((s) =>
             rawToDisplayX(s.x) === x && rawToDisplayY(s.y) === y
           );
+          const flagKeys = [
+            ["ffa", "f"], ["red", "r"], ["blue", "b"], ["green", "gr"], ["yellow", "ye"],
+          ];
+          const hasFlags = flagKeys.some(([key]) =>
+            spawn && spawn[key] !== undefined ||
+            original && original[flagKeys.find(([k]) => k === key)[1]] !== undefined
+          );
+          const flag = (key, originalKey) => {
+            if (spawn && spawn[key] !== undefined) return spawn[key] === true;
+            if (original && original[originalKey] !== undefined) return original[originalKey] === true;
+            return !hasFlags;
+          };
           return {
             x: clamp(x, 20, width - 20),
             y: clamp(y, 20, height - 20),
             priority: Math.round(clamp(finite(spawn?.priority, original?.priority ?? 100 - index), -1000, 1000)),
             xv: clamp(finite(spawn?.xv, original?.xv ?? 0), -60, 60),
             yv: clamp(finite(spawn?.yv, original?.yv ?? 0), -60, 60),
+            ffa: flag("ffa", "f"),
+            red: flag("red", "r"),
+            blue: flag("blue", "b"),
+            green: flag("green", "gr"),
+            yellow: flag("yellow", "ye"),
           };
         })
     : [];
@@ -246,7 +293,7 @@ function normalizeMap(raw) {
     fly: raw?.fly === true,
     noCollision: raw?.noCollision === true,
     highQuality: raw?.highQuality === true,
-    background: cleanColor(raw?.background, "#b0e1f7"),
+    background: cleanColor(raw?.background, "#2c3e50"),
     spawns,
     shapes,
     ...(template ? {
@@ -313,7 +360,7 @@ function validateMap(raw) {
   if ((raw.width !== undefined && !inRange(raw.width, 480, 2400)) ||
       (raw.height !== undefined && !inRange(raw.height, 360, 1600)) ||
       (raw.gravity !== undefined && !inRange(raw.gravity, 0, 1200))) {
-    return { ok: false, error: "Use width 480–2400, height 360–1600 and gravity 0–1200." };
+    return { ok: false, error: "Use width 480 to 2400, height 360 to 1600 and gravity 0 to 1200." };
   }
   if (raw.templateId || raw.nativeMap) {
     const template = mapTemplate(raw);
@@ -331,6 +378,19 @@ function validateMap(raw) {
     if (["priority", "xv", "yv"].some((key) => point[key] !== undefined && point[key] !== map.spawns[i][key])) {
       return { ok: false, error: `Check the priority and velocity of spawn ${i + 1}.` };
     }
+    if (["ffa", "red", "blue", "green", "yellow"].some((key) =>
+      point[key] !== undefined && typeof point[key] !== "boolean"
+    )) {
+      return { ok: false, error: `Check the team spawn flags of spawn ${i + 1}.` };
+    }
+    if (["ffa", "red", "blue", "green", "yellow"].some((key) =>
+      point[key] !== undefined && point[key] !== map.spawns[i][key]
+    )) {
+      return { ok: false, error: `Check the team spawn flags of spawn ${i + 1}.` };
+    }
+    if (!["ffa", "red", "blue", "green", "yellow"].some((key) => map.spawns[i][key])) {
+      return { ok: false, error: `Spawn ${i + 1} needs at least one team enabled.` };
+    }
   }
   const ids = new Set();
   const fixtures = new Set();
@@ -344,7 +404,7 @@ function validateMap(raw) {
     }
     if (ids.has(shape.id) || Object.hasOwn(Object.prototype, shape.id) ||
         (source.id !== undefined && source.id !== shape.id)) {
-      return error("choose a unique ID of 1–32 characters.");
+      return error("choose a unique ID of 1 to 32 characters.");
     }
     ids.add(shape.id);
     if (source.nativeIndex !== undefined && source.nativeIndex !== shape.nativeIndex) {
@@ -355,15 +415,15 @@ function validateMap(raw) {
       fixtures.add(shape.nativeIndex);
     }
     if (shape.type === "rect" && (!inRange(source.width, 4, 4000) || !inRange(source.height, 4, 4000))) {
-      return error("width and height must be 4–4000 px.");
+      return error("width and height must be 4 to 4000 px.");
     }
     if (shape.type === "circle" && !inRange(source.radius, 4, 2000)) {
-      return error("radius must be 4–2000 px.");
+      return error("radius must be 4 to 2000 px.");
     }
     if (shape.type === "poly") {
       if (!Array.isArray(source.points) || source.points.length !== shape.points.length ||
           !source.points.every((point) => validPoint(point, -4000, 4000))) {
-        return error(`use 3–${MAX_VERTICES} vertices within 4000 px of the center.`);
+        return error(`use 3 to ${MAX_VERTICES} vertices within 4000 px of the center.`);
       }
       const winding = convexWinding(shape.points);
       if (!winding) return error("make the polygon convex with distinct, non-collinear vertices.");
@@ -380,6 +440,15 @@ function validateMap(raw) {
     }
     if (source.pivot && !validPoint(source.pivot, -10000, 10000)) {
       return error("check the pivot coordinates.");
+    }
+    if (source.capZone !== undefined) {
+      const zone = source.capZone;
+      if (!zone || typeof zone !== "object" || !shape.capZone ||
+          (zone.type !== undefined && zone.type !== shape.capZone.type) ||
+          (zone.time !== undefined && zone.time !== shape.capZone.time) ||
+          (zone.name !== undefined && (typeof zone.name !== "string" || !cleanText(zone.name, "")))) {
+        return error("check the capture zone type, duration and name.");
+      }
     }
     if (["angle", "friction", "bounce", "density", "angularVelocity", "angularDamping", "linearDamping"]
       .some((key) => source[key] !== undefined && shape[key] !== undefined && source[key] !== shape[key])) {
@@ -534,7 +603,11 @@ function colorIntToHex(value) {
 
 function hexToColorInt(value) {
   const match = /^#?([0-9a-fA-F]{6})$/.exec(String(value || ""));
-  return match ? parseInt(match[1], 16) : 0x5c7cfa;
+  return match ? parseInt(match[1], 16) : 0x89c04d;
+}
+
+function mapPpm(map) {
+  return map?.nativeMap?.physics?.ppm || 12;
 }
 
 /**
@@ -547,6 +620,17 @@ function nativeMapToDisplayMap(entry) {
   const rawShapes = Array.isArray(physics.shapes) ? physics.shapes : [];
   const rawFixtures = Array.isArray(physics.fixtures) ? physics.fixtures : [];
   const rawBodies = Array.isArray(physics.bodies) ? physics.bodies : [];
+  const rawCapZones = Array.isArray(raw.capZones) ? raw.capZones : [];
+  const capZoneByFixture = new Map();
+  for (const zone of rawCapZones) {
+    if (zone && Number.isInteger(zone.i) && !capZoneByFixture.has(zone.i)) {
+      capZoneByFixture.set(zone.i, {
+        name: zone.n || "Cap Zone",
+        type: zone.ty ?? 1,
+        time: zone.l ?? 10,
+      });
+    }
+  }
   const ownerByFixture = new Map();
   rawBodies.forEach((body, bodyIndex) => {
     for (const fixtureIndex of body.fx || []) ownerByFixture.set(fixtureIndex, bodyIndex);
@@ -593,6 +677,7 @@ function nativeMapToDisplayMap(entry) {
       grapple: !fixture.ng,
       decorative: Boolean(fixture.np),
       color: colorIntToHex(fixture.f),
+      ...(capZoneByFixture.has(fixtureIndex) ? { capZone: { ...capZoneByFixture.get(fixtureIndex) } } : {}),
     };
     if (shape.type === "bx") {
       shapes.push({
@@ -624,13 +709,18 @@ function nativeMapToDisplayMap(entry) {
   const order = [...(physics.bro || [])].reverse().flatMap((index) => rawBodies[index]?.fx || []);
   shapes.sort((a, b) => order.indexOf(a.nativeIndex) - order.indexOf(b.nativeIndex));
 
-  // The dealer ranks the original FFA slots, including their tie order.
-  const rawSpawns = (raw.spawns || []).filter((spawn) => spawn.f).map((spawn) => ({
+  // The dealer ranks the original spawn slots, including their tie order.
+  const rawSpawns = (raw.spawns || []).map((spawn) => ({
       x: rawToDisplayX(finite(spawn.x, 0)),
       y: rawToDisplayY(finite(spawn.y, -50)),
       priority: spawn.priority,
       xv: spawn.xv,
       yv: spawn.yv,
+      ffa: spawn.f !== false,
+      red: Boolean(spawn.r),
+      blue: Boolean(spawn.b),
+      green: Boolean(spawn.gr),
+      yellow: Boolean(spawn.ye),
     }));
 
   return normalizeMap({
@@ -683,7 +773,7 @@ const CLASSIC_MAP = {
   ],
   shapes: [
     rect("classic-platform", 597, 491, 646, 22, {
-      color: "#8bc34a",
+      color: "#89c04d",
       bounce: 0.8,
       friction: 0.5,
       density: 0.3,
@@ -703,7 +793,7 @@ const TWIN_SPIN_MAP = {
   name: "Twin Spin",
   author: "Chaz (bonk.io)",
   description:
-    "bonk.io map by Chaz. Two separate spinning platforms — a light yellow-green one and a tan one — with four spawns above each.",
+    "bonk.io map by Chaz. Two spinning platforms, one yellow-green and one tan, with four spawns above each.",
   width: MAP_WIDTH,
   height: MAP_HEIGHT,
   gravity: 620,
@@ -748,7 +838,7 @@ const DEFAULT_MAPS = [
   ...NATIVE_MAPS.filter((entry) => entry.id !== "classic-chaz")
     .map((entry) => nativeMapToDisplayMap(entry))
     .sort((a, b) => {
-      const order = { Overhead: 0, "Duck and Cover": 1, Meridian: 2, Climb: 3 };
+      const order = { Overhead: 0, "Duck and Cover": 1, Meridian: 2, Climb: 3, "Bonk Prisons": 4, "Gang Grounds 2.0": 5 };
       return (order[a.name] ?? 9) - (order[b.name] ?? 9);
     }),
   normalizeMap(TWIN_SPIN_MAP),
@@ -756,6 +846,22 @@ const DEFAULT_MAPS = [
 
 function playerRadius(map) {
   return (map.nativeMap?.physics.ppm || 12) * DISPLAY_SCALE;
+}
+
+// The native world always normalizes authored raw coordinates with the
+// classic 730x500 centre offset. Custom maps resize the logical arena, so body
+// positions are shifted to keep the origin at the centre of the canvas.
+function nativeGeometry(map) {
+  const width = RAW_WIDTH * map.width / (2 * DISPLAY_CX);
+  const height = RAW_HEIGHT * map.height / (2 * DISPLAY_CY);
+  return {
+    width,
+    height,
+    cx: width / 2,
+    cy: height / 2,
+    shiftX: width / 2 - RAW_WIDTH / 2,
+    shiftY: height / 2 - RAW_HEIGHT / 2,
+  };
 }
 
 function nativeShape(shape, c, a) {
@@ -782,19 +888,28 @@ function toNativeMap(rawMap) {
   const template = map.nativeMap?.physics;
   const base = template && DEFAULT_MAPS.find((entry) => entry.id === map.templateId);
   const ppm = template?.ppm || 12;
-  const rawShapes = [];
-  const rawFixtures = [];
-  const rawBodies = template ? template.bodies.map((body) => ({ ...body, fx: [] })) : [];
-  const rawJoints = template?.joints || [];
+  const geometry = nativeGeometry(map);
+  const rawDisplayX = (x) => (x - map.width / 2) / DISPLAY_SCALE;
+  const rawDisplayY = (y) => (y - map.height / 2) / DISPLAY_SCALE;
+  const rawShapes = template ? new Array(template.shapes.length).fill(null) : [];
+  const rawFixtures = template ? new Array(template.fixtures.length).fill(null) : [];
+  const rawBodies = template
+    ? template.bodies.map((body) => (body
+      ? { ...body, p: [body.p[0] + geometry.shiftX, body.p[1] + geometry.shiftY], fx: [] }
+      : null))
+    : [];
+  const rawJoints = template ? [...(template.joints || [])] : [];
   const bodyGroups = new Map();
+  const usedNativeFixtures = new Set();
+  const fixtureByShapeId = new Map();
 
   function getOrCreateBody(shape) {
     const hasDynamic = Boolean(shape.bodyId);
     const key = hasDynamic ? `body:${shape.bodyId}` : `shape:${rawBodies.length}`;
     if (bodyGroups.has(key)) return bodyGroups.get(key);
-    const rawX = displayToRawX(shape.x);
-    const rawY = displayToRawY(shape.y);
-    let position = [rawX, rawY];
+    const rawX = rawDisplayX(shape.x);
+    const rawY = rawDisplayY(shape.y);
+    let position = [rawX + geometry.shiftX, rawY + geometry.shiftY];
     let angle = Number(shape.angle) || 0;
     const bodySettings = {
       type: shape.moving || shape.sink ? "k" : "s",
@@ -816,7 +931,7 @@ function toNativeMap(rawMap) {
     };
     if (hasDynamic) {
       const pivot = shape.pivot || { x: shape.x, y: shape.y };
-      position = [displayToRawX(pivot.x), displayToRawY(pivot.y)];
+      position = [rawDisplayX(pivot.x) + geometry.shiftX, rawDisplayY(pivot.y) + geometry.shiftY];
       angle = 0;
       bodySettings.type = "d";
       bodySettings.ad = clamp(finite(shape.angularDamping, 0), 0, 100);
@@ -856,62 +971,151 @@ function toNativeMap(rawMap) {
     return bodyIndex;
   }
 
-  // Display order is independent of body order. Keep exact source geometry
-  // for unchanged fixtures, avoiding a rounded display → physics round trip.
-  map.shapes.forEach((shape, index) => {
-    const original = shape.nativeIndex === undefined ? null :
-      base?.shapes.find((entry) => entry.nativeIndex === shape.nativeIndex);
+  // Display order is independent of body order. Keep exact source indices and
+  // geometry for surviving template fixtures, preserving bodies, fx order, bro,
+  // joints and capZones without a rounded display -> physics round trip.
+  map.shapes.forEach((shape) => {
+    const canReuse =
+      template &&
+      shape.nativeIndex !== undefined &&
+      !usedNativeFixtures.has(shape.nativeIndex) &&
+      template.fixtures[shape.nativeIndex];
+    const original = canReuse
+      ? base?.shapes.find((entry) => entry.nativeIndex === shape.nativeIndex)
+      : null;
     const fixture = original && template.fixtures[shape.nativeIndex];
     const source = fixture && template.shapes[fixture.sh];
     const bodyIndex = original
-      ? template.bodies.findIndex((body) => body.fx.includes(shape.nativeIndex))
+      ? template.bodies.findIndex((body) => body && body.fx.includes(shape.nativeIndex))
       : getOrCreateBody(shape);
     const body = rawBodies[bodyIndex];
     const sameGeometry = original &&
       ["x", "y", "angle", "type", "width", "height", "radius"].every((key) => shape[key] === original[key]) &&
       JSON.stringify(shape.points) === JSON.stringify(original.points);
+    let converted;
     if (sameGeometry) {
-      rawShapes.push(source);
+      converted = source;
     } else {
-      const dx = displayToRawX(shape.x) - body.p[0];
-      const dy = displayToRawY(shape.y) - body.p[1];
+      const dx = rawDisplayX(shape.x) - (body.p[0] - geometry.shiftX);
+      const dy = rawDisplayY(shape.y) - (body.p[1] - geometry.shiftY);
       const cos = Math.cos(body.a);
       const sin = Math.sin(body.a);
       const local = [dx * cos + dy * sin, dy * cos - dx * sin];
-      const converted = nativeShape(shape, local, shape.angle - body.a);
+      converted = nativeShape(shape, local, shape.angle - body.a);
       if (source?.sk && converted.type !== "po") converted.sk = true;
-      rawShapes.push(converted);
     }
-    rawFixtures.push({
-      ...fixture,
-      sh: index,
-      fr: original && shape.friction === original.friction ? fixture.fr : shape.friction,
-      re: original && shape.bounce === original.bounce ? fixture.re : shape.bounce,
-      de: fixture ? fixture.de : shape.density ?? null,
-      f: hexToColorInt(shape.color),
-      d: Boolean(shape.death),
-      np: Boolean(shape.decorative),
-      ng: shape.grapple === false,
-    });
-    body.fx.push(index);
+    if (original && fixture) {
+      const fixtureIndex = shape.nativeIndex;
+      const shapeIndex = fixture.sh;
+      usedNativeFixtures.add(fixtureIndex);
+      fixtureByShapeId.set(shape.id, fixtureIndex);
+      rawShapes[shapeIndex] = converted;
+      rawFixtures[fixtureIndex] = {
+        ...fixture,
+        sh: shapeIndex,
+        fr: shape.friction === original.friction ? fixture.fr : shape.friction,
+        re: shape.bounce === original.bounce ? fixture.re : shape.bounce,
+        de: fixture.de,
+        f: hexToColorInt(shape.color),
+        d: Boolean(shape.death),
+        np: Boolean(shape.decorative),
+        ng: shape.grapple === false,
+      };
+    } else {
+      const shapeIndex = rawShapes.length;
+      const fixtureIndex = rawFixtures.length;
+      fixtureByShapeId.set(shape.id, fixtureIndex);
+      rawShapes.push(converted);
+      rawFixtures.push({
+        sh: shapeIndex,
+        fr: shape.friction,
+        re: shape.bounce,
+        de: shape.density ?? null,
+        f: hexToColorInt(shape.color),
+        d: Boolean(shape.death),
+        np: Boolean(shape.decorative),
+        ng: shape.grapple === false,
+      });
+      body.fx.push(fixtureIndex);
+    }
   });
+
+  if (template) {
+    template.bodies.forEach((origBody, i) => {
+      if (!origBody || !rawBodies[i]) return;
+      rawBodies[i].fx = [
+        ...origBody.fx.filter((fxIndex) => rawFixtures[fxIndex] !== null && rawFixtures[fxIndex] !== undefined),
+        ...rawBodies[i].fx,
+      ];
+    });
+  }
 
   const rawSpawns = map.spawns.map((spawn) => {
     const original = map.nativeMap?.spawns.find((s) =>
-      s.f && rawToDisplayX(s.x) === spawn.x && rawToDisplayY(s.y) === spawn.y
+      rawToDisplayX(s.x) === spawn.x && rawToDisplayY(s.y) === spawn.y
     );
     return {
       ...original,
-      x: original?.x ?? displayToRawX(spawn.x),
-      y: original?.y ?? displayToRawY(spawn.y),
-      xv: spawn.xv, yv: spawn.yv, priority: spawn.priority, f: true,
+      x: original?.x ?? rawDisplayX(spawn.x),
+      y: original?.y ?? rawDisplayY(spawn.y),
+      xv: spawn.xv,
+      yv: spawn.yv,
+      priority: spawn.priority,
+      f: spawn.ffa !== false,
+      r: Boolean(spawn.red),
+      b: Boolean(spawn.blue),
+      gr: Boolean(spawn.green),
+      ye: Boolean(spawn.yellow),
+      n: original?.n || "Spawn",
     };
   });
 
   // Preserve body indices for joints when an author deletes a template shape.
   rawBodies.forEach((body, i) => {
-    if (!body.fx.length) rawBodies[i] = null;
+    if (body && !body.fx.length) rawBodies[i] = null;
   });
+  let bro;
+  if (template) {
+    const extraBodies = [];
+    for (let i = template.bodies.length; i < rawBodies.length; i++) {
+      if (rawBodies[i]) extraBodies.push(i);
+    }
+    bro = [
+      ...extraBodies.reverse(),
+      ...(template.bro || []).filter((index) => rawBodies[index]),
+    ];
+  } else {
+    bro = rawBodies.map((_, index) => index).filter((index) => rawBodies[index]).reverse();
+  }
+  const capZones = [];
+  const shapeByFixture = new Map();
+  for (const shape of map.shapes) {
+    const fixtureIndex = fixtureByShapeId.get(shape.id);
+    if (fixtureIndex !== undefined && rawFixtures[fixtureIndex]) {
+      shapeByFixture.set(fixtureIndex, shape);
+    }
+  }
+  const addCapZone = (fixtureIndex, shape) => {
+    if (!shape?.capZone || !rawFixtures[fixtureIndex]) return;
+    if (capZones.some((zone) => zone.i === fixtureIndex)) return;
+    capZones.push({
+      n: shape.capZone.name || "Cap Zone",
+      ty: Math.round(clamp(finite(shape.capZone.type, 1), 1, 5)),
+      l: clamp(finite(shape.capZone.time, 10), 0.05, 9999),
+      i: fixtureIndex,
+    });
+  };
+  if (template && Array.isArray(map.nativeMap.capZones)) {
+    for (const zone of map.nativeMap.capZones) {
+      if (!zone || !Number.isInteger(zone.i)) continue;
+      const shape = shapeByFixture.get(zone.i);
+      if (shape?.capZone) addCapZone(zone.i, shape);
+    }
+  }
+  for (const shape of map.shapes) {
+    const fixtureIndex = fixtureByShapeId.get(shape.id);
+    if (fixtureIndex !== undefined) addCapZone(fixtureIndex, shape);
+  }
   return {
     v: 1,
     s: { re: false, nc: map.noCollision, pq: map.highQuality ? 2 : 1, gd: 25, fl: map.fly },
@@ -920,12 +1124,12 @@ function toNativeMap(rawMap) {
       shapes: rawShapes,
       fixtures: rawFixtures,
       bodies: rawBodies,
-      bro: rawBodies.map((_, index) => index).filter((index) => rawBodies[index]).reverse(),
+      bro,
       joints: rawJoints.filter((joint) => joint &&
         (joint.ba < 0 || rawBodies[joint.ba]) && (joint.bb < 0 || rawBodies[joint.bb])),
     },
     spawns: rawSpawns,
-    capZones: [],
+    capZones,
     m: {
       a: map.author,
       n: map.name,
@@ -957,7 +1161,13 @@ module.exports = {
   DEFAULT_GRAVITY,
   isSavedMapId,
   playerRadius,
+  mapPpm,
+  nativeGeometry,
   BOUNCE_MODES,
+  BOUNCE_TEAM_COUNTS,
+  TEAM_NAMES,
+  TEAM_COLORS,
+  normalizeTeams,
   BOUNCE_MODE_INFO,
   DEFAULT_MAPS,
   DEFAULT_MAP_IDS,

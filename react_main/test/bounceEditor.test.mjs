@@ -88,3 +88,32 @@ test("copies do not inherit an existing joint and moving a pinned object also mo
     assert.equal(toNativeMap(result.map).physics.joints.length, type === "pivot" ? 2 : 1);
   }
 });
+
+test("team spawn flags and capture zones survive map codes and native conversion", () => {
+  let { map, selection } = addObject(blankMap("Someone"), "spawn");
+  map = moveObject(map, selection, {
+    ffa: false, red: true, blue: false, green: false, yellow: false,
+  });
+  const floor = map.shapes[0];
+  map = moveObject(map, { kind: "shape", id: floor.id }, {
+    capZone: { name: "Jail", type: 1, time: 5 },
+  });
+  assert.equal(validateMap(map).ok, true);
+  const decoded = decodeMapCode(encodeMapCode(map));
+  assert.equal(decoded.ok, true);
+  const spawn = decoded.map.spawns[2];
+  assert.deepEqual(
+    { ffa: spawn.ffa, red: spawn.red, blue: spawn.blue, green: spawn.green, yellow: spawn.yellow },
+    { ffa: false, red: true, blue: false, green: false, yellow: false }
+  );
+  assert.deepEqual(decoded.map.shapes[0].capZone, { name: "Jail", type: 1, time: 5 });
+  const raw = toNativeMap(decoded.map);
+  assert.deepEqual(raw.capZones, [{ n: "Jail", ty: 1, l: 5, i: 0 }]);
+  assert.deepEqual(
+    {
+      f: raw.spawns[2].f, r: raw.spawns[2].r, b: raw.spawns[2].b,
+      gr: raw.spawns[2].gr, ye: raw.spawns[2].ye,
+    },
+    { f: false, r: true, b: false, gr: false, ye: false }
+  );
+});

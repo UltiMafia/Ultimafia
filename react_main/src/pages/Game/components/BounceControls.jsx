@@ -143,12 +143,12 @@ export function BounceInstructions({ mode, touch, chat }) {
   return (
     <Typography variant="caption" className="bounce-controls-hint">
       {touch ? (
-        mode === "Classic" ? "Use the arrows to move. Hold Heavy to increase mass." :
-        mode === "Grapple" ? "Hold Grapple near a surface to swing. Release to let go." :
-        "Hold Draw, rotate with ◀ or ▶, then release Draw to fire."
+        mode === "Classic" ? "Arrows move. Hold Heavy to gain mass." :
+        mode === "Grapple" ? "Hold Grapple by a surface to swing. Release to drop." :
+        "Hold Draw, rotate with ◀ or ▶, then release to fire."
       ) : (
         <>
-          Move: arrows or WASD · Heavy: X, Shift or Space{chat && " · Esc to exit chat"}
+          Arrows or WASD: move. X, Shift or Space: heavy.{chat && " Enter: chat. Esc: exit."}
           {mode !== "Classic" && <><br />{BOUNCE_MODE_INFO[mode]?.description}</>}
         </>
       )}

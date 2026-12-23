@@ -9,12 +9,12 @@ export function blankMap(author) {
     name: "My Bounce Map",
     author,
     spawns: [
-      { x: 420, y: 400, priority: 100 },
-      { x: 780, y: 400, priority: 100 },
+      { x: 420, y: 400, priority: 100, ffa: true, red: true, blue: true, green: true, yellow: true },
+      { x: 780, y: 400, priority: 100, ffa: true, red: true, blue: true, green: true, yellow: true },
     ],
     shapes: [{
       id: "floor", type: "rect", x: 600, y: 560,
-      width: 760, height: 34, color: "#8bc34a", bounce: 0.6,
+      width: 760, height: 34, color: "#89c04d", bounce: 0.6,
     }],
   });
 }
@@ -60,7 +60,9 @@ export function addObject(map, type, source) {
   if (type === "spawn") {
     const index = map.spawns.length;
     const spawn = {
-      priority: 100, xv: 0, yv: 0, ...source,
+      priority: 100, xv: 0, yv: 0,
+      ffa: true, red: true, blue: true, green: true, yellow: true,
+      ...source,
       x: clamp(x + (source ? 0 : (index % 2 ? 1 : -1) * Math.floor(index / 2) * 48), 20, map.width - 20),
       y: clamp(y, 20, map.height - 20),
     };
@@ -71,7 +73,7 @@ export function addObject(map, type, source) {
     shape.bodyId === `${type}-${index}`)) index++;
   const id = `${type}-${index}`;
   const shape = {
-    ...shapeGeometry(type), color: type === "circle" ? "#fb8c00" : "#8bc34a",
+    ...shapeGeometry(type), color: type === "circle" ? "#e67e22" : "#89c04d",
     angle: 0, bounce: 0.6, friction: 0.5, grapple: true, death: false,
     ...source, id, x, y,
   };

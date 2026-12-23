@@ -22,6 +22,14 @@ module.exports = class BouncePlayer extends Player {
       }
     });
 
+    socket.on("bounceAim", (angle) => {
+      try {
+        if (this.socket === socket) this.game.setPlayerAim(this, angle);
+      } catch (e) {
+        this.handleError(e);
+      }
+    });
+
     socket.on("bounceSetMap", async (payload) => {
       try {
         if (this.socket === socket) await this.game.setLobbyMap(this, payload);
