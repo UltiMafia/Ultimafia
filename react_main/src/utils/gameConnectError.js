@@ -1,3 +1,7 @@
+export function isCompetitiveAccountRequired(message) {
+  return typeof message === "string" && /Competitive games require an account/i.test(message);
+}
+
 // Classify a failed /api/game/:id/connect response for the game page.
 // Only authentication and access denials should be presented as permanent
 // restrictions; transient server, rate-limit and network failures are retryable.
@@ -11,8 +15,7 @@ export function classifyGameConnectError(error) {
   if (response.status === 401) return { kind: "sign-in", message };
   if (
     response.status === 403 &&
-    typeof message === "string" &&
-    /Competitive games require an account/i.test(message)
+    isCompetitiveAccountRequired(message)
   ) {
     return { kind: "sign-in", message };
   }

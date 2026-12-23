@@ -43,6 +43,7 @@ const {
 } = require("../modules/authProviders");
 const { emailTakenByOther, planEmailSync } = require("../modules/accountEmail");
 const { resolveDiscordCallbackUrl } = require("../modules/discordCallback");
+const { authReturnPath } = require("../react_main/src/shared/authReturnPath");
 
 const callbackUrl = resolveDiscordCallbackUrl();
 const DISCORD_FINGERPRINT_TTL_MS = 15 * 60 * 1000;
@@ -100,10 +101,11 @@ passport.use(
         if (profile) {
           if (profile.email) {
             delete req.session.pendingSignup;
-            const discordFingerprint = takeDiscordAttempt(req);
+            const attempt = takeDiscordAttempt(req);
+            req.discordReturnTo = attempt?.returnTo;
             const result = await authSuccess(
               req, null, profile.email, profile,
-              discordFingerprint?.fingerprint || null, null, undefined, discordFingerprint
+              attempt?.fingerprint || null, null, undefined, attempt
             );
             if (result?.signupToken) return done(null, result);
             // Verify that authSuccess actually created a session (and not just
@@ -525,27 +527,30 @@ router.post("/", async function (req, res) {
   }
 });
 
-// The Discord redirect leaves the page, so the client first posts its device
-// snapshot here. The verified keys/diagnostic are kept in a short-lived,
-// single-use session entry keyed by the OAuth attempt id.
+// Bind the clicked return path and optional device evidence to the same
+// short-lived, single-use OAuth attempt.
 router.post("/discord/fingerprint", async (req, res) => {
   try {
     const rawFingerprint = req.body && req.body.fingerprint;
-    if (!rawFingerprint) {
+    const returnTo = authReturnPath(req.body?.returnTo);
+    if (!rawFingerprint && !returnTo) {
       res.send({ attemptId: null });
       return;
     }
-    const prepared = prepareFingerprint(rawFingerprint);
-    if (!prepared) {
+    const prepared = rawFingerprint ? prepareFingerprint(rawFingerprint) : null;
+    if (rawFingerprint && !prepared) {
       res.status(400).send({ error: "Invalid fingerprint." });
       return;
     }
     const attemptId = crypto.randomBytes(12).toString("hex");
     const stash = discordAttempts(req);
     stash[attemptId] = {
-      fingerprint: prepared.fingerprint,
-      restrictDigest: prepared.restrictDigest || null,
-      diagnostic: prepareFingerprintDiagnostic(rawFingerprint, prepared.fingerprint),
+      returnTo,
+      ...(prepared && {
+        fingerprint: prepared.fingerprint,
+        restrictDigest: prepared.restrictDigest || null,
+        diagnostic: prepareFingerprintDiagnostic(rawFingerprint, prepared.fingerprint),
+      }),
       createdAt: Date.now(),
     };
     discordAttempts(req);
@@ -576,8 +581,11 @@ router.get("/discord/redirect", (req, res, next) => {
       res.send("Authentication failed.");
       return;
     }
+    const returnTo = authReturnPath(req.discordReturnTo);
     if (user?.signupToken) {
-      return res.redirect(`/welcome?signup=1#${user.signupToken}`);
+      const params = new URLSearchParams({ signup: "1" });
+      if (returnTo) params.set("redirect", returnTo);
+      return res.redirect(`/welcome?${params}#${user.signupToken}`);
     }
     if (!req.session.user) {
       // authSuccess failed silently - session was not created
@@ -587,7 +595,7 @@ router.get("/discord/redirect", (req, res, next) => {
       return;
     }
     // Authentication succeeded and session was created
-    res.redirect("/");
+    res.redirect(returnTo || "/");
   })(req, res, next);
 });
 

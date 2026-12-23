@@ -6,7 +6,7 @@ const { createFingerprintMongo } = require("./helpers/fingerprintMongo");
 
 describe("Firebase auth fingerprint evidence parity", function () {
   this.timeout(20000);
-  let database, models, handler, discordPrepare, identity, discordVerify, rename, syncEmail, diagnostics;
+  let database, models, handler, discordPrepare, discordStart, discordCallback, identity, discordVerify, rename, syncEmail, diagnostics;
   const previous = new Map();
   const environment = new Map();
   const fp = { platform: "web", stable: "auth-device", unstable: "exact" };
@@ -47,7 +47,14 @@ describe("Firebase auth fingerprint evidence parity", function () {
         return { ...identity, email_verified: token !== "unverified" };
       } }; },
     });
-    replace("passport", { use() {}, serializeUser() {}, deserializeUser() {}, authenticate() { return () => {}; } });
+    replace("passport", {
+      use() {}, serializeUser() {}, deserializeUser() {},
+      authenticate(_strategy, options, callback) {
+        if (!callback) return (req, res) => { res.oauthState = options.state; };
+        return (req, res) => discordVerify(req, null, null, req.discordProfile,
+          (err, user, info) => callback(err, user, info));
+      },
+    });
     replace("passport-discord", { Strategy: class {
       constructor(options, verify) { discordVerify = verify; }
     } });
@@ -70,6 +77,9 @@ describe("Firebase auth fingerprint evidence parity", function () {
       const postHandler = (path) => router.stack.find((layer) => layer.route && layer.route.path === path && layer.route.methods.post)?.route.stack[0].handle;
       handler = postHandler("/");
       discordPrepare = postHandler("/discord/fingerprint");
+      const getHandler = (path) => router.stack.find((layer) => layer.route?.path === path && layer.route.methods.get).route.stack[0].handle;
+      discordStart = getHandler("/discord");
+      discordCallback = getHandler("/discord/redirect");
     } finally { Module.prototype.require = originalRequire; }
   });
   beforeEach(async function () {
@@ -648,6 +658,39 @@ describe("Firebase auth fingerprint evidence parity", function () {
     assert.match(user.fingerprints[0].restrictDigest, /^v1:[0-9a-f]{64}$/);
     assert.equal(await models.Ban.countDocuments({ userId: user.id, type: "ipFlag" }), 1);
   });
+
+  for (const [name, existing, returnTo, expected] of [
+    ["login", true, "/game/clicked?spectate=true", "/game/clicked?spectate=true"],
+    ["signup", false, "/game/clicked?spectate=true", "/welcome?signup=1&redirect=%2Fgame%2Fclicked%3Fspectate%3Dtrue"],
+    ["login with unsafe return", true, "/\t/attacker.example", "/"],
+  ]) {
+    it(`returns the Discord ${name} to a validated destination even without fingerprint evidence`, async function () {
+      if (existing) await account({ discordId: "discord-return" });
+      const session = {};
+      const prepRes = { send(body) { this.body = body; } };
+      await discordPrepare({ body: { returnTo }, session }, prepRes);
+      const startRes = {};
+      discordStart({ query: { attempt: prepRes.body.attemptId }, session }, startRes);
+      if (expected !== "/") {
+        assert.match(startRes.oauthState, /^[a-f0-9]{24}$/);
+        assert.equal(startRes.oauthState, prepRes.body.attemptId);
+      }
+      const target = await new Promise((resolve, reject) => {
+        discordCallback({
+          session,
+          query: { state: startRes.oauthState },
+          discordProfile: { id: "discord-return", email: identity.email, username: "discord" },
+          headers: { "x-forwarded-for": "198.51.100.20" }, connection: {},
+        }, { redirect: resolve, status() { return this; }, send: reject });
+      });
+      if (existing) assert.equal(target, expected);
+      else {
+        const [path, token] = target.split("#");
+        assert.equal(path, expected);
+        assert.ok(token);
+      }
+    });
+  }
 
   it("collects and records a fingerprint through the Discord OAuth path", async function () {
     await account();

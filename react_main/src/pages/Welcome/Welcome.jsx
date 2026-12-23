@@ -40,8 +40,10 @@ if (localStorage.getItem("showChatTab") !== null) {
 
 export const Welcome = () => {
   const user = useContext(UserContext);
-  const signupToken = new URLSearchParams(window.location.search).has("signup")
-    ? window.location.hash.slice(1) : null;
+  const params = new URLSearchParams(window.location.search);
+  const signupRequested = params.has("signup");
+  const signupToken = signupRequested ? window.location.hash.slice(1) : null;
+  const defaultTab = signupRequested || (user.guest && !params.has("login")) ? 1 : 0;
   const redirectTo = welcomeRedirectTarget(window.location.search);
   const [isLoading, setIsLoading] = useState(true);
   const isPhoneDevice = useIsPhoneDevice();
@@ -172,7 +174,7 @@ export const Welcome = () => {
                 flexDirection: "column",
               }}
             >
-              <Auth defaultTab={user.guest ? 1 : 0} />
+              <Auth defaultTab={defaultTab} />
             </Paper>
           </Grid2>
 

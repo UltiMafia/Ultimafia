@@ -1,31 +1,18 @@
-// Safe return-to handling for sign-up/login prompts opened from a game link.
-export function normalizeReturnPath(value) {
-  if (typeof value !== "string") return null;
-  if (
-    value.length === 0 ||
-    value.length > 2048 ||
-    !value.startsWith("/") ||
-    value.startsWith("//") ||
-    value.includes("\\") ||
-    /[\r\n]/.test(value)
-  ) {
-    return null;
-  }
-  return value;
-}
+import { authReturnPath, normalizeReturnPath } from "../shared/authReturnPath.js";
+export { normalizeReturnPath };
 
 export function welcomeUrlFor(returnTo, options = {}) {
   const params = new URLSearchParams();
   if (options.signup) params.set("signup", "1");
-  const path = normalizeReturnPath(returnTo);
-  if (path && !path.startsWith("/welcome")) params.set("redirect", path);
+  else if (options.login) params.set("login", "1");
+  const path = authReturnPath(returnTo);
+  if (path) params.set("redirect", path);
   const query = params.toString();
   return `/welcome${query ? `?${query}` : ""}`;
 }
 
 export function welcomeRedirectTarget(search = "", fallback = "/play") {
-  const path = normalizeReturnPath(new URLSearchParams(search).get("redirect"));
-  return path && !path.startsWith("/welcome") ? path : fallback;
+  return authReturnPath(new URLSearchParams(search).get("redirect")) || fallback;
 }
 
 export function currentReturnPath(

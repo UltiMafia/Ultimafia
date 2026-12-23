@@ -981,19 +981,35 @@ module.exports = class Game {
         return;
       }
 
-      // Reconnect to game if user is already in it
+      // Refresh pregame evidence under the same lock as seat insertion. A
+      // guest can be between its conflict check and the Redis seat write.
       if (player && !player.left) {
-        player = player.setUser(user);
-
         if (!this.started && !this.starting && this.currentState == -1) {
-          const priority = await this.guestSeatPriority(user, false, player);
-          if (!priority.allowed && !priority.cannotTakeSeat) {
-            await this.demoteGuestToSpectator(player);
-            if (player.left) return;
-            return;
+          await this.joinMutexLock();
+          try {
+            // A leave or displacement may have removed this seat while we
+            // waited. Fall through to the normal spectator/join handling.
+            if (player.left || this.players[player.id] !== player) {
+              player = null;
+            } else {
+              player = player.setUser(user);
+              if (!this.started && !this.starting && this.currentState == -1) {
+                const priority = await this.guestSeatPriority(user, false, player);
+                if (!priority.allowed && !priority.cannotTakeSeat) {
+                  await this.demoteGuestToSpectator(player);
+                  return;
+                }
+              }
+            }
+          } finally {
+            this.joinMutexUnlock();
           }
+        } else {
+          player = player.setUser(user);
         }
+      }
 
+      if (player && !player.left) {
         // If the original host is reconnecting and host status was reassigned, restore it
         if (
           user.id === this.originalHostId &&
@@ -1300,18 +1316,27 @@ module.exports = class Game {
   // with callers and source-inspecting tests that expect it verbatim.
   async seatPlayer(user, isBot) {
     const outcome = arguments[2] || {};
+    const { spectator, socket } = outcome;
+    const spectatorIsCurrent = () =>
+      this.spectators.includes(spectator) && spectator.socket === socket;
+    const pregameSeatOpen = () => !this.started && !this.starting && this.currentState == -1;
     await this.joinMutexLock();
 
     var player = null;
 
     try {
-      if (
-        this._tutorialClosing ||
-        this.currentState != -1 ||
-        this.banned[user.id]
-      ) {
-        return null;
+      if (this._tutorialClosing || this.currentState != -1) return null;
+
+      if (spectator) {
+        if (!pregameSeatOpen() || !spectatorIsCurrent()) return null;
+        const reason = await this.seatBlockReason(user);
+        if (reason) {
+          outcome.refusal = reason;
+          return null;
+        }
+        if (!pregameSeatOpen() || !spectatorIsCurrent()) return null;
       }
+      if (this.banned[user.id]) return null;
 
       // A competing packet can seat the same user while this one waited for the
       // lock; two Player objects for one account show up as a duplicate row and
@@ -1349,6 +1374,8 @@ module.exports = class Game {
         return null;
       }
 
+      if (spectator && (!pregameSeatOpen() || !spectatorIsCurrent())) return null;
+
       const seatWrite = redis.joinGame(user.id, this.id, this.ranked, this.competitive);
       if (this.isTutorial()) this._tutorialSeatWrite = seatWrite;
       try {
@@ -1357,6 +1384,17 @@ module.exports = class Game {
         if (this.isTutorial()) this._tutorialSeatWrite = null;
       }
       if (this._tutorialClosing) return null;
+
+      if (spectator) {
+        // Keep the live watcher intact until we can commit the seat. Never
+        // clear a newer connection's listeners or seat a departed spectator.
+        if (!spectatorIsCurrent() || !pregameSeatOpen() || this.banned[user.id]) {
+          await redis.leaveGame(user.id, this.id);
+          return null;
+        }
+        this.removeSpectator(spectator);
+        if (socket && socket.clearListeners) socket.clearListeners();
+      }
 
       player = new this.Player(user, this, isBot);
       player.init();
@@ -1693,46 +1731,11 @@ module.exports = class Game {
       return;
     }
 
-    const user = spectator.user;
-    const reason = await this.seatBlockReason(user);
-    if (reason) {
-      refuse(spectator, reason);
-      return;
-    }
-
-    await this.joinMutexLock();
-    const seatOpen =
-      this.currentState == -1 && this.players.length < this.setup.total;
-    this.joinMutexUnlock();
-
-    if (!seatOpen) {
-      refuse(spectator, "No open seats.");
-      return;
-    }
-
-    // A racing packet may already have moved this seat, in which case the
-    // socket now belongs to the seated Player: clearing it here strips the
-    // winner's listeners and they can no longer speak, ready up or spectate.
-    // Nothing awaits between this check and the removal below, so the winner
-    // cannot slip in between them.
-    if (this.spectators.indexOf(spectator) == -1) return;
-
-    this.removeSpectator(spectator);
-    if (spectator.socket && spectator.socket.clearListeners) {
-      spectator.socket.clearListeners();
-    }
-
-    const seatOutcome = {};
-    const player = await this.seatPlayer(user, false, seatOutcome);
+    const seatOutcome = { spectator, socket: spectator.socket };
+    const player = await this.seatPlayer(spectator.user, false, seatOutcome);
     if (!player) {
-      // A racing takeSeat may have seated them; re-adding the spectator entry
-      // is the other half of the duplicate (seated and spectating at once).
-      const seated = this.players.filter(
-        (p) => p && (p.userId || (p.user && p.user.id)) === user.id
-      );
-      if (!seated.length) {
-        const back = this.addSpectator(user, spectator.omniscient);
-        refuse(back, seatOutcome.refusal || "No open seats.");
+      if (this.spectators.includes(spectator) && spectator.socket === seatOutcome.socket) {
+        refuse(spectator, seatOutcome.refusal || "No open seats.");
       }
       return;
     }
@@ -6052,7 +6055,7 @@ module.exports = class Game {
     const userIds = new Set();
     for (const player of this.players) {
       if (player.isBot || !player.user || !player.user.guest) continue;
-      const userId = player.userId || player.user.id;
+      const userId = accountIdOf(player);
       if (userId) userIds.add(userId);
     }
     const failedIds = new Set();

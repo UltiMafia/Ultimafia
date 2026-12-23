@@ -19,6 +19,7 @@ function loadGame(overrides = {}) {
       "../../modules/logging": () => ({ error() {}, warn() {}, info() {} }),
       "../../modules/redis": { async joinGame() {}, async leaveGame() {} },
       "./Player": function () { return { init() {}, send() {} }; },
+      "../../modules/heartRefund": require("../modules/heartRefund"),
       "./botPlayers": { isTestBotPlayer: () => false },
       "../../data/constants": require("../data/constants"),
       "../../routes/utils": {

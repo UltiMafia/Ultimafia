@@ -227,7 +227,7 @@ var retiring = false;
               if (!rejoiningSameGame && user.joinMode !== "spectate" && !guestPolicy.guestsAllowedInGame(game)) {
                 socket.send(
                   "error",
-                  game.settings && game.settings.competitive
+                  game.competitive
                     ? "Competitive games require an account. Sign in to play."
                     : "You cannot join this game as a guest."
                 );
@@ -243,7 +243,7 @@ var retiring = false;
                 if (
                   guestDoc &&
                   user.joinMode !== "spectate" &&
-                  !game.settings.tutorial &&
+                  !game.isTutorial() &&
                   Number(guestDoc.guestGamesPlayed || 0) >= constants.guestGameLimit
                 ) {
                   socket.send("error", guestPolicy.guestLimitMessage());

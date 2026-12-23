@@ -315,15 +315,23 @@ export const Auth = ({ defaultTab = 0, open, onClose, asDialog = false }) => {
     setLoading(false);
   };
 
-  const stashDiscordFingerprint = async () => {
+  const prepareDiscordAttempt = async () => {
+    const returnTo = currentReturnPath(window.location.pathname, window.location.search, null);
+    let fingerprint;
     try {
-      const fingerprint = await collectFingerprint();
-      const { data } = await axios.post("/api/auth/discord/fingerprint", { fingerprint });
-      return data && typeof data.attemptId === "string" ? data.attemptId : null;
+      fingerprint = await collectFingerprint();
     } catch (err) {
       console.error(err);
-      return null;
     }
+    try {
+      const { data } = await axios.post("/api/auth/discord/fingerprint", { fingerprint, returnTo });
+      if (typeof data?.attemptId === "string") return data.attemptId;
+      if (returnTo) throw new Error("Could not preserve the Discord return path.");
+    } catch (err) {
+      if (returnTo) throw err;
+      console.error(err);
+    }
+    return null;
   };
 
   const loginDiscord = async () => {
@@ -336,7 +344,7 @@ export const Auth = ({ defaultTab = 0, open, onClose, asDialog = false }) => {
       } else {
         hrefUrl = "/api/auth/discord";
       }
-      const attemptId = await stashDiscordFingerprint();
+      const attemptId = await prepareDiscordAttempt();
       if (attemptId) hrefUrl += `?attempt=${encodeURIComponent(attemptId)}`;
       window.location.href = hrefUrl;
     } catch (err) {
@@ -443,7 +451,7 @@ export const Auth = ({ defaultTab = 0, open, onClose, asDialog = false }) => {
         import.meta.env.MODE !== "development"
           ? `${window.location.origin}/auth/discord`
           : "/api/auth/discord";
-      const attemptId = await stashDiscordFingerprint();
+      const attemptId = await prepareDiscordAttempt();
       if (attemptId) hrefUrl += `?attempt=${encodeURIComponent(attemptId)}`;
       window.location.href = hrefUrl;
     } catch (err) {

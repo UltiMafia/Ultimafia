@@ -60,7 +60,7 @@ export const GameStatus = (props) => {
     // the confirmed role. A spectator who clicks Join is seated over the
     // existing socket (or by the new session's role request).
     if (requiresAccount || guestLimit) {
-      buttonUrl = welcomeUrlFor(`/game/${props.game.id}`);
+      buttonUrl = welcomeUrlFor(`/game/${props.game.id}`, requiresAccount ? { login: true } : { signup: true });
     } else {
       buttonUrl = `/game/${props.game.id}`;
     }
@@ -94,7 +94,7 @@ export const GameStatus = (props) => {
   }
 
   const isRankedJoin =
-    buttonText === "Join" && (props.game.ranked || props.game.competitive);
+    buttonText === "Join" && !guestLimit && (props.game.ranked || props.game.competitive);
   // The requested role travels in navigation state; the URL describes only
   // the confirmed role. The mounted game applies a different role over its
   // existing socket.

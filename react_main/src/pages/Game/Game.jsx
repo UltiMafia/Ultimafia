@@ -38,7 +38,7 @@ import { newspaperPlayer } from "../../utils/newspaperPlayers";
 import { legacyObituaryMessages } from "../../utils/legacyObituaries";
 import { gameUrlTarget } from "../../utils/gameUrlSync";
 import { pathSocketProtocol } from "../../utils/socketProtocol";
-import { classifyGameConnectError } from "../../utils/gameConnectError";
+import { classifyGameConnectError, isCompetitiveAccountRequired } from "../../utils/gameConnectError";
 import { gameIdAt } from "../../hooks/useHostedGameSession";
 import { pingSenderName } from "../../utils/pingSender";
 import MafiaGame from "./MafiaGame";
@@ -66,8 +66,8 @@ import { NameWithAvatar } from "../User/UserWidgets";
 import { ClientSocket as Socket, subscribeSocketListeners } from "../../Socket";
 import { LatestRequest } from "../../lib/latestRequest.js";
 import { useViewActive, ViewNavigate } from "../../hooks/useViewActivity";
-import { gameConnect, guestAtLimit, isGuestLimitError } from "../../utils/guest";
-import { welcomeUrlFor } from "../../utils/authReturn";
+import { gameConnect, guestAtLimit, isGuestLimitError, isGuestLimitMessage } from "../../utils/guest";
+import { welcomeRedirectTarget, welcomeUrlFor } from "../../utils/authReturn";
 import { useSpeechFilterShortcut } from "../../hooks/useSpeechFilterShortcut";
 import { useGameMembership } from "../../hooks/useGameMembership";
 import { useGameSessionIdentity } from "../../hooks/useGameSessionIdentity";
@@ -80,6 +80,7 @@ import LeaveGameDialog from "../../components/LeaveGameDialog";
 import { SportsmanshipJoinModal } from "../../components/SportsmanshipJoinModal";
 import GuestNamePicker from "../../components/GuestNamePicker";
 import GuestLimitDialog from "../../components/GuestLimitDialog";
+import { useRankedTutorialGate } from "../../components/TutorialPrompt";
 import { useErrorAlert } from "../../components/Alerts";
 import {
   MaxGameMessageLength,
@@ -377,6 +378,12 @@ export default function Game(props) {
   const [finished, setFinished] = useState(false);
   const [signupRedirect, setSignupRedirect] = useState(null);
   const [guestLimitPromptOpen, setGuestLimitPromptOpen] = useState(false);
+  const [seatConversion, setSeatConversion] = useState(null);
+  const continueRankedJoin = useRef(null);
+  const tutorialGate = useRankedTutorialGate(
+    () => continueRankedJoin.current?.(),
+    () => setLeave(true)
+  );
   const acceptingGuestRef = useRef(false);
   const guestPostgameRef = useRef({ started: false, done: false, atLimit: false });
   const finishedRef = useRef(false);
@@ -828,6 +835,17 @@ export default function Game(props) {
 
     setLeaveDialogOpen(false);
   }
+
+  // A conversion can be opened from the in-game prompt or the lobby while
+  // this spectator session is retained. Before auth changes the account,
+  // release the old spectator intent (signup keeps the same account id).
+  useEffect(() => {
+    if (!loaded || leave || !isSpectator || location.pathname !== "/welcome") return;
+    const params = new URLSearchParams(location.search);
+    if (!params.has("login") && !params.has("signup")) return;
+    if (welcomeRedirectTarget(location.search) === `/game/${gameId}`) leaveGame();
+  }, [loaded, leave, isSpectator, location.pathname, location.search, gameId]);
+
 
   // Message the next chat line replies to (shown above the chat box). The ref
   // lets the window Escape handler see the current value.
@@ -1401,7 +1419,7 @@ export default function Game(props) {
     if (socket.readyState !== 1) {
       if (
         (socket.readyState == null || socket.readyState === 3) &&
-        !sportsmanshipModal.open
+        !sportsmanshipModal.open && !tutorialGate.open
       ) {
         getConnectionInfo();
       }
@@ -1753,7 +1771,13 @@ export default function Game(props) {
     });
 
     socket.on("takeSeatFailed", (message) => {
-      errorAlert(message);
+      if (isCompetitiveAccountRequired(message)) {
+        setSeatConversion({ kind: "login", message });
+      } else if (isGuestLimitMessage(message)) {
+        setSeatConversion({ kind: "signup" });
+      } else {
+        errorAlert(message);
+      }
     });
 
     socket.on("spectateFailed", (message) => {
@@ -1852,9 +1876,7 @@ export default function Game(props) {
       .catch((e) => {
         if (!request.isCurrent()) return;
         if (isGuestLimitError(e)) {
-          setSignupRedirect(
-            `/game/${gameId}${joinOptionsRef.current.spectate ? "?spectate=true" : ""}`
-          );
+          setSignupRedirect(`/game/${gameId}`);
           user.refreshUser();
           return;
         }
@@ -1904,16 +1926,27 @@ export default function Game(props) {
           !isHost &&
           (ranked || competitive)
         ) {
-          const type = competitive ? "competitive" : "ranked";
-          const hideSetting =
-            type === "competitive"
-              ? user.settings?.hideCompetitiveModal
-              : user.settings?.hideRankedModal;
-
-          if (!settingIsTrue(hideSetting)) {
-            setSportsmanshipModal({ open: true, type });
-            return;
+          const proceed = () => {
+            if (!request.isCurrent()) return;
+            const type = competitive ? "competitive" : "ranked";
+            const hideSetting =
+              type === "competitive"
+                ? user.settings?.hideCompetitiveModal
+                : user.settings?.hideRankedModal;
+            if (!settingIsTrue(hideSetting)) {
+              setSportsmanshipModal({ open: true, type });
+            } else {
+              connectToGame(isSpectating);
+            }
+          };
+          // The lobby couldn't recommend the tutorial before guest creation.
+          // Offer the same gate here, then continue this exact join on Skip.
+          if (user.guest && ranked && !competitive && !joinOptionsRef.current.isBot && tutorialGate.offer()) {
+            continueRankedJoin.current = proceed;
+          } else {
+            proceed();
           }
+          return;
         }
 
         connectToGame(isSpectating);
@@ -2008,7 +2041,7 @@ export default function Game(props) {
 
   if (signupRedirect) {
     return locationGameId === gameId ? (
-      <ViewNavigate to={welcomeUrlFor(signupRedirect)} replace />
+      <ViewNavigate to={welcomeUrlFor(signupRedirect, { signup: true })} replace />
     ) : null;
   }
 
@@ -2094,7 +2127,8 @@ export default function Game(props) {
           onAccept={onSportsmanshipAccept}
           onCancel={onSportsmanshipCancel}
         />
-        {!sportsmanshipModal.open && <Loading />}
+        {active && tutorialGate.dialog}
+        {!sportsmanshipModal.open && !tutorialGate.open && <Loading />}
       </div>
     );
   else {
@@ -2264,9 +2298,23 @@ export default function Game(props) {
             setChangeSetupDialogOpen(false);
           }}
         />
+        <Dialog open={active && seatConversion?.kind === "login"} onClose={() => setSeatConversion(null)}>
+          <DialogTitle>Sign in to take a seat</DialogTitle>
+          <DialogContent>{seatConversion?.message}</DialogContent>
+          <DialogActions>
+            <Button onClick={() => setSeatConversion(null)}>Not now</Button>
+            <Button component={Link} to={welcomeUrlFor(`/game/${gameId}`, { login: true })}
+              onClick={() => setSeatConversion(null)} variant="contained">
+              Sign in
+            </Button>
+          </DialogActions>
+        </Dialog>
         <GuestLimitDialog
-          open={active && guestLimitPromptOpen}
-          onClose={() => setGuestLimitPromptOpen(false)}
+          open={active && (guestLimitPromptOpen || seatConversion?.kind === "signup")}
+          onClose={() => {
+            setGuestLimitPromptOpen(false);
+            setSeatConversion(null);
+          }}
           redirectTo={`/game/${gameId}`}
         />
         </IsPhoneDeviceContext.Provider>

@@ -28,7 +28,7 @@ export default function GuestLimitDialog({ open, onClose, redirectTo }) {
         </Button>
         <Button
           component={Link}
-          to={welcomeUrlFor(redirectTo)}
+          to={welcomeUrlFor(redirectTo, { signup: true })}
           onClick={onClose}
           variant="contained"
         >

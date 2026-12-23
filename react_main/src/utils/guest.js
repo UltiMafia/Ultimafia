@@ -57,10 +57,10 @@ export function guestAtLimit(user) {
   return Boolean(user?.guest && user.guestGamesPlayed >= user.guestLimit);
 }
 
+export function isGuestLimitMessage(message) {
+  return typeof message === "string" && message.includes("Create an account to keep playing");
+}
+
 export function isGuestLimitError(error) {
-  const data = error?.response?.data;
-  return (
-    typeof data === "string" &&
-    data.includes("Create an account to keep playing")
-  );
+  return isGuestLimitMessage(error?.response?.data);
 }
