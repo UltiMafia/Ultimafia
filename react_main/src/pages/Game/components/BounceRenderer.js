@@ -1,6 +1,7 @@
 import { DISPLAY_SCALE, TEAM_COLORS, getShapeTransform, playerRadius } from "shared/bounceMaps";
 import defaultAvatarUrl from "images/avatar.webp";
 import { editorHandles } from "./bounceEditor";
+import { interpolateJoints } from "./bounceInterpolation";
 
 const TAU = 2 * Math.PI;
 const BONK_GOLD = "#ffd43b";
@@ -333,7 +334,8 @@ export function interpolateSnapshots(prev, next, alpha, renderT = next.t) {
       progress: lerp(a.progress || 0, zone.progress || 0, alpha),
     };
   });
-  return { ...next, shapes, players, arrows, capZones };
+  const joints = interpolateJoints(prev.joints, next.joints, alpha);
+  return { ...next, shapes, players, arrows, capZones, joints };
 }
 
 export function shapePath(ctx, shape) {
