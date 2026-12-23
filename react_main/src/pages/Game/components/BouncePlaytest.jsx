@@ -9,7 +9,7 @@ import BounceControls, { BounceInstructions } from "./BounceControls";
 import {
   drawScene, interpolateSnapshots, getAvatarColor,
   createEffects, clearEffects,
-  spawnDeathEffect, spawnHitEffect, spawnShotEffect, stepEffects,
+  spawnDeathEffect, spawnShotEffect, stepEffects,
 } from "./BounceRenderer";
 import { BounceAimPredictor, applyPredictedSelf } from "./bounceAimPredict";
 
@@ -98,7 +98,7 @@ export default function BouncePlaytest({ map, initialMode, initialTeams = 0, act
         if (last !== undefined) elapsed += frameDt;
         last = now;
         stepEffects(effects, frameDt);
-        while (elapsed >= NATIVE_DT) {
+        while (elapsed >= NATIVE_DT && simulation.phase !== "ended") {
           const oldSnap = currSnap;
           prevSnap = currSnap;
           simulation.step();
@@ -110,12 +110,6 @@ export default function BouncePlaytest({ map, initialMode, initialTeams = 0, act
               spawnDeathEffect(effects, {
                 ...event,
                 color: getAvatarColor(avatarUrls?.[event.playerId], event.name),
-              }, map);
-            } else if (event.type === "arrowHit") {
-              const target = currSnap.players.find((item) => item.id === event.playerId);
-              spawnHitEffect(effects, {
-                ...event,
-                color: getAvatarColor(avatarUrls?.[event.playerId], target?.name),
               }, map);
             }
           }
@@ -143,21 +137,22 @@ export default function BouncePlaytest({ map, initialMode, initialTeams = 0, act
         const frame = liveMove && prevSnap !== currSnap
           ? interpolateSnapshots(prevSnap, currSnap, alpha, currSnap.t)
           : currSnap;
-        const predicted = aimPredictor.current.sample(now / 1000);
+        const predicted = simulation.phase !== "ended" && aimPredictor.current.sample(now / 1000);
         if (predicted && aimPredictor.current.shouldSyncAim(now / 1000)) {
           aimPredictor.current.markAimSent(now / 1000);
           simulation.setAim("you", predicted.angleDeg);
         }
-        drawScene(ctx, map, applyPredictedSelf(frame, "you", predicted), {
+        const overlayAnimating = drawScene(ctx, map, applyPredictedSelf(frame, "you", predicted), {
           selfId: "you",
           avatarUrls,
           effects,
+          now,
           unit: Math.max(
             map.width / (ctx.canvas.clientWidth || map.width),
             map.height / (ctx.canvas.clientHeight || map.height)
           ),
         });
-        if (simulation.phase !== "ended") raf = requestAnimationFrame(render);
+        if (simulation.phase !== "ended" || overlayAnimating) raf = requestAnimationFrame(render);
       } catch {
         setError(true);
       }

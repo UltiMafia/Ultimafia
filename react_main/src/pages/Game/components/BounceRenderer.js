@@ -17,6 +17,7 @@ export function createEffects() {
 
 export function clearEffects(effects) {
   if (!effects) return;
+  effects.overlay = null;
   effects.bursts.length = 0;
   effects.shake.time = 0;
   effects.shake.duration = 0;
@@ -755,9 +756,9 @@ function drawName(ctx, player, map, unit) {
   ctx.font = `400 ${fontSize}px ${BONK_NAME_FONT}`;
   const maxWidth = map.width - 12 * unit;
   const x = clamp(player.x + 1, 8 * unit, map.width - 8 * unit);
-  const y = clamp(player.y + 1.2 * player.r, fontSize * 0.7, map.height - fontSize * 0.65);
+  const y = clamp(player.y + 1.2 * player.r, 0, map.height - fontSize);
   ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
+  ctx.textBaseline = "top";
   ctx.shadowColor = "rgba(0, 0, 0, 0.3)";
   ctx.shadowBlur = 0;
   ctx.shadowOffsetY = Math.max(1, 3 * scale * 0.6);
@@ -914,7 +915,79 @@ function drawBall(ctx, p, avatarImg, mode, color, teamsEnabled) {
   }
 }
 
-export function drawScene(ctx, map, snapshot, { selfId, unit = 1, avatarUrls, onAvatarLoad, effects } = {}) {
+// The simulation clock freezes during countdown and after the match.
+function overlayAge(effects, snapshot, now) {
+  if (!effects) return 1;
+  const key = `${snapshot.round}:${snapshot.phase}:${snapshot.countdownLeft}`;
+  if (effects.overlay?.key !== key) effects.overlay = { key, start: now };
+  return Math.max(0, now - effects.overlay.start) / 1000;
+}
+
+function popScale(age) {
+  const remaining = 1 - clamp(age / 0.32, 0, 1);
+  return 1 - 0.36 * remaining ** 2 * Math.cos(age * 24);
+}
+
+function drawCountdown(ctx, map, count, unit, age) {
+  const size = Math.min(map.height / 4.5, Math.max(48 * unit, map.width / 10));
+  const pulse = Math.min(1, age / 0.44);
+  ctx.translate(map.width / 2, map.height / 2);
+  ctx.globalAlpha = 0.7 + 0.3 * Math.min(1, age / 0.1);
+  ctx.fillStyle = "rgba(18, 26, 34, 0.62)";
+  circle(ctx, 0, 0, size * 0.67);
+  ctx.fill();
+  ctx.strokeStyle = `rgba(255, 255, 255, ${0.85 * (1 - pulse)})`;
+  ctx.lineWidth = size * 0.045;
+  circle(ctx, 0, 0, size * (0.67 + 0.4 * pulse * (2 - pulse)));
+  ctx.stroke();
+  const scale = popScale(age);
+  ctx.scale(scale, scale);
+  ctx.font = `700 ${size}px ${BONK_NAME_FONT}`;
+  ctx.fillStyle = "#fff";
+  ctx.fillText(String(count), 0, 0);
+}
+
+function drawResult(ctx, map, snapshot, selfId, unit, age) {
+  const final = snapshot.phase === "ended";
+  const team = snapshot.teamScores?.find((item) => item.team === snapshot.winnerTeam);
+  const winner = snapshot.players.find((p) => p.id === snapshot.winnerId);
+  const self = snapshot.players.find((p) => p.id === selfId);
+  const won = team ? self?.team === team.team : self === winner;
+  const suffix = final || snapshot.matchOver ? "!" : ` round ${snapshot.round}`;
+  let title = final ? "Draw" : `Round ${snapshot.round} draw`;
+  if (team) title = `${team.name} team wins${suffix}`;
+  else if (winner) title = `${winner.name} ${winner.name === "You" ? "win" : "wins"}${suffix}`;
+
+  const size = final
+    ? Math.min(map.height / 11, Math.max(18 * unit, map.width / 24))
+    : Math.min(map.height / 14, Math.max(18 * unit, map.width / 30));
+  const height = size * (final ? 3 : 1.8);
+  const slide = (1 - Math.min(1, age / 0.26)) ** 3;
+  const y = final ? map.height / 2 + slide * size : (1.45 - 2.4 * slide) * size;
+  ctx.translate(map.width / 2, y);
+  ctx.globalAlpha = 1 - slide;
+  ctx.fillStyle = "rgba(18, 26, 34, 0.78)";
+  ctx.fillRect(-map.width / 2, -height / 2, map.width, height);
+  ctx.save();
+  const scale = popScale(age);
+  ctx.scale(scale, scale);
+  ctx.font = `700 ${size}px ${BONK_NAME_FONT}`;
+  ctx.fillStyle = "#fff";
+  ctx.fillText(title, 0, final ? -size * 0.45 : 0, map.width * 0.91);
+  ctx.restore();
+  if (final) {
+    const reveal = clamp((age - 0.14) / 0.28, 0, 1);
+    const personal = self && (team || winner);
+    const subtitle = personal ? (won ? "Victory" : "Defeat") : "Match complete";
+    ctx.globalAlpha = reveal;
+    ctx.fillStyle = personal && won ? BONK_GOLD : "#fff";
+    ctx.font = `500 ${size * 0.68}px ${BONK_NAME_FONT}`;
+    ctx.fillText(subtitle, 0, size * (0.9 - 0.3 * reveal), map.width * 0.91);
+  }
+}
+
+// Return whether the overlay needs another frame even on a frozen snapshot.
+export function drawScene(ctx, map, snapshot, { selfId, unit = 1, avatarUrls, onAvatarLoad, effects, now = performance.now() } = {}) {
   ctx.save();
   if (effects && effects.shake.time > 0) {
     ctx.translate(effects.shake.x, effects.shake.y);
@@ -1002,53 +1075,14 @@ export function drawScene(ctx, map, snapshot, { selfId, unit = 1, avatarUrls, on
     drawName(ctx, p, map, unit);
   }
 
-  const winnerTeam = snapshot.winnerTeam
-    ? (snapshot.teamScores || []).find((item) => item.team === snapshot.winnerTeam)
-    : null;
-  const winnerText = (suffix = "") => {
-    if (winnerTeam) return `${winnerTeam.name} team wins${suffix}`;
-    const winner = snapshot.players.find((p) => p.id === snapshot.winnerId);
-    const verb = winner?.name === "You" ? "win" : "wins";
-    return winner ? `${winner.name} ${verb}${suffix}` : `Round ${snapshot.round} draw`;
-  };
-  if (intermission) {
-    const ended = Boolean(snapshot.matchOver);
-    const title = winnerText(ended ? "!" : ` round ${snapshot.round}`);
-    const size = Math.min(map.height / 14, Math.max(18 * unit, map.width / 30));
-    const topY = size * 1.45;
-    ctx.fillStyle = "rgba(18, 26, 34, 0.72)";
-    ctx.fillRect(0, topY - size * 0.9, map.width, size * 1.8);
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillStyle = "#ffffff";
-    ctx.font = `400 ${size}px ${BONK_NAME_FONT}`;
-    ctx.fillText(title, map.width / 2, topY, map.width * 0.92);
-  } else if (countdown) {
-    const count = Math.max(1, snapshot.countdownLeft || 3);
-    const size = Math.min(map.height / 4.5, Math.max(48 * unit, map.width / 10));
-    ctx.save();
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.shadowColor = "rgba(0, 0, 0, 0.5)";
-    ctx.shadowBlur = 10 * unit;
-    ctx.fillStyle = "#ffffff";
-    ctx.font = `400 ${size}px ${BONK_NAME_FONT}`;
-    ctx.fillText(String(count), map.width / 2, map.height / 2);
-    ctx.restore();
-  } else if (!playing) {
-    const title = winnerText("!");
-    const center = map.height / 2;
-    const size = Math.min(map.height / 11, Math.max(18 * unit, map.width / 24));
-    ctx.fillStyle = "rgba(18, 26, 34, 0.78)";
-    ctx.fillRect(0, center - 1.5 * size, map.width, 3 * size);
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillStyle = "#ffffff";
-    ctx.font = `400 ${size}px ${BONK_NAME_FONT}`;
-    ctx.fillText(title, map.width / 2, center - size * 0.45, map.width * 0.94);
-    ctx.font = `400 ${size * 0.58}px ${BONK_NAME_FONT}`;
-    ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
-    ctx.fillText("Match complete", map.width / 2, center + size * 0.55, map.width * 0.94);
-  }
   ctx.restore();
+  if (playing) return false;
+  const age = overlayAge(effects, snapshot, now);
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  if (countdown) drawCountdown(ctx, map, Math.max(1, snapshot.countdownLeft || 3), unit, age);
+  else drawResult(ctx, map, snapshot, selfId, unit, age);
+  ctx.restore();
+  return age < 0.44;
 }

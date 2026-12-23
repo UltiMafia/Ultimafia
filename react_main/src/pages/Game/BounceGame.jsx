@@ -12,7 +12,7 @@ import { DEFAULT_MAPS, TEAM_COLORS, encodeMapCode, normalizeTeams, resolveMap } 
 import {
   drawScene, drawMap, interpolateSnapshots, getAvatarColor,
   createEffects, clearEffects, hasActiveEffects,
-  spawnDeathEffect, spawnHitEffect, spawnShotEffect, stepEffects,
+  spawnDeathEffect, spawnShotEffect, stepEffects,
 } from "./components/BounceRenderer";
 import BounceControls, { BounceInstructions } from "./components/BounceControls";
 import { BounceAimPredictor, applyPredictedSelf } from "./components/bounceAimPredict";
@@ -37,6 +37,8 @@ function BounceCanvas({ map, frames, selfId, active, live, finalSnapshot, avatar
     let offset;
     let lastFrame;
     let lastNow;
+    let overlayAnimating = false;
+    let disposed = false;
     const onAvatarLoad = () => {
       lastFrame = null;
       if (!live) render(performance.now());
@@ -50,13 +52,16 @@ function BounceCanvas({ map, frames, selfId, active, live, finalSnapshot, avatar
     });
     resize.observe(ctx.canvas);
     function render(now = performance.now()) {
+      if (disposed) return;
+      if (!live) cancelAnimationFrame(raf);
       const dt = lastNow === undefined ? 0 : (now - lastNow) / 1000;
       lastNow = now;
       if (live) raf = requestAnimationFrame(render);
       const effects = effectsRef?.current;
       if (effects && hasActiveEffects(effects)) stepEffects(effects, dt);
       if (finalSnapshot) {
-        drawScene(ctx, map, finalSnapshot, { selfId, unit, avatarUrls, onAvatarLoad, effects });
+        overlayAnimating = drawScene(ctx, map, finalSnapshot, { selfId, unit, avatarUrls, onAvatarLoad, effects, now });
+        if (!live && overlayAnimating) raf = requestAnimationFrame(render);
         return;
       }
       const history = frames.current;
@@ -70,8 +75,9 @@ function BounceCanvas({ map, frames, selfId, active, live, finalSnapshot, avatar
       // the latest snapshot immediately without interpolation lag.
       if (!liveMove || history.length === 1 || !live) {
         const animating = effects && hasActiveEffects(effects);
-        if (latest !== lastFrame || animating) {
-          drawScene(ctx, map, latest.data, { selfId, unit, avatarUrls, onAvatarLoad, effects });
+        if (latest !== lastFrame || animating || overlayAnimating) {
+          overlayAnimating = drawScene(ctx, map, latest.data, { selfId, unit, avatarUrls, onAvatarLoad, effects, now });
+          if (!live && overlayAnimating) raf = requestAnimationFrame(render);
         }
         lastFrame = latest;
         offset = undefined;
@@ -93,12 +99,13 @@ function BounceCanvas({ map, frames, selfId, active, live, finalSnapshot, avatar
         aimPredictorRef.current.markAimSent(renderNow);
         onSyncAim?.(predicted.angleDeg);
       }
-      drawScene(ctx, map, applyPredictedSelf(scene, selfId, predicted), {
-        selfId, unit, avatarUrls, onAvatarLoad, effects,
+      overlayAnimating = drawScene(ctx, map, applyPredictedSelf(scene, selfId, predicted), {
+        selfId, unit, avatarUrls, onAvatarLoad, effects, now,
       });
     }
     render(performance.now());
     return () => {
+      disposed = true;
       cancelAnimationFrame(raf);
       resize.disconnect();
     };
@@ -185,14 +192,6 @@ export default function BounceGame() {
       if (event.type === "eliminated") {
         const pColor = getAvatarColor(avatarUrlsRef.current?.[event.playerId], target?.name || event.name, bumpAvatarTick);
         spawnDeathEffect(effectsRef.current, {
-          ...event,
-          x: Number.isFinite(event.x) ? event.x : target?.x,
-          y: Number.isFinite(event.y) ? event.y : target?.y,
-          color: pColor,
-        }, currentMap);
-      } else if (event.type === "arrowHit") {
-        const pColor = getAvatarColor(avatarUrlsRef.current?.[event.playerId], target?.name, bumpAvatarTick);
-        spawnHitEffect(effectsRef.current, {
           ...event,
           x: Number.isFinite(event.x) ? event.x : target?.x,
           y: Number.isFinite(event.y) ? event.y : target?.y,
