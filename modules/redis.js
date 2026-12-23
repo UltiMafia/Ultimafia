@@ -1276,6 +1276,7 @@ async function getOpenGameCountsByLobby({ canSeePrivate } = {}) {
     const settings = JSON.parse(
       (await client.getAsync(`game:${gameId}:settings`)) || "{}"
     );
+    if (!settings.setup) continue;
     if (!canSeePrivate && settings.private) continue;
 
     const lobby = await client.getAsync(`game:${gameId}:lobby`);

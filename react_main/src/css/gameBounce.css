@@ -36,6 +36,14 @@
   gap: 8px;
 }
 
+.bounce-title-line {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  min-width: 0;
+}
+
 .bounce-scoreboard {
   display: flex;
   flex-wrap: wrap;
@@ -96,7 +104,7 @@
 
 /* Keep Bounce side panels compact so the arena gets most of the width. */
 .game .bounce-layout .left-panel {
-  width: clamp(13rem, 18vw, 16.5rem);
+  width: clamp(15rem, 20vw, 18rem);
   max-width: 20%;
   min-width: 0;
 }
@@ -150,7 +158,6 @@
   height: 100%;
   min-width: 0;
   min-height: 0;
-  max-height: calc(100vh - 180px);
   object-fit: contain;
   user-select: none;
   outline: none;

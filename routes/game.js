@@ -242,6 +242,9 @@ router.get("/list", async function (req, res) {
       var openGames = canSeePrivate
         ? await redis.getOpenGames()
         : await redis.getOpenPublicGames();
+      // Old or interrupted lobbies can outlive their setup record. They have
+      // nothing to render, so keep them out of the list and its sort.
+      openGames = openGames.filter((game) => Boolean(game.settings && game.settings.setup));
       openGames.sort((a, b) => {
         return routeUtils.scoreGame(b) - routeUtils.scoreGame(a);
       });
@@ -252,6 +255,7 @@ router.get("/list", async function (req, res) {
       var inProgressGames = canSeePrivate
         ? await redis.getInProgressGames()
         : await redis.getInProgressPublicGames();
+      inProgressGames = inProgressGames.filter((game) => Boolean(game.settings && game.settings.setup));
       inProgressGames.sort((a, b) => b.startTime - a.startTime);
       games = games.concat(inProgressGames);
     }

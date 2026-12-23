@@ -1,5 +1,5 @@
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Button, Stack, Typography } from "@mui/material";
+import { Alert, Button, Dialog, DialogContent, DialogTitle, Stack, Typography } from "@mui/material";
 
 import {
   useSocketListeners, ThreePanelLayout, TopBar, TextMeetingLayout, PlayerList,
@@ -155,6 +155,7 @@ export default function BounceGame() {
   const [init, setInit] = useState(null);
   const [panel, setPanel] = useState("arena");
   const [expanded, setExpanded] = useState(false);
+  const [controlsOpen, setControlsOpen] = useState(false);
   const [mapError, setMapError] = useState("");
   const [pendingMap, setPendingMap] = useState(null);
   const applying = !!pendingMap;
@@ -369,9 +370,9 @@ export default function BounceGame() {
         <>
           <div className="bounce-header">
             <div className="bounce-header-top">
-              <div>
-                <Typography variant="subtitle2" component="div">Bounce · {mode}</Typography>
-                <Typography variant="caption" color="text.secondary">
+              <div className="bounce-title-line">
+                <Typography variant="subtitle2" component="span">Bounce · {mode}</Typography>
+                <Typography variant="caption" color="text.secondary" component="span">
                   {map?.name || extra.mapName || "Unknown map"}
                   {(map?.author || extra.mapAuthor) && ` by ${map?.author || extra.mapAuthor}`}
                   {roundTime ? ` · ${roundTime}s rounds` : ""} · first to {roundsToWin}
@@ -382,6 +383,11 @@ export default function BounceGame() {
                   <Typography variant="body2">
                     Round {snapshot.round}{snapshot.timeLeft != null && ` · ${snapshot.timeLeft}s`}
                   </Typography>
+                )}
+                {!isPhone && (
+                  <Button size="small" variant="outlined" onClick={() => setControlsOpen(true)}>
+                    Controls
+                  </Button>
                 )}
                 {!isPhone && (
                   <Button size="small" variant="outlined" onClick={() => setExpanded((value) => !value)}>
@@ -435,18 +441,12 @@ export default function BounceGame() {
                   effectsRef={effectsRef} aimPredictorRef={aimPredictorRef} onSyncAim={onSyncAim} />
               </div>
             ) : <Alert severity="info">The arena layout was not saved with this game.</Alert>}
-            {(canEdit || canControl) && (
-              <BounceInstructions mode={mode} touch={isPhone} chat={inMatch} />
+            {isPhone && (canEdit || canControl) && (
+              <BounceInstructions mode={mode} touch chat={inMatch} />
             )}
             <BounceControls active={canControl} mode={mode} touch={isPhone} onInput={onInput} />
           </div>
           {!connected && init && !review && !finished && <Alert severity="warning">Reconnecting…</Alert>}
-          {canEdit && (
-            <Typography variant="caption" color="text.secondary" className="bounce-credits">
-              Waiting to start. Physics uses bonk.io's Box2DWeb solver at 30 Hz.
-              Bundled maps by Crabiki, Official, JonesReal, Fantao, billioninjoe and Chaz.
-            </Typography>
-          )}
         </>
       )}
     </div>
@@ -481,6 +481,16 @@ export default function BounceGame() {
         innerRightContent={centerContent}
         innerRightNavigationProps={{ label: "Arena", value: "actions", icon: <i className="fas fa-circle" /> }}
       />
+      <Dialog open={controlsOpen} onClose={() => setControlsOpen(false)} maxWidth="xs" fullWidth>
+        <DialogTitle>Bounce controls</DialogTitle>
+        <DialogContent>
+          <BounceInstructions mode={mode} touch={false} chat />
+          <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 1.5 }}>
+            Physics uses bonk.io's Box2DWeb solver at 30 Hz. Bundled maps by Crabiki,
+            Official, JonesReal, Fantao, billioninjoe and Chaz.
+          </Typography>
+        </DialogContent>
+      </Dialog>
     </GameTypeContext.Provider>
   );
 }
