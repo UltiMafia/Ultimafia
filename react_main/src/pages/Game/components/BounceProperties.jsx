@@ -368,7 +368,7 @@ export function ShapeProperties({ map, shape, patch, rename }) {
               <MenuItem value={5}>Yellow goal (instant win)</MenuItem>
             </TextField>
             {shape.capZone.type === 1 && (
-              <Numeric label="Capture time (s)" value={shape.capZone.time} min={0.05} max={9999}
+              <Numeric label="Capture time (s)" value={shape.capZone.time} min={0.01} max={9999}
                 onChange={(time) => patch({ capZone: { ...shape.capZone, time } })} />
             )}
             <Typography variant="caption" color="text.secondary">

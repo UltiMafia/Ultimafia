@@ -73,7 +73,7 @@ test("copies do not inherit an existing joint and moving a pinned object also mo
   assert.deepEqual(next.shapes[1].pivot, { x: 550, y: 220 });
   assert.deepEqual(next.shapes[0].pivot, { x: 597, y: 491 });
   assert.equal(toNativeMap(next).physics.joints.length, 2);
-  const template = DEFAULT_MAPS.find(m => m.name === "Meridian");
+  const template = DEFAULT_MAPS.find(m => m.name === "Battle for the Swing");
   const duplicate = addObject(template, "rect", template.shapes[0]);
   const detached = duplicate.map.shapes.at(-1);
   assert.equal(motionOf(detached), "static");

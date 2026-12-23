@@ -37,11 +37,12 @@ the native world defaults. The map editor playtest runs the same solver locally.
 
 Bundled maps (decoded from original bonk.io map records):
 
-- **Overhead**: original bonk.io map by **Official**
 - **Duck and Cover**: original bonk.io map by **JonesReal**
-- **Meridian**: original bonk.io map by **Fantao**
 - **Climb**: original bonk.io map by **Fantao**
 - **Bonk Prisons**: original bonk.io map by **GudStrat**
 - **Gang Grounds 2.0**: original bonk.io map by **billioninjoe**
+- **Snipers' Spot**: original bonk.io map by **not pro**
+- **Parkour Floors 2**: original bonk.io map by **kklkkj**
+- **Weird Death Ball**: original bonk.io map by **jin0412**
+- **Battle for the Swing**: original bonk.io map by **Grapple 1v1 Pr0**
 - **Classic**: bonk.io Classic layout by **Chaz**
-- **Twin Spin**: bonk.io map by **Chaz**

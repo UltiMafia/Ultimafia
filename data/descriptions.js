@@ -491,7 +491,7 @@ const learnGameDescriptions = [
       {
         type: "paragraph",
         content:
-          "Inspired by bonk.io by Chaz. Physics uses bonk.io's modified Box2DWeb solver (bonk1-box2d, a port of Box2DFlash) at 30 Hz. Bundled maps are decoded from original bonk.io map records by Crabiki, Official, JonesReal, Fantao, billioninjoe and Chaz.",
+          "Inspired by bonk.io by Chaz. Physics uses bonk.io's modified Box2DWeb solver (bonk1-box2d, a port of Box2DFlash) at 30 Hz. Bundled maps are decoded from original bonk.io map records by Crabiki, JonesReal, Fantao, GudStrat, billioninjoe, not pro, kklkkj, jin0412, Grapple 1v1 Pr0 and Chaz.",
       },
     ],
   },

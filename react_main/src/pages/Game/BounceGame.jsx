@@ -487,7 +487,8 @@ export default function BounceGame() {
           <BounceInstructions mode={mode} touch={false} chat />
           <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 1.5 }}>
             Physics uses bonk.io's Box2DWeb solver at 30 Hz. Bundled maps by Crabiki,
-            Official, JonesReal, Fantao, billioninjoe and Chaz.
+            JonesReal, Fantao, GudStrat, billioninjoe, not pro, kklkkj, jin0412,
+            Grapple 1v1 Pr0 and Chaz.
           </Typography>
         </DialogContent>
       </Dialog>

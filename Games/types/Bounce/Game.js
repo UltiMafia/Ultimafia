@@ -157,7 +157,7 @@ module.exports = class BounceGame extends Game {
       ["info"]
     );
     this.queueAlert(
-      "Inspired by bonk.io by Chaz. Bundled maps are original bonk.io maps by Crabiki, Official, JonesReal, Fantao, billioninjoe and Chaz.",
+      "Inspired by bonk.io by Chaz. Bundled maps are original bonk.io maps by Crabiki, JonesReal, Fantao, GudStrat, billioninjoe, not pro, kklkkj, jin0412, Grapple 1v1 Pr0 and Chaz.",
       undefined,
       undefined,
       ["info"]

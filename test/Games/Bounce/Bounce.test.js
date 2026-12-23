@@ -142,8 +142,17 @@ describe("Games/Bounce", function () {
       expect(authors).to.include("Chaz");
       expect(authors).to.include("JonesReal");
       expect(authors).to.include("Fantao");
-      expect(authors).to.include("Official");
+      expect(authors).to.include("GudStrat");
       expect(authors).to.include("billioninjoe");
+      expect(authors).to.include("not pro");
+      expect(authors).to.include("kklkkj");
+      expect(authors).to.include("jin0412");
+      expect(authors).to.include("Grapple 1v1 Pr0");
+      const names = DEFAULT_MAPS.map((map) => map.name);
+      expect(names).to.not.include.members(["Overhead", "Meridian", "Twin Spin"]);
+      expect(names).to.include.members([
+        "Snipers' Spot", "Parkour Floors 2", "Weird Death Ball", "Battle for the Swing",
+      ]);
       const gang = DEFAULT_MAPS.find((map) => map.name === "Gang Grounds 2.0");
       expect(gang).to.exist;
       expect(gang.nativeMap.physics.ppm).to.equal(10);
@@ -692,39 +701,46 @@ describe("Games/Bounce", function () {
       world.dispose();
     });
 
-    it("swings the Overhead sweeper from gravity after it is tipped", function () {
-      const map = DEFAULT_MAPS.find((m) => m.id === "overhead-chaz");
-      const world = makeWorld({ map, roundsToWin: 1 });
-      for (let i = 0; i < 30; i++) world.step(1 / 60);
-      expect(Math.abs(world.physics.bodies[1].a)).to.be.lessThan(1e-6);
-      world.physics.bodies[1].a = 0.2;
-      for (let i = 0; i < 30; i++) world.step(1 / 30);
-      expect(world.physics.bodies[1].a).to.be.greaterThan(0.2);
-      expect(Math.abs(world.physics.bodies[1].av)).to.be.greaterThan(0.05);
-      world.dispose();
+    it("spawns the new curated maps with their native settings and mechanics", function () {
+      const snipers = DEFAULT_MAPS.find((m) => m.id === "snipers-spot-not-pro");
+      expect(snipers).to.exist;
+      expect(snipers.nativeMap.physics.ppm).to.equal(8);
+      expect(snipers.nativeMap.s.nc).to.equal(true);
+      expect(snipers.spawns).to.have.length(8);
+      const sw = makeWorld({ map: snipers, mode: "Death Arrows", roundsToWin: 1 });
+      expect(sw.getPlayer("a").alive).to.equal(true);
+      expect(sw.getPlayer("b").alive).to.equal(true);
+      sw.dispose();
+
+      const parkour = DEFAULT_MAPS.find((m) => m.id === "parkour-floors-2-kklkkj");
+      expect(parkour).to.exist;
+      expect(parkour.spawns).to.have.length(1);
+      expect(parkour.nativeMap.physics.joints).to.have.length(4);
+      expect(parkour.nativeMap.capZones).to.have.length(1);
+      const pw = makeWorld({ map: parkour, mode: "Grapple", roundsToWin: 1 });
+      expect(pw.getPlayer("a").alive).to.equal(true);
+      expect(pw.getPlayer("b").alive).to.equal(true);
+      pw.dispose();
+
+      const weird = DEFAULT_MAPS.find((m) => m.id === "weird-death-ball-jin0412");
+      expect(weird).to.exist;
+      expect(weird.nativeMap.capZones).to.have.length(2);
+      const ww = makeWorld({ map: weird, mode: "Grapple", roundsToWin: 1 });
+      expect(ww.capZones).to.have.length(2);
+      ww.dispose();
+
+      const swing = DEFAULT_MAPS.find((m) => m.id === "battle-for-the-swing-grapple-1v1-pro");
+      expect(swing).to.exist;
+      expect(swing.nativeMap.physics.joints).to.have.length(1);
+      expect(swing.spawns).to.have.length(6);
+      const bw = makeWorld({ map: swing, roundsToWin: 1 });
+      expect(bw.physics.joints).to.have.length(1);
+      expect(bw.getPlayer("a").alive).to.equal(true);
+      expect(bw.getPlayer("b").alive).to.equal(true);
+      bw.dispose();
     });
 
-    it("rotates both Meridian bars as one body and shrinks/sinks Climb", function () {
-      const meridian = DEFAULT_MAPS.find((m) => m.id === "meridian-fantao");
-      const mw = makeWorld({ map: meridian, roundsToWin: 1 });
-      const beforeL = mw.snapshot().shapes.f0;
-      const beforeR = mw.snapshot().shapes.f1;
-      mw.physics.bodies[0].av = 0.8;
-      for (let i = 0; i < 15; i++) mw.step(1 / 30);
-      const after = mw.snapshot();
-      expect(after.shapes.f0.angle).to.be.closeTo(after.shapes.f1.angle, 0.001);
-      expect(Math.abs(after.shapes.f0.angle)).to.be.greaterThan(0.05);
-      const distanceBefore = Math.hypot(
-        beforeL.x - beforeR.x,
-        beforeL.y - beforeR.y
-      );
-      const distanceAfter = Math.hypot(
-        after.shapes.f0.x - after.shapes.f1.x,
-        after.shapes.f0.y - after.shapes.f1.y
-      );
-      expect(distanceAfter).to.be.closeTo(distanceBefore, 1);
-      mw.dispose();
-
+    it("shrinks and sinks Climb", function () {
       const climb = DEFAULT_MAPS.find((m) => m.id === "climb-fantao");
       const cw = makeWorld({ map: climb, roundsToWin: 1 });
       const climbBefore = cw.snapshot().shapes.f0;
@@ -946,13 +962,13 @@ describe("Games/Bounce", function () {
     });
 
     it("includes bonk.io and map creator credits in the init payload", function () {
-      const game = makeGame({ mapId: "meridian-fantao" });
+      const game = makeGame({ mapId: "weird-death-ball-jin0412" });
       const payload = game.getInitPayload();
       expect(payload.credits.bonk).to.include("Chaz");
       expect(payload.credits.bonk).to.include("bonk.io");
       expect(payload.credits.physics).to.include("Box2D");
-      expect(payload.credits.map).to.include("Fantao");
-      expect(payload.map.name).to.equal("Meridian");
+      expect(payload.credits.map).to.include("jin0412");
+      expect(payload.map.name).to.equal("Weird Death Ball");
     });
 
     it("rejects too-small tables on start", async function () {

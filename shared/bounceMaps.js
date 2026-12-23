@@ -137,7 +137,7 @@ function sanitizeCapZone(capZone) {
   return {
     name: cleanText(capZone.name, "Cap Zone", 40),
     type: Math.round(clamp(finite(capZone.type, 1), 1, 5)),
-    time: clamp(finite(capZone.time, 10), 0.05, 9999),
+    time: clamp(finite(capZone.time, 10), 0.01, 9999),
   };
 }
 
@@ -786,62 +786,23 @@ const CLASSIC_MAP = {
   ],
 };
 
-const TWIN_SPIN_MAP = {
-  id: "twin-spin-chaz",
-  format: MAP_FORMAT,
-  version: MAP_VERSION,
-  name: "Twin Spin",
-  author: "Chaz (bonk.io)",
-  description:
-    "bonk.io map by Chaz. Two spinning platforms, one yellow-green and one tan, with four spawns above each.",
-  width: MAP_WIDTH,
-  height: MAP_HEIGHT,
-  gravity: 620,
-  spawns: [
-    { x: 352, y: 326 },
-    { x: 846, y: 326 },
-    { x: 352, y: 193 },
-    { x: 846, y: 193 },
-    { x: 187, y: 326 },
-    { x: 1011, y: 325 },
-    { x: 517, y: 326 },
-    { x: 681, y: 325 },
-  ],
-  shapes: [
-    rect("twin-left", 351, 488, 461, 24, {
-      color: "#cff0a1",
-      bounce: 0.8,
-      friction: 0.5,
-      density: 0.3,
-      bodyId: "twin-left",
-      pivot: { x: 351, y: 488 },
-      angularDamping: 0.5,
-      angularStiffness: 1.2,
-      gravityScale: 0,
-    }),
-    rect("twin-right", 847, 488, 458, 24, {
-      color: "#ceb482",
-      bounce: 0.8,
-      friction: 0.5,
-      density: 0.3,
-      bodyId: "twin-right",
-      pivot: { x: 847, y: 488 },
-      angularDamping: 0.5,
-      angularStiffness: 1.2,
-      gravityScale: 0,
-    }),
-  ],
-};
-
 const DEFAULT_MAPS = [
   normalizeMap(CLASSIC_MAP),
   ...NATIVE_MAPS.filter((entry) => entry.id !== "classic-chaz")
     .map((entry) => nativeMapToDisplayMap(entry))
     .sort((a, b) => {
-      const order = { Overhead: 0, "Duck and Cover": 1, Meridian: 2, Climb: 3, "Bonk Prisons": 4, "Gang Grounds 2.0": 5 };
+      const order = {
+        "Duck and Cover": 0,
+        Climb: 1,
+        "Bonk Prisons": 2,
+        "Gang Grounds 2.0": 3,
+        "Snipers' Spot": 4,
+        "Parkour Floors 2": 5,
+        "Weird Death Ball": 6,
+        "Battle for the Swing": 7,
+      };
       return (order[a.name] ?? 9) - (order[b.name] ?? 9);
     }),
-  normalizeMap(TWIN_SPIN_MAP),
 ];
 
 function playerRadius(map) {
@@ -1101,7 +1062,7 @@ function toNativeMap(rawMap) {
     capZones.push({
       n: shape.capZone.name || "Cap Zone",
       ty: Math.round(clamp(finite(shape.capZone.type, 1), 1, 5)),
-      l: clamp(finite(shape.capZone.time, 10), 0.05, 9999),
+      l: clamp(finite(shape.capZone.time, 10), 0.01, 9999),
       i: fixtureIndex,
     });
   };
