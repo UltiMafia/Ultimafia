@@ -28,15 +28,21 @@ const NETWORKS = [
     label: "Solana",
     icon: "https://coin-images.coingecko.com/coins/images/4128/small/solana.png",
   },
+  {
+    id: "nano",
+    label: "Nano",
+    icon: "https://coin-images.coingecko.com/coins/images/756/small/nano.png",
+  },
 ];
 
-const TOKEN_ORDER = ["USD1", "USDC", "USDT", "BTC"];
+const TOKEN_ORDER = ["USD1", "USDC", "USDT", "BTC", "XNO"];
 
 const TOKEN_ICONS = {
   BTC: "https://coin-images.coingecko.com/coins/images/1/small/bitcoin.png",
   USD1: "https://coin-images.coingecko.com/coins/images/54977/small/USD1_1000x1000_transparent.png",
   USDC: "https://coin-images.coingecko.com/coins/images/6319/small/USDC.png",
   USDT: "https://coin-images.coingecko.com/coins/images/325/small/Tether.png",
+  XNO: "https://coin-images.coingecko.com/coins/images/756/small/nano.png",
 };
 
 function parseUsdAmount(input) {
@@ -450,6 +456,8 @@ export default function CryptoDonate() {
         helperText={
           network === "bitcoin"
             ? "Bitcoin payments use BTC."
+            : network === "nano"
+            ? "Nano payments use XNO."
             : "USD1, USDC, or USDT on the selected network."
         }
         SelectProps={{

@@ -1,6 +1,7 @@
 /**
  * Crypto donation catalog.
- * Monitoring is Alchemy (Solana / Ethereum / Bitcoin).
+ * Monitoring is Alchemy (Solana / Ethereum / Bitcoin) and a public Nano node
+ * (NANO_RPC_URL, keyless). Nano needs NANO_DEPOSIT_ADDRESS; it has no default.
  *
  * Override mints/contracts with env:
  * SOLANA_USDC_MINT, SOLANA_USDT_MINT, SOLANA_USD1_MINT
@@ -31,6 +32,12 @@ const CHAINS = {
     label: "Bitcoin",
     explorerTx: "https://mempool.space/tx/",
     defaultDepositAddress: "bc1qtfenj04pnm7hytu0evxvxzsj3pkn7sa8gf9w28",
+  },
+  nano: {
+    id: "nano",
+    label: "Nano",
+    explorerTx: "https://nanexplorer.com/nano/blocks/",
+    defaultDepositAddress: "",
   },
 };
 
@@ -85,6 +92,16 @@ const ASSETS = {
       bitcoin: 8,
     },
     chains: ["bitcoin"],
+    defaultMints: {},
+  },
+  XNO: {
+    id: "XNO",
+    label: "Nano",
+    kind: "crypto",
+    decimals: {
+      nano: 30,
+    },
+    chains: ["nano"],
     defaultMints: {},
   },
 };

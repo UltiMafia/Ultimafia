@@ -110,8 +110,29 @@ function getAlchemyConfig() {
   };
 }
 
+// Nano is read from a public node, so it needs a deposit address but no
+// Alchemy key. RPC reference: https://docs.nano.org/commands/rpc-protocol/
+const NANO_DEFAULT_RPC_URL = "https://node.somenano.com/proxy";
+const NANO_ADDRESS = /^(nano|xrb)_[13][13-9a-km-uw-z]{59}$/;
+// Invoices are priced to 6 decimals; 1 XNO = 10^30 raw, so 1e-6 XNO = 10^24 raw.
+const NANO_MICRO_RAW = 10n ** 24n;
+
+function getNanoConfig() {
+  const address = envOrDefault(
+    "NANO_DEPOSIT_ADDRESS",
+    catalog.CHAINS.nano.defaultDepositAddress
+  );
+  const rpcUrl = envString("NANO_RPC_URL") || NANO_DEFAULT_RPC_URL;
+  return {
+    address,
+    rpcUrl,
+    configured: !isPlaceholder(address) && NANO_ADDRESS.test(address),
+  };
+}
+
 function getPublicOptions() {
   const alchemy = getAlchemyConfig();
+  const nano = getNanoConfig();
   const assets = [];
 
   for (const asset of Object.values(catalog.ASSETS)) {
@@ -129,6 +150,8 @@ function getPublicOptions() {
           !isPlaceholder(alchemy.ethContracts[asset.id]);
       } else if (chainId === "bitcoin") {
         enabled = alchemy.btcConfigured && asset.id === "BTC";
+      } else if (chainId === "nano") {
+        enabled = nano.configured && asset.id === "XNO";
       }
       assets.push({
         id: `${chainId}:${asset.id}`,
@@ -184,12 +207,12 @@ function btcValueToSats(value) {
   return (BigInt(whole || "0") * 10n ** 8n + BigInt(fracPadded || "0")).toString();
 }
 
-async function allocateUniqueAmount({ chain, asset, baseRaw }) {
+async function allocateUniqueAmount({ chain, asset, baseRaw, dustUnit = 1n }) {
   const base = BigInt(baseRaw);
   const dustCap = 9999n;
 
   for (let attempt = 0; attempt < 25; attempt++) {
-    const dust = BigInt(Random.randInt(1, Number(dustCap)));
+    const dust = BigInt(Random.randInt(1, Number(dustCap))) * dustUnit;
     const expectedAmountRaw = (base + dust).toString();
     const clash = await models.CryptoInvoice.findOne({
       chain,
@@ -213,6 +236,18 @@ async function fetchBtcUsdPrice() {
   const price = Number(res.data?.data?.amount);
   if (!Number.isFinite(price) || price <= 0) {
     throw Object.assign(new Error("Could not fetch BTC price."), { status: 502 });
+  }
+  return price;
+}
+
+async function fetchXnoUsdPrice() {
+  const res = await axios.get("https://api.coingecko.com/api/v3/simple/price", {
+    params: { ids: "nano", vs_currencies: "usd" },
+    timeout: 10_000,
+  });
+  const price = Number(res.data?.nano?.usd);
+  if (!Number.isFinite(price) || price <= 0) {
+    throw Object.assign(new Error("Could not fetch XNO price."), { status: 502 });
   }
   return price;
 }
@@ -283,6 +318,10 @@ function buildPayUri({ chain, depositAddress, mint, expectedAmount, expectedAmou
   if (chain === "bitcoin") {
     return `bitcoin:${depositAddress}?amount=${expectedAmount}`;
   }
+  if (chain === "nano") {
+    // Nano wallets read the URI amount in raw.
+    return `nano:${depositAddress}?amount=${expectedAmountRaw}`;
+  }
   return "";
 }
 
@@ -330,6 +369,7 @@ async function createInvoice({ userId, usdAmount, chain, assetId }) {
   let depositAddress = "";
   let mint = "";
   let baseRaw;
+  let dustUnit = 1n;
 
   if (chain === "solana") {
     if (!alchemy.solanaConfigured) {
@@ -374,6 +414,24 @@ async function createInvoice({ userId, usdAmount, chain, assetId }) {
       });
     }
     baseRaw = sats;
+  } else if (chain === "nano") {
+    const nano = getNanoConfig();
+    if (!nano.configured || assetId !== "XNO") {
+      throw Object.assign(new Error("Nano donations are not configured."), {
+        status: 503,
+      });
+    }
+    depositAddress = nano.address;
+    const xnoUsd = await fetchXnoUsdPrice();
+    const micro = BigInt(Math.round((usdAmount / xnoUsd) * 1e6));
+    if (micro <= 0n) {
+      throw Object.assign(new Error("XNO amount too small. Increase USD."), {
+        status: 400,
+      });
+    }
+    baseRaw = micro * NANO_MICRO_RAW;
+    // Dust in whole micro-XNO, so wallets that take 6 decimals can send it.
+    dustUnit = NANO_MICRO_RAW;
   } else {
     throw Object.assign(new Error("Unsupported network."), { status: 400 });
   }
@@ -394,11 +452,16 @@ async function createInvoice({ userId, usdAmount, chain, assetId }) {
     chain,
     asset: assetId,
     baseRaw,
+    dustUnit,
   });
-  const expectedAmount = formatTokenAmount(
+  let expectedAmount = formatTokenAmount(
     expectedAmountRaw,
     resolved.decimals
   );
+  if (chain === "nano") {
+    // 30 decimals, of which only the first 6 can be non-zero.
+    expectedAmount = expectedAmount.replace(/0+$/, "").replace(/\.$/, "");
+  }
   const coins = usdAmount * catalog.COINS_PER_USD;
   const now = new Date();
   const payUri = buildPayUri({
@@ -586,8 +649,67 @@ async function findBtcMatch(alchemy, invoice) {
   return null;
 }
 
+async function nanoRpc(url, body) {
+  const res = await axios.post(url, body, {
+    timeout: 15_000,
+    headers: { "Content-Type": "application/json" },
+  });
+  if (res.data?.error) {
+    throw Object.assign(new Error(`${body.action} failed: ${res.data.error}`), {
+      code: res.data.error,
+    });
+  }
+  return res.data || {};
+}
+
+// A payment is identified by the sender's send block. Its hash is the same
+// while the payment is receivable and after the deposit account pockets it,
+// so the txSignature index stops it from paying a second invoice.
+async function findNanoMatch(nano, invoice) {
+  const receivable = await nanoRpc(nano.rpcUrl, {
+    action: "receivable",
+    account: nano.address,
+    count: "100",
+    source: "true",
+  });
+  const blocks = receivable.blocks;
+  if (blocks && typeof blocks === "object") {
+    for (const [hash, entry] of Object.entries(blocks)) {
+      const amount = entry && typeof entry === "object" ? entry.amount : entry;
+      if (rawEqual(amount, invoice.expectedAmountRaw)) {
+        return hash.toUpperCase();
+      }
+    }
+  }
+
+  const history = await nanoRpc(nano.rpcUrl, {
+    action: "account_history",
+    account: nano.address,
+    count: "100",
+    raw: "true",
+  });
+  if (!Array.isArray(history.history)) return null;
+  for (const block of history.history) {
+    const pocketed =
+      block.type === "state"
+        ? block.subtype === "receive" || block.subtype === "open"
+        : block.type === "receive" || block.type === "open";
+    if (!pocketed || block.confirmed === "false") continue;
+    const sendHash = block.type === "state" ? block.link : block.source;
+    if (!sendHash) continue;
+    if (rawEqual(block.amount, invoice.expectedAmountRaw)) {
+      return String(sendHash).toUpperCase();
+    }
+  }
+  return null;
+}
+
 async function findMatchingTx(doc) {
   const alchemy = getAlchemyConfig();
+  const nano = getNanoConfig();
+  if (doc.chain === "nano" && nano.configured) {
+    return findNanoMatch(nano, doc);
+  }
   if (doc.chain === "solana" && alchemy.solanaConfigured) {
     return findSolanaMatch(alchemy, doc);
   }
