@@ -782,7 +782,7 @@ router.get("/:id/review/data", async function (req, res) {
       .populate("setup", "-_id")
       .populate([{
         path: "users",
-        select: "id avatar tag settings customEmotes -_id",
+        select: "id avatar tag guest settings customEmotes -_id",
         populate: [
           {
             path: "customEmotes",
@@ -793,7 +793,7 @@ router.get("/:id/review/data", async function (req, res) {
       },
     {
         path: "spectatorsUsers",
-        select: "id avatar tag settings customEmotes -_id",
+        select: "id avatar tag guest settings customEmotes -_id",
         populate: [
           {
             path: "customEmotes",
@@ -893,7 +893,7 @@ router.get("/:id/info", async function (req, res) {
         .select(
           "type users spectatorsUsers players spectators left stateLengths lobbyName ranked competitive anonymousGame anonymousDeck spectating guests readyCheck noVeg startTime endTime gameTypeOptions winners winnersInfo kudosReceiver kudosReceivers playerIdMap playerAlignmentMap pastPregamePlayers skillRatingChanges -_id"
         )
-        .populate("users", "id name avatar -_id");
+        .populate("users", "id name avatar guest -_id");
 
       if (!game) {
         errors.notFound(res, "Game not found");

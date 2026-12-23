@@ -1502,6 +1502,7 @@ module.exports = class Game {
       id: player.id,
       userId: user.id,
       name: player.name,
+      guest: player.isBot ? undefined : user.guest ? true : undefined,
       avatar: user.avatar,
       emojis: user.emojis,
       textColor: user.textColor,

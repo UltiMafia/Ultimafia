@@ -1158,6 +1158,10 @@ export default function Game(props) {
             players[data.players[i]] = {
               id: data.players[i],
               name: data.names[i],
+              guest:
+                !data.anonymousGame &&
+                data.users[i] &&
+                data.users[i].guest === true,
               userId: data.users[i] ? data.users[i].id : "",
               avatar: data.users[i] ? data.users[i].avatar : false,
               textColor: data.users[i] && data.users[i].settings.textColor,
@@ -1188,6 +1192,9 @@ export default function Game(props) {
             spectators[data.spectators[i]] = {
               id: data.spectators[i],
               name: data.spectatorNames[i],
+              guest:
+                data.spectatorsUsers[i] &&
+                data.spectatorsUsers[i].guest === true,
               userId: data.spectatorsUsers[i] ? data.spectatorsUsers[i].id : "",
               avatar: data.spectatorsUsers[i] ? data.spectatorsUsers[i].avatar : false,
               textColor: data.spectatorsUsers[i] && data.spectatorsUsers[i].settings.textColor,
