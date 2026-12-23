@@ -105,14 +105,13 @@ export default function BouncePlaytest({ map, initialMode, initialTeams = 0, act
           const events = simulation.drainEvents();
           currSnap = simulation.snapshot();
           aimPredictor.current.reconcile(currSnap, "you", now / 1000);
+          spawnImpactShake(effects, currSnap.shake);
           for (const event of events) {
             if (event.type === "eliminated") {
               spawnDeathEffect(effects, {
                 ...event,
                 color: getAvatarColor(avatarUrls?.[event.playerId], event.name),
               }, map);
-            } else if (event.type === "shake") {
-              spawnImpactShake(effects, event);
             }
           }
           if (currSnap.round !== prevSnap.round) {

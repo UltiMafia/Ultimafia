@@ -120,6 +120,7 @@ class BounceWorld {
     this.countdownTimer = 0;
     this.roundTimeLeft = this.roundTime || Infinity;
     this.events = [];
+    this.shake = { x: 0, y: 0 };
     this.projectiles = [];
     this.players = new Map();
     this.numericToId = new Map();
@@ -392,6 +393,7 @@ class BounceWorld {
     this.roundStartTick = this.tick;
     this.projectiles = [];
     this.events = [];
+    this.shake = { x: 0, y: 0 };
 
     this.physics = cloneNativeMapPhysics(this.basePhysics);
     // Active-round native state: ftu === -1 enables simulation and shrink.
@@ -614,6 +616,7 @@ class BounceWorld {
   }
 
   step(dt) {
+    this.shake = { x: 0, y: 0 };
     if (this.phase === "countdown") {
       // Arena and players stay frozen at spawn during the 3s countdown,
       // while players may still toggle Heavy.
@@ -699,10 +702,13 @@ class BounceWorld {
         ? result.projectiles || []
         : [];
     // Native `shk` is applied directly in arena pixels, not scaled by ppm or
-    // display scale. Ignore sub-pixel resting-contact noise below 0.5 px.
+    // display scale. Snapshots carry every non-zero vector (including tiny
+    // resting support impulses so the client restarts its shake tween), while
+    // the event stream only reports visible impacts of at least one pixel.
     const shakeX = result.shake?.x || 0;
     const shakeY = result.shake?.y || 0;
-    if (Math.hypot(shakeX, shakeY) >= 0.5) {
+    this.shake = { x: shakeX, y: shakeY };
+    if (Math.hypot(shakeX, shakeY) >= 1) {
       this.events.push({
         type: "shake",
         x: round2(shakeX),
@@ -977,6 +983,7 @@ class BounceWorld {
 
     return {
       t: this.time,
+      shake: { x: round3(this.shake.x), y: round3(this.shake.y) },
       mode: this.mode,
       phase: this.phase,
       round: this.round,

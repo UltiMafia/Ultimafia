@@ -1000,24 +1000,26 @@ describe("Games/Bounce", function () {
       world.dispose();
     });
 
-    it("stays quiet for normal Gang Grounds landings", function () {
+    it("keeps Gang Grounds landings quiet even while heavy", function () {
       const map = DEFAULT_MAPS.find((m) => m.id === "gang-grounds-2-billioninjoe");
-      const world = makeWorld({
-        map, mode: "Classic", roundsToWin: 1,
-        players: [{ id: "a", name: "A" }, { id: "b", name: "B" }],
-      });
-      step(world, 150);
-      world.drainEvents();
-      world.setInput("a", { up: true });
-      world.step();
-      world.setInput("a", {});
-      const shakes = [];
-      for (let i = 0; i < 90; i++) {
+      for (const heavy of [false, true]) {
+        const world = makeWorld({
+          map, mode: "Classic", roundsToWin: 1,
+          players: [{ id: "a", name: "A" }, { id: "b", name: "B" }],
+        });
+        step(world, 150);
+        world.drainEvents();
+        world.setInput("a", { up: true, heavy });
         world.step();
-        shakes.push(...world.drainEvents().filter((event) => event.type === "shake"));
+        world.setInput("a", { heavy });
+        const shakes = [];
+        for (let i = 0; i < 90; i++) {
+          world.step();
+          shakes.push(...world.drainEvents().filter((event) => event.type === "shake"));
+        }
+        expect(shakes).to.have.length(0);
+        world.dispose();
       }
-      expect(shakes).to.have.length(0);
-      world.dispose();
     });
 
     it("emits bonk-style impact shake for fast heavy collisions and stays quiet at rest", function () {

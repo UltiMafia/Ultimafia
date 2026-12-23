@@ -3,7 +3,9 @@ import { ARROW_FULL_WIDTH, ARROW_FULL_HEIGHT } from "shared/bounceArrow";
 import defaultAvatarUrl from "images/avatar.webp";
 import { editorHandles } from "./bounceEditor";
 import { interpolateArrows, interpolateJoints, lerpAngle } from "./bounceInterpolation";
-import { bonkShakeOffset, SHAKE_TOTAL_SECONDS } from "./bounceShake";
+import {
+  createImpactShake, restartImpactShake, stepImpactShake,
+} from "./bounceShake";
 
 const TAU = 2 * Math.PI;
 const BONK_GOLD = "#ffd43b";
@@ -13,13 +15,11 @@ const BONK_SCALE = DISPLAY_SCALE;
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const lerp = (a, b, t) => a + (b - a) * t;
 
-const emptyImpactShake = () => ({ x: 0, y: 0, age: 0, active: false });
-
 export function createEffects() {
   return {
     bursts: [],
     shake: { time: 0, duration: 0, power: 0, x: 0, y: 0 },
-    impactShake: emptyImpactShake(),
+    impactShake: createImpactShake(),
   };
 }
 
@@ -32,7 +32,7 @@ export function clearEffects(effects) {
   effects.shake.power = 0;
   effects.shake.x = 0;
   effects.shake.y = 0;
-  effects.impactShake = emptyImpactShake();
+  effects.impactShake = createImpactShake();
 }
 
 export function hasActiveEffects(effects) {
@@ -47,8 +47,8 @@ export function spawnImpactShake(effects, event) {
   if (!effects || !event) return;
   const x = Number(event.x);
   const y = Number(event.y);
-  if (!Number.isFinite(x) || !Number.isFinite(y) || Math.hypot(x, y) < 0.1) return;
-  effects.impactShake = { x, y, age: 0, active: true };
+  if (!Number.isFinite(x) || !Number.isFinite(y) || (x === 0 && y === 0)) return;
+  restartImpactShake(effects.impactShake, x, y);
 }
 
 function addShake(effects, power, duration) {
@@ -208,10 +208,7 @@ export function stepEffects(effects, rawDt) {
     effects.shake.y = 0;
   }
   if (effects.impactShake?.active) {
-    effects.impactShake.age += dt;
-    if (effects.impactShake.age >= SHAKE_TOTAL_SECONDS) {
-      effects.impactShake.active = false;
-    }
+    stepImpactShake(effects.impactShake, dt);
   }
   for (let i = effects.bursts.length - 1; i >= 0; i--) {
     const burst = effects.bursts[i];
@@ -1025,13 +1022,8 @@ export function drawScene(ctx, map, snapshot, { selfId, unit = 1, avatarUrls, on
     shakeY += effects.shake.y;
   }
   if (effects?.impactShake?.active) {
-    const impact = bonkShakeOffset(
-      effects.impactShake.x,
-      effects.impactShake.y,
-      effects.impactShake.age
-    );
-    shakeX += impact.x;
-    shakeY += impact.y;
+    shakeX += effects.impactShake.x;
+    shakeY += effects.impactShake.y;
   }
   if (shakeX || shakeY) ctx.translate(shakeX, shakeY);
   const players = snapshot.players.filter((player) => player.alive);

@@ -199,8 +199,6 @@ export default function BounceGame() {
           y: Number.isFinite(event.y) ? event.y : target?.y,
           color: pColor,
         }, currentMap);
-      } else if (event.type === "shake") {
-        spawnImpactShake(effectsRef.current, event);
       }
     });
     transport.on("bounceMapError", (message) => {
@@ -230,6 +228,9 @@ export default function BounceGame() {
           }
         }
       }
+      // bonk.io restarts the camera shake tween for every non-zero state
+      // impulse, including the tiny support impulse while resting on ground.
+      spawnImpactShake(effectsRef.current, data.shake);
       const arrival = performance.now() / 1000;
       frames.current.push({ data, arrival });
       if (frames.current.length > 12) frames.current.shift();
