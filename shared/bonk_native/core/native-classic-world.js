@@ -472,6 +472,8 @@ function readFrame(value, physics, mode) {
     return { capZones, projectiles };
 }
 const BASE_DENSITY = 1 / Math.PI;
+const SHAKE_AMOUNT = 0.012;
+const SHAKE_LIMIT = 40;
 function canonicalRadius(balance) {
     return 1 + Math.max(Math.min((balance ?? 0) / 100, 1), -0.95);
 }
@@ -568,6 +570,7 @@ function createNativeClassicWorld({ gravity = 20, width = 730, height = 500 } = 
                     firedSwings: new Set(),
                     swingCollideDestroyEvents: [],
                     vtolMoves: new Map(),
+                    shakeVector: { x: 0, y: 0 },
                 };
                 const listener = new B.Dynamics.b2ContactListener();
                 listener.BeginContact = (contact) => {
@@ -696,15 +699,48 @@ function createNativeClassicWorld({ gravity = 20, width = 730, height = 500 } = 
                 };
                 // Native PostSolve (5027-5044): disc/phys contacts accumulate the
                 // normal impulse on the disc body's userData; disc/disc never does.
+                // Every contact involving a disc also adds a clamped screen-shake
+                // vector from the manifold normal and impulse.
                 listener.PostSolve = (contact, impulse) => {
                     const bodyA = contact.GetFixtureA().GetBody();
                     const bodyB = contact.GetFixtureB().GetBody();
                     const dataA = bodyA.GetUserData();
                     const dataB = bodyB.GetUserData();
+                    const normalImpulse = impulse.normalImpulses[0];
                     if (dataA?.type === 'disc' && dataB?.type === 'phys')
-                        dataA.impulsesThisStep += impulse.normalImpulses[0];
+                        dataA.impulsesThisStep += normalImpulse;
                     else if (dataA?.type === 'phys' && dataB?.type === 'disc')
-                        dataB.impulsesThisStep += impulse.normalImpulses[0];
+                        dataB.impulsesThisStep += normalImpulse;
+                    if (dataA?.type !== 'disc' && dataB?.type !== 'disc')
+                        return;
+                    let multiplier = 1;
+                    let reverse = false;
+                    if (dataA?.type === 'disc' && dataB?.type === 'disc') {
+                        multiplier = 3;
+                    }
+                    else if ((dataA?.type === 'disc' && dataB?.type === 'arrow') ||
+                        (dataA?.type === 'arrow' && dataB?.type === 'disc')) {
+                        multiplier = 6;
+                    }
+                    else {
+                        if (dataA?.type === 'phys' && bodyA.GetType() === 0)
+                            reverse = true;
+                        if (dataB?.type === 'phys' && bodyB.GetType() === 0)
+                            reverse = true;
+                    }
+                    const scale = normalImpulse * SHAKE_AMOUNT * multiplier;
+                    const worldManifold = new B.Collision.b2WorldManifold();
+                    contact.GetWorldManifold(worldManifold);
+                    let shakeX = worldManifold.m_normal.x * scale * 2;
+                    let shakeY = worldManifold.m_normal.y * scale * 2;
+                    shakeX = Math.max(-SHAKE_LIMIT, Math.min(SHAKE_LIMIT, shakeX));
+                    shakeY = Math.max(-SHAKE_LIMIT, Math.min(SHAKE_LIMIT, shakeY));
+                    if (reverse) {
+                        shakeX = -shakeX;
+                        shakeY = -shakeY;
+                    }
+                    carrier.shakeVector.x += shakeX;
+                    carrier.shakeVector.y += shakeY;
                 };
                 context.world.SetContactListener(listener);
                 for (const disc of sorted) {
@@ -1271,6 +1307,7 @@ function createNativeClassicWorld({ gravity = 20, width = 730, height = 500 } = 
             discs: carrier.output,
             projectiles: carrier.outputProjectiles,
             arrowContacts: carrier.arrowContacts,
+            shake: carrier.shakeVector,
             capZones: carrier.capZones,
             capZoneContacts: carrier.capZoneContacts,
             capZoneTeamGoals: carrier.capZoneTeamGoals,

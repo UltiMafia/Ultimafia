@@ -4,11 +4,11 @@ const models = require("../db/models");
 const { maxOwnedBounceMaps } = require("../data/constants");
 const { verifyLoggedIn } = require("./utils");
 const { getSavedMap, withCreator } = require("../modules/bounceMap");
-const { decodeMapCode, encodeMapCode, isSavedMapId, MAX_MAP_CODE_LENGTH, DEFAULT_MAP_IDS } = require("../shared/bounceMaps");
+const { decodeMapCode, encodeMapCode, isSavedMapId, MAX_MAP_CODE_LENGTH, BOUNCE_MAP_PAGE_SIZE, DEFAULT_MAP_IDS } = require("../shared/bounceMaps");
 const errors = require("../lib/errors");
 const logger = require("../modules/logging")(".");
 const router = express.Router();
-const pageSize = 7;
+const pageSize = BOUNCE_MAP_PAGE_SIZE;
 
 function handle(handler) {
   return async (req, res) => {

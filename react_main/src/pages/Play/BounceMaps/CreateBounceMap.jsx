@@ -1,6 +1,6 @@
 import React, { useContext, useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { Alert, Button, Stack } from "@mui/material";
+import { Alert, Button, Paper, Stack } from "@mui/material";
 import { UserContext } from "Contexts";
 import { useViewActive, useViewNavigate } from "hooks/useViewActivity";
 import { Loading } from "components/Loading";
@@ -35,25 +35,33 @@ function MapSource({ source, edit }) {
   const unauthorized = initial && edit && (!user.loggedIn || initial.creator?.id !== user.id);
   if (error || unauthorized || source === "custom") {
     return (
-      <Stack className="bounce-map-page" spacing={1}>
-        <Alert severity="error" action={retry && <Button onClick={retry}>Retry</Button>}>
-          {error || "Choose one of your saved maps to edit."}
-        </Alert>
-        <Button component={Link} to="/play/bounceMaps">All maps</Button>
-      </Stack>
+      <Paper className="bounce-map-page" sx={{ p: { xs: 2, sm: 2.5 } }}>
+        <Stack spacing={1}>
+          <Alert severity="error" action={retry && <Button onClick={retry}>Retry</Button>}>
+            {error || "Choose one of your saved maps to edit."}
+          </Alert>
+          <Button component={Link} to="/play/bounceMaps">All maps</Button>
+        </Stack>
+      </Paper>
     );
   }
-  if (source && !initial) return <Loading small />;
+  if (source && !initial) {
+    return (
+      <Paper className="bounce-map-page" sx={{ p: { xs: 2, sm: 2.5 } }}>
+        <Loading small />
+      </Paper>
+    );
+  }
   const initialMap = !initial || edit ? initial?.map : {
     ...initial.map, id: undefined, name: `${initial.map.name.slice(0, 33)} (copy)`,
     author: user.name || "Anonymous",
   };
   return (
-    <div className="bounce-map-page">
+    <Paper className="bounce-map-page" sx={{ p: { xs: 2, sm: 2.5 } }}>
       <BounceMapEditor initialMap={initialMap} saved={edit ? initial : null} active={active}
         draftKey={edit || (source ? `copy-${source}` : "new")}
         onClose={() => navigate(edit ? "/play/bounceMaps?scope=mine" : "/play/bounceMaps")}
         onSaved={(item) => navigate(`/play/bounceMaps?map=${item.id}`, { replace: true })} />
-    </div>
+    </Paper>
   );
 }

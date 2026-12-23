@@ -1,20 +1,21 @@
 import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import {
-  Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Divider,
+  Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Divider,
   InputAdornment, Stack, Tab, Tabs, TextField, Typography,
 } from "@mui/material";
 import { UserContext } from "Contexts";
 import { useViewActive } from "hooks/useViewActivity";
 import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
 import { LatestRequest } from "lib/latestRequest";
-import { DEFAULT_MAPS, decodeMapCode, isSavedMapId } from "shared/bounceMaps";
+import { DEFAULT_MAPS, BOUNCE_MAP_PAGE_SIZE, decodeMapCode, isSavedMapId } from "shared/bounceMaps";
 import { drawMap } from "pages/Game/components/BounceRenderer";
 import { VoteWidget } from "./VoteWidget";
 import { filterProfanity } from "./Basic";
 import { Loading } from "./Loading";
 import { PageNav } from "./Nav";
 import UiIcon from "./ui/UiIcon";
+import { paginateMaps } from "./bounceMapPagination";
 import "css/gameBounce.css";
 
 const bundled = DEFAULT_MAPS.map((map) => ({ id: map.id, map, bundled: true }));
@@ -158,7 +159,9 @@ export default function BounceMapBrowser({
     const timer = window.setTimeout(() => {
       axios.get("/api/bounceMap/list", { params: filter, signal })
         .then(({ data }) => {
-          if (isCurrent()) setResult({ ...data, filter, userId: user.id, maps: data.maps.map(readEntry) });
+          if (!isCurrent()) return;
+          setResult({ ...data, filter, userId: user.id, maps: data.maps.map(readEntry) });
+          if (data.page !== filter.page) setPage(data.page);
         })
         .catch((error) => {
           if (isCurrent()) setResult({ filter, userId: user.id, error: mapError(error, "Unable to load maps.") });
@@ -171,19 +174,21 @@ export default function BounceMapBrowser({
   }, [active, filter, scope, reload, refresh, user.id]);
 
   const search = filter.q.toLowerCase();
-  const rawData = useMemo(() => (
-    scope === "bundled"
-      ? { maps: bundled.filter(({ map }) =>
-          [map.name, map.author, map.description].some((text) => text.toLowerCase().includes(search))) }
-      : result?.filter === filter && result.userId === user.id ? result : null
-  ), [scope, search, result, filter, user.id]);
+  const rawData = useMemo(() => {
+    if (scope === "bundled") {
+      const matches = bundled.filter(({ map }) =>
+        [map.name, map.author, map.description].some((text) => text.toLowerCase().includes(search)));
+      return paginateMaps(matches, page, BOUNCE_MAP_PAGE_SIZE);
+    }
+    return result?.filter === filter && result.userId === user.id ? result : null;
+  }, [scope, search, result, filter, user.id, page]);
   const visibleIds = useMemo(() => (rawData?.maps || []).map((entry) => entry.id), [rawData]);
   const ratings = useBounceMapRatings(visibleIds, active);
   const data = useMemo(() => {
     if (!rawData) return null;
     return {
       ...rawData,
-      maps: rawData.maps.map((entry) => (
+      maps: (rawData.maps || []).map((entry) => (
         ratings[entry.id] ? { ...entry, ...ratings[entry.id] } : entry
       )),
     };
@@ -241,7 +246,11 @@ export default function BounceMapBrowser({
               </BounceMapRow>
             ))}
           </Stack>
-          {data.pages > 1 && <PageNav page={data.page} maxPage={data.pages} onNav={setPage} />}
+          {data.pages > 1 && (
+            <Box sx={{ display: "flex", justifyContent: "center", pt: 1 }}>
+              <PageNav page={data.page} maxPage={data.pages} onNav={setPage} />
+            </Box>
+          )}
         </>
       )}
     </Stack>

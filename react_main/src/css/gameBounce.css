@@ -233,7 +233,6 @@
 .bounce-map-page {
   width: 100%;
   min-width: 0;
-  padding: 16px;
   box-sizing: border-box;
   overflow-wrap: anywhere;
 }
@@ -504,8 +503,7 @@
 }
 
 @media (max-width: 899px) {
-  .bounce-stage,
-  .bounce-map-page {
+  .bounce-stage {
     padding: 8px;
   }
   .bounce-canvas {

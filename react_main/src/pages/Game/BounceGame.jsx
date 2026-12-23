@@ -12,7 +12,7 @@ import { DEFAULT_MAPS, TEAM_COLORS, encodeMapCode, normalizeTeams, resolveMap } 
 import {
   drawScene, drawMap, interpolateSnapshots, getAvatarColor,
   createEffects, clearEffects, hasActiveEffects,
-  spawnDeathEffect, spawnShotEffect, stepEffects,
+  spawnDeathEffect, spawnImpactShake, spawnShotEffect, stepEffects,
 } from "./components/BounceRenderer";
 import BounceControls, { BounceInstructions } from "./components/BounceControls";
 import { BounceAimPredictor, applyPredictedSelf } from "./components/bounceAimPredict";
@@ -199,6 +199,8 @@ export default function BounceGame() {
           y: Number.isFinite(event.y) ? event.y : target?.y,
           color: pColor,
         }, currentMap);
+      } else if (event.type === "shake") {
+        spawnImpactShake(effectsRef.current, event);
       }
     });
     transport.on("bounceMapError", (message) => {

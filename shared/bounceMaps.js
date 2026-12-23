@@ -22,6 +22,7 @@ const MAX_MAP_CODE_LENGTH = 96 * 1024;
 const MAX_SHAPES = 120;
 const MAX_SPAWNS = 16;
 const MAX_VERTICES = 16;
+const BOUNCE_MAP_PAGE_SIZE = 7;
 const DEFAULT_GRAVITY = 620;
 
 function isSavedMapId(id) {
@@ -1134,6 +1135,7 @@ module.exports = {
   MAX_SHAPES,
   MAX_SPAWNS,
   MAX_VERTICES,
+  BOUNCE_MAP_PAGE_SIZE,
   DEFAULT_GRAVITY,
   isSavedMapId,
   playerRadius,

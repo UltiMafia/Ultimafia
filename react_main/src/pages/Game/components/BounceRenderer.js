@@ -2,6 +2,7 @@ import { DISPLAY_SCALE, TEAM_COLORS, getShapeTransform, playerRadius } from "sha
 import defaultAvatarUrl from "images/avatar.webp";
 import { editorHandles } from "./bounceEditor";
 import { interpolateJoints } from "./bounceInterpolation";
+import { bonkShakeOffset, SHAKE_TOTAL_SECONDS } from "./bounceShake";
 
 const TAU = 2 * Math.PI;
 const BONK_GOLD = "#ffd43b";
@@ -12,8 +13,14 @@ const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const lerp = (a, b, t) => a + (b - a) * t;
 const lerpAngle = (a, b, t) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t;
 
+const emptyImpactShake = () => ({ x: 0, y: 0, age: 0, active: false });
+
 export function createEffects() {
-  return { bursts: [], shake: { time: 0, duration: 0, power: 0, x: 0, y: 0 } };
+  return {
+    bursts: [],
+    shake: { time: 0, duration: 0, power: 0, x: 0, y: 0 },
+    impactShake: emptyImpactShake(),
+  };
 }
 
 export function clearEffects(effects) {
@@ -25,10 +32,23 @@ export function clearEffects(effects) {
   effects.shake.power = 0;
   effects.shake.x = 0;
   effects.shake.y = 0;
+  effects.impactShake = emptyImpactShake();
 }
 
 export function hasActiveEffects(effects) {
-  return Boolean(effects && (effects.bursts.length > 0 || effects.shake.time > 0));
+  return Boolean(effects && (
+    effects.bursts.length > 0 ||
+    effects.shake.time > 0 ||
+    effects.impactShake?.active
+  ));
+}
+
+export function spawnImpactShake(effects, event) {
+  if (!effects || !event) return;
+  const x = Number(event.x);
+  const y = Number(event.y);
+  if (!Number.isFinite(x) || !Number.isFinite(y) || Math.hypot(x, y) < 0.1) return;
+  effects.impactShake = { x, y, age: 0, active: true };
 }
 
 function addShake(effects, power, duration) {
@@ -186,6 +206,12 @@ export function stepEffects(effects, rawDt) {
   } else {
     effects.shake.x = 0;
     effects.shake.y = 0;
+  }
+  if (effects.impactShake?.active) {
+    effects.impactShake.age += dt;
+    if (effects.impactShake.age >= SHAKE_TOTAL_SECONDS) {
+      effects.impactShake.active = false;
+    }
   }
   for (let i = effects.bursts.length - 1; i >= 0; i--) {
     const burst = effects.bursts[i];
@@ -1001,9 +1027,22 @@ function drawResult(ctx, map, snapshot, selfId, unit, age) {
 // Return whether the overlay needs another frame even on a frozen snapshot.
 export function drawScene(ctx, map, snapshot, { selfId, unit = 1, avatarUrls, onAvatarLoad, effects, now = performance.now() } = {}) {
   ctx.save();
+  let shakeX = 0;
+  let shakeY = 0;
   if (effects && effects.shake.time > 0) {
-    ctx.translate(effects.shake.x, effects.shake.y);
+    shakeX += effects.shake.x;
+    shakeY += effects.shake.y;
   }
+  if (effects?.impactShake?.active) {
+    const impact = bonkShakeOffset(
+      effects.impactShake.x,
+      effects.impactShake.y,
+      effects.impactShake.age
+    );
+    shakeX += impact.x;
+    shakeY += impact.y;
+  }
+  if (shakeX || shakeY) ctx.translate(shakeX, shakeY);
   const players = snapshot.players.filter((player) => player.alive);
   const scale = BONK_SCALE;
   const teamsEnabled = Boolean(snapshot.teamsEnabled);

@@ -3,7 +3,7 @@ import { Link, useLocation } from "react-router-dom";
 import axios from "axios";
 import {
   Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle,
-  IconButton, Stack, TextField, Tooltip, Typography,
+  IconButton, Paper, Stack, TextField, Tooltip, Typography,
 } from "@mui/material";
 import UiIcon from "components/ui/UiIcon";
 import { UserContext } from "Contexts";
@@ -101,7 +101,8 @@ export default function BounceMaps() {
   }
 
   return (
-    <Stack spacing={2} className="bounce-map-page">
+    <Paper className="bounce-map-page" sx={{ p: { xs: 2, sm: 2.5 } }}>
+      <Stack spacing={2}>
       <div className="bounce-editor-header">
         <Typography variant="h2">Bounce Maps</Typography>
         <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
@@ -144,6 +145,7 @@ export default function BounceMaps() {
         </DialogContent>
         <DialogActions><Button onClick={() => setShare("")}>Close</Button></DialogActions>
       </Dialog>
-    </Stack>
+      </Stack>
+    </Paper>
   );
 }

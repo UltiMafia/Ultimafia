@@ -793,6 +793,59 @@ describe("Games/Bounce", function () {
       world.dispose();
     });
 
+    it("emits bonk-style impact shake for fast heavy collisions and stays quiet at rest", function () {
+      const runtime = (players, heavy) => {
+        const map = flatMap({
+          spawns: [{ x: 300, y: 300 }, { x: 900, y: 300 }],
+          shapes: [{ id: "floor", type: "rect", x: 600, y: 760, width: 1100, height: 32, bounce: 0, friction: 0.5 }],
+        });
+        const world = makeWorld({ map, players, roundsToWin: 1 });
+        putDiscAtDisplay(world, "a", 590, 250);
+        putDiscAtDisplay(world, "b", 610, 250);
+        const a = world.discs[world.getPlayer("a").numericId];
+        const b = world.discs[world.getPlayer("b").numericId];
+        a.xv = 10;
+        b.xv = -10;
+        if (heavy) {
+          world.setInput("a", { heavy: true });
+          world.setInput("b", { heavy: true });
+        }
+        const events = [];
+        for (let i = 0; i < 12; i++) {
+          world.step(1 / 30);
+          events.push(...world.drainEvents().filter((event) => event.type === "shake"));
+        }
+        world.dispose();
+        return events;
+      };
+      const heavyEvents = runtime([
+        { id: "a", name: "A" }, { id: "b", name: "B" },
+      ], true);
+      const normalEvents = runtime([
+        { id: "a", name: "A" }, { id: "b", name: "B" },
+      ], false);
+      expect(heavyEvents.length).to.be.greaterThan(0);
+      expect(normalEvents.length).to.be.greaterThan(0);
+      const magnitude = (events) => Math.max(...events.map((event) => Math.hypot(event.x, event.y)));
+      expect(magnitude(heavyEvents)).to.be.greaterThan(magnitude(normalEvents));
+      expect(heavyEvents.every((event) => Number.isFinite(event.x) && Number.isFinite(event.y))).to.equal(true);
+
+      const airborneMap = flatMap({
+        spawns: [{ x: 400, y: 560 }, { x: 620, y: 560 }],
+        shapes: [{ id: "floor", type: "rect", x: 600, y: 760, width: 1100, height: 32, bounce: 0, friction: 0.5 }],
+      });
+      const airborne = makeWorld({ map: airborneMap, players: [{ id: "a", name: "A" }, { id: "b", name: "B" }], roundsToWin: 1 });
+      putDiscAtDisplay(airborne, "a", 400, 100);
+      putDiscAtDisplay(airborne, "b", 620, 100);
+      let airborneShakes = 0;
+      for (let i = 0; i < 3; i++) {
+        airborne.step(1 / 30);
+        airborneShakes += airborne.drainEvents().filter((event) => event.type === "shake").length;
+      }
+      expect(airborneShakes).to.equal(0);
+      airborne.dispose();
+    });
+
     it("supports team spawn dealing, team collision immunity and team match scoring", function () {
       const map = flatMap({
         spawns: [

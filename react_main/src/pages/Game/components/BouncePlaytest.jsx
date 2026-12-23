@@ -9,7 +9,7 @@ import BounceControls, { BounceInstructions } from "./BounceControls";
 import {
   drawScene, interpolateSnapshots, getAvatarColor,
   createEffects, clearEffects,
-  spawnDeathEffect, spawnShotEffect, stepEffects,
+  spawnDeathEffect, spawnImpactShake, spawnShotEffect, stepEffects,
 } from "./BounceRenderer";
 import { BounceAimPredictor, applyPredictedSelf } from "./bounceAimPredict";
 
@@ -111,6 +111,8 @@ export default function BouncePlaytest({ map, initialMode, initialTeams = 0, act
                 ...event,
                 color: getAvatarColor(avatarUrls?.[event.playerId], event.name),
               }, map);
+            } else if (event.type === "shake") {
+              spawnImpactShake(effects, event);
             }
           }
           if (currSnap.round !== prevSnap.round) {

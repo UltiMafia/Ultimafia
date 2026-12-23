@@ -698,6 +698,15 @@ class BounceWorld {
       this.nativeMode === "ar" || this.nativeMode === "ard"
         ? result.projectiles || []
         : [];
+    const shakeX = (result.shake?.x || 0) * DISPLAY_SCALE;
+    const shakeY = (result.shake?.y || 0) * DISPLAY_SCALE;
+    if (Math.hypot(shakeX, shakeY) >= 0.1) {
+      this.events.push({
+        type: "shake",
+        x: round2(shakeX),
+        y: round2(shakeY),
+      });
+    }
 
     // Native death records preserve the pre-elimination pose.
     const deathByNumericId = new Map();
