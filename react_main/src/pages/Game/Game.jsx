@@ -57,6 +57,7 @@ import ConnectFourGame from "./ConnectFourGame";
 import BattleshipGame from "./BattleshipGame";
 import SpotItGame from "./SpotItGame";
 import ChessGame from "./ChessGame";
+import BounceGame from "./BounceGame";
 import { GameContext, SiteInfoContext, UserContext } from "Contexts";
 import { mobileInfoTabSx } from "./mobileInfoTab";
 import Dropdown from "../../components/Dropdown";
@@ -554,6 +555,12 @@ export default function Game(props) {
   // `active` from when they were registered.
   const activeRef = useRef(active);
   activeRef.current = active;
+  // Bounce is a real-time keyboard game: never steal WASD/arrow keys into the
+  // chat box during a live match. Clicking chat (or Escape from it) still
+  // focuses/blurs it through the game's own handlers.
+  const bounceLiveRef = useRef(false);
+  bounceLiveRef.current =
+    gameType === "Bounce" && !finished && history.currentState >= 0;
   const connectionRequests = useRef(new LatestRequest());
   const registeredSocketRef = useRef(null);
   useEffect(() => () => connectionRequests.current.invalidate(), []);
@@ -847,6 +854,28 @@ export default function Game(props) {
     // leave dialog stays closed. The chat box has no Escape handler of its
     // own, so this is the one place Escape is handled.
     function handleKeyDown(e) {
+      if (bounceLiveRef.current && e.key === "Escape" &&
+          e.target?.id === "speechInput" && !replyTargetRef.current) {
+        e.preventDefault();
+        e.target.blur();
+        document.querySelector(".bounce-canvas")?.focus?.({ preventScroll: true });
+        return;
+      }
+      if (bounceLiveRef.current && e.key === "Enter" &&
+          !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey &&
+          !e.isComposing && !e.repeat &&
+          !e.target?.isContentEditable &&
+          !e.target?.closest?.("input, textarea, select, button, a, [role=combobox], [role=slider], [role=menu], [role=listbox], [role=dialog]")) {
+        const visibleModal = Array.from(document.querySelectorAll(".MuiModal-root")).some(
+          (el) => el.getClientRects().length && getComputedStyle(el).visibility !== "hidden"
+        );
+        const input = document.getElementById("speechInput");
+        if (!visibleModal && input && !input.disabled && input.getClientRects().length) {
+          e.preventDefault();
+          input.focus();
+          return;
+        }
+      }
       handleGameEscape(e, {
         replyPending: Boolean(replyTargetRef.current),
         cancelReply: () => setReplyTarget(null),
@@ -1137,6 +1166,7 @@ export default function Game(props) {
 
       function onKeydown(e) {
         if (!activeRef.current) return;
+        if (bounceLiveRef.current) return;
         redirectTypingToChat(e);
       }
 
@@ -1172,6 +1202,9 @@ export default function Game(props) {
 
           setOptions({
             lobby: data.lobby,
+            // Reviews have no live bounceInit packet. Keep the played
+            // layout here even if its library entry has since changed.
+            ...(data.type === "Bounce" && { gameTypeOptions: JSON.parse(data.gameTypeOptions || "{}") }),
             ranked: data.ranked,
             competitive: data.competitive,
             spectating: data.spectating,
@@ -2180,6 +2213,7 @@ export default function Game(props) {
               {gameType === "Spot It" && <SpotItGame />}
               {gameType === "Battleship" && <BattleshipGame />}
               {gameType === "Chess" && <ChessGame />}
+              {gameType === "Bounce" && <BounceGame />}
             </RosterTypingProvider>
           </Box>
         </Stack>
@@ -4972,6 +5006,20 @@ function SpeechInput(props) {
     if (e.key !== "Tab" || e.shiftKey) completionRef.current = null;
     if (isSpeakCooldownActive) return;
 
+    const bounceLive =
+      game.gameType === "Bounce" && !game.finished && game.history.currentState >= 0;
+    const returnFocusToBounce = (target) => {
+      if (!bounceLive) return;
+      target?.blur?.();
+      document.querySelector(".bounce-canvas")?.focus?.({ preventScroll: true });
+    };
+
+    if (e.key === "Enter" && !e.shiftKey && bounceLive && !speechInput.length) {
+      e.preventDefault();
+      returnFocusToBounce(e.target);
+      return;
+    }
+
     if (e.key === "Enter" && selTab && speechInput.length) {
       setLastTyped(0);
       if (replyTarget?.deliveryMeetingId != null &&
@@ -5050,6 +5098,10 @@ function SpeechInput(props) {
         if (isCommand) {
           setSpeechInput("");
         }
+      }
+      if (!e.shiftKey && bounceLive) {
+        e.preventDefault();
+        returnFocusToBounce(e.target);
       }
     } else if (e.key === "Tab" && !e.shiftKey) {
       // Tab completes a name; Shift+Tab leaves the chat box as usual (back

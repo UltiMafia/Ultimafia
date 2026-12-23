@@ -384,7 +384,11 @@ export default function CreateSetup(props) {
           ),
           closed: false,
         }
-      : { roles: [{}], roleGroupSizes: [1], closed: false }
+      : {
+          roles: [props.initialRoles ? { ...props.initialRoles } : {}],
+          roleGroupSizes: [1],
+          closed: false,
+        }
   );
 
   const [gameSettings, updateGameSettings] = useReducer(

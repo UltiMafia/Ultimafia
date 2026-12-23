@@ -1174,13 +1174,31 @@ async function setGameHost(gameId, hostId) {
   await client.setAsync(`game:${gameId}:hostId`, hostId);
 }
 
-async function setGameSetup(gameId, setupID) {
-  let info = JSON.parse(
-    (await client.getAsync(`game:${gameId}:settings`)) || "{}"
-  );
-  info.setup = setupID;
-  //JSON.stringify(info);
-  await client.setAsync(`game:${gameId}:settings`, JSON.stringify(info));
+// A game belongs to one worker. Serialize its lobby edits so changing a setup
+// and a map together cannot overwrite either half of the saved settings.
+const pendingSettings = new Map();
+async function updateGameSettings(gameId, patch) {
+  const key = `game:${gameId}:settings`;
+  const previous = pendingSettings.get(gameId) || Promise.resolve();
+  const write = previous.catch(() => {}).then(async () => {
+    const settings = await client.getAsync(key);
+    if (!settings) return;
+    await client.setAsync(key, JSON.stringify({ ...JSON.parse(settings), ...patch }), "XX");
+  });
+  pendingSettings.set(gameId, write);
+  try {
+    await write;
+  } finally {
+    if (pendingSettings.get(gameId) === write) pendingSettings.delete(gameId);
+  }
+}
+
+function setGameSetup(gameId, setup) {
+  return updateGameSettings(gameId, { setup });
+}
+
+function setGameTypeOptions(gameId, gameTypeOptions) {
+  return updateGameSettings(gameId, { gameTypeOptions });
 }
 
 async function getOpenGames(gameType) {
@@ -1283,6 +1301,7 @@ async function getOpenGameCountsByLobby({ canSeePrivate } = {}) {
     const settings = JSON.parse(
       (await client.getAsync(`game:${gameId}:settings`)) || "{}"
     );
+    if (!settings.setup) continue;
     if (!canSeePrivate && settings.private) continue;
 
     const lobby = await client.getAsync(`game:${gameId}:lobby`);
@@ -1784,6 +1803,7 @@ module.exports = {
   setGameStatus,
   setGameHost,
   setGameSetup,
+  setGameTypeOptions,
   getOpenGames,
   getOpenPublicGames,
   getInProgressGames,

@@ -561,6 +561,17 @@ export function parseSetupPopover(setup, siteInfo, gameTypeOptions = {}) {
         </InfoSection>
       );
       break;
+    case "Bounce":
+      if (!hasGameTypeOptions) break;
+      result.push(
+        <InfoSection title="Bounce settings">
+          <InfoRow title="Mode" content={gameTypeOptions.mode} key="mode" />
+          <InfoRow title="Rounds to Win" content={gameTypeOptions.roundsToWin} key="roundsToWin" />
+          <InfoRow title="Round Time" content={`${gameTypeOptions.roundTime}s`} key="roundTime" />
+          <InfoRow title="Map" content={gameTypeOptions.mapName} key="mapName" />
+        </InfoSection>
+      );
+      break;
     case "Liars Dice":
       if (!hasGameTypeOptions) break;
       result.push(
@@ -1230,6 +1241,31 @@ export function parseGamePopover(game) {
             title="Word Deck"
             content={wordDeckIdDI || "(default)"}
             key="wordDeckId"
+          />
+        </InfoSection>
+      );
+      break;
+    case "Bounce":
+      const bounceOptions = game.settings.gameTypeOptions || {};
+      result.push(
+        <InfoSection title="Bounce specific settings">
+          <InfoRow title="Mode" content={bounceOptions.mode} key="mode" />
+          <InfoRow
+            title="Rounds to Win"
+            content={bounceOptions.roundsToWin}
+            key="roundsToWin"
+          />
+          <InfoRow
+            title="Round Time"
+            content={`${bounceOptions.roundTime}s`}
+            key="roundTime"
+          />
+          <InfoRow
+            title="Map"
+            content={`${bounceOptions.mapName || "Classic"} — ${
+              bounceOptions.mapAuthor || "Chaz (bonk.io)"
+            }`}
+            key="mapName"
           />
         </InfoSection>
       );

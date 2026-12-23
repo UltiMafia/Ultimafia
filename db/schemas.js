@@ -436,6 +436,20 @@ var schemas = {
   }),
   AnonymousDeck: anonymousDeck,
   WordDeck: wordDeck,
+  BounceMap: new mongoose.Schema({
+    id: { type: String, unique: true, required: true },
+    creator: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    slot: { type: Number, required: true },
+    name: { type: String, required: true },
+    description: { type: String, default: "" },
+    code: { type: String, required: true },
+    listed: { type: Boolean, default: false },
+    revision: { type: Number, default: 1 },
+    updated: { type: Number, default: Date.now },
+  }, { autoIndex: true })
+    .index({ creator: 1, slot: 1 }, { unique: true })
+    .index({ creator: 1, updated: -1, id: 1 })
+    .index({ listed: 1, updated: -1, id: 1 }),
   CustomEmote: new mongoose.Schema({
     id: { type: String, index: true },
     name: { type: String, index: true },
@@ -806,6 +820,13 @@ var schemas = {
     id: { type: String, index: true },
     roleName: { type: String, index: true },
     alignment: { type: String },
+    voteCount: { type: Number, default: 0 },
+    upVotes: { type: Number, default: 0 },
+    downVotes: { type: Number, default: 0 },
+    controversialScore: { type: Number, default: 0, index: true },
+  }),
+  BounceMapVote: new mongoose.Schema({
+    id: { type: String, index: true, unique: true },
     voteCount: { type: Number, default: 0 },
     upVotes: { type: Number, default: 0 },
     downVotes: { type: Number, default: 0 },

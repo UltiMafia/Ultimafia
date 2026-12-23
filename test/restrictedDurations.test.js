@@ -21,23 +21,23 @@ function durations(gameType, body) {
   return JSON.parse(JSON.stringify(context.stateLengths));
 }
 const settingsSource = block("const settingsChecks =", "module.exports = router;");
-const hostSettingsSource = block("    var settings = settingsChecks[gameType]", "    if (settings.anonymousGame)");
-function mafiaSettings(body) {
+const hostSettingsSource = block("    var settings = await settingsChecks[gameType]", "    if (settings.anonymousGame)");
+async function mafiaSettings(body) {
   const context = {
-    constants, gameType: "Mafia", req: { body }, setup: {},
+    constants, gameType: "Mafia", req: { body }, setup: {}, userId: "test-user",
     errors: { badRequest: (_res, message) => { throw new Error(message); } }, res: {},
   };
-  // The production block has early returns inside its route handler.
-  vm.runInNewContext(settingsSource + durationSource +
-    `(function () { ${hostSettingsSource} this.result = settings; }).call(this);`, context);
+  // The production block uses await and early returns inside its route handler.
+  await vm.runInNewContext(settingsSource + durationSource +
+    `(async function () { ${hostSettingsSource} this.result = settings; }).call(this);`, context);
   return JSON.parse(JSON.stringify(context.result));
 }
 describe("Host duration policy", function () {
-  it("keeps competitive pregame configurable", function () {
-    assert.equal(mafiaSettings({ competitive: true, pregameWaitLength: 4, extendLength: 3 }).pregameWaitLength, 4);
+  it("keeps competitive pregame configurable", async function () {
+    assert.equal((await mafiaSettings({ competitive: true, pregameWaitLength: 4, extendLength: 3 })).pregameWaitLength, 4);
   });
-  it("ignores custom extension length in ranked games", function () {
-    assert.equal(mafiaSettings({ ranked: true, pregameWaitLength: 4, extendLength: 1 }).extendLength,
+  it("ignores custom extension length in ranked games", async function () {
+    assert.equal((await mafiaSettings({ ranked: true, pregameWaitLength: 4, extendLength: 1 })).extendLength,
       constants.competitiveDefaults.Mafia.extendLength);
   });
   for (const [gameType, states] of Object.entries(constants.configurableStates)) {
@@ -59,20 +59,20 @@ describe("Host duration policy", function () {
     });
   }
   for (const mode of ["ranked", "competitive"]) {
-    it(`keeps ${mode} pregame configurable and extension standard`, function () {
-      const actual = mafiaSettings({ [mode]: true, pregameWaitLength: 6, extendLength: 0 });
+    it(`keeps ${mode} pregame configurable and extension standard`, async function () {
+      const actual = await mafiaSettings({ [mode]: true, pregameWaitLength: 6, extendLength: 0 });
       assert.equal(actual.pregameWaitLength, 6);
       assert.equal(actual.extendLength, constants.competitiveDefaults.Mafia.extendLength);
     });
-    it(`retains pregame range validation in ${mode}`, function () {
+    it(`retains pregame range validation in ${mode}`, async function () {
       for (const pregameWaitLength of [0, 7]) {
-        assert.throws(() => mafiaSettings({ [mode]: true, pregameWaitLength, extendLength: 3 }),
+        await assert.rejects(() => mafiaSettings({ [mode]: true, pregameWaitLength, extendLength: 3 }),
           /Pregame wait length must be between 1 and 6 hours/);
       }
     });
   }
-  it("keeps unrestricted extension and pregame customization", function () {
-    const actual = mafiaSettings({ pregameWaitLength: 5, extendLength: 1 });
+  it("keeps unrestricted extension and pregame customization", async function () {
+    const actual = await mafiaSettings({ pregameWaitLength: 5, extendLength: 1 });
     assert.equal(actual.pregameWaitLength, 5);
     assert.equal(actual.extendLength, 1);
   });

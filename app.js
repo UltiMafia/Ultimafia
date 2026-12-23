@@ -15,6 +15,7 @@ const gameRouter = require("./routes/game");
 const setupRouter = require("./routes/setup");
 const deckRouter = require("./routes/anonymousDeck");
 const wordDeckRouter = require("./routes/wordDeck");
+const bounceMapRouter = require("./routes/bounceMap");
 const roleRouter = require("./routes/roles");
 const achievementsRouter = require("./routes/achievements");
 const userRouter = require("./routes/user");
@@ -111,6 +112,7 @@ apiRouter.use(
 apiRouter.use("/setup", setupRouter);
 apiRouter.use("/deck", deckRouter);
 apiRouter.use("/wordDeck", wordDeckRouter);
+apiRouter.use("/bounceMap", bounceMapRouter);
 apiRouter.use("/roles", roleRouter);
 apiRouter.use("/achievements", achievementsRouter);
 apiRouter.use("/user", userRouter);

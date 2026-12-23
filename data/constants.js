@@ -91,6 +91,7 @@ module.exports = {
     "Spot It",
     "Battleship",
     "Chess",
+    "Bounce",
   ],
   // Game types that remain valid for existing setups/stats but cannot be
   // created or hosted anymore. Acrotopia is covered by Wacky Words' acronym mode.
@@ -129,6 +130,7 @@ module.exports = {
     "Spot It": ["Town"],
     Battleship: ["Town"],
     "Chess": ["Town", "Host"],
+    Bounce: ["Town"],
   },
   startStates: {
     Mafia: ["Night", "Day"],
@@ -147,6 +149,7 @@ module.exports = {
     "Spot It": ["Round"],
     Battleship: ["Place Ships"],
     "Chess": ["Turn"],
+    Bounce: ["Match"],
   },
   // Game types locked to a single player count for release (min === max).
   fixedPlayerTotals: {
@@ -342,6 +345,7 @@ module.exports = {
         default: 1 * 60 * 1000,
       },
     },
+    Bounce: {},
   },
   noQuotes: {},
 
@@ -354,6 +358,7 @@ module.exports = {
   maxFavRoles: 100,
   maxOwnedAnonymousDecks: 10,
   maxOwnedWordDecks: 5,
+  maxOwnedBounceMaps: 100,
   minWordDeckSize: 20,
   maxWordDeckSize: 500,
   maxWordLength: 30,
