@@ -1333,6 +1333,11 @@ describe("Games/Bounce", function () {
         for (let i = 0; i < 100 && !game.started; i++) await sleep(10);
         expect(game.started).to.equal(true);
         expect(game.getStateName()).to.equal("Match");
+        expect(
+          users[0].socket.clientMessages
+            .filter((message) => message.eventName === "state")
+            .at(-1)?.data
+        ).to.include({ id: 0, name: "Match" });
         expect(game.world).to.exist;
         expect(game.world.map.name).to.equal("Lobby Map");
         expect(users[0].socket.clientMessages.filter((message) => message.eventName === "bounceInit")
@@ -1385,6 +1390,11 @@ describe("Games/Bounce", function () {
           await sleep(2);
         }
         expect(game.finished).to.equal(true);
+        expect(
+          users[0].socket.clientMessages
+            .filter((message) => message.eventName === "state")
+            .at(-1)?.data
+        ).to.include({ id: -2, name: "Postgame" });
         const winnersMessage = users[0].socket.clientMessages
           .filter((message) => message.eventName === "winners")
           .pop();
@@ -1392,12 +1402,75 @@ describe("Games/Bounce", function () {
         const final = game.history.states[-2].extraInfo.finalSnapshot;
         expect(final).to.include({ phase: "ended", mode: "Arrows", winnerId: hostPlayer.id });
         expect(final.players.find((p) => p.id === hostPlayer.id).roundWins).to.equal(1);
-        expect(final.shapes).to.have.keys(lobbyMap.shapes.map((shape) => shape.id));
+        expect(Object.keys(final.shapes)).to.deep.equal(
+          game.world.dynamicShapeBindings.map((shape) => shape.shapeId)
+        );
         expect(game.spectatorHistory.states[-2].extraInfo.finalSnapshot).to.deep.equal(final);
         expect(hostPlayer.history.states[-2].extraInfo.finalSnapshot).to.deep.equal(final);
       } finally {
         await game.cancel();
       }
+    });
+
+    it("omits static shapes from snapshots and skips slow clients when broadcasting state", function () {
+      const gang = DEFAULT_MAPS.find((m) => m.id === "gang-grounds-2-billioninjoe");
+      const gangWorld = makeWorld({ map: gang });
+      expect(Object.keys(gangWorld.snapshot().shapes)).to.deep.equal([]);
+      gangWorld.dispose();
+
+      const prisons = DEFAULT_MAPS.find((m) => m.id === "bonk-prisons-gudstrat");
+      const prisonsWorld = makeWorld({ map: prisons });
+      const shapeKeys = Object.keys(prisonsWorld.snapshot().shapes);
+      expect(shapeKeys.length).to.equal(prisonsWorld.dynamicShapeBindings.length);
+      expect(shapeKeys.length).to.be.lessThan(prisons.shapes.length);
+      expect(shapeKeys).to.include("f21");
+      prisonsWorld.dispose();
+
+      const fast = new Socket();
+      const slow = new Socket();
+      slow.bufferedAmount = 128 * 1024;
+      const spec = new Socket();
+      const game = new BounceGame({
+        id: shortid.generate(),
+        settings: {
+          setup: {
+            id: shortid.generate(),
+            name: "Broadcast Test",
+            gameType: "Bounce",
+            total: 2,
+            startState: "Match",
+            roles: [{ "Bouncer:": 2 }],
+            closed: false,
+          },
+          stateLengths: {},
+          pregameCountdownLength: 0,
+        },
+        isTest: true,
+      });
+      const seen = [];
+      const wrap = (label, sock) => {
+        const orig = sock.sendPrepared.bind(sock);
+        sock.sendPrepared = (event, data, msg, opts) => {
+          seen.push({ label, msg });
+          return orig(event, data, msg, opts);
+        };
+      };
+      wrap("fast", fast);
+      wrap("slow", slow);
+      wrap("spec", spec);
+      game.players = [
+        { socket: fast, send: (e, d) => fast.send(e, d) },
+        { socket: slow, send: (e, d) => slow.send(e, d) },
+      ];
+      game.spectators = [{ socket: spec, send: (e, d) => spec.send(e, d) }];
+      game.broadcastBounceState({ t: 1, mode: "Classic", shapes: {}, players: [] });
+      expect(seen).to.have.lengthOf(3);
+      // All recipients receive the exact same pre-serialized string instance.
+      expect(seen[0].msg).to.equal(seen[1].msg);
+      expect(seen[1].msg).to.equal(seen[2].msg);
+      expect(fast.clientMessages).to.have.lengthOf(1);
+      expect(spec.clientMessages).to.have.lengthOf(1);
+      expect(slow.clientMessages).to.have.lengthOf(0);
     });
   });
 });

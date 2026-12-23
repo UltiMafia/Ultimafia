@@ -17,12 +17,16 @@ const {
 const { resolveSelection } = require("../../../modules/bounceMap");
 const redis = require("../../../modules/redis");
 const logger = require("../../../modules/logging")("games");
+const { stringifyMessage } = require("../../../lib/sockets");
 
 const MIN_PLAYERS = 2;
 const MAX_PLAYERS = 8;
 const TICK_MS = 1000 / 30;
 const TICK_DT = 1 / 30;
 const DEFAULT_MAP_ID = "classic-chaz";
+// Drop stale bounceState frames for slow/backgrounded clients instead of
+// letting WebSocket send buffers grow unboundedly at 30 Hz.
+const MAX_STATE_BUFFERED_BYTES = 64 * 1024;
 
 function clampInt(value, min, max, fallback) {
   const number = Math.floor(Number(value));
@@ -147,7 +151,7 @@ module.exports = class BounceGame extends Game {
     this._matchStartedAt = Date.now();
 
     this.broadcast("bounceInit", this.getInitPayload());
-    this.broadcast("bounceState", this.world.snapshot());
+    this.broadcastBounceState(this.world.snapshot());
     // Queue alerts: beginMatch runs inside incrementState, before gotoNextState
     // records the Match state in history, and sendAlert writes to history.
     this.queueAlert(
@@ -166,6 +170,25 @@ module.exports = class BounceGame extends Game {
     this._matchRunning = true;
     this._matchNextTickAt = performance.now() + TICK_MS;
     this._scheduleMatchTick();
+  }
+
+  broadcastBounceState(snapshot) {
+    const serialized = stringifyMessage("bounceState", snapshot);
+    const options = { maxBufferedAmount: MAX_STATE_BUFFERED_BYTES };
+    for (const player of this.players) {
+      if (player.socket?.sendPrepared) {
+        player.socket.sendPrepared("bounceState", snapshot, serialized, options);
+      } else {
+        player.send("bounceState", snapshot);
+      }
+    }
+    for (const spectator of this.spectators) {
+      if (spectator.socket?.sendPrepared) {
+        spectator.socket.sendPrepared("bounceState", snapshot, serialized, options);
+      } else {
+        spectator.send("bounceState", snapshot);
+      }
+    }
   }
 
   _scheduleMatchTick() {
@@ -240,7 +263,7 @@ module.exports = class BounceGame extends Game {
       }
 
       const snapshot = this.world.snapshot();
-      this.broadcast("bounceState", snapshot);
+      this.broadcastBounceState(snapshot);
 
       if (snapshot.phase === "ended" && !this._matchEnded) {
         this._matchEnded = true;

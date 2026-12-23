@@ -159,6 +159,19 @@ class BounceWorld {
       const shape = this.map.shapes[mapShapeIndex];
       return shape && (shape.moving || shape.sink);
     });
+    const rawBodies = this.rawNativeMap.physics?.bodies || [];
+    const rawShapes = this.rawNativeMap.physics?.shapes || [];
+    this.dynamicShapeBindings = this.shapeBindings.filter(({ mapShapeIndex, bodyIndex, shapeIndex }) => {
+      const body = rawBodies[bodyIndex];
+      const shape = rawShapes[shapeIndex];
+      const authored = this.map.shapes[mapShapeIndex];
+      return Boolean(
+        (body?.s && body.s.type !== "s") ||
+        authored?.moving ||
+        authored?.sink ||
+        (shape?.sk && shape.type !== "po")
+      );
+    });
     this.capZones = this.createCapZones();
 
     const roster = Array.isArray(options.players) ? options.players : [];
@@ -577,7 +590,7 @@ class BounceWorld {
     for (const entry of this.physics.ss || []) {
       if (entry) shrinkByShape.set(entry[0], entry[1]);
     }
-    for (const binding of this.shapeBindings) {
+    for (const binding of this.dynamicShapeBindings) {
       const body = bodies[binding.bodyIndex];
       const shape = physicsShapes[binding.shapeIndex];
       if (!body || !shape) continue;
