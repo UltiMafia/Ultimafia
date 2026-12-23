@@ -19,6 +19,7 @@ import CreateConnectFourSetup from "./CreateConnectFourSetup";
 import CreateSpotItSetup from "./CreateSpotItSetup";
 import CreateBattleshipSetup from "./CreateBattleshipSetup";
 import CreateChessSetup from "./CreateChessSetup";
+import CreateBounceSetup from "./CreateBounceSetup";
 
 import { ActiveGameTypes, DisabledGameTypes } from "Constants";
 import GameIcon from "components/GameIcon";
@@ -97,6 +98,8 @@ export default function CreateSetup() {
         return <CreateBattleshipSetup />;
       case "Chess":
         return <CreateChessSetup />;
+      case "Bounce":
+        return <CreateBounceSetup />;
       default:
         setGameType(defaultGameType);
         return null;

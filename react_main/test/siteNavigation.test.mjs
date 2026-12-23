@@ -24,9 +24,12 @@ test("navigation entries have unique ids, paths and icons", () => {
   const links = SITE_NAVIGATION.flatMap((section) => section.links);
   assert.equal(new Set(links.map((link) => link.id)).size, links.length);
   assert.equal(new Set(links.map((link) => link.path)).size, links.length);
+  assert.equal(new Set(links.map((link) => link.icon)).size, links.length);
+  const icons = read("../src/components/ui/hackernoon/icons.css");
   for (const link of links) {
     assert.ok(link.label, `${link.id} should have a label`);
     assert.ok(link.icon, `${link.id} should have an icon`);
+    assert.ok(icons.includes(`--um-icon-${link.icon}:`), `${link.id} should have an SVG mask`);
     assert.match(link.path, /^\//, `${link.id} should have an absolute path`);
   }
 });

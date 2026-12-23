@@ -20,6 +20,7 @@ const ObjectID = mongo.ObjectID;
 const Diff = require("diff");
 const errors = require("../lib/errors");
 const { requestUserObjectId } = require("../modules/devApi/requestUser");
+const { normalizeMode, normalizeTeams, normalizeMap } = require("../shared/bounceMaps");
 
 function canModifySetup(setup) {
   return !setup.ranked && !setup.competitive;
@@ -1693,6 +1694,26 @@ const countChecks = {
 
     return true;
   },
+  Bounce: (roleset, count, total) => {
+    if (total < 2 || total > 8) {
+      return "Bounce requires between 2 and 8 players.";
+    }
+
+    let bouncerCount = 0;
+    for (let role in roleset) {
+      const roleName = role.split(":")[0];
+      if (roleName !== "Bouncer") {
+        return "Bounce only supports the Bouncer role.";
+      }
+      bouncerCount += roleset[role];
+    }
+
+    if (bouncerCount !== total) {
+      return "Bounce requires every player to be a Bouncer.";
+    }
+
+    return true;
+  },
 };
 
 function mafiaSetupHasSpymaster(setup) {
@@ -1793,6 +1814,24 @@ const optionsChecks = {
   },
   Chess: (setup) => {
     return setup;
+  },
+  Bounce: (setup) => {
+    const source = setup.gameSettings || {};
+    const roundsRaw = setup.roundsToWin ?? source.roundsToWin;
+    const rounds = Number(roundsRaw);
+    const roundTimeRaw = setup.roundTime ?? source.roundTime;
+    const roundTime = Number(roundTimeRaw);
+    return {
+      ...setup,
+      mode: normalizeMode(setup.mode ?? source.mode),
+      teams: normalizeTeams(setup.teams ?? source.teams),
+      roundsToWin: Number.isFinite(rounds)
+        ? Math.max(1, Math.min(20, Math.floor(rounds)))
+        : 3,
+      roundTime: Number.isFinite(roundTime)
+        ? Math.max(0, Math.min(900, Math.floor(roundTime)))
+        : 0,
+    };
   },
 };
 

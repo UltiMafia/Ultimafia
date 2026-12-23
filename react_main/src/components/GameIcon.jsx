@@ -18,6 +18,7 @@ export const gamesIcons = {
   "Spot It": require("images/game_icons/SpotIt.png"),
   Battleship: require("images/game_icons/Battleship.png"),
   Chess: require("images/game_icons/Chess.png"),
+  Bounce: require("images/game_icons/Bounce.png"),
 };
 
 export default function GameIcon(props) {

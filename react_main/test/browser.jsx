@@ -10,6 +10,7 @@ import { ProfileSheetProvider, useProfileSheet } from "../src/components/Profile
 import { GameContext, UserContext, SiteInfoContext, UserProvider } from "../src/Contexts";
 import { AppLocationContext, ViewActivityContext, ViewNavigate, useAppLocation, useViewActive, useViewNavigate } from "../src/hooks/useViewActivity";
 import { useHostedGameSession } from "../src/hooks/useHostedGameSession";
+import { StartSpectating, useSpectatorEntry } from "../src/hooks/useSpectatorEntry";
 import { useDismissOnBack } from "../src/hooks/useDismissOnBack";
 import { useGameMembership } from "../src/hooks/useGameMembership";
 import { useGameSessionIdentity } from "../src/hooks/useGameSessionIdentity";
@@ -21,6 +22,7 @@ import LobbyBrowser from "../src/pages/Play/LobbyBrowser/LobbyBrowser";
 import { GameRow } from "../src/pages/Play/LobbyBrowser/GameRow";
 import Game, { GameTypeContext, SettingsMenu, TextMeetingLayout, useSettingsReducer } from "../src/pages/Game/Game";
 import RoleMarkerToggle from "../src/pages/Game/components/RoleMarkerToggle";
+import { DEFAULT_MAPS } from "../src/shared/bounceMaps";
 import Chat from "../src/pages/Chat/Chat";
 import { MediaEmbed } from "../src/pages/User/UserWidgets";
 import { InGameContext } from "../src/Contexts";
@@ -207,6 +209,9 @@ const publicGame = {
 };
 function GameSessionFixture({ delayed = false, loggedIn = true }) {
   const session = useHostedGameSession();
+  const spectatorEntry = useSpectatorEntry(session.hostedGameId);
+  const location = useLocation();
+  const membership = location.state?.requestedMembership;
   const navigate = useNavigate();
   const [gameMounted, setGameMounted] = useState(!delayed);
   const [inGame, setInGame] = useState(null);
@@ -217,9 +222,13 @@ function GameSessionFixture({ delayed = false, loggedIn = true }) {
     <span id="fixture-membership">{inGame || "none"}</span>
     <Link id="fixture-profile" to="/user/fixture-player">Player profile</Link>
     {!session.inGame && <Link id="fixture-return" to="/game/fixture-game">Return</Link>}
-    {!session.inGame && <GameRow small game={{ ...publicGame }} />}
+    {!session.inGame && <StartSpectating.Provider value={spectatorEntry.start}>
+      <GameRow small game={{ ...publicGame }} />
+    </StartSpectating.Provider>}
     {session.hostedGameId && gameMounted && <ViewActivityContext.Provider value={session.inGame}>
       <Game key={session.hostedGameId} gameId={session.hostedGameId}
+        takeSpectatorEntry={spectatorEntry.take}
+        membershipRequest={membership ? { membership, key: location.key } : null}
         joinSearch={session.hostedGameSearch} active={session.inGame} onLeave={session.leaveGameSession} />
     </ViewActivityContext.Provider>}
   </SiteInfoContext.Provider></UserContext.Provider>;
@@ -290,6 +299,11 @@ let deferChatConnect = false;
 const originalAdapter = axios.defaults.adapter;
 axios.defaults.adapter = config => new Promise((resolve, reject) => {
   if (config.url === "/api/user/online") return resolve({data: {}, status: 200, headers: {}, config});
+  // Joining now separately refreshes hearts. Do not count that balance-only
+  // request as the membership response controlled by MembershipFixture.
+  if (config.url === "/api/user/info" && config.cancelToken) {
+    return resolve({ data: { id: "member", goldHearts: 4 }, status: 200, headers: {}, config });
+  }
   if (config.url === '/api/chat/connect' && deferChatConnect) {
     pending.push({url:config.url,config,resolve:data=>resolve({data,status:200,headers:{},config})});
     return;
@@ -378,7 +392,9 @@ async function joinedEscapeGame(type = "Fixture") {
   api.navigate("/game/fixture-game");
   const { native } = await authenticateGame(await nextGameRequest(false), undefined, ignore, type);
   native.message('options:object:' + JSON.stringify({ ranked: false, competitive: false, gameTypeOptions: {} }));
-  if (type === "Mafia") native.message("setup:object:" + JSON.stringify({ ...publicGame.setup, roles: [{}] }));
+  if (type === "Mafia" || type === "Bounce") {
+    native.message("setup:object:" + JSON.stringify({ ...publicGame.setup, gameType: type, roles: [{}] }));
+  }
   native.message('players:object:{}');
   native.message('spectators:object:{}');
   native.message('history:object:' + JSON.stringify({ '-1': { name: 'Pregame', meetings: {}, alerts: [], roles: {}, dead: {}, exorcised: {} } }));
@@ -469,6 +485,67 @@ async function escapeLeaveTests() {
 }
 
 async function tests() {
+  await run("Bounce sends only held buttons from the active Arena and releases on navigation", async () => {
+    const native = await joinedEscapeGame("Bounce");
+    native.message("self:string:one");
+    native.message('players:object:{"one":{"id":"one","name":"Player","userId":"fixture-member"}}');
+    native.message("bounceInit:object:" + JSON.stringify({ mode: "Arrows", map: DEFAULT_MAPS[0] }));
+    native.message('state:object:{"id":0,"name":"Match","extraInfo":{"mode":"Arrows"}}');
+    const arena = () => root.querySelector(".bounce-canvas");
+    const controls = () => root.querySelector(".bounce-touch-special");
+    await until(controls, "match opens the mobile Arena");
+    const input = () => native.sent.map(parseMessage).filter(([event]) => event === "bounceInput")
+      .map(([, data]) => Object.keys(data).filter(key => data[key]).sort().join(","));
+    const key = (type, code) => window.dispatchEvent(
+      new KeyboardEvent(type, { key: code.replace(/^Key/, ""), code, bubbles: true, cancelable: true })
+    );
+    // An inactive retained site dialog can still be in the document.
+    const overlay = document.createElement("div");
+    overlay.className = "MuiModal-root";
+    overlay.hidden = true;
+    document.body.append(overlay);
+    try {
+      key("keydown", "KeyW");
+      assert(input().at(-1) === "up", "W did not control immediately without a canvas click");
+      key("keyup", "KeyW");
+      key("keydown", "KeyZ");
+      key("keydown", "ArrowRight");
+      for (const type of ["pointerdown", "pointermove", "pointerup"]) {
+        arena().dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: 20, clientY: 40 }));
+      }
+      key("keydown", "KeyD");
+      key("keyup", "ArrowRight");
+      assert(input().slice(-2).join("|") === "special|right,special", "pointer or alias changed the held shot");
+      key("keyup", "KeyZ");
+      assert(input().at(-1) === "right", "releasing Draw also released movement");
+      root.querySelector('[data-tutorial="chat-tab"]').click();
+      await until(() => !controls() && input().at(-1) === "", "Chat releases the Arena");
+      key("keydown", "KeyX");
+      key("keyup", "KeyD");
+      assert(input().length === 6, "hidden panel processed input");
+      root.querySelector('[data-tutorial="actions-tab"]').click();
+      await until(controls, "back to Arena");
+      overlay.hidden = false;
+      key("keydown", "KeyZ");
+      assert(input().length === 6, "visible dialog passed keys through to Arena");
+      overlay.hidden = true;
+      key("keydown", "KeyY");
+      assert(input().at(-1) === "special", "alternate Draw binding missing");
+      api.navigate("/user/fixture-player");
+      await until(() => !api.inGame && input().at(-1) === "", "retained game did not release Draw");
+      key("keydown", "ArrowUp");
+      assert(input().length === 8, "inactive game received keys");
+      api.navigate("/game/fixture-game");
+      await until(controls, "return to same match");
+      native.message("isSpectator:boolean:true");
+      await until(() => !controls(), "spectators cannot control the Arena");
+      key("keydown", "ArrowLeft");
+      assert(input().length === 8, "spectator input reached the server");
+      assert(FakeSocket.all.length === 1, "return replaced the game connection");
+    } finally {
+      overlay.remove();
+    }
+  });
   await run("replying to a visible earlier message returns to the current composer", async () => {
     const native = await joinedEscapeGame("Mafia");
     const self = { id: "reply-self", name: "ReplyUser" };
@@ -659,26 +736,28 @@ async function tests() {
     assert(join.spectate === false && join.isBot === true, "site query changed the session's join flags");
   });
 
-  await run("explicit Spectate re-enters the server even for an already retained game", async () => {
-    mountGameSession("/game/fixture-game");
-    await authenticateGame(await nextGameRequest(false));
+  await run("explicit Spectate and Join request the role once over the retained socket", async () => {
+    const native = await joinedEscapeGame("Bounce");
+    const sent = () => native.sent.map(parseMessage).map(([event]) => event)
+      .filter(event => event === "spectate" || event === "takeSeat");
     api.navigate("/play"); await until(() => !api.inGame, "browse from seated game");
     const link = [...root.querySelectorAll("a")].find(el => el.textContent === "Spectate");
     assert(link, "lobby spectator link missing");
-    let documentNavigation;
-    const intercept = event => {
-      if (!link.contains(event.target)) return;
-      // Observe React Router's handling at document bubble, then prevent the
-      // actual reload so this fixture can finish. Production must NOT turn the
-      // membership-changing click into a same-session client-side route change.
-      documentNavigation = { preventedByRouter: event.defaultPrevented, href: link.getAttribute("href") };
-      event.preventDefault();
-    };
-    document.addEventListener("click", intercept);
-    try { link.click(); } finally { document.removeEventListener("click", intercept); }
-    assert(documentNavigation && !documentNavigation.preventedByRouter,
-      "Spectate reused the seated session without asking the server");
-    assert(documentNavigation.href === "/game/fixture-game?spectate=true", "wrong spectator destination");
+    assert(link.getAttribute("href") === "/game/fixture-game?spectate=true", "wrong spectator destination");
+    link.click();
+    await until(() => api.inGame && sent().length === 1, "no spectate request");
+    assert(sent()[0] === "spectate", "wrong spectator action");
+    native.message("isSpectator:boolean:true");
+    await until(() => window.location.search === "?spectate=true", "spectator URL not confirmed");
+    api.navigate("/play"); await until(() => !api.inGame, "browse as spectator");
+    [...root.querySelectorAll("a")].find(el => el.textContent === "Join").click();
+    await until(() => api.inGame && sent().length === 2, "no seat request");
+    native.message("isSpectator:boolean:false");
+    await until(() => window.location.search === "", "seat URL not confirmed");
+    await wait();
+    assert(sent().join() === "spectate,takeSeat", "duplicated membership request");
+    assert(FakeSocket.all.length === 1 && native.readyState === 1, "membership change replaced the socket");
+    assert(pending.every(request => request.handled), "same-game click started another HTTP join");
   });
 
   await run("full public lobbies retain Spectate without exposing restricted games", async () => {
@@ -995,9 +1074,9 @@ async function tests() {
     await until(() => pending.some(p=>p.url.includes('lobby=Sandbox')), 'new lobby request');
     const next = pending.find(p=>p.url.includes('lobby=Sandbox'));
     const game = (id, lobby) => ({id,status:'Finished',lobby,lobbyName:id,endTime:Date.now(),type:'Mafia',broken:true,setup:{id:'fixture',name:id,gameType:'Mafia',roles:'[{}]',total:1,closed:false}});
-    next.resolve([game('accepted-new-lobby','Sandbox')]); await wait(100);
+    next.resolve([game('accepted-new-lobby','Sandbox')]);
+    await until(() => root.textContent.includes('accepted-new-lobby'), 'new lobby missing');
     main.resolve([game('obsolete-old-lobby','Main')]); await wait(100);
-    assert(root.textContent.includes('accepted-new-lobby'),'new lobby missing');
     assert(!root.textContent.includes('obsolete-old-lobby'),'old lobby overwrote new');
     const button = root.querySelector('.fa-sync-alt'); button.parentElement.click();
     await until(() => pending.length === 3,'manual refresh');
@@ -1027,11 +1106,18 @@ async function tests() {
     pending[3].resolve([game('page-two',51)]); await wait(80);
     [...root.querySelectorAll('[role=tab]')].find(el=>el.textContent.includes('Sandbox')).click();
     await until(() => pending.length === 5,'lobby switch');
-    pending[4].reject(new Error('simulated failed lobby fetch')); await wait(80);
+    assert(pending[4].url.includes('lobby=Sandbox&last=Infinity&page=1'),'switch inherited old cursor');
+    pending[4].reject(new Error('simulated failed lobby fetch'));
+    const selected = () => root.querySelector('[role=tab][aria-selected=true]')?.textContent;
+    await until(() => selected()?.includes('Main'), 'failure did not restore the displayed lobby');
     root.querySelector('.fa-sync-alt').parentElement.click();
-    await until(() => pending.length === 6,'retry new lobby');
-    assert(pending[5].url.includes('lobby=Sandbox&last=Infinity&page=1'),'new lobby inherited old cursor after failure');
-    pending[5].resolve([]); await wait(80);
+    await until(() => pending.length === 6,'refresh after failed switch');
+    assert(pending[5].url === pending[1].url,'failure replaced the accepted page cursor');
+    pending[5].resolve([game('page-two',51)]); await wait(80);
+    [...root.querySelectorAll('[role=tab]')].find(el=>el.textContent.includes('Sandbox')).click();
+    await until(() => pending.length === 7,'retry new lobby');
+    assert(pending[6].url.includes('lobby=Sandbox&last=Infinity&page=1'),'new lobby inherited old cursor after failure');
+    pending[6].resolve([]); await until(() => !root.textContent.includes('page-two'), 'failed to switch on retry');
   });
 
   await run("Back markers preserve router state and dismiss only the top overlay", async () => {

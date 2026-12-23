@@ -199,6 +199,7 @@ const modifierData = {
   "Secret Dictator": {},
   "Wacky Words": {},
   "Draw It": {},
+  Bounce: {},
   "Liars Dice": {
     Gun: {
       internal: ["Gun"],

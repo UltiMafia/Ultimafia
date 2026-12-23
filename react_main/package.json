@@ -65,6 +65,7 @@
     "test:dm-panel-site:browser": "rsbuild build --config rsbuild.dm-panel-site-test.config.ts && node test/run-dm-panel-site.cjs",
     "test:shared-chat:browser": "rsbuild build --config rsbuild.shared-chat-test.config.ts && node test/run-shared-chat.cjs",
     "test:deck-workflows:browser": "rsbuild build --config rsbuild.deck-workflows-test.config.ts && node test/run-deck-workflows.cjs",
+    "test:bounce:browser": "rsbuild build && node test/run-bounce.cjs",
     "test:reports-mobile:browser": "rsbuild build --config rsbuild.reports-mobile-test.config.ts && node test/run-reports-mobile.cjs",
     "test:shine-overflow:browser": "rsbuild build --config rsbuild.shine-overflow-test.config.ts && node test/run-shine-overflow.cjs",
     "test:role-popover-color:browser": "rsbuild build --config rsbuild.role-popover-color-test.config.ts && node test/run-role-popover-color.cjs",

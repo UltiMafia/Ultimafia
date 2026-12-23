@@ -107,6 +107,22 @@ test("catch-up buffer is bounded, excludes heartbeat and tolerates malformed mes
   assert.equal(parseMessage('event:object:{'), undefined);
 });
 
+test("late Bounce listeners get the latest layout and frame while live listeners get every tick", t => {
+  const {socket, native} = socketFixture(t);
+  const live = [];
+  socket.on("bounceState", value => live.push(value));
+  native.emit("message", {data:"bounceInit:string:old"});
+  native.emit("message", {data:"bounceInit:string:selected"});
+  for (let i = 0; i < 2 * MAX_REPLAY_MESSAGES; i++) {
+    native.emit("message", {data:`bounceState:number:${i}`});
+  }
+  const replay = [];
+  socket.on("bounceInit", value => replay.push(value));
+  socket.on("bounceState", value => replay.push(value));
+  assert.equal(live.length, 2 * MAX_REPLAY_MESSAGES);
+  assert.deepEqual(replay, ["selected", live.at(-1)]);
+});
+
 test("component subscriptions remove only their own handlers, including replay failures", t => {
   const {socket, native} = socketFixture(t);
   const seen = [];

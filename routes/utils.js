@@ -65,8 +65,12 @@ async function verifyPermission(...args) {
 }
 
 function scoreGame(game) {
-  var playerAmt = game.players.length;
-  var total = game.setup.total;
+  var playerAmt = game.players?.length || 0;
+  var total = Number(
+    (typeof game.setup === "object" && game.setup?.total) ||
+    game.settings?.total
+  );
+  if (!Number.isFinite(total) || total <= 0) return 0;
   return playerAmt * (playerAmt / total);
 }
 

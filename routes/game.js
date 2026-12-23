@@ -22,6 +22,8 @@ const FINISHED_DEDUPE_SLACK = 5;
 const axios = require("axios");
 const { devApiEnabled } = require("../modules/devApi/policy");
 const errors = require("../lib/errors");
+const { normalizeMode, normalizeTeams } = require("../shared/bounceMaps");
+const { resolveSelection } = require("../modules/bounceMap");
 
 const isTestingLobby = (lobby) => lobby == constants.testingLobby;
 const canUseTesting = (userId) =>
@@ -240,6 +242,9 @@ router.get("/list", async function (req, res) {
       var openGames = canSeePrivate
         ? await redis.getOpenGames()
         : await redis.getOpenPublicGames();
+      // Old or interrupted lobbies can outlive their setup record. They have
+      // nothing to render, so keep them out of the list and its sort.
+      openGames = openGames.filter((game) => Boolean(game.settings && game.settings.setup));
       openGames.sort((a, b) => {
         return routeUtils.scoreGame(b) - routeUtils.scoreGame(a);
       });
@@ -250,6 +255,7 @@ router.get("/list", async function (req, res) {
       var inProgressGames = canSeePrivate
         ? await redis.getInProgressGames()
         : await redis.getInProgressPublicGames();
+      inProgressGames = inProgressGames.filter((game) => Boolean(game.settings && game.settings.setup));
       inProgressGames.sort((a, b) => b.startTime - a.startTime);
       games = games.concat(inProgressGames);
     }
@@ -354,10 +360,13 @@ router.get("/list", async function (req, res) {
 
       finishedGames = gameListPaging
         .dedupeById(
-          finishedGames.map((game) => ({
-            ...game.toJSON(),
-            status: "Finished",
-          })),
+          finishedGames.map((game) => {
+            const row = game.toJSON();
+            // Map snapshots belong to the game and its authorized review.
+            // The public lobby list also contains private games.
+            if (row.type === "Bounce") delete row.gameTypeOptions;
+            return { ...row, status: "Finished" };
+          }),
           games.map((game) => game.id)
         )
         .slice(0, finishedNeeded);
@@ -805,6 +814,7 @@ router.get("/:id/info", async function (req, res) {
       delete game.port;
     }
 
+    if (game.type === "Bounce") delete game.settings?.gameTypeOptions?.mapCode;
     res.send(game);
   } catch (e) {
     logger.error(e);
@@ -856,6 +866,11 @@ router.post("/host", async function (req, res) {
 
       if (rehostSource && rehostSource.gameType === String(req.body.gameType)) {
         Object.assign(req.body, rehostSource.body);
+        // Carry the exact arena played, even after a library edit or deletion.
+        if (rehostSource.gameType === "Bounce" && rehostSource.body.mapCode) {
+          req.body.mapId = "custom";
+        }
+        if (rehostSource.gameType === "Bounce") delete req.body.mapRevision;
         delete req.body.scheduled;
       } else rehostSource = null;
 
@@ -1109,14 +1124,14 @@ router.post("/host", async function (req, res) {
     // hidden, not cleared.
     const noVeg = Boolean(req.body.noVeg) && !req.body.ranked && !isCompetitive;
 
-    var settings = settingsChecks[gameType](req.body, setup);
-    settings.anonymousGame = Boolean(req.body.anonymousGame);
-    settings.anonymousDeckId = String(req.body.anonymousDeckId);
+    var settings = await settingsChecks[gameType](req.body, setup, userId);
 
     if (typeof settings == "string") {
       errors.badRequest(res, settings);
       return;
     }
+    settings.anonymousGame = Boolean(req.body.anonymousGame);
+    settings.anonymousDeckId = String(req.body.anonymousDeckId);
 
     if (restrictedDurations && gameType === "Mafia") {
       settings.extendLength = constants.competitiveDefaults.Mafia.extendLength;
@@ -1692,6 +1707,29 @@ const settingsChecks = {
   },
   Chess: (settings, setup) => {
     return {};
+  },
+  Bounce: async (settings, setup, userId) => {
+    const mode = normalizeMode(settings.mode || setup.mode);
+    const teams = normalizeTeams(settings.teams ?? setup.teams);
+    if (teams >= 2 && setup && Number(setup.total) < teams) {
+      return `Bounce with ${teams} teams needs a setup with at least ${teams} players.`;
+    }
+    const roundsRaw = Number(settings.roundsToWin ?? setup.roundsToWin ?? 3);
+    const roundsToWin = Number.isFinite(roundsRaw)
+      ? Math.max(1, Math.min(20, Math.floor(roundsRaw)))
+      : 3;
+    const timeRaw = Number(settings.roundTime ?? setup.roundTime ?? 0);
+    const roundTime = Number.isFinite(timeRaw)
+      ? Math.max(0, Math.min(900, Math.floor(timeRaw)))
+      : 0;
+
+    const selection = await resolveSelection({
+      mapId: settings.mapId || setup.mapId || "classic-chaz",
+      mapCode: settings.mapCode || setup.mapCode,
+      revision: settings.mapRevision,
+    }, userId);
+    if (!selection.ok) return selection.error;
+    return { mode, teams, roundsToWin, roundTime, mapId: selection.mapId, mapCode: selection.mapCode };
   },
 };
 
