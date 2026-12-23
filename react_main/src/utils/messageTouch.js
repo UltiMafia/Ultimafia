@@ -19,6 +19,7 @@ export function bindMessageTouch(row, {
 }) {
   let gesture = null;
   let pinTimer;
+  let held = false;
   function stopPin() {
     clearTimer(pinTimer);
     pinTimer = undefined;
@@ -35,6 +36,7 @@ export function bindMessageTouch(row, {
   }
   function start(e) {
     reset();
+    held = false;
     if (e.touches.length !== 1 || !isReplyClick(e, row, {
       selection: getSelection(), getComputedStyle: getStyle,
     })) return;
@@ -44,6 +46,7 @@ export function bindMessageTouch(row, {
       // A held line pins, never also replies if the finger subsequently moves.
       gesture = null;
       pinTimer = undefined;
+      held = true;
       onPin();
     }, 600);
   }
@@ -89,6 +92,10 @@ export function bindMessageTouch(row, {
     row.style.setProperty("--reply-swipe-offset", `${-offset}px`);
   }
   function end(e) {
+    // Lifting the finger after a hold is not a tap. A click here would land on
+    // the backdrop of the menu the hold just opened and close it.
+    if (held && e.cancelable) e.preventDefault();
+    held = false;
     const t = point(e.changedTouches);
     const reply = gesture && gesture.swiping && t && !e.touches.length &&
       gesture.x - t.clientX >= REPLY_DISTANCE &&
