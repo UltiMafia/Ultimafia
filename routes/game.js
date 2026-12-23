@@ -23,6 +23,7 @@ const axios = require("axios");
 const { devApiEnabled } = require("../modules/devApi/policy");
 const errors = require("../lib/errors");
 const { normalizeFingerprint } = require("../modules/fingerprintBan");
+const { prepareFingerprint } = require("../modules/fingerprintRecords");
 const { recordUserEvidence } = require("../modules/userEvidence");
 const { isBlockedIP } = require("../modules/blockedIpRange");
 const {
@@ -465,7 +466,7 @@ async function hostTutorial(res, userId, storyline) {
       lobby: "Main",
       lobbyName: `Tutorial: ${story.title}`,
       private: true,
-      guests: false,
+      guests: true,
       ranked: false,
       competitive: false,
       spectating: false,
@@ -540,14 +541,6 @@ router.post("/tutorial/host", async function (req, res) {
 
     if (!(await routeUtils.verifyPermission(userId, "playGame"))) {
       errors.forbidden(res, "You are unable to play games.");
-      return;
-    }
-
-    const tutorialAccount = await models.User.findOne({ id: userId })
-      .select("guest")
-      .lean();
-    if (tutorialAccount && tutorialAccount.guest) {
-      errors.forbidden(res, "Create an account to host games.");
       return;
     }
 
@@ -627,7 +620,7 @@ async function connectGameRoute(req, res) {
       }
 
       if (currentGameId !== gameId) {
-        if (!guestsAllowedInGame(game)) {
+        if (!isSpectating && !guestsAllowedInGame(game)) {
           res.status(403);
           res.send(
             game.settings.competitive
@@ -637,7 +630,11 @@ async function connectGameRoute(req, res) {
           return;
         }
 
-        if (Number(account.guestGamesPlayed || 0) >= constants.guestGameLimit) {
+        if (
+          !isSpectating &&
+          !game.settings.tutorial &&
+          Number(account.guestGamesPlayed || 0) >= constants.guestGameLimit
+        ) {
           res.status(403);
           res.send(guestLimitMessage());
           return;
@@ -732,7 +729,9 @@ async function connectGameRoute(req, res) {
     const joinFingerprintRaw = parseFingerprintParam(
       req.body?.fingerprint ?? req.query.fingerprint
     );
-    const joinFingerprint = normalizeFingerprint(joinFingerprintRaw);
+    const joinPrepared = prepareFingerprint(joinFingerprintRaw);
+    const joinFingerprint = joinPrepared?.fingerprint || normalizeFingerprint(joinFingerprintRaw);
+    const joinRestrictDigest = joinPrepared?.restrictDigest || null;
     await recordUserEvidence(userId, {
       source: "game",
       ip,
@@ -745,6 +744,7 @@ async function connectGameRoute(req, res) {
     var token = await redis.createAuthToken(userId, {
       ip,
       fingerprint: joinFingerprint,
+      restrictDigest: joinRestrictDigest,
       guest: isGuest,
       gameId,
       joinMode: botMode

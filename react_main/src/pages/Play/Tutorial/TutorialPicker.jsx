@@ -18,6 +18,7 @@ import { useErrorAlert } from "../../../components/Alerts";
 import { PageSkeleton } from "../../../components/Skeletons";
 import { useNavigate } from "react-router-dom";
 import { RoleCount } from "../../../components/Roles";
+import { ensureGuestSession } from "../../../utils/guest";
 
 // Frontier Justice, as played in the tutorial.
 const FJ_ROLES = [
@@ -45,16 +46,28 @@ export default function TutorialPicker() {
       .catch(errorAlert);
   }, []);
 
-  function start(id) {
-    if (!user.loggedIn || user.guest) return;
+  async function start(id) {
+    if (starting) return;
     setStarting(id);
-    axios
-      .post("/api/game/tutorial/host", { storyline: id })
-      .then((res) => navigate(`/game/${res.data}`))
-      .catch((e) => {
-        setStarting(null);
-        errorAlert(e);
-      });
+    try {
+      if (!user.loggedIn) {
+        const created = await ensureGuestSession(user);
+        if (!created.ok) {
+          errorAlert(
+            created.nameError ||
+              created.message ||
+              "Could not start the tutorial. Please try again."
+          );
+          setStarting(null);
+          return;
+        }
+      }
+      const res = await axios.post("/api/game/tutorial/host", { storyline: id });
+      navigate(`/game/${res.data}`);
+    } catch (e) {
+      setStarting(null);
+      errorAlert(e);
+    }
   }
 
   if (!storylines) return <PageSkeleton />;
@@ -121,7 +134,7 @@ export default function TutorialPicker() {
                 <Button
                   variant="contained"
                   fullWidth
-                  disabled={!user.loggedIn || user.guest || !s.available || Boolean(starting)}
+                  disabled={!s.available || Boolean(starting)}
                   onClick={() => start(s.id)}
                   sx={{ minHeight: 44, textTransform: "none", fontSize: "1rem", whiteSpace: "normal" }}
                 >
@@ -132,10 +145,10 @@ export default function TutorialPicker() {
           </Grid2>
         ))}
       </Grid2>
-      {user.guest ? (
-        <Typography variant="body2">Create an account to play the tutorial.</Typography>
-      ) : !user.loggedIn && (
-        <Typography variant="body2">Log in to play the tutorial.</Typography>
+      {!user.loggedIn && (
+        <Typography variant="body2">
+          No account needed to start — pick a role to play.
+        </Typography>
       )}
     </Stack>
   );

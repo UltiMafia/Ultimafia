@@ -23,7 +23,7 @@ const RANKED_SKIP_KEY = "tutorialRankedSkipped";
 
 export function useTutorialPrompt() {
   const user = useContext(UserContext);
-  return Boolean(user && user.loggedIn && !user.guest && user.tutorialPrompt);
+  return Boolean(user && user.loggedIn && user.tutorialPrompt);
 }
 
 export function TutorialLobbyBanner() {

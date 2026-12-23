@@ -14,7 +14,7 @@ const guestPolicy = loadModule("modules/guestPolicy.js", {
 });
 
 describe("guestPolicy", function () {
-  it("allows guests in every ranked and unranked game, never competitive/tutorial/testing", function () {
+  it("allows guests in every ranked and unranked game and tutorials, never competitive/testing", function () {
     expect(guestPolicy.guestsAllowedInGame({ settings: {}, lobby: "Main" })).to.equal(true);
     expect(
       guestPolicy.guestsAllowedInGame({ settings: { ranked: true }, lobby: "Main" })
@@ -24,7 +24,7 @@ describe("guestPolicy", function () {
     ).to.equal(false);
     expect(
       guestPolicy.guestsAllowedInGame({ settings: { tutorial: { storyline: "x" } }, lobby: "Main" })
-    ).to.equal(false);
+    ).to.equal(true);
     expect(
       guestPolicy.guestsAllowedInGame({
         settings: {},

@@ -608,7 +608,7 @@ async function getLeaderBoardStat(field) {
     sortBy[field] = -1;
 
     // Query the top 100 users for a given field
-    const leadingUsers = await models.User.find({ deleted: false, guest: { $ne: true } })
+    const leadingUsers = await models.User.find({ deleted: false })
       .select(
         "id name avatar kudos karma championshipPoints achievementCount winRate dailyChallengesCompleted _id"
       )

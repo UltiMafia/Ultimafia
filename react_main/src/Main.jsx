@@ -76,7 +76,6 @@ import { useIsPhoneDevice } from "./hooks/useIsPhoneDevice";
 import { useSnowstorm } from "./hooks/useSnowstorm";
 import { GuestAuthButtons } from "./components/GuestAuthButtons";
 import FirebaseRedirectHandler from "./components/FirebaseRedirectHandler";
-import { guestAtLimit } from "./utils/guest";
 import { lobbiesFor } from "./constants/lobbies";
 import { visibleSiteNavigation } from "./lib/siteNavigation";
 
@@ -217,12 +216,8 @@ function LandingRedirect({ firstPage }) {
   return <Navigate to={`/play?lobby=${encodeURIComponent(lobby)}`} replace />;
 }
 
-function EntryRedirects({ firstPage, inGame, isUserLoading }) {
-  const user = useContext(UserContext);
+function EntryRedirects({ firstPage, isUserLoading }) {
   const { pathname } = useLocation();
-  if (user.loaded && guestAtLimit(user) && !inGame && pathname !== "/welcome") {
-    return <ViewNavigate to="/welcome" replace />;
-  }
   return pathname === "/" && !isUserLoading
     ? <LandingRedirect firstPage={firstPage} />
     : null;

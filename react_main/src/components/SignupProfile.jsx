@@ -3,6 +3,11 @@ import axios from "axios";
 import { UserContext } from "Contexts";
 import UsernameSetupCard from "./UsernameSetupCard";
 import { isValidUsername, USERNAME_INVALID_MESSAGE } from "shared/username";
+import {
+  normalizeReturnPath,
+  welcomeRedirectTarget,
+  welcomeUrlFor,
+} from "utils/authReturn";
 
 export default function SignupProfile({ signupToken }) {
   const user = useContext(UserContext);
@@ -14,6 +19,10 @@ export default function SignupProfile({ signupToken }) {
   const [created, setCreated] = useState(false);
   const playerName = name.trim();
   const valid = isValidUsername(playerName);
+  const redirectTo = welcomeRedirectTarget(window.location.search, "/play");
+  const redirectParam = normalizeReturnPath(
+    new URLSearchParams(window.location.search).get("redirect")
+  );
 
   useEffect(
     () => () => {
@@ -57,7 +66,7 @@ export default function SignupProfile({ signupToken }) {
       }
     }
     const session = await user.refreshUser();
-    if (!session?.id || session.guest) window.location.replace("/play");
+    if (!session?.id || session.guest) window.location.replace(redirectTo);
   }
 
   return (
@@ -89,7 +98,9 @@ export default function SignupProfile({ signupToken }) {
       onSubmit={submit}
       secondaryLabel={created ? "Continue without picture" : "Back to sign in"}
       onSecondary={() =>
-        window.location.replace(created ? "/play" : "/welcome")
+        window.location.replace(
+          created ? redirectTo : welcomeUrlFor(redirectParam)
+        )
       }
       secondaryDisabled={busy}
     />

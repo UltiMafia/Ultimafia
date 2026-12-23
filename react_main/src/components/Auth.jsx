@@ -27,6 +27,7 @@ import {
 import axios from "axios";
 import { verifyRecaptcha } from "../utils";
 import { collectFingerprint } from "../utils/fingerprint";
+import { currentReturnPath, welcomeUrlFor } from "../utils/authReturn";
 import { useSnackbar } from "../hooks/useSnackbar";
 import { SiteInfoContext, UserContext } from "../Contexts";
 import { Link } from "react-router-dom";
@@ -155,7 +156,12 @@ export const Auth = ({ defaultTab = 0, open, onClose, asDialog = false }) => {
       try {
         const { data } = await axios.post("/api/auth", { idToken, fingerprint });
         if (data.signupToken) {
-          window.location.replace(`/welcome?signup=1#${data.signupToken}`);
+          window.location.replace(
+          `${welcomeUrlFor(
+            currentReturnPath(window.location.pathname, window.location.search),
+            { signup: true }
+          )}#${data.signupToken}`
+        );
           return;
         }
         // Refresh the session in place instead of reloading the document.
@@ -249,7 +255,12 @@ export const Auth = ({ defaultTab = 0, open, onClose, asDialog = false }) => {
       try {
         const { data } = await axios.post("/api/auth", { idToken, fingerprint });
         if (data.signupToken) {
-          window.location.replace(`/welcome?signup=1#${data.signupToken}`);
+          window.location.replace(
+          `${welcomeUrlFor(
+            currentReturnPath(window.location.pathname, window.location.search),
+            { signup: true }
+          )}#${data.signupToken}`
+        );
           return;
         }
         // Refresh the session in place instead of reloading the document.

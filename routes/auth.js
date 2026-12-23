@@ -330,7 +330,7 @@ router.post("/guest", async function (req, res) {
         return;
       }
 
-      const armored = await sharesSignupEvidenceWithArmor({ ip, fingerprint });
+      const armored = await sharesSignupEvidenceWithArmor({ ip, fingerprint, restrictDigest });
       if (!armored) {
         const match = await guestMatchesExistingUser({ ip, fingerprint, restrictDigest });
         if (match === "network") {
@@ -372,7 +372,7 @@ router.post("/guest", async function (req, res) {
             guestCreatedAt: Date.now(),
             joined: Date.now(),
             lastActive: Date.now(),
-            tutorialCompleted: true,
+            tutorialCompleted: false,
             ip: ip ? [ip] : [],
             fingerprints: preparedFingerprint ? [preparedFingerprint.record] : [],
           });
@@ -810,7 +810,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
         guest: true,
         deleted: false,
       })
-        .select("id")
+        .select("id tutorialCompleted tutorialCompletedAt")
         .lean();
       if (sessionGuest) id = null;
     }
@@ -933,7 +933,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       // Recheck each hop separately so an armored network cannot exempt a
       // banned address used at the other step.
       const signupSharesArmor = (address) => sharesSignupEvidenceWithArmor({
-        ip: address, fingerprint: fingerprintMatch,
+        ip: address, fingerprint: fingerprintMatch, restrictDigest,
       });
       const checks = { ip: "no-match", fingerprint: "not-run", blockedRange: ipBlocked ? "match" : "no-match" };
       const recordSignup = (outcome, fp, userId) => recordFingerprintDiagnostic({
@@ -1033,6 +1033,11 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
           // Upgrade the guest account in place so its rating, stats and game
           // history carry over and it never shows up as a linked alt.
           const update = { $set: { ...newAccountFields } };
+          // Older guest rows were created with tutorialCompleted: true even
+          // though they never ran one. Only a real finish sets the marker.
+          if (sessionGuest.tutorialCompleted && !sessionGuest.tutorialCompletedAt) {
+            update.$set.tutorialCompleted = false;
+          }
           if (process.env.NODE_ENV.includes("development")) update.$set.dev = true;
           const addOps = {};
           if (ips.length) addOps.ip = { $each: ips };

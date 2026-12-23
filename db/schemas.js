@@ -296,6 +296,9 @@ var schemas = {
     // Finished a new-user tutorial game (Games/core/tutorial). Only gates a
     // soft prompt; see TUTORIAL_ROLLBACK.md.
     tutorialCompleted: { type: Boolean, default: false },
+    // Set only when a tutorial actually finishes, so an upgrade can tell a
+    // real completion from the old guest-creation default.
+    tutorialCompletedAt: Number,
     referrer: String,
     transactions: [Number],
     skillRating: {

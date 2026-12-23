@@ -7,6 +7,21 @@ const { violationDefinitions } = require("../data/violations");
 
 const ENV = "PLOT_ARMOR_USER_IDS";
 
+function armorComponentFingerprint(
+  canvas = "data:image/png;base64,AA==",
+  userAgent = "armor-agent"
+) {
+  const stable = JSON.stringify({ platform: "Win32", hardwareConcurrency: 8, fonts: ["Arial"], canvas, webgl: null, screenSize: [1920, 1080], navigatorKeyCount: 72 });
+  const unstable = JSON.stringify({ userAgent, timeZone: "UTC", timezoneOffset: 0, language: "en", languages: ["en"] });
+  const hash = (value) => "v2:" + createHash("sha256").update(value).digest("hex");
+  return { platform: "web", stable: hash(stable), unstable: hash(unstable), components: { version: "web-v2", stable, unstable } };
+}
+
+function armorRestrictDigest(reference) {
+  const { inspectComponents } = require("../modules/fingerprintDiagnostics");
+  return inspectComponents(reference.components, reference).restrictDigest;
+}
+
 describe("PLOT_ARMOR_USER_IDS (Plot Armor)", function () {
   const armorPath = require.resolve("../modules/plotArmor");
   let previousArmor, previousEnv;
@@ -81,7 +96,7 @@ describe("PLOT_ARMOR_USER_IDS (Plot Armor)", function () {
     let database, models, modRouter, authRouter, identity;
     const previous = new Map();
     const environment = new Map();
-    const fp = { platform: "web", stable: "armor-device", unstable: "exact" };
+    const fp = armorComponentFingerprint();
 
     function replace(relative, exports) {
       const filename = require.resolve(relative);
@@ -346,8 +361,18 @@ describe("PLOT_ARMOR_USER_IDS (Plot Armor)", function () {
       const sharesDevice = {
         ip: ["203.0.113.50"],
         fingerprints: [
-          { ...fp, unstable: "another-browser" },
-          { platform: partialCandidate.platform, stable: partialCandidate.stable, unstable: partialCandidate.unstable },
+          {
+            platform: fp.platform,
+            stable: fp.stable,
+            unstable: "another-browser",
+            restrictDigest: armorRestrictDigest(fp),
+          },
+          {
+            platform: partialCandidate.platform,
+            stable: partialCandidate.stable,
+            unstable: partialCandidate.unstable,
+            restrictDigest: armorRestrictDigest(partialCandidate),
+          },
         ],
       };
       const sharesNothing = { ip: ["203.0.113.50"], fingerprints: [{ ...fp, stable: "other-device" }] };

@@ -65,7 +65,8 @@ import { NameWithAvatar } from "../User/UserWidgets";
 import { ClientSocket as Socket, subscribeSocketListeners } from "../../Socket";
 import { LatestRequest } from "../../lib/latestRequest.js";
 import { useViewActive, ViewNavigate } from "../../hooks/useViewActivity";
-import { ensureGuestSession, gameConnect, guestAtLimit } from "../../utils/guest";
+import { gameConnect, guestAtLimit, isGuestLimitError } from "../../utils/guest";
+import { welcomeUrlFor } from "../../utils/authReturn";
 import { useSpeechFilterShortcut } from "../../hooks/useSpeechFilterShortcut";
 import { useGameMembership } from "../../hooks/useGameMembership";
 import { useGameSessionIdentity } from "../../hooks/useGameSessionIdentity";
@@ -77,6 +78,7 @@ import SiteLogo from "../../components/SiteLogo";
 import LeaveGameDialog from "../../components/LeaveGameDialog";
 import { SportsmanshipJoinModal } from "../../components/SportsmanshipJoinModal";
 import GuestNamePicker from "../../components/GuestNamePicker";
+import GuestLimitDialog from "../../components/GuestLimitDialog";
 import { useErrorAlert } from "../../components/Alerts";
 import {
   MaxGameMessageLength,
@@ -367,13 +369,17 @@ export default function Game(props) {
   const [reviewAttempt, setReviewAttempt] = useState(0);
   const [gameProblem, setGameProblem] = useState(null);
   const [signInOpen, setSignInOpen] = useState(false);
+  const signInFromGameRef = useRef(false);
   const initialIdentity = useRef(user.id || null);
   const [leave, setLeave] = useState(false);
   const leaveCauseRef = useRef(null);
   const [finished, setFinished] = useState(false);
-  const [signupRedirect, setSignupRedirect] = useState(false);
+  const [signupRedirect, setSignupRedirect] = useState(null);
+  const [guestLimitPromptOpen, setGuestLimitPromptOpen] = useState(false);
   const acceptingGuestRef = useRef(false);
-  const refreshedGuestAfterFinish = useRef(false);
+  const guestPostgameRef = useRef({ started: false, done: false, atLimit: false });
+  const finishedRef = useRef(false);
+  finishedRef.current = finished;
   const guestPromptShownRef = useRef(false);
   const [guestPromptOpen, setGuestPromptOpen] = useState(false);
   const guestNameSuggestionRef = useRef(
@@ -518,7 +524,7 @@ export default function Game(props) {
     !loaded &&
     !leave &&
     active &&
-    initialIdentity.current === null &&
+    (initialIdentity.current === null || signInFromGameRef.current) &&
     Boolean(user.id) &&
     gameIdAt(window.location.pathname) === gameId;
   const sessionIdentityValid = useGameSessionIdentity(() => {
@@ -530,6 +536,19 @@ export default function Game(props) {
     }
     setLeave(true);
   }, acceptingGuestRef.current);
+  useEffect(() => {
+    if (
+      !signInFromGameRef.current ||
+      !user.loaded ||
+      !user.loggedIn ||
+      user.guest ||
+      gameIdAt(window.location.pathname) !== gameId
+    ) {
+      return;
+    }
+    signInFromGameRef.current = false;
+    window.location.reload();
+  }, [user.loaded, user.loggedIn, user.guest, user.id, gameId]);
   useGameMembership(socket, gameId, sessionIdentityValid);
   // Socket handlers are created once and would otherwise capture the value of
   // `active` from when they were registered.
@@ -661,7 +680,10 @@ export default function Game(props) {
   // whose click lands after that gets the existing lobby back and joins it.
   function onRehostClick() {
     if (rehostPending || review) return;
-    if (tutorialGameRef.current && user.guest) return;
+    if (!tutorialGameRef.current && guestAtLimit(user)) {
+      setSignupRedirect(`/game/${gameId}`);
+      return;
+    }
     setRehostPending(true);
 
     // A tutorial is rehosted exactly like Play again: the server closes this
@@ -678,7 +700,11 @@ export default function Game(props) {
         .catch((e) => {
           noLeaveRef.current = false;
           setRehostPending(false);
-          errorAlert(e);
+          if (isGuestLimitError(e)) {
+            setSignupRedirect(`/game/${gameId}`);
+          } else {
+            errorAlert(e);
+          }
         });
       return;
     }
@@ -721,13 +747,21 @@ export default function Game(props) {
         .catch((e) => {
           noLeaveRef.current = false;
           setRehostPending(false);
-          errorAlert(e);
+          if (isGuestLimitError(e)) {
+            setSignupRedirect(`/game/${gameId}`);
+          } else {
+            errorAlert(e);
+          }
         });
     }, 500);
   }
 
   function onJoinRehostClick() {
     if (!rehostInvite) return;
+    if (guestAtLimit(user)) {
+      setSignupRedirect(`/game/${rehostInvite.gameId}`);
+      return;
+    }
 
     // Same leave-then-navigate dance as the Rehost button: leave this
     // postgame lobby first so the new game accepts the join.
@@ -1057,20 +1091,27 @@ export default function Game(props) {
   }, [finished]);
 
   useEffect(() => {
-    if (!finished || !user.guest || refreshedGuestAfterFinish.current) return;
-    refreshedGuestAfterFinish.current = true;
-    let cancelled = false;
-    user.refreshUser().then((session) => {
-      if (cancelled) return;
-      if (guestAtLimit(session)) {
-        user.setInGame((current) => (current === gameId ? null : current));
-        setSignupRedirect(true);
-      } else {
-        endSessionFromServer();
-      }
-    });
-    return () => { cancelled = true; };
-  }, [finished, user.guest]);
+    if (!active || review || !user.guest || leave) return;
+    const postgame = finished || history.currentState === -2;
+    if (!postgame) return;
+    const state = guestPostgameRef.current;
+    if (!state.started) {
+      state.started = true;
+      user.refreshUser().then((session) => {
+        state.done = true;
+        state.atLimit = guestAtLimit(session);
+        if (state.atLimit) {
+          setGuestLimitPromptOpen(true);
+        } else if (finishedRef.current) {
+          endSessionFromServer();
+        }
+      });
+      return;
+    }
+    if (finished && state.done && !state.atLimit) {
+      endSessionFromServer();
+    }
+  }, [active, review, finished, history.currentState, user.guest, leave]);
 
   useEffect(() => {
     // Leave the retained game only after the signup navigation has committed.
@@ -1284,7 +1325,7 @@ export default function Game(props) {
           setReview(true);
           return;
         }
-        if (data.settings?.competitive) {
+        if (data.settings?.competitive && !joinOptionsRef.current.spectate) {
           setGuestPromptOpen(false);
           setGameProblem({
             kind: "sign-in",
@@ -1777,12 +1818,10 @@ export default function Game(props) {
       })
       .catch((e) => {
         if (!request.isCurrent()) return;
-        const message = e?.response?.data;
-        if (
-          typeof message === "string" &&
-          message.includes("Create an account to keep playing")
-        ) {
-          setSignupRedirect(true);
+        if (isGuestLimitError(e)) {
+          setSignupRedirect(
+            `/game/${gameId}${joinOptionsRef.current.spectate ? "?spectate=true" : ""}`
+          );
           user.refreshUser();
           return;
         }
@@ -1920,9 +1959,14 @@ export default function Game(props) {
     setLeave(true);
   }
 
+  function openGameSignIn() {
+    signInFromGameRef.current = true;
+    setSignInOpen(true);
+  }
+
   function signInFromGuestPrompt() {
     setGuestPromptOpen(false);
-    setSignInOpen(true);
+    openGameSignIn();
   }
 
   // Stay on the game URL until the reload above; redirecting would lose it.
@@ -1930,7 +1974,9 @@ export default function Game(props) {
   if (leave || !sessionIdentityValid) return props.onLeave ? null : <Navigate to="/play" />;
 
   if (signupRedirect) {
-    return locationGameId === gameId ? <ViewNavigate to="/welcome" replace /> : null;
+    return locationGameId === gameId ? (
+      <ViewNavigate to={welcomeUrlFor(signupRedirect)} replace />
+    ) : null;
   }
 
   const closeSignInDialog = () => {
@@ -1964,7 +2010,7 @@ export default function Game(props) {
     return (
       <GameStatusScreen
         problem={problem}
-        onSignIn={() => setSignInOpen(true)}
+        onSignIn={openGameSignIn}
         onRetry={() => {
           setReviewProblem(null);
           setReviewAttempt((attempt) => attempt + 1);
@@ -1983,7 +2029,7 @@ export default function Game(props) {
     return (
       <GameStatusScreen
         problem={problem}
-        onSignIn={() => setSignInOpen(true)}
+        onSignIn={openGameSignIn}
         onRetry={() => setGameProblem(null)}
         onBrowse={() => navigate("/play")}
       >
@@ -2183,6 +2229,11 @@ export default function Game(props) {
             socket.send("changeSetup", setupId);
             setChangeSetupDialogOpen(false);
           }}
+        />
+        <GuestLimitDialog
+          open={active && guestLimitPromptOpen}
+          onClose={() => setGuestLimitPromptOpen(false)}
+          redirectTo={`/game/${gameId}`}
         />
         </IsPhoneDeviceContext.Provider>
       </GameContext.Provider>

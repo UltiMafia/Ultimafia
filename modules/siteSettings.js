@@ -23,7 +23,18 @@ async function setSiteSetting(key, value, updatedBy) {
 }
 
 async function guestSignupsEnabled() {
-  return (await getSiteSetting(GUEST_SIGNUPS_KEY, true)) !== false;
+  try {
+    const doc = await models.SiteSetting.findOne({ key: GUEST_SIGNUPS_KEY })
+      .select("value -_id")
+      .lean();
+    // Missing setting = enabled (fresh DB), matching the original default.
+    return doc && doc.value !== undefined && doc.value !== null
+      ? doc.value !== false
+      : true;
+  } catch (e) {
+    // Never silently reopen guest creation from a failed settings read.
+    return false;
+  }
 }
 
 async function setGuestSignupsEnabled(enabled, updatedBy) {

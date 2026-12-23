@@ -9,6 +9,7 @@ const Game = require("../Games/types/Mafia/Game");
 const gameLoadBalancer = require("../modules/gameLoadBalancer");
 const routeUtils = require("../routes/utils");
 const router = require("../routes/game");
+const models = require("../db/models");
 const tutorialSetup = require("../Games/core/tutorial/setup");
 
 if (!process.env.GAME_CREATION_TIMEOUT) process.env.GAME_CREATION_TIMEOUT = "20000";
@@ -126,7 +127,30 @@ describe("Tutorial Play again", function () {
     expect(r.statusCode).to.equal(200);
     const info = await redis.getGameInfo(r.body, true);
     expect(info.settings.tutorial).to.deep.equal({ storyline: "journalist" });
+    expect(info.settings.guests).to.equal(true);
     expect(info.players.length).to.equal(tutorialSetup.total);
+  });
+
+  it("lets a guest account host and replay the tutorial", async function () {
+    const guestId = `tutguest${Date.now()}`;
+    await models.User.create({
+      id: guestId,
+      name: `TutorialGuest${Math.floor(1000 + Math.random() * 9000)}`,
+      guest: true,
+      tutorialCompleted: false,
+    });
+    userId = guestId;
+    try {
+      const r = await startTutorial("cop");
+      expect(r.statusCode).to.equal(200);
+      const info = await redis.getGameInfo(r.body, true);
+      expect(info.settings.tutorial).to.deep.equal({ storyline: "cop" });
+      expect(info.settings.guests).to.equal(true);
+      const user = await models.User.findOne({ id: guestId }).lean();
+      expect(user.tutorialCompleted).to.equal(false);
+    } finally {
+      await models.User.deleteOne({ id: guestId });
+    }
   });
 
   it("closes the old tutorial lobby and starts a new one while the player is still in it", async function () {

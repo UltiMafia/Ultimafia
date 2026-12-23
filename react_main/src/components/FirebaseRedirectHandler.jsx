@@ -10,6 +10,7 @@ import {
 import { UserContext } from "../Contexts";
 import { useSnackbar } from "../hooks/useSnackbar";
 import { collectFingerprint } from "../utils/fingerprint";
+import { welcomeUrlFor } from "../utils/authReturn";
 
 // Google/Apple registration uses Firebase's redirect flow and can return to
 // any page (for example /play), not just /welcome. Consume that result once at
@@ -35,7 +36,9 @@ export default function FirebaseRedirectHandler() {
       try {
         const { data } = await axios.post("/api/auth", { idToken, fingerprint });
         if (data.signupToken) {
-          window.location.replace(`/welcome?signup=1#${data.signupToken}`);
+          window.location.replace(
+            `${welcomeUrlFor(location.pathname + location.search, { signup: true })}#${data.signupToken}`
+          );
           return;
         }
         await user.refreshUser();

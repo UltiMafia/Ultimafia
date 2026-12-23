@@ -46,6 +46,7 @@ module.exports = class Player {
     // Connection evidence for the guest-priority seat rule.
     this.connectionIp = user.ip || null;
     this.connectionFingerprint = user.fingerprint || null;
+    this.connectionRestrictDigest = user.restrictDigest || null;
     this.isGuestAccount = !!(user.guest || user.guestId);
     this.name = user.name || nameGen();
     this.game = game;
@@ -1261,6 +1262,7 @@ module.exports = class Player {
       this.user.guestId = user.guestId;
       this.user.ip = user.ip || null;
       this.user.fingerprint = user.fingerprint || null;
+      this.user.restrictDigest = user.restrictDigest || null;
       this.user.dev = user.dev;
     } else {
       this.user = user;
@@ -1269,6 +1271,7 @@ module.exports = class Player {
     this.connectionGuestId = user.guestId;
     this.connectionIp = user.ip || null;
     this.connectionFingerprint = user.fingerprint || null;
+    this.connectionRestrictDigest = user.restrictDigest || null;
     this.isGuestAccount = !!(user.guest || user.guestId);
     if (this.socket !== user.socket) {
       this.stopTyping();

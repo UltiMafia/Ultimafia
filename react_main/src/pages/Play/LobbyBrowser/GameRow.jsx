@@ -25,6 +25,8 @@ import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
 import { getRowColor, getSetupBackgroundColor } from "./gameRowColors.js";
 import StateIcon from "components/StateIcon";
 import { ScheduledCountdown } from "components/ScheduledCountdown";
+import { guestAtLimit } from "../../../utils/guest";
+import { welcomeUrlFor } from "../../../utils/authReturn";
 
 export const GameStatus = (props) => {
   const navigate = useNavigate();
@@ -51,21 +53,28 @@ export const GameStatus = (props) => {
 
   let buttonUrl, buttonText, buttonVariant, buttonColor, buttonDisabled;
   const requiresAccount = props.game.competitive && (!user.loggedIn || user.guest);
+  const guestLimit = guestAtLimit(user);
   let showSpectate = false;
   if (props.game.status === "Open") {
     // The requested role travels in navigation state; the URL only describes
     // the confirmed role. A spectator who clicks Join is seated over the
     // existing socket (or by the new session's role request).
-    buttonUrl = requiresAccount ? "/welcome" : `/game/${props.game.id}`;
+    if (requiresAccount || guestLimit) {
+      buttonUrl = welcomeUrlFor(`/game/${props.game.id}`);
+    } else {
+      buttonUrl = `/game/${props.game.id}`;
+    }
     buttonText = requiresAccount ? "Sign in" : "Join";
     buttonColor = "primary";
     buttonVariant = "contained";
     buttonDisabled = false;
-    showSpectate = !requiresAccount && !!props.game.spectating;
+    showSpectate = !!props.game.spectating;
   } else if (props.game.status === "In Progress") {
     if (props.game.spectating /* || user.perms.canSpectateAny */) {
-      buttonUrl = requiresAccount ? "/welcome" : `/game/${props.game.id}?spectate=true`;
-      buttonText = requiresAccount ? "Sign in" : "Spectate";
+      // Spectating is open to guests and logged-out visitors even in
+      // competitive games; only taking a seat requires an account.
+      buttonUrl = `/game/${props.game.id}?spectate=true`;
+      buttonText = "Spectate";
       buttonColor = "inherit";
       buttonVariant = "contained";
       buttonDisabled = false;

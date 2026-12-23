@@ -56,3 +56,11 @@ export async function gameConnect(gameId, spectate, options = {}) {
 export function guestAtLimit(user) {
   return Boolean(user?.guest && user.guestGamesPlayed >= user.guestLimit);
 }
+
+export function isGuestLimitError(error) {
+  const data = error?.response?.data;
+  return (
+    typeof data === "string" &&
+    data.includes("Create an account to keep playing")
+  );
+}

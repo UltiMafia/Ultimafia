@@ -23,6 +23,11 @@ import { PageSkeleton } from "../../components/Skeletons";
 import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
 import { UserContext } from "Contexts";
 import { guestAtLimit } from "../../utils/guest";
+import {
+  currentReturnPath,
+  welcomeRedirectTarget,
+  welcomeUrlFor,
+} from "../../utils/authReturn";
 
 // localStorage.setItem('firebase:debug', 'true');
 
@@ -37,6 +42,7 @@ export const Welcome = () => {
   const user = useContext(UserContext);
   const signupToken = new URLSearchParams(window.location.search).has("signup")
     ? window.location.hash.slice(1) : null;
+  const redirectTo = welcomeRedirectTarget(window.location.search);
   const [isLoading, setIsLoading] = useState(true);
   const isPhoneDevice = useIsPhoneDevice();
   const snackbarHook = useSnackbar();
@@ -55,7 +61,12 @@ export const Welcome = () => {
           .post("/api/auth", { idToken, fingerprint })
           .then(async ({ data }) => {
             if (data.signupToken) {
-              window.location.replace(`/welcome?signup=1#${data.signupToken}`);
+              window.location.replace(
+                `${welcomeUrlFor(
+                  currentReturnPath(window.location.pathname, window.location.search),
+                  { signup: true }
+                )}#${data.signupToken}`
+              );
               return;
             }
             // Refresh the session in place instead of reloading the document.
@@ -109,7 +120,7 @@ export const Welcome = () => {
   const paddingX = isPhoneDevice ? 1 : 4;
 
   if (user.loggedIn && !user.guest) {
-    return <Navigate to="/play" replace />;
+    return <Navigate to={redirectTo} replace />;
   }
 
   if (signupToken) return <SignupProfile signupToken={signupToken} />;

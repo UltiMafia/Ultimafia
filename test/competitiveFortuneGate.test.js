@@ -129,6 +129,7 @@ function fixture({ points, goldHearts = 4, openPhaseEndedAt = null } = {}) {
     axios: () => { throw new Error("No external notifications allowed"); },
     "../modules/devApi/policy": { devApiEnabled: () => false },
     "../modules/fingerprintBan": { normalizeFingerprint: () => null },
+    "../modules/fingerprintRecords": { prepareFingerprint: () => null },
     "../modules/userEvidence": { recordUserEvidence: async () => null },
     "../modules/blockedIpRange": { isBlockedIP: () => false },
     "../modules/guestPolicy": {

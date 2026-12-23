@@ -1,14 +1,13 @@
 const constants = require("../data/constants");
 const { guestSignupsEnabled } = require("./siteSettings");
 
-// Guests are a mandatory part of every ranked and unranked game, except
-// competitive (account-only) and the private tutorial. The Testing lobby is
+// Guests are a mandatory part of every ranked and unranked game, including
+// tutorials, except competitive (account-only). The Testing lobby is
 // staff-only and never guest-joinable.
 function guestsAllowedInGame(game) {
   if (!game) return false;
   const settings = game.settings || game;
   if (settings.competitive) return false;
-  if (settings.tutorial) return false;
   const lobby = game.lobby || settings.lobby;
   if (lobby && lobby === constants.testingLobby) return false;
   return true;

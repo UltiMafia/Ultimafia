@@ -61,6 +61,12 @@ const skillRating = require("../../modules/skillRating");
 const TutorialController = require("./tutorial/TutorialController");
 const TUTORIAL_DISCONNECT_MS = 5 * 60 * 1000;
 const TUTORIAL_IDLE_MS = 30 * 60 * 1000;
+const RESTRICT_DIGEST_PATTERN = /^v1:[0-9a-f]{64}$/;
+
+function restrictDigestOf(evidence) {
+  const value = evidence && evidence.restrictDigest;
+  return typeof value === "string" && RESTRICT_DIGEST_PATTERN.test(value) ? value : null;
+}
 
 module.exports = class Game {
   constructor(options) {
@@ -390,7 +396,7 @@ module.exports = class Game {
     try {
       await models.User.updateOne(
         { id: this.hostId },
-        { $set: { tutorialCompleted: true } }
+        { $set: { tutorialCompleted: true, tutorialCompletedAt: Date.now() } }
       ).exec();
       await redis.cacheUserInfo(this.hostId, true);
     } catch (e) {
@@ -725,22 +731,30 @@ module.exports = class Game {
     return this.setup;
   }
 
-  // Whether two connections look like the same network or device. Uses the
-  // stable fingerprint components (platform + stable hash) or the exact IP.
+  // Whether two connections look like the same network or device. Device
+  // matching uses the approved restrict fingerprint tier (stable fields minus
+  // canvasDigest, plus language and timezone) via the server-derived digest,
+  // never the canvas-bearing stable hash; network matching uses the exact IP.
   connectionsShareEvidence(a, b) {
     if (!a || !b) return false;
     // Seated players keep the connection evidence on connection*; a joining
-    // User object carries it on ip/fingerprint.
+    // User object carries it on ip/fingerprint/restrictDigest.
     const fpA = a.connectionFingerprint || a.fingerprint;
     const fpB = b.connectionFingerprint || b.fingerprint;
+    const digestA = restrictDigestOf({
+      restrictDigest: a.connectionRestrictDigest || a.restrictDigest,
+    });
+    const digestB = restrictDigestOf({
+      restrictDigest: b.connectionRestrictDigest || b.restrictDigest,
+    });
     if (
       fpA &&
       fpB &&
       fpA.platform &&
       fpB.platform &&
       fpA.platform === fpB.platform &&
-      fpA.stable &&
-      fpA.stable === fpB.stable
+      digestA &&
+      digestA === digestB
     ) {
       return true;
     }
@@ -789,10 +803,21 @@ module.exports = class Game {
       // Plot-Armored dev/QA accounts may join beside test guests on the same
       // local network instead of displacing them.
       if (isArmored(user.id)) return { allowed: true };
-      for (const player of seated) {
-        if (!player.isGuestAccount) continue;
-        if (!this.connectionsShareEvidence(player, user)) continue;
-        await this.demoteGuestToSpectator(player);
+      const matchingGuests = seated.filter(
+        (player) =>
+          player.isGuestAccount &&
+          this.connectionsShareEvidence(player, user)
+      );
+      if (matchingGuests.length > 0) {
+        // Do not displace a guest for an account that cannot actually take a
+        // seat (leave penalty, ranked/competitive lock, etc.).
+        const refusal = await this.seatBlockReason(user);
+        if (refusal) {
+          return { allowed: false, cannotTakeSeat: true, reason: refusal };
+        }
+        for (const player of matchingGuests) {
+          await this.demoteGuestToSpectator(player);
+        }
       }
       return { allowed: true };
     }
@@ -962,7 +987,7 @@ module.exports = class Game {
 
         if (!this.started && !this.starting && this.currentState == -1) {
           const priority = await this.guestSeatPriority(user, false, player);
-          if (!priority.allowed) {
+          if (!priority.allowed && !priority.cannotTakeSeat) {
             await this.demoteGuestToSpectator(player);
             if (player.left) return;
             return;
@@ -1217,7 +1242,7 @@ module.exports = class Game {
   async seatBlockReason(user) {
     if (this.banned[user.id]) return "You are banned from this game.";
 
-    if (user.id && user.guest) {
+    if (user.id && user.guest && !this.isTutorial()) {
       if (this.competitive) {
         return "Competitive games require an account. Sign in to play.";
       }
@@ -1283,7 +1308,6 @@ module.exports = class Game {
       if (
         this._tutorialClosing ||
         this.currentState != -1 ||
-        this.players.length >= this.setup.total ||
         this.banned[user.id]
       ) {
         return null;
@@ -1297,9 +1321,22 @@ module.exports = class Game {
       );
       if (alreadySeated.length) return null;
 
-      // Priority (demoting a displaced guest or refusing a guest beside a
-      // conflicting account) and the seat write happen under the same lock.
-      if (!isBot) {
+      // Real accounts outrank matching guests even in a full pregame lobby:
+      // displace first, then check capacity. If the account cannot actually
+      // take the seat, guestSeatPriority refuses without displacing anyone.
+      if (!isBot && !user.guest) {
+        const priority = await this.guestSeatPriority(user, isBot);
+        if (!priority.allowed) {
+          outcome.refusal = priority.reason;
+          return null;
+        }
+      }
+
+      if (this.players.length >= this.setup.total) return null;
+
+      // Guest joins still refuse conflicts once a seat is open, and never
+      // bypass the capacity check above (a full lobby sends them to spectators).
+      if (!isBot && user.guest) {
         const priority = await this.guestSeatPriority(user, isBot);
         if (!priority.allowed) {
           outcome.refusal = priority.reason;

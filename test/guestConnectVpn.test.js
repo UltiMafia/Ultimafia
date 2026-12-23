@@ -63,6 +63,7 @@ function loadConnectHandler(policy, { account, game, currentGameId = null }) {
     "../modules/guestPolicy": policy,
     "../modules/blockedIpRange": { isBlockedIP: () => false },
     "../modules/fingerprintBan": { normalizeFingerprint: (v) => v },
+    "../modules/fingerprintRecords": { prepareFingerprint: () => null },
     "../modules/userEvidence": { async recordUserEvidence() {} },
     "../lib/errors": {
       notFound(res, msg) {
@@ -197,6 +198,48 @@ describe("Guest connect VPN gate", function () {
     await atLimit.handler(makeReq("209.6.96.65"), limitRes);
     expect(limitRes.statusCode).to.equal(403);
     expect(limitRes.body).to.match(/20 games/);
+  });
+
+  it("lets guests spectate a competitive game and skips the seat limit for spectating", async function () {
+    const policy = makePolicy(async (ip) => ({
+      source: "local",
+      isVpnOrHosting: ip === "138.199.52.194",
+    }));
+
+    const competitiveSpectator = loadConnectHandler(policy, {
+      account: guestAccount,
+      game: { lobby: "Competitive", settings: { competitive: true, spectating: true } },
+    });
+    const competitiveReq = makeReq("209.6.96.65");
+    competitiveReq.query = { spectate: "true" };
+    const competitiveRes = makeRes();
+    await competitiveSpectator.handler(competitiveReq, competitiveRes);
+    expect(competitiveRes.statusCode).to.equal(403);
+    expect(competitiveRes.body).to.match(/block between/i);
+    expect(competitiveRes.body).to.not.match(/Competitive games require an account/);
+
+    const limitedSpectator = loadConnectHandler(policy, {
+      account: { id: "user-1", guest: true, guestGamesPlayed: 20 },
+      game: openGame,
+    });
+    const limitedReq = makeReq("209.6.96.65");
+    limitedReq.query = { spectate: "true" };
+    const limitedRes = makeRes();
+    await limitedSpectator.handler(limitedReq, limitedRes);
+    expect(limitedRes.statusCode).to.equal(403);
+    expect(limitedRes.body).to.match(/block between/i);
+    expect(limitedRes.body).to.not.match(/20 games/);
+
+    const vpnSpectator = loadConnectHandler(policy, {
+      account: guestAccount,
+      game: openGame,
+    });
+    const vpnReq = makeReq("138.199.52.194");
+    vpnReq.query = { spectate: "true" };
+    const vpnRes = makeRes();
+    await vpnSpectator.handler(vpnReq, vpnRes);
+    expect(vpnRes.statusCode).to.equal(403);
+    expect(vpnRes.body).to.match(/VPN or proxy/);
   });
 
   it("does not apply the guest gate to real accounts", async function () {

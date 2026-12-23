@@ -61,6 +61,7 @@ module.exports = class User {
     this.guest = !!props.guest;
     this.ip = props.ip || null;
     this.fingerprint = props.fingerprint || null;
+    this.restrictDigest = props.restrictDigest || null;
     // Game-admission claims from the /connect token; the game worker checks
     // these before accepting a join.
     this.authGameId = props.authGameId || null;

@@ -531,7 +531,6 @@ router.get("/:id/profile", async function (req, res) {
         "skillRating.gamesPlayed": { $gte: MIN_RATED_GAMES },
         deleted: { $ne: true },
         playedGame: true,
-        guest: { $ne: true },
       };
 
       const [totalRatedCount, higherRankCount, lowerRankCount] = await Promise.all([

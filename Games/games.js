@@ -160,6 +160,7 @@ var retiring = false;
             user.guest = !!user.guest;
             user.ip = evidence.ip || null;
             user.fingerprint = evidence.fingerprint || null;
+            user.restrictDigest = typeof evidence.restrictDigest === "string" ? evidence.restrictDigest : null;
             user.authGameId = typeof evidence.gameId === "string" ? evidence.gameId : null;
             user.joinMode = typeof evidence.joinMode === "string" ? evidence.joinMode : null;
             utils.remapCustomEmotes(user, userId);
@@ -223,7 +224,7 @@ var retiring = false;
             if (user.guest && !isBot) {
               const currentGameId = await redis.inGame(user.id);
               const rejoiningSameGame = currentGameId === gameId;
-              if (!rejoiningSameGame && !guestPolicy.guestsAllowedInGame(game)) {
+              if (!rejoiningSameGame && user.joinMode !== "spectate" && !guestPolicy.guestsAllowedInGame(game)) {
                 socket.send(
                   "error",
                   game.settings && game.settings.competitive
@@ -241,6 +242,8 @@ var retiring = false;
                   .lean();
                 if (
                   guestDoc &&
+                  user.joinMode !== "spectate" &&
+                  !game.settings.tutorial &&
                   Number(guestDoc.guestGamesPlayed || 0) >= constants.guestGameLimit
                 ) {
                   socket.send("error", guestPolicy.guestLimitMessage());

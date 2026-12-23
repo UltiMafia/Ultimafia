@@ -25,7 +25,8 @@ import Form from "components/Form";
 import { useForm } from "components/Form";
 import Setup from "components/Setup";
 import UsernameField from "components/UsernameField";
-import { ensureGuestSession } from "../utils/guest";
+import { ensureGuestSession, guestAtLimit, isGuestLimitError } from "../utils/guest";
+import { welcomeUrlFor } from "../utils/authReturn";
 import { isValidUsername, USERNAME_INVALID_MESSAGE } from "shared/username";
 
 import HostMafia from "./gameTypeHostForms/HostMafia";
@@ -177,6 +178,11 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
 
   const onHostGameWrapper = () => {
     if (hosting || !user.loggedIn) return;
+    if (guestAtLimit(user)) {
+      setOpen(false);
+      navigate(welcomeUrlFor(window.location.pathname + window.location.search));
+      return;
+    }
     setHostError("");
     if (!supportsGameType) {
       setHostError("This setup cannot be hosted right now. Please refresh and try again.");
@@ -196,6 +202,11 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
         if (current) navigate(`/game/${res.data}`);
       })
       .catch((error) => {
+        if (isGuestLimitError(error)) {
+          if (request.isCurrent()) setOpen(false);
+          navigate(welcomeUrlFor(window.location.pathname + window.location.search));
+          return;
+        }
         const text = hostErrorText(error);
         // A site alert would cover the Cancel and Host buttons on phones, so it
         // is only for an attempt the dialog can no longer show.

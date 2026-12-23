@@ -17,6 +17,9 @@ function loadGame(overrides = {}) {
     deps,
     {
       "../../modules/logging": () => ({ error() {}, warn() {}, info() {} }),
+      "../../modules/redis": { async joinGame() {}, async leaveGame() {} },
+      "./Player": function () { return { init() {}, send() {} }; },
+      "./botPlayers": { isTestBotPlayer: () => false },
       "../../data/constants": require("../data/constants"),
       "../../routes/utils": {
         async verifyPermission() {
@@ -90,14 +93,35 @@ function player(overrides = {}) {
 describe("Guest seat priority", function () {
   const Game = loadGame();
 
-  it("matches stable device fingerprints and exact IPs only", function () {
+  const DIGEST_A = "v1:" + "a".repeat(64);
+  const DIGEST_B = "v1:" + "b".repeat(64);
+
+  it("matches the restrict fingerprint digest and exact IPs only", function () {
     const fp = { platform: "web", stable: "s1", unstable: "u1" };
+    // Same restrict digest matches even when canvas/user-agent changed the
+    // stable/unstable hashes.
+    expect(
+      Game.prototype.connectionsShareEvidence(
+        { connectionFingerprint: fp, connectionRestrictDigest: DIGEST_A },
+        {
+          connectionFingerprint: { platform: "web", stable: "s2", unstable: "u2" },
+          connectionRestrictDigest: DIGEST_A,
+        }
+      )
+    ).to.equal(true);
+    // Same stable hash is no longer enough when the restrict digest differs.
+    expect(
+      Game.prototype.connectionsShareEvidence(
+        { connectionFingerprint: fp, connectionRestrictDigest: DIGEST_B },
+        { connectionFingerprint: fp, connectionRestrictDigest: DIGEST_A }
+      )
+    ).to.equal(false);
     expect(
       Game.prototype.connectionsShareEvidence(
         { connectionFingerprint: fp },
-        { connectionFingerprint: { ...fp, unstable: "u2" } }
+        { connectionFingerprint: fp }
       )
-    ).to.equal(true);
+    ).to.equal(false);
     expect(
       Game.prototype.connectionsShareEvidence(
         { connectionIp: "1.2.3.4" },
@@ -106,8 +130,8 @@ describe("Guest seat priority", function () {
     ).to.equal(true);
     expect(
       Game.prototype.connectionsShareEvidence(
-        { connectionIp: "1.2.3.4", connectionFingerprint: fp },
-        { connectionIp: "5.6.7.8", connectionFingerprint: { platform: "web", stable: "s2" } }
+        { connectionIp: "1.2.3.4", connectionFingerprint: fp, connectionRestrictDigest: DIGEST_A },
+        { connectionIp: "5.6.7.8", connectionFingerprint: { platform: "web", stable: "s2" }, connectionRestrictDigest: DIGEST_B }
       )
     ).to.equal(false);
     expect(Game.prototype.connectionsShareEvidence({}, { connectionIp: "1.2.3.4" })).to.equal(false);
@@ -131,17 +155,101 @@ describe("Guest seat priority", function () {
       isGuestAccount: true,
       connectionIp: "1.2.3.4",
       connectionFingerprint: fp,
+      connectionRestrictDigest: DIGEST_A,
     });
     const game = makeGame(Game, { players: [guestSeat] });
     const joining = {
       id: "acct",
       guest: false,
       ip: "8.8.8.8",
-      fingerprint: { ...fp, unstable: "u2" },
+      fingerprint: { ...fp, stable: "s-other-canvas", unstable: "u2" },
+      restrictDigest: DIGEST_A,
     };
     const result = await game.guestSeatPriority(joining, false);
     expect(result.allowed).to.equal(true);
     expect(game.demoted).to.deep.equal([guestSeat]);
+  });
+
+  it("does not displace a guest when the joining account cannot take a seat", async function () {
+    const guestSeat = player({
+      id: "g1",
+      isGuestAccount: true,
+      connectionIp: "1.2.3.4",
+      connectionFingerprint: { platform: "web", stable: "s1", unstable: "u1" },
+      connectionRestrictDigest: DIGEST_A,
+    });
+    const game = makeGame(Game, { players: [guestSeat] });
+    game.seatBlockReason = async () =>
+      "You are unable to play games for another 10 minutes due to leaving game(s).";
+    const joining = {
+      id: "acct",
+      guest: false,
+      ip: "8.8.8.8",
+      fingerprint: { platform: "web", stable: "s2", unstable: "u2" },
+      restrictDigest: DIGEST_A,
+    };
+    const result = await game.guestSeatPriority(joining, false);
+    expect(result.allowed).to.equal(false);
+    expect(result.cannotTakeSeat).to.equal(true);
+    expect(game.demoted).to.deep.equal([]);
+  });
+
+  function seatableGame(game) {
+    game.setup = { total: 1 };
+    game._tutorialClosing = false;
+    game.playersGone = {};
+    game.spectatorHintUserIds = { delete() {} };
+    game.joinMutexLock = async () => {};
+    game.joinMutexUnlock = () => {};
+    game.demoteGuestToSpectator = async (guest) => {
+      game.demoted.push(guest);
+      delete game.players[guest.id];
+    };
+    game.pregame = { join() {} };
+    game.sendPlayerJoin = () => {};
+    game.sendAllGameInfo = () => {};
+    game.checkGameStart = () => {};
+    game.Player = function () {
+      return { id: "new", init() {}, send() {} };
+    };
+    return game;
+  }
+
+  it("frees the guest seat in a full lobby before checking capacity", async function () {
+    const guestSeat = player({
+      id: "g1",
+      isGuestAccount: true,
+      connectionIp: "1.2.3.4",
+    });
+    const game = seatableGame(
+      makeGame(Game, { players: [guestSeat] })
+    );
+    const joining = { id: "acct", guest: false, ip: "1.2.3.4", fingerprint: null };
+    const outcome = {};
+    const seated = await Game.prototype.seatPlayer.call(game, joining, false, outcome);
+    expect(seated).to.not.equal(null);
+    expect(outcome.refusal).to.equal(undefined);
+    expect(game.demoted).to.deep.equal([guestSeat]);
+    expect(game.players.length).to.equal(1);
+  });
+
+  it("does not displace a full lobby guest for an account that cannot take the seat", async function () {
+    const guestSeat = player({
+      id: "g1",
+      isGuestAccount: true,
+      connectionIp: "1.2.3.4",
+    });
+    const game = seatableGame(
+      makeGame(Game, { players: [guestSeat] })
+    );
+    game.seatBlockReason = async () => "You are unable to play games for another 10 minutes due to leaving game(s).";
+    const joining = { id: "acct", guest: false, ip: "1.2.3.4", fingerprint: null };
+    const outcome = {};
+    const seated = await Game.prototype.seatPlayer.call(game, joining, false, outcome);
+    expect(seated).to.equal(null);
+    expect(outcome.refusal).to.match(/leaving game/);
+    expect(game.demoted).to.deep.equal([]);
+    expect(game.players.length).to.equal(1);
   });
 
   it("never demotes real accounts sharing an IP with a joining account", async function () {
@@ -154,10 +262,31 @@ describe("Guest seat priority", function () {
   });
 
   it("detects a matching seated player through the ArrayHash player container", function () {
-    const guestSeat = player({ id: "g1", isGuestAccount: true, connectionIp: "1.2.3.4" });
+    const guestSeat = player({
+      id: "g1",
+      isGuestAccount: true,
+      connectionIp: "1.2.3.4",
+      connectionFingerprint: { platform: "web", stable: "s1", unstable: "u1" },
+      connectionRestrictDigest: DIGEST_A,
+    });
     const game = makeGame(Game, { players: [guestSeat] });
     expect(game.hasConflictingSeat({ guest: true, ip: "1.2.3.4", fingerprint: null })).to.equal(true);
-    expect(game.hasConflictingSeat({ guest: true, ip: "5.6.7.8", fingerprint: null })).to.equal(false);
+    expect(
+      game.hasConflictingSeat({
+        guest: true,
+        ip: "5.6.7.8",
+        fingerprint: { platform: "web", stable: "s2", unstable: "u2" },
+        restrictDigest: DIGEST_A,
+      })
+    ).to.equal(true);
+    expect(
+      game.hasConflictingSeat({
+        guest: true,
+        ip: "5.6.7.8",
+        fingerprint: { platform: "web", stable: "s1", unstable: "u1" },
+        restrictDigest: DIGEST_B,
+      })
+    ).to.equal(false);
   });
 
   it("does not seat a guest beside a matching account or guest", async function () {
@@ -172,13 +301,15 @@ describe("Guest seat priority", function () {
       id: "g1",
       isGuestAccount: true,
       connectionFingerprint: { platform: "web", stable: "s1" },
+      connectionRestrictDigest: DIGEST_A,
     });
     const game2 = makeGame(Game, { players: [guestSeat] });
     const secondGuest = {
       id: "g2",
       guest: true,
       ip: "5.5.5.5",
-      fingerprint: { platform: "web", stable: "s1", unstable: "x" },
+      fingerprint: { platform: "web", stable: "s2", unstable: "x" },
+      restrictDigest: DIGEST_A,
     };
     const refused2 = await game2.guestSeatPriority(secondGuest, false);
     expect(refused2.allowed).to.equal(false);

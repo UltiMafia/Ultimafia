@@ -229,7 +229,7 @@ describe("Guest sessions and conversion", function () {
     assert.deepEqual(user.ip, ["198.51.100.40"]);
     assert.equal(user.fingerprints.length, 1);
     assert.equal(user.fingerprints[0].stable, FP.stable);
-    assert.equal(user.tutorialCompleted, true);
+    assert.equal(user.tutorialCompleted, false);
 
     const diagnostic = await models.FingerprintDiagnostic.findOne({
       userId: user.id,
@@ -331,6 +331,25 @@ describe("Guest sessions and conversion", function () {
     assert.deepEqual(JSON.parse(res.body), { guestSignupsDisabled: true });
     assert.equal(req.session.user, undefined);
     assert.equal(await models.User.countDocuments({}), 0);
+  });
+
+  it("keeps existing guests usable when the admin switch disables new sign-ups", async function () {
+    await models.SiteSetting.create({ key: "guestSignups", value: false });
+    await models.User.create({
+      id: "guest-existing",
+      name: "ExistingGuest",
+      guest: true,
+      guestGamesPlayed: 4,
+    });
+    const req = makeReq({
+      body: { fingerprint: FP },
+      session: { user: { id: "guest-existing", csrf: 5 } },
+    });
+    const res = makeRes();
+    await guestHandler(req, res);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.id, "guest-existing");
+    assert.equal(await models.User.countDocuments({ guest: true }), 1);
   });
 
   it("refuses the blocked mobile carrier range", async function () {
@@ -472,6 +491,7 @@ describe("Guest sessions and conversion", function () {
     assert.equal(user.fbUid, "new-uid");
     assert.equal(user.guestGamesPlayed, 11);
     assert.equal(user.skillRating.mu, 31);
+    assert.equal(user.tutorialCompleted, false);
     assert.ok(user.email.includes("new@example.test"));
     assert.ok(
       user.accountClaims.includes("name") && user.accountClaims.includes("fbUid")
@@ -490,6 +510,8 @@ describe("Guest sessions and conversion", function () {
       id: "guest-keep",
       name: "ShadowFox",
       guest: true,
+      tutorialCompleted: true,
+      tutorialCompletedAt: Date.now(),
     });
     const session = { user: { id: "guest-keep", csrf: 123 } };
     const firstReq = makeReq({ body: { idToken: "valid", fingerprint: FP }, session });
@@ -506,6 +528,32 @@ describe("Guest sessions and conversion", function () {
     const user = await models.User.findOne({ id: "guest-keep" }).lean();
     assert.equal(user.guest, false);
     assert.equal(user.name, "shadowfox");
+    assert.equal(user.tutorialCompleted, true);
+  });
+
+  it("does not inherit an old guest's false tutorial completion on upgrade", async function () {
+    await models.User.create({
+      id: "guest-legacy-tutorial",
+      name: "LegacyTutorialGuest",
+      guest: true,
+      tutorialCompleted: true,
+    });
+    const session = { user: { id: "guest-legacy-tutorial", csrf: 321 } };
+    const firstReq = makeReq({ body: { idToken: "valid", fingerprint: FP }, session });
+    const firstRes = makeRes();
+    await authHandler(firstReq, firstRes);
+    assert.equal(firstRes.statusCode, 200);
+    assert.ok(firstRes.body.signupToken);
+    const secondReq = makeReq({
+      body: { signupToken: firstRes.body.signupToken, name: "legacytut" },
+      session: firstReq.session,
+    });
+    const secondRes = makeRes();
+    await authHandler(secondReq, secondRes);
+    assert.equal(secondRes.statusCode, 200);
+    const user = await models.User.findOne({ id: "guest-legacy-tutorial" }).lean();
+    assert.equal(user.guest, false);
+    assert.equal(user.tutorialCompleted, false);
   });
 
   it("signs a guest session into an existing account", async function () {
