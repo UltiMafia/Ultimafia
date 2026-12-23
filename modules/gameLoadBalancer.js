@@ -150,12 +150,12 @@ async function createGame(hostId, gameType, settings) {
   });
 }
 
-async function leaveGame(userId) {
+async function leaveGame(userId, expectedGameId) {
   return new Promise(async (res, rej) => {
     try {
       const gameId = await redis.inGame(userId);
 
-      if (!gameId) {
+      if (!gameId || (expectedGameId != null && gameId !== expectedGameId)) {
         res();
         return;
       }
@@ -163,7 +163,7 @@ async function leaveGame(userId) {
       const port = await redis.getGamePort(gameId);
 
       if (!port) {
-        await redis.leaveGame(userId);
+        await redis.leaveGame(userId, gameId);
         res();
         return;
       }
@@ -191,6 +191,7 @@ async function leaveGame(userId) {
       try {
         servers[port].send("leaveGame", {
           userId: userId,
+          gameId,
           key: process.env.LOAD_BALANCER_KEY,
         });
       } catch (e) {

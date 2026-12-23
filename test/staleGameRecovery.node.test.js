@@ -20,12 +20,45 @@ test("leaving a game without a server port clears persisted membership", async (
     redis: {
       inGame: async () => "missing",
       getGamePort: async () => null,
-      leaveGame: async (id) => cleared.push(id),
+      leaveGame: async (...args) => cleared.push(args),
     },
     logger: { error() {} },
   });
   await leave("stuck");
-  assert.deepEqual(cleared, ["stuck"]);
+  assert.deepEqual(cleared, [["stuck", "missing"]]);
+});
+
+test("a leave request for an old warning does not touch the current game", async () => {
+  const leave = loadFunction("modules/gameLoadBalancer.js", "leaveGame", "cancelGame", {
+    redis: {
+      inGame: async () => "new-game",
+      getGamePort: async () => assert.fail("routed leave for the new game"),
+    },
+    logger: { error() {} },
+  });
+  await leave("member", "old-game");
+});
+
+test("active membership follows the account pointer and excludes postgame before cleanup", async () => {
+  const membership = new Map([["member", "first"]]);
+  const gameStatus = new Map([
+    ["game:first:status", "Open"],
+    ["game:second:status", "In Progress"],
+    ["game:second:gameState", "Day"],
+  ]);
+  const getActiveGameId = loadFunction("modules/redis.js", "getActiveGameId", "hostingScheduled", {
+    inGame: async (id) => membership.get(id),
+    client: { mgetAsync: async (keys) => keys.map(key => gameStatus.get(key)) },
+  });
+
+  assert.equal(await getActiveGameId("guest"), null);
+  assert.equal(await getActiveGameId("member"), "first");
+  membership.set("member", "second");
+  assert.equal(await getActiveGameId("member"), "second");
+  gameStatus.set("game:second:gameState", "Postgame");
+  assert.equal(await getActiveGameId("member"), null);
+  membership.set("member", "missing");
+  assert.equal(await getActiveGameId("member"), null);
 });
 
 test("unresponsive game server rejects and releases the pending leave", async () => {
@@ -71,11 +104,12 @@ test("Break Game repairs orphan pointers across SCAN pages without clearing othe
 
 test("pregame expiry awaits each removal while the player collection changes", async () => {
   const source = fs.readFileSync(path.join(__dirname, "../Games/core/Game.js"), "utf8");
-  const method = source.slice(source.indexOf("  startHostingTimer() {"), source.indexOf("  broadcast(eventName"));
+  const method = source.slice(source.indexOf("  startHostingTimer("), source.indexOf("  getPregameExtensionsLeft()"));
   const timers = [];
   const players = [1, 2, 3];
   const removed = [];
   const game = {
+    id: "expiring",
     players,
     createTimer: (name, delay, callback) => timers.push(callback),
     sendAlert() {},
@@ -85,7 +119,7 @@ test("pregame expiry awaits each removal while the player collection changes", a
       players.splice(players.indexOf(player), 1);
     },
   };
-  vm.runInNewContext(`({${method}})`).startHostingTimer.call(game);
+  vm.runInNewContext(`({${method}})`, { games: { expiring: game } }).startHostingTimer.call(game, 1000);
   timers.shift()();
   await timers.shift()();
   assert.deepEqual(removed, [1, 2, 3]);

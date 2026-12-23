@@ -1708,7 +1708,10 @@ export default function Game(props) {
 
     const started = isSpectating &&
       props.takeSpectatorEntry?.(gameId, user.id, request.signal);
-    const response = started || axios.get(url, { signal: request.signal });
+    const requestOptions = { signal: request.signal };
+    const response = started || (user.id && !isSpectating
+      ? axios.post(url, null, requestOptions)
+      : axios.get(url, requestOptions));
     response
       .then((res) => {
         if (!request.isCurrent()) return;

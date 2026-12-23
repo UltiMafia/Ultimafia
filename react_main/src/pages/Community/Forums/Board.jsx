@@ -184,6 +184,7 @@ export default function Board(props) {
     <div className="board-wrapper">
       <CreateThreadModal
         boardId={boardId}
+        canCreateThread={user.perms.createThread}
         show={showCreateModal}
         setShow={setShowCreateModal}
         threadTitle={newThreadTitle}
@@ -350,7 +351,7 @@ function CreateThreadModal(props) {
 
   const footer = (
     <div className="control">
-      <Button className="post" variant="contained" onClick={onPostThread}>
+      <Button className="post" variant="contained" onClick={onPostThread} disabled={!props.canCreateThread}>
         Post
       </Button>
       <Button className="cancel" variant="text" onClick={onCancel}>
@@ -376,6 +377,7 @@ function CreateThreadModal(props) {
   }
 
   function onPostThread() {
+    if (!props.canCreateThread) return;
     const threadData = {
       board: props.boardId,
       title: props.threadTitle,

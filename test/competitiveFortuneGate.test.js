@@ -29,7 +29,7 @@ const body = {
 };
 
 function fixture({ points, goldHearts = 4, openPhaseEndedAt = null } = {}) {
-  const state = { created: [], games: new Map(), errors: [], authCalls: 0 };
+  const state = { created: [], games: new Map(), errors: [], authCalls: 0, gameId: null, left: [] };
   const setup = {
     id: "fortune-setup",
     name: "Fixture",
@@ -80,7 +80,8 @@ function fixture({ points, goldHearts = 4, openPhaseEndedAt = null } = {}) {
     }),
     getSetCreatingGame: async () => false,
     unsetCreatingGame: async () => {},
-    inGame: async () => null,
+    inGame: async () => state.gameId,
+    getGameState: async (id) => state.games.get(id)?.gameState,
     hostingScheduled: async () => false,
     getOpenGames: async () => [],
     getGameInfo: async (id) => state.games.get(id),
@@ -112,6 +113,12 @@ function fixture({ points, goldHearts = 4, openPhaseEndedAt = null } = {}) {
     "../modules/competitiveTiming": require("../modules/competitiveTiming"),
     "../modules/competitiveFortune": competitiveFortune,
     "../modules/gameLoadBalancer": {
+      leaveGame: async (userId, gameId) => {
+        state.left.push({ userId, gameId });
+        if (state.gameId === gameId) state.gameId = null;
+        state.onLeave?.();
+        await state.finishLeaving;
+      },
       createGame: async (userId, type, settings) => {
         const id = `created-${state.created.length}`;
         state.created.push({ userId, type, settings });
@@ -198,6 +205,69 @@ describe("Competitive fortune gate over HTTP", function () {
       signal: AbortSignal.timeout(5000),
     });
   }
+
+  it("joining another game releases postgame and waits for cleanup before issuing a token", async function () {
+    const fixtureState = fixture({ points: 800 });
+    const { state, redis } = fixtureState;
+    state.games.set("old", { gameState: "Postgame" });
+    state.games.set("next", { type: "Mafia", port: 3010, settings: {} });
+    state.gameId = "old";
+    let leaveStarted;
+    const started = new Promise(resolve => { leaveStarted = resolve; });
+    let finishLeaving;
+    state.finishLeaving = new Promise(resolve => { finishLeaving = resolve; });
+    state.onLeave = leaveStarted;
+    let tokens = 0;
+    redis.createAuthToken = async () => {
+      tokens++;
+      return "token";
+    };
+    const url = await listen(fixtureState);
+    const first = fetch(`${url}/next/connect`, { method: "POST", signal: AbortSignal.timeout(5000) });
+    await started;
+    const second = fetch(`${url}/next/connect`, { method: "POST", signal: AbortSignal.timeout(5000) });
+    try {
+      while (state.authCalls < 2) await new Promise(setImmediate);
+      await new Promise(setImmediate);
+      assert.equal(tokens, 0);
+      assert.deepEqual(state.left, [{ userId: "host", gameId: "old" }]);
+    } finally {
+      finishLeaving();
+    }
+    const responses = await Promise.all([first, second]);
+    assert.deepEqual(responses.map(response => response.status), [200, 200]);
+    assert.equal(tokens, 2);
+  });
+
+  it("reconnecting to postgame or looking up another game as a spectator does not leave it", async function () {
+    const fixtureState = fixture({ points: 800 });
+    const { state } = fixtureState;
+    state.games.set("old", { type: "Mafia", port: 3010, settings: {}, gameState: "Postgame" });
+    state.games.set("next", { type: "Mafia", port: 3010, settings: {} });
+    state.gameId = "old";
+    const url = await listen(fixtureState);
+    assert.equal((await fetch(`${url}/old/connect`, { method: "POST" })).status, 200);
+    assert.equal((await fetch(`${url}/next/connect`)).status, 200);
+    assert.equal((await fetch(`${url}/next/connect?spectate=true`)).status, 200);
+    assert.equal(state.gameId, "old");
+    assert.deepEqual(state.left, []);
+  });
+
+  it("hosting still refuses an unfinished match but releases a finished one", async function () {
+    const fixtureState = fixture({ points: 1000 });
+    const { state } = fixtureState;
+    state.gameId = "old";
+    const oldGame = { gameState: "Day" };
+    state.games.set("old", oldGame);
+    const url = await listen(fixtureState);
+    assert.equal((await host(url, body)).status, 409);
+    assert.deepEqual(state.left, []);
+    oldGame.gameState = "Postgame";
+    const hosted = await host(url, body);
+    assert.equal(hosted.status, 200, hosted.text);
+    assert.deepEqual(state.left, [{ userId: "host", gameId: "old" }]);
+    assert.equal(state.created.length, 1);
+  });
 
   it("publishes the default, then honors a saved value and 0 without restarting the web process", async function () {
     const fixtureState = fixture({ points: -1 });

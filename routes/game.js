@@ -19,6 +19,7 @@ const router = express.Router();
 
 // Extra finished rows fetched per page so a repeated id can be dropped.
 const FINISHED_DEDUPE_SLACK = 5;
+const postgameLeaves = new Map();
 const axios = require("axios");
 const { devApiEnabled } = require("../modules/devApi/policy");
 const errors = require("../lib/errors");
@@ -79,17 +80,56 @@ async function userCanPlayCompetitive(userId) {
   return competitiveFortune.checkFortune(user.points);
 }
 
+async function leavePreviousPostgame(userId, gameId) {
+  let leaving = postgameLeaves.get(userId);
+  if (!leaving && gameId) {
+    leaving = (async () => {
+      if ((await redis.getGameState(gameId)) === "Postgame") {
+        await gameLoadBalancer.leaveGame(userId, gameId);
+      }
+    })().finally(() => postgameLeaves.delete(userId));
+    postgameLeaves.set(userId, leaving);
+  }
+  // A second request can see the seat gone before its permissions are restored.
+  if (leaving) {
+    await leaving;
+    return await redis.inGame(userId);
+  }
+  return gameId;
+}
+
+router.get("/membership", async function (req, res) {
+  res.set("Cache-Control", "no-store");
+  try {
+    const userId = await routeUtils.verifyLoggedIn(req, true);
+    if (!userId) return res.send({ userId: null, gameId: null, perms: {} });
+
+    const [gameId, permissions] = await Promise.all([
+      redis.getActiveGameId(userId),
+      redis.getUserPermissions(userId),
+    ]);
+    res.send({ userId, gameId, perms: permissions?.perms || {} });
+  } catch (e) {
+    logger.error(e);
+    errors.serverError(res, "Could not check game membership.");
+  }
+});
+
 router.post("/leave", async function (req, res) {
   try {
     var userId;
 
-    if (req.body.key == process.env.BOT_KEY) userId = req.body.userId;
+    if (process.env.BOT_KEY && req.body.key === process.env.BOT_KEY) userId = req.body.userId;
     else userId = await routeUtils.verifyLoggedIn(req);
 
+    const expectedGameId = req.body.gameId;
+    if (expectedGameId != null && typeof expectedGameId !== "string") {
+      return errors.badRequest(res, "Invalid game ID.");
+    }
     try {
-      await gameLoadBalancer.leaveGame(userId);
+      await gameLoadBalancer.leaveGame(userId, expectedGameId);
     } catch (e) {
-      await redis.leaveGame(userId);
+      await redis.leaveGame(userId, expectedGameId);
     }
 
     res.sendStatus(200);
@@ -534,7 +574,9 @@ router.post("/tutorial/host", async function (req, res) {
   }
 });
 
-router.get("/:id/connect", async function (req, res) {
+router.route("/:id/connect").get(connectToGame).post(connectToGame);
+
+async function connectToGame(req, res) {
   res.setHeader("Content-Type", "application/json");
   try {
     var gameId = String(req.params.id);
@@ -639,18 +681,21 @@ router.get("/:id/connect", async function (req, res) {
 
     var type = game.type;
     var port = game.port;
-    var token = userId && (await redis.createAuthToken(userId));
 
-    if (type && !isNaN(port))
+    if (type && !isNaN(port)) {
+      if (req.method === "POST" && userId && !isSpectating && !userInThisGame) {
+        await leavePreviousPostgame(userId, currentGameId);
+      }
+      const token = userId && (await redis.createAuthToken(userId));
       res.send({ port, type, token, hostId: game.hostId });
-    else {
+    } else {
       errors.serverError(res, "Could not load game. Please refresh and try again.");
     }
   } catch (e) {
     logger.error(e);
     errors.serverError(res, "Could not load game. Please refresh and try again.");
   }
-});
+}
 
 router.get("/:id/review/data", async function (req, res) {
   res.setHeader("Content-Type", "application/json");
@@ -1195,12 +1240,6 @@ router.post("/host", async function (req, res) {
       return;
     }
 
-    if (!scheduled && (await redis.inGame(userId))) {
-      errors.conflict(res, "You must leave your current game before creating a new one.");
-      redis.unsetCreatingGame(userId);
-      return;
-    }
-
     if (scheduled && (await redis.hostingScheduled(userId))) {
       errors.conflict(res, "You already have a game scheduled.");
       redis.unsetCreatingGame(userId);
@@ -1231,6 +1270,12 @@ router.post("/host", async function (req, res) {
     lobbyName = lobbyName.substring(0, 50);
 
     try {
+      if (!scheduled && (await leavePreviousPostgame(userId, await redis.inGame(userId)))) {
+        errors.conflict(res, "You must leave your current game before creating a new one.");
+        redis.unsetCreatingGame(userId);
+        return;
+      }
+
       var gameId = await gameLoadBalancer.createGame(userId, gameType, {
         setup: setup,
         lobby: lobby,

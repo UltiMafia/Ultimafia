@@ -299,6 +299,10 @@ var retiring = false;
               throw new Error("Not authenticated as server.");
 
             const gameId = await redis.inGame(data.userId);
+            if (data.gameId && gameId !== data.gameId) {
+              socket.send("gameLeft", data.userId);
+              return;
+            }
             const game = games[gameId];
 
             if (!game)
