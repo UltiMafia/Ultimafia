@@ -1,3 +1,4 @@
+import UiIcon from "components/ui/UiIcon";
 import React, { useState, useContext, useRef, useEffect } from "react";
 import axios from "axios";
 
@@ -12,9 +13,6 @@ import { Time, youtubeRegex } from "components/Basic";
 
 import { Popover } from "@mui/material";
 import { Box, IconButton, Stack, Typography } from "@mui/material";
-import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
-import ExpandLessIcon from "@mui/icons-material/ExpandLess";
-import MusicNoteIcon from "@mui/icons-material/MusicNote";
 import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
 import { useProfileSheet } from "components/ProfileSheet";
 import ImageViewer from "components/ImageViewer";
@@ -341,11 +339,11 @@ export function MediaEmbed(props) {
       >
         {isCollapsed ? (
           <Stack direction="row" alignItems="center" spacing={0.5}>
-            <MusicNoteIcon fontSize="small" />
-            <ExpandMoreIcon fontSize="small" />
+            <UiIcon name="music" size={20} />
+            <UiIcon name="chevron-down" size={20} />
           </Stack>
         ) : (
-          <ExpandLessIcon />
+          <UiIcon name="chevron-up" />
         )}
       </IconButton>
     </div>
@@ -598,6 +596,7 @@ export function Avatar(props) {
           style={{
             display: "block",
             position: "absolute",
+            pointerEvents: "none",
             transform: santaProps.transform,
           }}
           src={santaDir}
@@ -856,6 +855,9 @@ export function NameWithAvatar(props) {
               }}
               onClose={handleMiniprofileClose}
               disableScrollLock
+              disableRestoreFocus
+              disableAutoFocus={!openByClick}
+              disableEnforceFocus={!openByClick}
             >
               {userProfile && profileId === id && (
                 <React.Suspense fallback={null}>

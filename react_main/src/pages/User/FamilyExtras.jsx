@@ -18,7 +18,7 @@ import {
 } from "@mui/material";
 import { NameWithAvatar } from "./UserWidgets";
 import { SiteInfoContext, UserContext } from "Contexts";
-import { Icon } from "@iconify/react";
+import CoinIcon from "components/CoinIcon";
 import Sparkline from "components/Sparkline";
 import TradeDialog from "components/TradeDialog";
 import { PageNav } from "components/Nav";
@@ -46,7 +46,7 @@ export function CoinAmount({ amount, variant = "body2", sx = {} }) {
       <Typography component="span" variant={variant}>
         {Number(amount || 0).toFixed(2)}
       </Typography>
-      <Icon icon="lucide:coins" style={{ fontSize: "0.95em" }} />
+      <CoinIcon size="0.95em" />
     </Stack>
   );
 }
@@ -190,7 +190,7 @@ export function FamilyLedger({ familyId, refreshKey }) {
                 >
                   {isNegative ? "-" : "+"}
                   {Math.abs(entry.amount).toFixed(2)}
-                  <Icon icon="lucide:coins" style={{ fontSize: "0.95em" }} />
+                  <CoinIcon size="0.95em" />
                 </Typography>
               </Box>
             </Box>
@@ -377,7 +377,7 @@ export function FamilyPerks({ family, familyId, refreshFamilyTools }) {
                     size="small"
                     variant="outlined"
                     onClick={() => onBuyPerk(perk)}
-                    startIcon={<Icon icon="lucide:coins" />}
+                    startIcon={<CoinIcon />}
                   >
                     {Number(perk.cost).toFixed(2)}
                   </Button>
@@ -602,6 +602,7 @@ export function FamilyProgress({ family }) {
 export function FamilyStockCard({ stockInfo, family, familyId, refreshFamilyTools }) {
   const theme = useTheme();
   const siteInfo = useContext(SiteInfoContext);
+  const user = useContext(UserContext);
   const goldColor = theme.palette.mode === "light" ? "#b8860b" : "gold";
   const [tradeModalOpen, setTradeModalOpen] = useState(false);
 
@@ -641,7 +642,7 @@ export function FamilyStockCard({ stockInfo, family, familyId, refreshFamilyTool
               sx={{ fontWeight: "bold", color: goldColor, display: "flex", alignItems: "center", gap: 0.5 }}
             >
               {stockInfo.buyPrice.toFixed(2)}{" "}
-              <Icon icon="lucide:coins" style={{ fontSize: "24px", verticalAlign: "middle" }} />
+              <CoinIcon size={24} />
             </Typography>
           </Box>
           <Box>
@@ -667,7 +668,7 @@ export function FamilyStockCard({ stockInfo, family, familyId, refreshFamilyTool
               sx={{ fontWeight: "bold", color: goldColor, display: "flex", alignItems: "center", gap: 0.5 }}
             >
               {stockInfo.marketCap.toFixed(2)}{" "}
-              <Icon icon="lucide:coins" style={{ fontSize: "14px", verticalAlign: "middle" }} />
+              <CoinIcon size={14} />
             </Typography>
           </Grid>
           <Grid item xs={6}>
@@ -690,20 +691,22 @@ export function FamilyStockCard({ stockInfo, family, familyId, refreshFamilyTool
               sx={{ fontWeight: "bold", color: goldColor, display: "flex", alignItems: "center", gap: 0.5 }}
             >
               {(stockInfo.dividendsPaidOut || 0).toFixed(2)}{" "}
-              <Icon icon="lucide:coins" style={{ fontSize: "14px", verticalAlign: "middle" }} />
+              <CoinIcon size={14} />
             </Typography>
           </Grid>
         </Grid>
-          <Button
-            variant="contained"
-            color="primary"
-            fullWidth
-            onClick={() => setTradeModalOpen(true)}
-            sx={{ mt: 1, fontWeight: "bold" }}
-            startIcon={<i className="fas fa-chart-line" />}
-          >
-            Trade Shares
-          </Button>
+          {user.loggedIn && (
+            <Button
+              variant="contained"
+              color="primary"
+              fullWidth
+              onClick={() => setTradeModalOpen(true)}
+              sx={{ mt: 1, fontWeight: "bold" }}
+              startIcon={<i className="fas fa-chart-line" />}
+            >
+              Trade Shares
+            </Button>
+          )}
         </Box>
       </Paper>
     </>

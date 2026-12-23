@@ -186,7 +186,7 @@ async function cacheUserInfo(userId, reset) {
 
     var user = await models.User.findOne({ id: userId, deleted: false })
       .select(
-        "_id id name avatar deathSound deathSoundExt banner forumBanner profileBackground blockedUsers settings customEmotes customStickers itemsOwned nameChanged bdayChanged birthday pronouns achievements redHearts goldHearts points dailyChallengesCompleted dailyChallenges joined lastActive"
+        "_id id name avatar deathSound deathSoundExt banner forumBanner profileBackground blockedUsers settings customEmotes customStickers itemsOwned nameChanged bdayChanged birthday pronouns achievements goldHearts points dailyChallengesCompleted dailyChallenges joined lastActive"
       )
       .populate([
         {
@@ -210,21 +210,6 @@ async function cacheUserInfo(userId, reset) {
     ]);
     var gamesPlayed = 0;
     aggregation.forEach((match) => (gamesPlayed = match.count));
-
-    // Get all of the user's heart refreshes
-    let heartRefreshes = await models.HeartRefresh.find({
-      userId: userId,
-    }).select("when type");
-
-    var redHeartRefreshTimestamp = 0;
-    var goldHeartRefreshTimestamp = 0;
-
-    for (let heartRefresh of heartRefreshes) {
-      if (heartRefresh.type === "red")
-        redHeartRefreshTimestamp = heartRefresh.when;
-      else if (heartRefresh.type === "gold")
-        goldHeartRefreshTimestamp = heartRefresh.when;
-    }
 
     user = user.toJSON();
     utils.remapCustomEmotes(user, userId);
@@ -268,17 +253,8 @@ async function cacheUserInfo(userId, reset) {
     await client.setAsync(`user:${userId}:info:gamesPlayed`, gamesPlayed);
     await client.setAsync(`user:${userId}:info:joined`, user.joined || 0);
     await client.setAsync(`user:${userId}:info:lastActive`, user.lastActive || 0);
-    await client.setAsync(`user:${userId}:info:redHearts`, user.redHearts);
     await client.setAsync(`user:${userId}:info:goldHearts`, user.goldHearts);
     await client.setAsync(`user:${userId}:info:points`, user.points);
-    await client.setAsync(
-      `user:${userId}:info:redHeartRefreshTimestamp`,
-      redHeartRefreshTimestamp
-    );
-    await client.setAsync(
-      `user:${userId}:info:goldHeartRefreshTimestamp`,
-      goldHeartRefreshTimestamp
-    );
     await client.setAsync(
       `user:${userId}:info:dailyChallenges`,
       JSON.stringify(user.dailyChallenges || [])
@@ -322,11 +298,8 @@ async function cacheUserInfo(userId, reset) {
   client.expire(`user:${userId}:info:gamesPlayed`, 3600);
   client.expire(`user:${userId}:info:joined`, 3600);
   client.expire(`user:${userId}:info:lastActive`, 3600);
-  client.expire(`user:${userId}:info:redHearts`, 3600);
   client.expire(`user:${userId}:info:goldHearts`, 3600);
   client.expire(`user:${userId}:info:points`, 3600);
-  client.expire(`user:${userId}:info:redHeartRefreshTimestamp`, 3600);
-  client.expire(`user:${userId}:info:goldHeartRefreshTimestamp`, 3600);
   client.expire(`user:${userId}:info:dailyChallenges`, 3600);
   client.expire(`user:${userId}:info:blockedUsers`, 3600);
   client.expire(`user:${userId}:info:settings`, 3600);
@@ -352,11 +325,8 @@ async function deleteUserInfo(userId) {
   await client.delAsync(`user:${userId}:info:gamesPlayed`);
   await client.delAsync(`user:${userId}:info:joined`);
   await client.delAsync(`user:${userId}:info:lastActive`);
-  await client.delAsync(`user:${userId}:info:redHearts`);
   await client.delAsync(`user:${userId}:info:goldHearts`);
   await client.delAsync(`user:${userId}:info:points`);
-  await client.delAsync(`user:${userId}:info:redHeartRefreshTimestamp`);
-  await client.delAsync(`user:${userId}:info:goldHeartRefreshTimestamp`);
   await client.delAsync(`user:${userId}:info:dailyChallenges`);
   await client.delAsync(`user:${userId}:info:status`);
   await client.delAsync(`user:${userId}:info:blockedUsers`);
@@ -386,11 +356,8 @@ async function getUserInfo(userId) {
       `user:${userId}:info:gamesPlayed`,
       `user:${userId}:info:joined`,
       `user:${userId}:info:lastActive`,
-      `user:${userId}:info:redHearts`,
       `user:${userId}:info:goldHearts`,
       `user:${userId}:info:points`,
-      `user:${userId}:info:redHeartRefreshTimestamp`,
-      `user:${userId}:info:goldHeartRefreshTimestamp`,
       `user:${userId}:info:dailyChallenges`,
       `user:${userId}:info:status`,
       `user:${userId}:info:blockedUsers`,
@@ -417,11 +384,8 @@ async function getUserInfo(userId) {
     gamesPlayed,
     joined,
     lastActive,
-    redHearts,
     goldHearts,
     points,
-    redHeartRefreshTimestamp,
-    goldHeartRefreshTimestamp,
     dailyChallenges,
     status,
     blockedUsers,
@@ -448,11 +412,8 @@ async function getUserInfo(userId) {
   info.gamesPlayed = gamesPlayed;
   info.joined = Number(joined || 0);
   info.lastActive = Number(lastActive || 0);
-  info.redHearts = redHearts;
   info.goldHearts = goldHearts;
   info.points = points;
-  info.redHeartRefreshTimestamp = redHeartRefreshTimestamp;
-  info.goldHeartRefreshTimestamp = goldHeartRefreshTimestamp;
   info.dailyChallenges = JSON.parse(dailyChallenges || "[]");
   info.status = status;
   info.blockedUsers = JSON.parse(blockedUsers || "[]");
@@ -1188,13 +1149,31 @@ async function setGameHost(gameId, hostId) {
   await client.setAsync(`game:${gameId}:hostId`, hostId);
 }
 
-async function setGameSetup(gameId, setupID) {
-  let info = JSON.parse(
-    (await client.getAsync(`game:${gameId}:settings`)) || "{}"
-  );
-  info.setup = setupID;
-  //JSON.stringify(info);
-  await client.setAsync(`game:${gameId}:settings`, JSON.stringify(info));
+// A game belongs to one worker. Serialize its lobby edits so changing a setup
+// and a map together cannot overwrite either half of the saved settings.
+const pendingSettings = new Map();
+async function updateGameSettings(gameId, patch) {
+  const key = `game:${gameId}:settings`;
+  const previous = pendingSettings.get(gameId) || Promise.resolve();
+  const write = previous.catch(() => {}).then(async () => {
+    const settings = await client.getAsync(key);
+    if (!settings) return;
+    await client.setAsync(key, JSON.stringify({ ...JSON.parse(settings), ...patch }), "XX");
+  });
+  pendingSettings.set(gameId, write);
+  try {
+    await write;
+  } finally {
+    if (pendingSettings.get(gameId) === write) pendingSettings.delete(gameId);
+  }
+}
+
+function setGameSetup(gameId, setup) {
+  return updateGameSettings(gameId, { setup });
+}
+
+function setGameTypeOptions(gameId, gameTypeOptions) {
+  return updateGameSettings(gameId, { gameTypeOptions });
 }
 
 async function getOpenGames(gameType) {
@@ -1297,6 +1276,7 @@ async function getOpenGameCountsByLobby({ canSeePrivate } = {}) {
     const settings = JSON.parse(
       (await client.getAsync(`game:${gameId}:settings`)) || "{}"
     );
+    if (!settings.setup) continue;
     if (!canSeePrivate && settings.private) continue;
 
     const lobby = await client.getAsync(`game:${gameId}:lobby`);
@@ -1797,6 +1777,7 @@ module.exports = {
   setGameStatus,
   setGameHost,
   setGameSetup,
+  setGameTypeOptions,
   getOpenGames,
   getOpenPublicGames,
   getInProgressGames,

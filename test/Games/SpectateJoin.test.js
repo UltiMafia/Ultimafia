@@ -55,15 +55,13 @@ async function makeGame(extra) {
   return game;
 }
 
-async function seedUser(user, hearts) {
-  hearts = hearts || {};
+async function seedUser(user) {
   createdUserIds.push(user.id);
   return models.User.create({
     id: user.id,
     name: user.name,
     deleted: false,
-    redHearts: hearts.redHearts != null ? hearts.redHearts : 3,
-    goldHearts: hearts.goldHearts != null ? hearts.goldHearts : 3,
+    goldHearts: 0,
     stats: {},
   });
 }
@@ -389,7 +387,7 @@ describe("Games/SpectateJoin", function () {
   it("takeSeat refuses ranked and competitive players without permission", async function () {
     const ranked = await openGame.call(this, { ranked: true, total: 2 });
     const rankedUser = makeUser(null, "ranked");
-    await seedUser(rankedUser, { redHearts: 3, goldHearts: 3 });
+    await seedUser(rankedUser);
     await models.Ban.create({
       id: shortid.generate(),
       userId: rankedUser.id,
@@ -429,7 +427,7 @@ describe("Games/SpectateJoin", function () {
       total: 2,
     });
     const compUser = makeUser(null, "comp");
-    await seedUser(compUser, { redHearts: 3, goldHearts: 3 });
+    await seedUser(compUser);
     await models.Ban.create({
       id: shortid.generate(),
       userId: compUser.id,
@@ -451,27 +449,24 @@ describe("Games/SpectateJoin", function () {
       );
   });
 
-  it("takeSeat refuses depleted hearts, a leave penalty, and a full lobby", async function () {
+  it("lets a spectator take a ranked seat with no hearts", async function () {
     const ranked = await openGame.call(this, { ranked: true, total: 2 });
-    const tired = makeUser(null, "tired");
-    await seedUser(tired, { redHearts: 0, goldHearts: 3 });
-    await gameJoinSpectate(ranked, tired);
+    const user = makeUser(null, "rankedPlayer");
+    await seedUser(user);
+    await gameJoinSpectate(ranked, user);
 
     await ranked.takeSeat(ranked.spectators[0]);
 
-    ranked.players.should.have.lengthOf(0);
-    events(tired.socket, "takeSeatFailed")
-      .map((message) => message.data)
-      .should.include(
-        "You cannot play ranked games because your Red Hearts are depleted."
-      );
-    const tiredDoc = await models.User.findOne({ id: tired.id }).lean();
-    tiredDoc.redHearts.should.equal(0);
+    ranked.players.should.have.lengthOf(1);
+    ranked.players.at(0).user.id.should.equal(user.id);
+    events(user.socket, "takeSeatFailed").should.have.lengthOf(0);
 
     ranked.clearTimers();
     await ranked.cancel();
     this.currentGame = null;
+  });
 
+  it("takeSeat refuses a leave penalty and a full lobby", async function () {
     const penalizedGame = await openGame.call(this, { total: 2 });
     const penalized = makeUser(null, "penalized");
     await seedUser(penalized);
@@ -514,8 +509,8 @@ describe("Games/SpectateJoin", function () {
       const game = await openGame.call(this, { ranked: ranked, total: 2 });
       const readyUser = makeUser(game.hostId, "ready");
       const lateUser = makeUser(null, "late");
-      await seedUser(readyUser, { redHearts: 3 });
-      await seedUser(lateUser, { redHearts: 3 });
+      await seedUser(readyUser);
+      await seedUser(lateUser);
       await game.userJoin(readyUser);
       await game.userJoin(lateUser);
 
@@ -549,8 +544,8 @@ describe("Games/SpectateJoin", function () {
 
       const afterReady = await models.User.findOne({ id: readyUser.id }).lean();
       const afterLate = await models.User.findOne({ id: lateUser.id }).lean();
-      afterReady.redHearts.should.equal(beforeReady.redHearts);
-      afterLate.redHearts.should.equal(beforeLate.redHearts);
+      afterReady.goldHearts.should.equal(beforeReady.goldHearts);
+      afterLate.goldHearts.should.equal(beforeLate.goldHearts);
       const penalties = await models.LeavePenalty.find({
         userId: { $in: [readyUser.id, lateUser.id] },
       });

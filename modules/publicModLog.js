@@ -17,10 +17,20 @@ const storedNames = Array.from(
 ).sort();
 const storedNameSet = new Set(storedNames);
 
-// Reasons that are never public, even for a public action. Ban appeal votes are
-// for the admins only, so older entries that stored a vote justification as the
-// reason must not surface it.
+// Reasons that are never public, even for a public action. Ban appeal vote
+// justifications are for the admins only; none of the currently allowed rows
+// can reach these branches, but older rows or future allowlist changes must
+// not surface a stored justification.
 const privateReasonActions = new Set(["Vote On Ban Appeal", "Ban Appeal Vote"]);
+
+// Appeal decisions are public outcomes, not attributable to the deciding
+// admin's ballot. New rows are stored without a modId; historical rows had the
+// decisive voter's modId, so every public surface strips it by action name.
+const systemActions = new Set(["Accept Ban Appeal", "Deny Ban Appeal"]);
+
+function isSystemAction(actionName) {
+  return systemActions.has(actionName);
+}
 
 function publicStoredNames() {
   return storedNames;
@@ -54,6 +64,22 @@ function toDisplayAction(action) {
   return plain;
 }
 
+// Full public projection: private reasons are removed, system-attributed
+// decisions lose any stored actor (including historical decisive-voter rows),
+// and aliases are rewritten to the label the client renders.
+function toPublicAction(action) {
+  if (!action || !action.name) return action;
+  const plain =
+    typeof action.toJSON === "function" ? action.toJSON() : { ...action };
+  if (privateReasonActions.has(plain.name)) delete plain.reason;
+  if (systemActions.has(plain.name)) {
+    delete plain.modId;
+    delete plain.mod;
+  }
+  if (labelByStoredName.has(plain.name)) plain.name = displayName(plain.name);
+  return plain;
+}
+
 function isReasonPrivate(actionName) {
   return privateReasonActions.has(actionName);
 }
@@ -63,5 +89,7 @@ module.exports = {
   storedNamesForActionType,
   displayName,
   toDisplayAction,
+  toPublicAction,
+  isSystemAction,
   isReasonPrivate,
 };

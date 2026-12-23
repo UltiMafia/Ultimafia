@@ -22,6 +22,7 @@ import { resolveFontFamilySetting } from "./constants/fontFamilies";
 export const UserContext = React.createContext();
 export const SiteInfoContext = React.createContext();
 export const GameContext = React.createContext();
+export const SiteSidebarContext = React.createContext({ pageOffset: "0px" });
 
 // Whether a game session currently has the screen. Main keeps the site shell
 // mounted but hidden behind the game, so a component in the shell cannot tell
@@ -83,6 +84,8 @@ export function UserProvider({
       perms: {},
       rank: 0,
       blockedUsers: [],
+      settings: {},
+      itemsOwned: {},
     });
   }, [setInGame, cancelHeartRefresh]);
 
@@ -157,18 +160,10 @@ export function UserProvider({
       // Updaters apply in order; only an account/session change invalidates it.
       if (sessionRequest !== sessionRequestRef.current || current.id !== userId) return current;
       // An unchanged balance shouldn't re-render every user context consumer.
-      if (
-        current.redHearts === data.redHearts &&
-        current.goldHearts === data.goldHearts &&
-        current.redHeartRefreshTimestamp === data.redHeartRefreshTimestamp &&
-        current.goldHeartRefreshTimestamp === data.goldHeartRefreshTimestamp
-      ) return current;
+      if (current.goldHearts === data.goldHearts) return current;
       return {
         ...current,
-        redHearts: data.redHearts,
         goldHearts: data.goldHearts,
-        redHeartRefreshTimestamp: data.redHeartRefreshTimestamp,
-        goldHeartRefreshTimestamp: data.goldHeartRefreshTimestamp,
       };
     });
   }, []);
@@ -254,10 +249,7 @@ export function UserProvider({
               // started later and may have failed. Its updater is already queued.
               return {
                 ...res.data,
-                redHearts: current.redHearts,
                 goldHearts: current.goldHearts,
-                redHeartRefreshTimestamp: current.redHeartRefreshTimestamp,
-                goldHeartRefreshTimestamp: current.goldHeartRefreshTimestamp,
               };
             }
             return res.data;
@@ -380,7 +372,8 @@ export function UserProvider({
   }, [user.settings]);
 
   useEffect(() => {
-    if (!setSiteTheme) {
+    // Main already supplies the default theme while the session loads.
+    if (!setSiteTheme || !user.loaded) {
       return;
     }
     const custom =

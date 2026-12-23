@@ -1,3 +1,4 @@
+import UiIcon from "components/ui/UiIcon";
 import React, { useContext, useEffect, useState } from "react";
 import axios from "axios";
 import {
@@ -14,7 +15,7 @@ import {
 
 import { UserContext } from "../../../Contexts";
 import { useErrorAlert } from "../../../components/Alerts";
-import { Loading } from "../../../components/Loading";
+import { PageSkeleton } from "../../../components/Skeletons";
 import { useNavigate } from "react-router-dom";
 import { RoleCount } from "../../../components/Roles";
 
@@ -55,12 +56,14 @@ export default function TutorialPicker() {
       });
   }
 
-  if (!storylines) return <Loading small />;
+  if (!storylines) return <PageSkeleton />;
 
   return (
     <Stack spacing={2} sx={{ maxWidth: 900, mx: "auto", p: { xs: 1, sm: 2 } }}>
       <Box>
-        <Typography variant="h4" sx={{ fontSize: { xs: "1.75rem", sm: "2.125rem" } }}>📘 Tutorial</Typography>
+        <Typography variant="h4" sx={{ fontSize: { xs: "1.75rem", sm: "2.125rem" } }}>
+          <UiIcon name="graduation-cap" size="1em" /> Tutorial
+        </Typography>
         <Typography variant="body1" sx={{ mt: 1, lineHeight: 1.55 }}>
           Play a guided game of <b>Frontier Justice</b> against bots: Cop,
           Journalist, Sheriff and 3 Villagers vs Janitor, Lawyer and Mafioso.

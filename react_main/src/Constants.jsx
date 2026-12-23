@@ -16,6 +16,7 @@ export const GameTypes = [
   "Spot It",
   "Battleship",
   "Chess",
+  "Bounce",
 ];
 
 // Game types retained for existing setups/stats but no longer creatable or hostable.
@@ -50,6 +51,7 @@ export const Alignments = {
   "Spot It": ["Town"],
   Battleship: ["Town"],
   "Chess": ["Town"],
+  Bounce: ["Town"],
 };
 
 export const GameStates = {
@@ -74,6 +76,7 @@ export const GameStates = {
   "Dice Wars": ["Play"],
   "Spot It": ["Round"],
   "Chess": ["Turn"],
+  Bounce: ["Match"],
 };
 
 export const RatingThresholds = {

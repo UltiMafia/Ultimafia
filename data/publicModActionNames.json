@@ -1,13 +1,10 @@
 [
-  "Accept Ban Appeal",
   "Add User to Group",
   "Approve Game Block",
   "Award Hearts",
   "Award Stamp",
   "Award Trophy",
   "Ban",
-  "Ban Appeal Tally",
-  "Ban Appeal Vote",
   "Blacklist",
   "Change Name",
   "Chat Ban",
@@ -34,7 +31,6 @@
   "Delete Forum Thread",
   "Delete Group",
   "Delete Setup",
-  "Deny Ban Appeal",
   "Disqualify User",
   "Fix Access",
   "Force Sign Out",
@@ -77,9 +73,7 @@
   "Toggle Forum Thread Pin",
   "Toggle Ranked Setup",
   "Unban",
-  "Unlink Accounts",
   "Update Board Description",
   "Update Group Permissions",
-  "Vote On Ban Appeal",
   "Whitelist"
 ]

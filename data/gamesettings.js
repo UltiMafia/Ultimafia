@@ -311,6 +311,7 @@ const gameSettingData = {
   "Secret Hitler": {},
   "Wacky Words": {},
   "Draw It": {},
+  Bounce: {},
   "Liars Dice": {
     Whispers: {
       category: "Standard",

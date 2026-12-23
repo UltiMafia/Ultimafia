@@ -130,14 +130,6 @@ router.post("/create", async function (req, res) {
       "id name description words"
     );
 
-    models.SiteActivity.create({
-      id: shortid.generate(),
-      type: "wordDeckCreate",
-      actorId: userId,
-      meta: { deckId: deck.id, deckName: deck.name },
-      date: Date.now(),
-    }).catch(() => {});
-
     res.send(deck);
   } catch (e) {
     logger.error(e);

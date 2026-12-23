@@ -40,7 +40,7 @@ button:focus-visible,
 
 /* Game-specific focus rings (higher contrast on dark backgrounds) */
 .game .tab:focus-visible,
-.game .btn.btn-theme:focus-visible,
+.game .action .MuiButton-root:focus-visible,
 .game .vote .voter-btn:focus-visible,
 .game .action-option-btn:focus-visible {
   outline: 2px solid #62a0db;
@@ -73,5 +73,6 @@ button:focus-visible,
   background-size: contain;
   background-repeat: no-repeat;
   background-position: center;
+  image-rendering: pixelated;
   image-rendering: crisp-edges;
 }

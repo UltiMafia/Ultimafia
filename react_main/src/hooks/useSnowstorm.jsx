@@ -80,60 +80,68 @@ export const useSnowstorm = (disableSnowstorm = false) => {
     }
 
     if (isHolidaySeason) {
-      // Check if script is already loaded
-      const existingScript = document.querySelector(
-        'script[src="/snowstorm.js"]'
-      );
+      let cancelled = false;
+      let stopCheck;
+      let createdScript;
+      let cancelIdle;
+      let loadListener;
 
-      if (existingScript) {
-        // Script already loaded, start it
-        // Try immediately
-        startSnowstorm();
-
-        // Also check periodically in case it's still initializing
-        const checkInterval = setInterval(() => {
-          if (window.snowStorm) {
-            startSnowstorm();
-            clearInterval(checkInterval);
-          }
-        }, 100);
-
-        return () => {
-          clearInterval(checkInterval);
-          stopSnowstorm();
-        };
-      }
-
-      // Load the snowstorm script
-      const script = document.createElement("script");
-      script.src = "/snowstorm.js";
-      script.async = true;
-
-      // Wait for script to load before trying to control it
-      script.onload = () => {
-        // Give it a moment to initialize
-        setTimeout(() => {
-          if (disableSnowstorm) {
-            // If user disabled it while loading, stop it
-            stopSnowstorm();
-          } else {
-            // Otherwise, start it
-            startSnowstorm();
-          }
-        }, 50);
-      };
-
-      document.head.appendChild(script);
-
-      // Cleanup function to remove script if component unmounts
-      return () => {
-        stopSnowstorm();
-        const scriptToRemove = document.querySelector(
+      const begin = () => {
+        if (cancelled) return;
+        const existingScript = document.querySelector(
           'script[src="/snowstorm.js"]'
         );
-        if (scriptToRemove) {
-          scriptToRemove.remove();
+
+        if (existingScript) {
+          startSnowstorm();
+          stopCheck = setInterval(() => {
+            if (window.snowStorm) {
+              startSnowstorm();
+              clearInterval(stopCheck);
+            }
+          }, 100);
+          return;
         }
+
+        const script = document.createElement("script");
+        createdScript = script;
+        script.src = "/snowstorm.js";
+        script.async = true;
+        script.onload = () => {
+          // Give it a moment to initialize.
+          setTimeout(() => {
+            if (!cancelled) startSnowstorm();
+          }, 50);
+        };
+        document.head.appendChild(script);
+      };
+
+      const whenIdle = () => {
+        if (cancelled) return;
+        if (typeof window.requestIdleCallback === "function") {
+          const id = window.requestIdleCallback(begin, { timeout: 2000 });
+          cancelIdle = () => window.cancelIdleCallback(id);
+        } else {
+          const id = setTimeout(begin, 500);
+          cancelIdle = () => clearTimeout(id);
+        }
+      };
+
+      // Decorative snowfall should not compete with the initial render. If the
+      // document is still loading, wait for its load event first.
+      if (document.readyState === "complete") whenIdle();
+      else {
+        loadListener = whenIdle;
+        window.addEventListener("load", loadListener, { once: true });
+      }
+
+      return () => {
+        cancelled = true;
+        cancelIdle?.();
+        if (loadListener) window.removeEventListener("load", loadListener);
+        clearInterval(stopCheck);
+        stopSnowstorm();
+        if (createdScript?.parentNode) createdScript.remove();
       };
     }
   }, [disableSnowstorm]);

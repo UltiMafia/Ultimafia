@@ -1,25 +1,13 @@
 const { expect } = require("chai");
 const fs = require("node:fs");
 const path = require("node:path");
-const vm = require("node:vm");
 const mongoose = require("mongoose");
 const History = require("../../Games/core/History");
 const schemas = require("../../db/schemas");
 const express = require("express");
+const { loadModule } = require("../helpers/vmModuleLoader");
 
 const root = path.resolve(__dirname, "../..");
-function load(file, dependencies) {
-  const filename = path.join(root, file);
-  const module = { exports: {} };
-  vm.runInNewContext(fs.readFileSync(filename, "utf8"), {
-    module,
-    require(name) {
-      if (!Object.hasOwn(dependencies, name)) throw new Error(`Unexpected import: ${name}`);
-      return dependencies[name];
-    },
-  }, { filename });
-  return module.exports;
-}
 
 const meeting = { id: "watch", name: "Spectator Meeting", speech: true, messages: [
   { id: "original", meetingId: "watch", senderId: "s1", content: "Spectator-only message", time: 5 },
@@ -43,7 +31,7 @@ function makeGame(withChat) {
   const deps = Object.fromEntries([...fs.readFileSync(path.join(root, "Games/core/Game.js"), "utf8")
     .matchAll(/require\("([^"\n]+)"\)/g)].map((match) => [match[1], {}]));
   Object.assign(deps, { "../../db/models": models, "../../modules/logging": () => ({ error: e => errors.push(e) }) });
-  const Game = load("Games/core/Game.js", deps);
+  const Game = loadModule("Games/core/Game.js", deps);
   const game = Object.assign(Object.create(Game.prototype), {
     id: "finished-game", currentState: 0, setup: { id: "setup" },
     players: [], playersGone: {}, originalRoles: {},
@@ -85,14 +73,14 @@ describe("Saving spectator chat at postgame", () => {
   }
 });
 
-function reviewFixture(stored) {
+function reviewFixture(stored, viewerId = "ordinary-reviewer") {
   const query = (value) => ({ select() { return this; }, populate() { return this; },
     then(resolve, reject) { return Promise.resolve(value).then(resolve, reject); } });
   const dependencies = {
     express, "../data/constants": require("../../data/constants"),
     "../db/models": { Game: { findOne: () => query({ ...stored, toJSON: () => structuredClone(stored) }) }, VanityUrl: { findOne: () => query(null) } },
     "./utils": {
-      verifyLoggedIn: async () => "ordinary-reviewer",
+      verifyLoggedIn: async () => viewerId,
       verifyPermission: async () => false,
     },
     "../lib/Utils": { remapCustomEmotes() {} },
@@ -102,14 +90,13 @@ function reviewFixture(stored) {
     "../modules/logging": () => ({ error(e) { throw e; } }),
     "../lib/errors": require("../../lib/errors"),
   };
-  for (const name of ["../Games/core/tutorial/storylines", "../Games/core/tutorial/setup", "./gameListPaging", "../modules/redis", "../modules/gameLoadBalancer", "../modules/competitiveTiming", "../modules/competitiveFortune", "../modules/rehost", "../modules/lobbyName", "../modules/blocks", "axios"]) dependencies[name] = {};
   const app = express();
-  app.use("/api/game", load("routes/game.js", dependencies));
+  app.use("/api/game", loadModule("routes/game.js", dependencies));
   return app;
 }
 
-async function review(stored) {
-  const app = reviewFixture(stored);
+async function review(stored, viewerId) {
+  const app = reviewFixture(stored, viewerId);
   const server = await new Promise(resolve => {
     const listening = app.listen(0, "127.0.0.1", () => resolve(listening));
   });
@@ -117,7 +104,10 @@ async function review(stored) {
     const response = await fetch(`http://127.0.0.1:${server.address().port}/api/game/finished-game/review/data`, {
       signal: AbortSignal.timeout(3000),
     });
-    return { status: response.status, body: await response.json() };
+    const text = await response.text();
+    let body = text;
+    try { body = JSON.parse(text); } catch (_) {}
+    return { status: response.status, body };
   } finally {
     await new Promise(resolve => server.close(resolve));
   }
@@ -138,5 +128,30 @@ describe("Spectator transcript review HTTP round trip", () => {
         expect(body).not.to.have.property("spectatorHistory");
       }
     });
+
+    it(`lets guests review the saved public game ${withChat ? "with chat" : "without chat"}`, async () => {
+      const { game, errors, saved } = makeGame(withChat);
+      await game.endPostgame();
+      expect(errors).to.deep.equal([]);
+      const { status, body } = await review(saved(), null);
+      expect(status).to.equal(200);
+      expect(body.history).to.equal(saved().history);
+    });
   }
+
+  it("keeps private games hidden from guests", async () => {
+    const { game, saved } = makeGame(true);
+    await game.endPostgame();
+    const { status, body } = await review({ ...saved(), private: true }, null);
+    expect(status).to.equal(404);
+    expect(body).to.equal("Game not found");
+  });
+
+  it("keeps Testing lobby reviews hidden from guests", async () => {
+    const { game, saved } = makeGame(true);
+    await game.endPostgame();
+    const { status, body } = await review({ ...saved(), lobby: "Testing" }, null);
+    expect(status).to.equal(404);
+    expect(body).to.equal("Game not found");
+  });
 });

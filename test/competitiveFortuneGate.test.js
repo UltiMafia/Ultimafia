@@ -6,26 +6,9 @@ const path = require("node:path");
 const vm = require("node:vm");
 const express = require("express");
 const constants = require("../data/constants");
-const root = path.join(__dirname, "..");
+const { loadModule } = require("./helpers/vmModuleLoader");
 
-function load(relative, dependencies, globals = {}) {
-  const filename = path.join(root, relative);
-  const module = { exports: {} };
-  vm.runInNewContext(fs.readFileSync(filename, "utf8"), {
-    module,
-    exports: module.exports,
-    Buffer,
-    setTimeout,
-    clearTimeout,
-    process: { env: { NODE_ENV: "test", BOT_KEY: "unused-fixture-bot-key" } },
-    ...globals,
-    require(name) {
-      assert.ok(Object.hasOwn(dependencies, name), `Unexpected dependency ${relative}: ${name}`);
-      return dependencies[name];
-    },
-  }, { filename });
-  return module.exports;
-}
+const root = path.resolve(__dirname, "..");
 
 function query(value) {
   return {
@@ -81,14 +64,14 @@ function fixture({ points, goldHearts = 4, openPhaseEndedAt = null } = {}) {
     Game: { findOne: () => query(null) },
     User: { findOne: () => query({ _id: "host-db", id: "host", name: "Fixture" }) },
   };
-  const makeFortune = () => load("modules/competitiveFortune.js", {
+  const makeFortune = () => loadModule("modules/competitiveFortune.js", {
     "../db/models": models,
     "../data/constants": constants,
-  }, { Date: { now: () => now } });
+  }, { globals: { Date: { now: () => now } } });
   const competitiveFortune = makeFortune();
   const redis = {
     hasPermission: async (id, name) => id === "admin" && name === "manageCompetitive",
-    getUserInfo: async () => ({ name: "Fixture", redHearts: 5, goldHearts, points }),
+    getUserInfo: async () => ({ name: "Fixture", goldHearts, points }),
     getCompRoundInfo: async () => ({
       seasonNumber: 12,
       round: { season: 12, number: 1, currentDay: 1, completed: false, openPhaseEndedAt },
@@ -105,13 +88,13 @@ function fixture({ points, goldHearts = 4, openPhaseEndedAt = null } = {}) {
     createAuthToken: async () => "token",
   };
   const lobbyName = require("../modules/lobbyName");
-  const rehost = load("modules/rehost.js", {
+  const rehost = loadModule("modules/rehost.js", {
     "../db/models": models,
     crypto: require("node:crypto"),
     "./redis": redis,
     "./lobbyName": lobbyName,
   });
-  const router = load("routes/game.js", {
+  const router = loadModule("routes/game.js", {
     "../Games/core/tutorial/storylines": {},
     "../Games/core/tutorial/setup": { id: "fixture-tutorial" },
     express,
@@ -154,13 +137,14 @@ function fixture({ points, goldHearts = 4, openPhaseEndedAt = null } = {}) {
     next();
   });
   app.use("/api/game", router);
-  app.use("/api/competitive", load("routes/competitive.js", {
+  app.use("/api/competitive", loadModule("routes/competitive.js", {
     express, shortid: require("shortid"), "../lib/Random": {},
     "../db/models": models, "../modules/redis": redis, mongodb: {},
-    "./utils": load("routes/utils.js", {
+    "./utils": loadModule("routes/utils.js", {
       shortid: require("shortid"), "../db/models": models, "../modules/redis": redis,
       "../lib/Random": {}, "../data/constants": constants, "../json/names": {},
       "../lib/errors": errors, "../modules/accountLinkage": {},
+      "../modules/clientIp": require("../modules/clientIp"),
     }),
     "../modules/logging": () => ({ error: (error) => state.errors.push(String(error)) }),
     "../lib/errors": errors,
@@ -291,6 +275,46 @@ describe("Competitive fortune gate over HTTP", function () {
     assert.equal(await game.seatBlockReason({ id: "player" }), "You need at least 700 fortune to play competitive games.");
     await competitiveFortune.setRequirement(0);
     assert.equal(await game.seatBlockReason({ id: "player" }), null);
+  });
+
+  function depletedPlayer() {
+    const fixtureState = fixture({ points: 500, goldHearts: 0 });
+    // A cached zero triggered the old gate; a missing field did not.
+    const getUserInfo = fixtureState.redis.getUserInfo;
+    fixtureState.redis.getUserInfo = async () => ({ ...(await getUserInfo()), redHearts: 0 });
+    return fixtureState;
+  }
+
+  it("allows ranked hosting with a depleted legacy balance", async function () {
+    const fixtureState = depletedPlayer();
+    const url = await listen(fixtureState);
+    const ranked = { ...body, lobby: "Main", ranked: true, competitive: false };
+    const result = await host(url, ranked);
+    assert.equal(result.status, 200, result.text);
+    assert.equal(fixtureState.state.created[0].settings.ranked, true);
+    assert.deepEqual(fixtureState.state.errors, []);
+  });
+
+  it("allows ranked joining with a depleted legacy balance", async function () {
+    const fixtureState = depletedPlayer();
+    const url = await listen(fixtureState);
+    fixtureState.state.games.set("ranked-game", {
+      id: "ranked-game", type: "Mafia", port: 3010, hostId: "host",
+      lobby: "Main", players: [], settings: { ranked: true, guests: false },
+    });
+    const response = await fetch(`${url}/ranked-game/connect`, { signal: AbortSignal.timeout(5000) });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).token, "token");
+    assert.deepEqual(fixtureState.state.errors, []);
+  });
+
+  it("still rejects competitive hosting with no gold hearts", async function () {
+    const fixtureState = fixture({ points: 500, goldHearts: 0 });
+    const url = await listen(fixtureState);
+    const blocked = await host(url, body);
+    assert.equal(blocked.status, 400);
+    assert.match(blocked.text, /Gold Hearts are depleted/);
+    assert.deepEqual(fixtureState.state.errors, []);
   });
 
   it("host rejects a competitive game below 500 fortune", async function () {

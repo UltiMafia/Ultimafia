@@ -53,6 +53,23 @@ const directs = [
     lastMessage: { content: "1:1 hi", senderId: pranay.id, date: now - 3600000 },
   },
 ];
+const other = { id: "ot", name: "Other Member", avatar: false };
+const groupId = "11111111111111111111111111111111";
+const groupChannel = {
+  id: groupId,
+  public: false,
+  creatorId: me.id,
+  members: [me, pranay, other],
+  messages: [],
+};
+const groupSummary = {
+  id: groupId,
+  public: false,
+  creatorId: me.id,
+  members: [me, pranay, other],
+  lastMessageDate: now - 7200000,
+  lastMessage: { content: "Group hi", senderId: other.id, date: now - 7200000 },
+};
 const channel = {
   id: appealsId,
   name: "Ban Appeals",
@@ -65,15 +82,18 @@ const channel = {
 };
 
 function Fixture() {
-  const [current, setCurrent] = React.useState(view === "appeals" ? appealsId : null);
+  const initialChannel = view === "appeals" ? appealsId : view === "group" ? groupId : null;
+  const [current, setCurrent] = React.useState(initialChannel);
+  const activeChannel =
+    current === appealsId ? channel : current === groupId ? groupChannel : { messages: [] };
   return (
     <Box sx={{ width: 380, height: 560, display: "flex", flexDirection: "column", border: "1px solid #ccc", m: 2 }}>
       <DmPanel
         loading={false}
         user={user}
-        directs={directs}
+        directs={view === "group" ? [...directs, groupSummary] : directs}
         notifsByChannel={{}}
-        channel={current === appealsId ? channel : { messages: [] }}
+        channel={activeChannel}
         currentChannelId={current}
         composing={false}
         collapsed={false}

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useContext } from "react";
+import { Icon } from "@iconify/react";
 import axios from "axios";
 import {
   Typography,
@@ -209,7 +210,7 @@ export default function Contributors(props) {
                         "&:hover": { textDecoration: "underline" },
                       }}
                     >
-                      <i className="fab fa-github" /> {contributor.github.username}
+                      <Icon icon="simple-icons:github" /> {contributor.github.username}
                     </Typography>
                     <Chip
                       label={`${contributor.github.lines.toLocaleString()} lines`}

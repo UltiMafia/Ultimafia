@@ -1,4 +1,4 @@
-import React, { useContext, useState } from "react";
+import React, { useContext, useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 
 import { emotify } from "components/Emotes";
@@ -266,20 +266,35 @@ function mentionify(children, tagColorMap) {
   return transform(Array.isArray(children) ? children : [children]);
 }
 
-function roleifyMarkdown(children, siteInfo) {
-  if (!children) return children;
-  const roles = siteInfo?.roles?.Mafia || [];
+// Building the role-name regex is expensive, and every markdown paragraph
+// used to rebuild it on every render. Cache it per roles array.
+const roleMatcherCache = new WeakMap();
+
+function getRoleMatcher(roles) {
+  if (!Array.isArray(roles) || roles.length === 0) return null;
+  let matcher = roleMatcherCache.get(roles);
+  if (matcher) return matcher;
+
   const names = roles.map((r) => r.name).sort((a, b) => b.length - a.length);
-  if (names.length === 0) return children;
-
-  // Create a map from lowercase role names to canonical names for case-insensitive matching
+  if (names.length === 0) return null;
   const nameMap = new Map(roles.map((r) => [r.name.toLowerCase(), r.name]));
-
   const pattern = names
     .map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
     .join("|");
-  // Use negative lookbehind and lookahead to exclude matches adjacent to apostrophes
-  const regex = new RegExp(`(?<!')\\b(${pattern})\\b(?!')`, "gi");
+  matcher = {
+    nameMap,
+    // Use negative lookbehind and lookahead to exclude matches adjacent to apostrophes
+    regex: new RegExp(`(?<!')\\b(${pattern})\\b(?!')`, "gi"),
+  };
+  roleMatcherCache.set(roles, matcher);
+  return matcher;
+}
+
+function roleifyMarkdown(children, siteInfo) {
+  if (!children) return children;
+  const matcher = getRoleMatcher(siteInfo?.roles?.Mafia);
+  if (!matcher) return children;
+  const { nameMap, regex } = matcher;
 
   function transform(nodeChildren) {
     return nodeChildren.map((child, idx) => {
@@ -312,61 +327,80 @@ function roleifyMarkdown(children, siteInfo) {
   return transform(Array.isArray(children) ? children : [children]);
 }
 
-export default function CustomMarkdown(props) {
-  const siteInfo = useContext(SiteInfoContext);
-  // Build a lowercase-keyed map of tag text → color for mention coloring
-  const tagColorMap = props.mentionTags
-    ? Object.fromEntries(props.mentionTags.map((t) => [t.text.toLowerCase(), t.color]))
-    : null;
+const MentionTagColorContext = React.createContext(null);
 
+// Module-level component identities matter: defining these inline made every
+// CustomMarkdown render unmount and recreate each paragraph's DOM.
+function MarkdownLink(properties) {
+  const { node, ...rest } = properties;
   return (
-    <ReactMarkdown
-      components={{
-        a(properties) {
-          const { node, ...rest } = properties;
-          return (
-            <a
-              href={properties.href}
-              rel="noopener noreferrer nofollow"
-              {...rest}
-            >
-              {properties.children}
-            </a>
-          );
-        },
-        img(properties) {
-          return <MediaEmbed mediaUrl={properties.src} />;
-        },
-        p(properties) {
-          const { node, className, ...rest } = properties;
-          // div, not p: MediaEmbed and {center} render block divs.
-          // <p><div> is invalid HTML; Safari/Chrome repair it and React
-          // puts it back, which flashes p tags and can lock the donor page.
-          //
-          // Carries md-paragraph so the .md-content paragraph rules still apply.
-          // Switching the tag silently dropped them, and the `margin: 1em 0`
-          // that replaced them was not equivalent: the stylesheet asks for no
-          // top margin, 15px below, and none at all on the last paragraph.
-          return (
-            <div
-              {...rest}
-              className={["md-paragraph", className].filter(Boolean).join(" ")}
-            >
-              {roleifyMarkdown(
-                emotify(
-                  mentionify(
-                    colorify(sizeify(centerify(spoilerify(properties.children)))),
-                    tagColorMap
-                  )
-                ),
-                siteInfo
-              )}
-            </div>
-          );
-        },
-      }}
+    <a
+      href={properties.href}
+      rel="noopener noreferrer nofollow"
+      {...rest}
     >
-      {props.children}
-    </ReactMarkdown>
+      {properties.children}
+    </a>
   );
 }
+
+function MarkdownImage(properties) {
+  return <MediaEmbed mediaUrl={properties.src} />;
+}
+
+function MarkdownParagraph(properties) {
+  const siteInfo = useContext(SiteInfoContext);
+  const tagColorMap = useContext(MentionTagColorContext);
+  const { node, className, ...rest } = properties;
+  // div, not p: MediaEmbed and {center} render block divs.
+  // <p><div> is invalid HTML; Safari/Chrome repair it and React
+  // puts it back, which flashes p tags and can lock the donor page.
+  //
+  // Carries md-paragraph so the .md-content paragraph rules still apply.
+  // Switching the tag silently dropped them, and the `margin: 1em 0`
+  // that replaced them was not equivalent: the stylesheet asks for no
+  // top margin, 15px below, and none at all on the last paragraph.
+  return (
+    <div
+      {...rest}
+      className={["md-paragraph", className].filter(Boolean).join(" ")}
+    >
+      {roleifyMarkdown(
+        emotify(
+          mentionify(
+            colorify(sizeify(centerify(spoilerify(properties.children)))),
+            tagColorMap
+          )
+        ),
+        siteInfo
+      )}
+    </div>
+  );
+}
+
+const markdownComponents = {
+  a: MarkdownLink,
+  img: MarkdownImage,
+  p: MarkdownParagraph,
+};
+
+function CustomMarkdown(props) {
+  // Build a lowercase-keyed map of tag text → color for mention coloring
+  const tagColorMap = useMemo(
+    () =>
+      props.mentionTags
+        ? Object.fromEntries(props.mentionTags.map((t) => [t.text.toLowerCase(), t.color]))
+        : null,
+    [props.mentionTags]
+  );
+
+  return (
+    <MentionTagColorContext.Provider value={tagColorMap}>
+      <ReactMarkdown components={markdownComponents}>
+        {props.children}
+      </ReactMarkdown>
+    </MentionTagColorContext.Provider>
+  );
+}
+
+export default React.memo(CustomMarkdown);

@@ -54,18 +54,22 @@ async function getDirectLinkedAccountIds(userId) {
     clauses.push(fingerprintClause(fingerprint));
   }
 
-  if (clauses.length === 0) return [userId];
+  const manualLinks = await models.ManualAccountLink.find({ members: userId })
+    .select("members -_id")
+    .lean();
+  const ids = new Set([userId, ...manualLinks.flatMap((link) => link.members)]);
+  if (clauses.length === 0) return [...ids];
   const linkedUsers = await models.User.find({ $or: clauses }).select("id ip fingerprints -_id").lean();
   const sourceFingerprints = new Set(normalizedFingerprints(user.fingerprints).map(fingerprintKey));
   const sourceIps = new Set(Array.isArray(user.ip) ? user.ip : []);
-  const ids = new Set(linkedUsers
+  linkedUsers
     .filter((linkedUser) =>
       (Array.isArray(linkedUser.ip) && linkedUser.ip.some((ip) => sourceIps.has(ip))) ||
       normalizedFingerprints(linkedUser.fingerprints).some((fingerprint) => sourceFingerprints.has(fingerprintKey(fingerprint)))
     )
     .map((linkedUser) => linkedUser.id)
-    .filter(Boolean));
-  ids.add(userId);
+    .filter(Boolean)
+    .forEach((id) => ids.add(id));
   return [...ids];
 }
 
@@ -114,6 +118,26 @@ async function removeSharedLinkEvidence(userId1, userId2) {
   return { ips, fingerprintCount: fingerprints.length };
 }
 
+function manualLinkPair(userId1, userId2) {
+  const members = [userId1, userId2].sort();
+  return { _id: JSON.stringify(members), members };
+}
+
+async function addAccountLink(userId1, userId2) {
+  const { _id, members } = manualLinkPair(userId1, userId2);
+  await models.ManualAccountLink.updateOne(
+    { _id },
+    { $setOnInsert: { members } },
+    { upsert: true }
+  );
+}
+
+async function removeAccountLink(userId1, userId2) {
+  const { _id } = manualLinkPair(userId1, userId2);
+  const result = await models.ManualAccountLink.deleteOne({ _id });
+  return result.deletedCount === 1;
+}
+
 async function clearAllLinkEvidence() {
   const result = await models.User.updateMany({}, { $unset: { ip: "", fingerprints: "" } }).exec();
   if (models.FingerprintDiagnostic) await models.FingerprintDiagnostic.deleteMany({}).exec();
@@ -123,6 +147,8 @@ async function clearAllLinkEvidence() {
 module.exports = {
   getDirectLinkedAccountIds,
   normalizedFingerprints,
+  addAccountLink,
+  removeAccountLink,
   removeSharedLinkEvidence,
   clearAllLinkEvidence,
 };

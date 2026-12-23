@@ -131,7 +131,6 @@ describe("PLOT_ARMOR_USER_IDS (Plot Armor)", function () {
     before(async function () {
       database = await createFingerprintMongo();
       models = database.models;
-      models.SiteActivity = models.User.db.model("SiteActivity", schemas.SiteActivity);
       for (const [name, value] of Object.entries({ NODE_ENV: "test", EMAIL_DOMAINS: '["example.test"]', FIREBASE_JSON_FILE: "parity-firebase-fixture.json", IP_API_IGNORE: "true" })) {
         environment.set(name, process.env[name]);
         process.env[name] = value;
@@ -234,6 +233,10 @@ describe("PLOT_ARMOR_USER_IDS (Plot Armor)", function () {
       const req = { body: { idToken: "valid", fingerprint: fp }, session: sessionUserId ? { user: { id: sessionUserId } } : {}, headers: { "x-forwarded-for": "198.51.100.20", ...headers }, connection: {} };
       const res = response();
       await handler(authRouter, "/")(req, res);
+      if (res.body?.signupToken) {
+        req.body = { signupToken: res.body.signupToken, name: "NewPlayer" };
+        await handler(authRouter, "/")(req, res);
+      }
       return { req, res };
     }
 

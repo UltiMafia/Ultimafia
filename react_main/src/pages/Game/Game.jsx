@@ -37,6 +37,8 @@ import Newspaper, {
 import { newspaperPlayer } from "../../utils/newspaperPlayers";
 import { legacyObituaryMessages } from "../../utils/legacyObituaries";
 import { gameUrlTarget } from "../../utils/gameUrlSync";
+import { pathSocketProtocol } from "../../utils/socketProtocol";
+import { classifyGameConnectError } from "../../utils/gameConnectError";
 import { gameIdAt } from "../../hooks/useHostedGameSession";
 import { pingSenderName } from "../../utils/pingSender";
 import MafiaGame from "./MafiaGame";
@@ -55,6 +57,7 @@ import ConnectFourGame from "./ConnectFourGame";
 import BattleshipGame from "./BattleshipGame";
 import SpotItGame from "./SpotItGame";
 import ChessGame from "./ChessGame";
+import BounceGame from "./BounceGame";
 import { GameContext, SiteInfoContext, UserContext } from "Contexts";
 import { mobileInfoTabSx } from "./mobileInfoTab";
 import Dropdown from "../../components/Dropdown";
@@ -87,6 +90,7 @@ import "css/game.css";
 import EmotePicker from "../../components/EmotePicker";
 import "./Game.css";
 import { Loading } from "../../components/Loading";
+import StatusPage from "../../components/StatusPage";
 import StateSwitcher from "../../components/gameComponents/StateSwitcher";
 
 import { randomizeMeetingTargetsWithSeed } from "../../utilsFolder";
@@ -136,9 +140,7 @@ import {
   resolveDisplayTextColor,
 } from "../../utils/accessibleNameColors";
 
-import lore from "images/emotes/lore.webp";
-import poison from "images/emotes/poison.webp";
-import exit from "images/emotes/exit.png";
+import UiIcon from "components/ui/UiIcon";
 import { usePopover, InfoPopover, SetupInfo } from "components/Popover";
 
 import dice1 from "images/emotes/dice1.webp";
@@ -257,6 +259,92 @@ function readyCheckInitSupersededBySpectator(socket, data) {
   return false;
 }
 
+const GameSignIn = React.lazy(() =>
+  import("../../components/Auth").then(({ Auth }) => ({ default: Auth }))
+);
+
+const reviewProblemContent = {
+  "sign-in": {
+    kind: "sign-in",
+    icon: "lock",
+    title: "Log in to view this review",
+    message: "This game review is only available to signed-in players.",
+  },
+  unavailable: {
+    kind: "unavailable",
+    icon: "gamepad",
+    title: "Game review unavailable",
+    message:
+      "We couldn't find this game, or its review is private. Public finished games can be reviewed by anyone.",
+  },
+  retry: {
+    kind: "retry",
+    icon: "exclamation-triangle",
+    title: "Couldn't load this review",
+    message:
+      "Something went wrong while loading the game review. Check your connection and try again.",
+  },
+};
+
+const gameProblemContent = {
+  "sign-in": {
+    kind: "sign-in",
+    icon: "lock",
+    title: "Log in to continue",
+    message: "You must be logged in to join or spectate games.",
+  },
+  forbidden: {
+    kind: "forbidden",
+    icon: "eye-cross",
+    title: "Unable to open this game",
+    message: "You don't have access to this game.",
+  },
+  retry: {
+    kind: "retry",
+    icon: "exclamation-triangle",
+    title: "Couldn't load this game",
+    message:
+      "Something went wrong while connecting to this game. Check your connection and try again.",
+  },
+};
+
+function GameStatusScreen({
+  problem,
+  onSignIn,
+  onRetry,
+  onBrowse,
+  children,
+}) {
+  const needsSignIn = problem.kind === "sign-in";
+  const needsRetry = problem.kind === "retry";
+
+  return (
+    <>
+      <div className="game">
+        <StatusPage
+          fullHeight
+          icon={problem.icon}
+          title={problem.title}
+          message={problem.message}
+          actions={
+            <>
+              {needsSignIn && <Button onClick={onSignIn}>Log in</Button>}
+              {needsRetry && <Button onClick={onRetry}>Retry</Button>}
+              <Button
+                variant={needsSignIn || needsRetry ? "outlined" : "contained"}
+                onClick={onBrowse}
+              >
+                Browse lobbies
+              </Button>
+            </>
+          }
+        />
+      </div>
+      {children}
+    </>
+  );
+}
+
 export default function Game(props) {
   const user = useContext(UserContext);
   // HTTP connect, socket join and reconnect all belong to the same entry URL,
@@ -274,9 +362,13 @@ export default function Game(props) {
   }
   const [loaded, setLoaded] = useState(false);
   const [review, setReview] = useState(false);
+  const [reviewProblem, setReviewProblem] = useState(null);
+  const [reviewAttempt, setReviewAttempt] = useState(0);
+  const [gameProblem, setGameProblem] = useState(null);
+  const [signInOpen, setSignInOpen] = useState(false);
+  const initialIdentity = useRef(user.id || null);
   const [leave, setLeave] = useState(false);
   const leaveCauseRef = useRef(null);
-  const sessionIdentityValid = useGameSessionIdentity(() => setLeave(true));
   const [finished, setFinished] = useState(false);
   const [port, setPort] = useState();
   const [gameType, setGameType] = useState();
@@ -409,13 +501,38 @@ export default function Game(props) {
   // Hosted outside the route table, where useParams is empty; fall back to it
   // so the component still works when rendered inside a route.
   const gameId = props.gameId || routeGameId;
-  useGameMembership(socket, gameId, sessionIdentityValid);
   // False while the session is retained but the user is on another page.
   const active = props.active !== false;
+  const needsSignIn =
+    reviewProblem === "sign-in" || gameProblem?.kind === "sign-in";
+  const reopeningSession =
+    !loaded &&
+    !leave &&
+    active &&
+    needsSignIn &&
+    initialIdentity.current === null &&
+    Boolean(user.id) &&
+    gameIdAt(window.location.pathname) === gameId;
+  const sessionIdentityValid = useGameSessionIdentity(() => {
+    if (reopeningSession) {
+      // Open the same game or Review as the signed-in user. Never reuse the
+      // guest session across identities or reload another view or a live game.
+      window.location.reload();
+      return;
+    }
+    setLeave(true);
+  });
+  useGameMembership(socket, gameId, sessionIdentityValid);
   // Socket handlers are created once and would otherwise capture the value of
   // `active` from when they were registered.
   const activeRef = useRef(active);
   activeRef.current = active;
+  // Bounce is a real-time keyboard game: never steal WASD/arrow keys into the
+  // chat box during a live match. Clicking chat (or Escape from it) still
+  // focuses/blurs it through the game's own handlers.
+  const bounceLiveRef = useRef(false);
+  bounceLiveRef.current =
+    gameType === "Bounce" && !finished && history.currentState >= 0;
   const connectionRequests = useRef(new LatestRequest());
   const registeredSocketRef = useRef(null);
   useEffect(() => () => connectionRequests.current.invalidate(), []);
@@ -694,6 +811,28 @@ export default function Game(props) {
     // leave dialog stays closed. The chat box has no Escape handler of its
     // own, so this is the one place Escape is handled.
     function handleKeyDown(e) {
+      if (bounceLiveRef.current && e.key === "Escape" &&
+          e.target?.id === "speechInput" && !replyTargetRef.current) {
+        e.preventDefault();
+        e.target.blur();
+        document.querySelector(".bounce-canvas")?.focus?.({ preventScroll: true });
+        return;
+      }
+      if (bounceLiveRef.current && e.key === "Enter" &&
+          !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey &&
+          !e.isComposing && !e.repeat &&
+          !e.target?.isContentEditable &&
+          !e.target?.closest?.("input, textarea, select, button, a, [role=combobox], [role=slider], [role=menu], [role=listbox], [role=dialog]")) {
+        const visibleModal = Array.from(document.querySelectorAll(".MuiModal-root")).some(
+          (el) => el.getClientRects().length && getComputedStyle(el).visibility !== "hidden"
+        );
+        const input = document.getElementById("speechInput");
+        if (!visibleModal && input && !input.disabled && input.getClientRects().length) {
+          e.preventDefault();
+          input.focus();
+          return;
+        }
+      }
       handleGameEscape(e, {
         replyPending: Boolean(replyTargetRef.current),
         cancelReply: () => setReplyTarget(null),
@@ -905,11 +1044,18 @@ export default function Game(props) {
     const pathSocketHost = usePageHost
       ? window.location.host
       : configuredSocketHost;
+    // A path-routed socket shares the page's scheme. https pages (such as a
+    // tailnet proxy) must use wss or the browser blocks the connection.
+    const pathProtocol = pathSocketProtocol({
+      locationProtocol: window.location.protocol,
+      usePageHost,
+      configuredProtocol: import.meta.env.REACT_APP_SOCKET_PROTOCOL,
+    });
 
     if (import.meta.env.REACT_APP_USE_PORT === "true")
       socketURL = `${import.meta.env.REACT_APP_SOCKET_PROTOCOL}://${socketHost}:${port}`;
     else
-      socketURL = `${import.meta.env.REACT_APP_SOCKET_PROTOCOL}://${
+      socketURL = `${pathProtocol}://${
         import.meta.env[`REACT_APP_SOCKET_URI_${port}`] || pathSocketHost
       }/${port}`;
 
@@ -949,6 +1095,7 @@ export default function Game(props) {
 
       function onKeydown(e) {
         if (!activeRef.current) return;
+        if (bounceLiveRef.current) return;
         redirectTypingToChat(e);
       }
 
@@ -959,17 +1106,22 @@ export default function Game(props) {
 
         stopAudio();
       };
-    } else {
+    }
+  }, [review]);
+
+  useEffect(() => {
+    if (!review) return;
+    function loadReview() {
       document.title = `Review Game ${gameId} | UltiMafia`;
 
       axios
-        .get(`/api/game/${gameId}/review/data`)
+        .get(`/api/game/${gameId}/review/data`, { signal: request.signal })
         .then((res) => {
+          if (request.signal.aborted) return;
           var data = res.data;
 
           if (data.broken) {
-            setLeave(true);
-            errorAlert("Game not found.");
+            setReviewProblem("unavailable");
             return;
           }
 
@@ -979,6 +1131,9 @@ export default function Game(props) {
 
           setOptions({
             lobby: data.lobby,
+            // Reviews have no live bounceInit packet. Keep the played
+            // layout here even if its library entry has since changed.
+            ...(data.type === "Bounce" && { gameTypeOptions: JSON.parse(data.gameTypeOptions || "{}") }),
             ranked: data.ranked,
             competitive: data.competitive,
             spectating: data.spectating,
@@ -1080,15 +1235,18 @@ export default function Game(props) {
           setLoaded(true);
         })
         .catch((e) => {
-          setLeave(true);
-          if (e?.response?.status === 401) {
-            errorAlert("Please log in to review this game.");
-          } else {
-            errorAlert(e);
-          }
+          if (request.signal.aborted) return;
+          const status = e?.response?.status;
+          setReviewProblem(
+            status === 401 ? "sign-in" : status === 404 ? "unavailable" : "retry"
+          );
         });
     }
-  }, [review]);
+
+    const request = new AbortController();
+    loadReview();
+    return () => request.abort();
+  }, [gameId, review, reviewAttempt]);
 
   useEffect(() => {
     selfRef.current = self;
@@ -1113,6 +1271,7 @@ export default function Game(props) {
         !leave &&
         !finished &&
         !review &&
+        !gameProblem &&
         user.loaded &&
         !sportsmanshipModal.open
       ) {
@@ -1530,7 +1689,12 @@ export default function Game(props) {
       }
     });
     }, { replay });
-  }, [connected, user.loaded, sportsmanshipModal.open]);
+  }, [
+    connected,
+    user.loaded,
+    sportsmanshipModal.open,
+    gameProblem,
+  ]);
 
   function settingIsTrue(value) {
     return value === true || value === "true";
@@ -1559,12 +1723,17 @@ export default function Game(props) {
       })
       .catch((e) => {
         if (!request.isCurrent()) return;
-        var msg = e && e.response && e.response.data;
-        if (msg === "Game not found.") setReview(true);
-        else {
-          setLeave(true);
-          errorAlert(e);
+        const problem = classifyGameConnectError(e);
+        if (problem.kind === "review") {
+          setReview(true);
+          return;
         }
+        if (!loaded) {
+          setGameProblem(problem);
+          return;
+        }
+        setLeave(true);
+        errorAlert(e);
       });
   }
 
@@ -1683,8 +1852,53 @@ export default function Game(props) {
     return null;
   }
 
+  // Stay on the game URL until the reload above; redirecting would lose it.
+  if (!sessionIdentityValid && reopeningSession) return null;
   if (leave || !sessionIdentityValid) return props.onLeave ? null : <Navigate to="/play" />;
-  else if (!loaded || stateViewing == null)
+
+  const signInDialog = active && signInOpen && needsSignIn && (
+    <React.Suspense fallback={null}>
+      <GameSignIn
+        asDialog
+        open
+        onClose={() => setSignInOpen(false)}
+      />
+    </React.Suspense>
+  );
+
+  if (reviewProblem) {
+    const problem = reviewProblemContent[reviewProblem];
+    return (
+      <GameStatusScreen
+        problem={problem}
+        onSignIn={() => setSignInOpen(true)}
+        onRetry={() => {
+          setReviewProblem(null);
+          setReviewAttempt((attempt) => attempt + 1);
+        }}
+        onBrowse={() => navigate("/play")}
+      >
+        {signInDialog}
+      </GameStatusScreen>
+    );
+  }
+  if (gameProblem) {
+    const content = gameProblemContent[gameProblem.kind] || gameProblemContent.forbidden;
+    const problem = gameProblem.message
+      ? { ...content, message: gameProblem.message }
+      : content;
+    return (
+      <GameStatusScreen
+        problem={problem}
+        onSignIn={() => setSignInOpen(true)}
+        onRetry={() => setGameProblem(null)}
+        onBrowse={() => navigate("/play")}
+      >
+        {signInDialog}
+      </GameStatusScreen>
+    );
+  }
+  if (!loaded || stateViewing == null)
     return (
       <div className="game">
         <SportsmanshipJoinModal
@@ -1812,6 +2026,7 @@ export default function Game(props) {
               {gameType === "Spot It" && <SpotItGame />}
               {gameType === "Battleship" && <BattleshipGame />}
               {gameType === "Chess" && <ChessGame />}
+              {gameType === "Bounce" && <BounceGame />}
             </RosterTypingProvider>
           </Box>
         </Stack>
@@ -2074,16 +2289,22 @@ export function TopBar({ forceShow = false } = {}) {
     >
       {game.review && (
         <Tooltip title="Archive">
-          <IconButton size="large" onClick={onArchiveGameClick}>
-            <img src={lore} alt="Archive" />
+          <IconButton size="large" aria-label="Archive" onClick={onArchiveGameClick}>
+            <UiIcon
+              name="archive"
+              sx={{ color: theme.palette.getContrastText(theme.palette.secondary.main) }}
+            />
           </IconButton>
         </Tooltip>
       )}
 
       {game.dev && game.history.currentState == -1 && (
         <Tooltip title="Fill">
-          <IconButton size="large" onClick={onTestClick}>
-            <img src={poison} alt="Fill" />
+          <IconButton size="large" aria-label="Fill" onClick={onTestClick}>
+            <UiIcon
+              name="robot"
+              sx={{ color: theme.palette.getContrastText(theme.palette.secondary.main) }}
+            />
           </IconButton>
         </Tooltip>
       )}
@@ -2091,7 +2312,7 @@ export function TopBar({ forceShow = false } = {}) {
       {!isPhoneDevice && (
         <Button
           onClick={game.onLeaveGameClick}
-          startIcon={<img src={exit} alt="Leave" />}
+          startIcon={<UiIcon name="logout" size={20} />}
         >
           Leave
         </Button>
@@ -3532,8 +3753,9 @@ function ReplyReference(props) {
   const theme = useTheme();
   const accessibleNameColors = user.settings?.accessibleNameColors;
   const sender = reply.sender;
+  const senderAnonymous = sender?.anonId !== undefined;
 
-  let nameColor = sender && sender.anonId === undefined ? reply.nameColor : "";
+  let nameColor = sender && !senderAnonymous ? reply.nameColor : "";
   if (Object.keys(nameColor ?? {}).length === 2)
     nameColor = nameColor["darkTheme"];
   const rawNameColor = nameColor && nameColor !== "" ? nameColor : null;
@@ -3575,10 +3797,8 @@ function ReplyReference(props) {
     setTimeout(() => row.classList.remove("reply-jump-highlight"), 1600);
   }
 
-  let className = `reply-reference reply-reference-${dense ? "dense" : layout === "defaultLarge" ? "large" : "default"}`;
-  if (dense && timestamps) className += " reply-reference-timestamps";
-
-  return (
+  const className = `reply-reference reply-reference-${dense ? "dense" : layout === "defaultLarge" ? "large" : "default"}`;
+  const reference = (
     <div
       className={className}
       title={`Replying to ${reply.senderName}`}
@@ -3591,20 +3811,28 @@ function ReplyReference(props) {
       <span className="reply-reference-sender">
         {sender ? (
           <NameWithAvatar
-            id={sender.userId}
-            avatarId={sender.anonId === undefined ? sender.userId : sender.anonId}
+            id={senderAnonymous ? undefined : sender.userId}
+            avatarId={senderAnonymous ? sender.anonId : sender.userId}
             name={sender.name}
             avatar={sender.avatar}
-            isSquare={sender.avatarShape === "square"}
+            isSquare={!senderAnonymous && sender.avatarShape === "square"}
             color={color}
             nameColorSwatch={
               accessibleNameColors && rawNameColor ? rawNameColor : undefined
             }
-            nameFont={sender.nameFont}
-            animatedNameColor={sender.animatedNameColor}
-            nameGradientColorA={sender.nameGradientColorA}
-            nameGradientColorB={sender.nameGradientColorB}
-            nameGradientColorC={sender.nameGradientColorC}
+            nameFont={senderAnonymous ? undefined : sender.nameFont}
+            animatedNameColor={
+              senderAnonymous ? undefined : sender.animatedNameColor
+            }
+            nameGradientColorA={
+              senderAnonymous ? undefined : sender.nameGradientColorA
+            }
+            nameGradientColorB={
+              senderAnonymous ? undefined : sender.nameGradientColorB
+            }
+            nameGradientColorC={
+              senderAnonymous ? undefined : sender.nameGradientColorC
+            }
             noLink
             small
           />
@@ -3636,6 +3864,10 @@ function ReplyReference(props) {
       </span>
     </div>
   );
+
+  return dense && timestamps ? (
+    <div className="reply-reference-timestamps">{reference}</div>
+  ) : reference;
 }
 
 const MessageRow = React.memo(function MessageRow(props) {
@@ -3843,14 +4075,15 @@ const MessageRow = React.memo(function MessageRow(props) {
   let avatarId;
   let nameColor = message.nameColor;
   let textColor = message.textColor;
+  const playerAnonymous = player?.anonId !== undefined;
 
   if (player !== undefined) {
     if (Object.keys(textColor ?? {}).length === 2) {
       textColor = textColor["darkTheme"];
     }
 
-    avatarId = player.anonId === undefined ? player.userId : player.anonId;
-    if (player.anonId !== undefined) {
+    avatarId = playerAnonymous ? player.anonId : player.userId;
+    if (playerAnonymous) {
       nameColor = "";
     }
 
@@ -4018,11 +4251,11 @@ const MessageRow = React.memo(function MessageRow(props) {
               <NameWithAvatar
                 dead={playerDead && props.stateViewing > 0}
                 ripAvatar={isGraveyardMessage}
-                id={player.userId}
+                id={playerAnonymous ? undefined : player.userId}
                 avatarId={avatarId}
                 name={player.name}
                 avatar={player.avatar}
-                isSquare={player.avatarShape === "square"}
+                isSquare={!playerAnonymous && player.avatarShape === "square"}
                 color={resolveDisplayNameColor({
                   accessibleNameColors,
                   ignoreTextColor: user.settings?.ignoreTextColor,
@@ -4033,11 +4266,19 @@ const MessageRow = React.memo(function MessageRow(props) {
                 nameColorSwatch={
                   accessibleNameColors && rawNameColor ? rawNameColor : undefined
                 }
-                nameFont={player.nameFont}
-                animatedNameColor={player.animatedNameColor}
-                nameGradientColorA={player.nameGradientColorA}
-                nameGradientColorB={player.nameGradientColorB}
-                nameGradientColorC={player.nameGradientColorC}
+                nameFont={playerAnonymous ? undefined : player.nameFont}
+                animatedNameColor={
+                  playerAnonymous ? undefined : player.animatedNameColor
+                }
+                nameGradientColorA={
+                  playerAnonymous ? undefined : player.nameGradientColorA
+                }
+                nameGradientColorB={
+                  playerAnonymous ? undefined : player.nameGradientColorB
+                }
+                nameGradientColorC={
+                  playerAnonymous ? undefined : player.nameGradientColorC
+                }
                 noLink
                 small={smallAvatar}
                 absoluteLeftAvatarPx={absoluteLeftAvatarPx}
@@ -4153,6 +4394,7 @@ const MessageRow = React.memo(function MessageRow(props) {
           )}
         </div>
       </div>
+      {swipeToReply && <span className="reply-swipe-cue fas fa-reply" aria-hidden="true" />}
       {!isPhoneDevice && !isRightAligned && (
         <div
           className="pin-button-wrapper"
@@ -4570,6 +4812,20 @@ function SpeechInput(props) {
     if (e.key !== "Tab" || e.shiftKey) completionRef.current = null;
     if (isSpeakCooldownActive) return;
 
+    const bounceLive =
+      game.gameType === "Bounce" && !game.finished && game.history.currentState >= 0;
+    const returnFocusToBounce = (target) => {
+      if (!bounceLive) return;
+      target?.blur?.();
+      document.querySelector(".bounce-canvas")?.focus?.({ preventScroll: true });
+    };
+
+    if (e.key === "Enter" && !e.shiftKey && bounceLive && !speechInput.length) {
+      e.preventDefault();
+      returnFocusToBounce(e.target);
+      return;
+    }
+
     if (e.key === "Enter" && selTab && speechInput.length) {
       setLastTyped(0);
       if (replyTarget?.deliveryMeetingId != null &&
@@ -4648,6 +4904,10 @@ function SpeechInput(props) {
         if (isCommand) {
           setSpeechInput("");
         }
+      }
+      if (!e.shiftKey && bounceLive) {
+        e.preventDefault();
+        returnFocusToBounce(e.target);
       }
     } else if (e.key === "Tab" && !e.shiftKey) {
       // Tab completes a name; Shift+Tab leaves the chat box as usual (back
@@ -6421,17 +6681,6 @@ function ActionImageButtons(props) {
   for (let playerId in votes)
     votes[playerId] = getTargetDisplay(votes[playerId], meeting, props.players);
 
-  const selectedStyle = {
-    border: "2px solid #999",
-    backgroundColor: "#f0f0f0",
-    boxSizing: "border-box",
-  };
-
-  const unselectedStyle = {
-    border: "2px solid transparent",
-    boxSizing: "border-box",
-  };
-
   const imgContainerStyle = {
     width: "30px",
     height: "30px",
@@ -6450,22 +6699,32 @@ function ActionImageButtons(props) {
     var targetDisplay = getTargetDisplay(target, meeting, props.players);
     const isSelected = selectedTarget === target;
     return (
-      <button
-        type="button"
-        className="btn btn-theme"
+      <Button
+        variant="contained"
+        color="primary"
         key={target}
         onClick={() => handleClick(target)}
         aria-pressed={isSelected}
-        style={isSelected ? selectedStyle : unselectedStyle}
+        sx={{
+          mt: "10px",
+          p: "5px",
+          minWidth: 0,
+          border: "2px solid",
+          borderColor: isSelected ? "#999" : "transparent",
+          backgroundColor: isSelected ? "#f0f0f0" : undefined,
+          "&:hover": isSelected
+            ? { backgroundColor: "#f0f0f0" }
+            : undefined,
+        }}
       >
         <div style={imgContainerStyle}>
           <img
             src={emoteMap[targetDisplay]}
             alt={targetDisplay}
-            className="action-icon"
+            className="action-icon pixel-art"
           />
         </div>
-      </button>
+      </Button>
     );
   });
 
@@ -6490,17 +6749,6 @@ function PlayingCardButtons(props) {
   for (let playerId in votes)
     votes[playerId] = getTargetDisplay(votes[playerId], meeting, props.players);
 
-  const selectedStyle = {
-    border: "2px solid #999",
-    backgroundColor: "#f0f0f0",
-    boxSizing: "border-box",
-  };
-
-  const unselectedStyle = {
-    border: "2px solid transparent",
-    boxSizing: "border-box",
-  };
-
   const imgContainerStyle = {
     width: "43px",
     height: "59px",
@@ -6522,18 +6770,28 @@ function PlayingCardButtons(props) {
       (votes[meeting.members[0].id] &&
         votes[meeting.members[0].id].includes(target));
     return (
-      <button
-        type="button"
-        className="btn btn-theme"
+      <Button
+        variant="contained"
+        color="primary"
         key={target}
         onClick={() => handleClick(target)}
         aria-pressed={isSelected}
-        style={isSelected ? selectedStyle : unselectedStyle}
+        sx={{
+          mt: "10px",
+          p: "5px",
+          minWidth: 0,
+          border: "2px solid",
+          borderColor: isSelected ? "#999" : "transparent",
+          backgroundColor: isSelected ? "#f0f0f0" : undefined,
+          "&:hover": isSelected
+            ? { backgroundColor: "#f0f0f0" }
+            : undefined,
+        }}
       >
         <div style={imgContainerStyle}>
           <div className={`card ${`c${targetDisplay}`}`}></div>
         </div>
-      </button>
+      </Button>
     );
   });
 
@@ -7095,7 +7353,7 @@ function SettingsForm({ handleClose = null, onLeave = null }) {
       {onLeave && (
         <Button
           onClick={onLeave}
-          startIcon={<img src={exit} alt="Leave" />}
+          startIcon={<UiIcon name="logout" size={20} />}
           sx={{
             flex: "1",
           }}
@@ -7223,9 +7481,9 @@ function FirstGameModal(props) {
   );
 
   const modalFooter = (
-    <button type="button" className="btn btn-theme" onClick={cancel}>
+    <Button type="button" variant="contained" onClick={cancel}>
       Close
-    </button>
+    </Button>
   );
 
   function cancel() {

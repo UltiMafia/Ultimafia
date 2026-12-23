@@ -87,7 +87,6 @@ async function lastMessagesFor(channelIds) {
 
 // DMs render the sender's own custom emotes and stickers (":name:" codes),
 // the same maps game chat uses (user settings, remapped by redis.cacheUserInfo).
-// Only for DMs, so public room messages stay small.
 async function addSenderEmotes(sender, cache) {
   if (!sender || !sender.id) return sender;
   let maps = cache && cache.get(sender.id);
@@ -110,6 +109,18 @@ async function onlyModsBesides(memberIds, userId) {
   if (others.length === 0) return false;
   const modIds = await utils.getModIds();
   return others.every((id) => modIds.indexOf(id) != -1);
+}
+
+async function isAdmin(userId) {
+  const groups = await models.Group.find({
+    name: { $in: ["Owner", "Admin"] },
+  }).select("_id");
+  const user = await models.User.findOne({ id: userId }).select("_id");
+  if (!user || groups.length === 0) return false;
+  return !!(await models.InGroup.exists({
+    user: user._id,
+    group: { $in: groups.map((g) => g._id) },
+  }));
 }
 
 (async function () {
@@ -157,7 +168,7 @@ async function onlyModsBesides(memberIds, userId) {
               id: channelId,
               rank: { $lte: permInfo.rank },
             })
-              .select("name public memberIds members -_id")
+              .select("name public creatorId memberIds members -_id")
               .populate(
                 "members",
                 "id name avatar settings.nameColor settings.textColor -_id"
@@ -184,7 +195,7 @@ async function onlyModsBesides(memberIds, userId) {
             for (let i in messages) {
               let message = messages[i].toJSON();
               message.sender = await messageSenderInfo(message);
-              if (!channel.public && !siteSender.isSiteSender(message.senderId))
+              if (!siteSender.isSiteSender(message.senderId))
                 await addSenderEmotes(message.sender, emoteCache);
               messages[i] = message;
             }
@@ -193,6 +204,7 @@ async function onlyModsBesides(memberIds, userId) {
               id: channelId,
               name: channel.name,
               public: channel.public,
+              creatorId: channel.creatorId,
               members: channel.members,
               messages: messages.reverse(),
             });
@@ -240,7 +252,7 @@ async function onlyModsBesides(memberIds, userId) {
             for (let i in messages) {
               let message = messages[i].toJSON();
               message.sender = await messageSenderInfo(message);
-              if (!channel.public && !siteSender.isSiteSender(message.senderId))
+              if (!siteSender.isSiteSender(message.senderId))
                 await addSenderEmotes(message.sender, emoteCache);
               messages[i] = message;
             }
@@ -262,7 +274,7 @@ async function onlyModsBesides(memberIds, userId) {
               id: currentChannel,
               rank: { $lte: permInfo.rank },
             })
-              .select("id public memberIds members lastMessageDate -_id")
+              .select("id public creatorId memberIds members lastMessageDate -_id")
               .populate("members", "id name avatar blockedUsers settings -_id");
 
             if (!channel) return;
@@ -339,15 +351,13 @@ async function onlyModsBesides(memberIds, userId) {
               channel: currentChannel,
               content,
             });
-            message.save();
+            await message.save();
 
             message = message.toJSON();
             message.sender = user;
-            if (!channel.public) {
-              // A copy: `user` is this socket's own session info.
-              message.sender = { ...user };
-              await addSenderEmotes(message.sender);
-            }
+            // A copy: `user` is this socket's own session info.
+            message.sender = { ...user };
+            await addSenderEmotes(message.sender);
             delete message._id;
 
             await broadcastMessage(message, channel);
@@ -428,7 +438,7 @@ async function onlyModsBesides(memberIds, userId) {
           try {
             if (!user) return;
 
-            query = utils.strParseAlphaNum(query);
+            query = utils.escapeRegExp(query == null ? "" : query);
 
             if (query == null || query.length == 0) {
               socket.send(
@@ -478,7 +488,7 @@ async function onlyModsBesides(memberIds, userId) {
             if (await refuseIfDmLocked(socket, user.id, userIds)) return;
             var channelId = userIdsToChannelId(userIds);
             var channel = await models.ChatChannel.findOne({ id: channelId })
-              .select("id public memberIds members lastMessageDate -_id")
+              .select("id public creatorId memberIds members lastMessageDate -_id")
               .populate("members", "id name avatar -_id");
 
             if (channel) {
@@ -522,9 +532,21 @@ async function onlyModsBesides(memberIds, userId) {
               }
             }
 
+            if (
+              userIds.length > constants.maxGroupChatMembers &&
+              !(await isAdmin(user.id))
+            ) {
+              socket.send(
+                "error",
+                `Group chats can have at most ${constants.maxGroupChatMembers} members.`
+              );
+              return;
+            }
+
             channel = new models.ChatChannel({
               id: channelId,
               public: false,
+              creatorId: user.id,
               memberIds: userIds,
               lastMessageDate: Date.now(),
             });
@@ -537,7 +559,7 @@ async function onlyModsBesides(memberIds, userId) {
             await channelOpen.save();
 
             channel = await models.ChatChannel.findOne({ id: channelId })
-              .select("id public memberIds members lastMessageDate -_id")
+              .select("id public creatorId memberIds members lastMessageDate -_id")
               .populate("members", "id name avatar -_id");
 
             socket.send("newDirectChannel", {
@@ -671,7 +693,7 @@ async function sendChatInfo(userId, socket) {
     .select("channelId channel -_id")
     .populate({
       path: "channel",
-      select: "id name public memberIds members lastMessageDate -_id",
+      select: "id name public creatorId memberIds members lastMessageDate -_id",
       populate: {
         path: "members",
         select: "id name avatar -_id",

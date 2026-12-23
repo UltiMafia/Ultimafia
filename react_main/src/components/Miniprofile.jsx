@@ -1,8 +1,8 @@
+import UiIcon from "components/ui/UiIcon";
 import React, { useState, useContext, useEffect, useMemo } from "react";
 import axios from "axios";
 
 import { Box, Button, ButtonBase, IconButton, Stack, Tooltip, Typography } from "@mui/material";
-import KeyboardArrowDownRounded from "@mui/icons-material/KeyboardArrowDownRounded";
 import { Link } from "react-router-dom";
 
 import { KUDOS_ICON, KARMA_ICON, ACHIEVEMENTS_ICON } from "pages/User/profileIcons";
@@ -195,6 +195,7 @@ function Miniprofile(props) {
         <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mt: 1, mb: 1, justifyContent: "center" }}>
           {TIER_ICONS[user.skillRating.tier] && (
             <img
+              className="pixel-art"
               src={TIER_ICONS[user.skillRating.tier]}
               alt={user.skillRating.tier}
               style={{ width: 18, height: 18, objectFit: "contain" }}
@@ -233,8 +234,7 @@ function Miniprofile(props) {
             <Typography component="span" variant="body2" sx={{ fontWeight: 600 }}>
               Town / Mafia win rates
             </Typography>
-            <KeyboardArrowDownRounded
-              fontSize="small"
+            <UiIcon name="chevron-down" size={20}
               sx={{
                 color: "text.secondary",
                 flexShrink: 0,
@@ -289,19 +289,19 @@ function Miniprofile(props) {
       <div className="score-info">
         <div className="score-info-column">
           <div className="score-info-row score-info-smallicon">
-            <img src={KUDOS_ICON} />
+            <img className="pixel-art" src={KUDOS_ICON} />
           </div>
           <div className="score-info-row">{user.kudos}</div>
         </div>
         <div className="score-info-column">
           <div className="score-info-row score-info-smallicon">
-            <img src={KARMA_ICON} />
+            <img className="pixel-art" src={KARMA_ICON} />
           </div>
           <div className="score-info-row">{user.karma}</div>
         </div>
         <div className="score-info-column">
           <div className="score-info-row score-info-smallicon">
-            <img src={ACHIEVEMENTS_ICON} />
+            <img className="pixel-art" src={ACHIEVEMENTS_ICON} />
           </div>
           <div className="score-info-row">{user.achievements.length}/{totalAchievements}</div>
         </div>

@@ -15,7 +15,11 @@ const {
 const { sendFlaggedUserDiscordAlert } = require("./report");
 const { normalizeFingerprint, checkFingerprintBan } = require("../modules/fingerprintBan");
 const { recordLoginFingerprint } = require("../modules/fingerprintLogin");
-const { recordFingerprintDiagnostic } = require("../modules/fingerprintDiagnostics");
+const {
+  prepareFingerprintDiagnostic,
+  recordFingerprintDiagnostic,
+} = require("../modules/fingerprintDiagnostics");
+const { isBlockedIP, BLOCKED_IPV4_RANGES } = require("../modules/blockedIpRange");
 const {
   isArmored,
   sharesSignupEvidenceWithArmor,
@@ -29,7 +33,7 @@ const {
   signInProvider,
   isAllowedSignupEmail,
 } = require("../modules/authProviders");
-const { planEmailSync } = require("../modules/accountEmail");
+const { emailTakenByOther, planEmailSync } = require("../modules/accountEmail");
 const { resolveDiscordCallbackUrl } = require("../modules/discordCallback");
 
 const callbackUrl = resolveDiscordCallbackUrl();
@@ -47,7 +51,9 @@ passport.use(
       try {
         if (profile) {
           if (profile.email) {
-            await authSuccess(req, null, profile.email, profile, null);
+            delete req.session.pendingSignup;
+            const result = await authSuccess(req, null, profile.email, profile, null);
+            if (result?.signupToken) return done(null, result);
             // Verify that authSuccess actually created a session
             if (req.session.user) {
               done(null, profile);
@@ -88,8 +94,47 @@ fbAdmin.initializeApp({
   credential: fbAdmin.credential.cert(fbServiceAccount),
 });
 
+function signupKey(token) {
+  return crypto.createHash("sha256").update(token).digest("hex");
+}
+
+async function removePendingSignup(key) {
+  try {
+    await models.PendingSignup.deleteOne({ _id: key });
+  } catch {
+    // The TTL index is the fallback. Cleanup must not change the auth result.
+    logger.warn("Pending signup cleanup failed; leaving removal to the TTL index.");
+  }
+}
+
 router.post("/", async function (req, res) {
   try {
+    if (req.body.signupToken) {
+      const key = req.session.pendingSignup;
+      if (!key || req.session.user || typeof req.body.signupToken !== "string" ||
+          key !== signupKey(req.body.signupToken)) {
+        return res.status(403).send("Sign in again to finish creating your account.");
+      }
+      // TTL cleanup is asynchronous; never accept an expired record.
+      const pending = await models.PendingSignup.findById(key).lean();
+      if (!pending || pending.expiresAt <= Date.now()) {
+        if (pending) await removePendingSignup(key);
+        return res.status(403).send("Sign in again to finish creating your account.");
+      }
+      let result;
+      try {
+        result = await authSuccess(
+          req, pending.uid, pending.email, pending.discord, pending.fingerprint,
+          pending.provider, req.body.name ?? "", pending
+        );
+      } finally {
+        if (!result?.nameError) await removePendingSignup(key);
+      }
+      if (result?.nameError) return res.status(422).send(result);
+      if (!req.session.user) return res.status(403).send("Authentication failed.");
+      return res.send({ csrf: req.session.user.csrf });
+    }
+
     // Validate idToken is present and not empty
     var idToken = req.body.idToken;
     if (!idToken || typeof idToken !== 'string' || idToken.trim().length === 0) {
@@ -106,7 +151,8 @@ router.post("/", async function (req, res) {
     var verified = userData.email_verified;
 
     if (verified && userData.email) {
-      await authSuccess(
+      delete req.session.pendingSignup;
+      const result = await authSuccess(
         req,
         userData.uid,
         userData.email,
@@ -114,6 +160,7 @@ router.post("/", async function (req, res) {
         req.body.fingerprint,
         signInProvider(userData)
       );
+      if (result?.signupToken) return res.send(result);
       // Check if authSuccess actually created a session
       if (req.session.user) {
         res.sendStatus(200);
@@ -171,6 +218,9 @@ router.get("/discord/redirect", (req, res, next) => {
       res.status(403);
       res.send("Authentication failed.");
       return;
+    }
+    if (user?.signupToken) {
+      return res.redirect(`/welcome?signup=1#${user.signupToken}`);
     }
     if (!req.session.user) {
       // authSuccess failed silently - session was not created
@@ -315,7 +365,67 @@ function activeBanQuery(userId, extra = {}, now = Date.now()) {
   };
 }
 
-async function authSuccess(req, uid, email, discordProfile, fingerprint, provider) {
+const IP_FLAG_PERMISSIONS = [
+  "vote",
+  "createThread",
+  "postReply",
+  "publicChat",
+  "privateChat",
+  "playGame",
+  "editBio",
+  "editPronouns",
+  "changeName",
+];
+
+const SUSPICIOUS_IP_NOTIFICATION = {
+  // Deliberately vague: a restricted user is never told which signal matched.
+  content: `Your IP address has been flagged as suspicious. Please message an admin or moderator in the chat panel to gain full access to the site. A list of moderators can be found by clicking on this message.`,
+  icon: "flag",
+  link: "/policy/moderation",
+};
+
+function blockedIPReason() {
+  return `IP in blocked range (${BLOCKED_IPV4_RANGES.join(", ")})`;
+}
+
+// Restrict an existing account that signs in from a blocked IP range.
+// Idempotent: an account already flagged with a running ipFlag ban is left
+// alone, and a moderator's Whitelist clears the restriction for good.
+async function restrictAccountForBlockedIP(userId) {
+  const user = await models.User.findOne({ id: userId })
+    .select("id name flagged")
+    .lean();
+  if (!user) return false;
+  if (await models.ModAction.exists({ name: "Whitelist", args: userId }))
+    return false;
+  const activeBan = await models.Ban.findOne(
+    activeBanQuery(userId, { type: "ipFlag" })
+  )
+    .select("_id")
+    .lean();
+  if (activeBan && user.flagged) return false;
+  await models.User.updateOne({ id: userId }, { $set: { flagged: true } }).exec();
+  if (!activeBan) {
+    await routeUtils.banUser(userId, 0, IP_FLAG_PERMISSIONS, "ipFlag");
+    try {
+      await routeUtils.createNotification(
+        { ...SUSPICIOUS_IP_NOTIFICATION },
+        [userId]
+      );
+    } catch (e) {
+      logger.error(e);
+    }
+    try {
+      sendFlaggedUserDiscordAlert(user.name || userId, userId, blockedIPReason());
+    } catch (e) {
+      logger.error(e);
+    }
+  }
+  await redis.cacheUserPermissions(userId);
+  return true;
+}
+
+async function authSuccess(req, uid, email, discordProfile, fingerprint, provider, chosenName, pending) {
   try {
     /* *** Scenarios ***
             - Signed in
@@ -344,6 +454,16 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       deleted: true,
     }).select("id discordId");
     const fingerprintMatch = normalizeFingerprint(fingerprint);
+    const ips = [...new Set([pending?.ip, ip].filter(Boolean))];
+    const ipBlocked = ips.some(isBlockedIP);
+
+    // Another tab may have finished while this profile form was open.
+    if (chosenName !== undefined && (user || bannedUser || deletedUser ||
+        (uid && await models.User.exists({ fbUid: uid, deleted: false })) ||
+        (discordProfile?.id && await models.User.exists({ discordId: discordProfile.id })))) {
+      // A stale session write could overwrite the winning request's login.
+      return;
+    }
 
     // The Firebase account changed its email (verified): sign in to the same
     // site account and store the new address instead of making a new account.
@@ -356,17 +476,19 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
           user: uidUser,
           claims: { uid, email, email_verified: true },
           allowedDomains: allowedEmailDomans,
-          takenByOther: !!(bannedUser || deletedUser),
+          takenByOther: await emailTakenByOther(models.User, uidUser, email),
         });
         if (!emailPlan.ok) {
           logger.warn(`Email change for user ${uidUser.id} not stored: ${emailPlan.error}`);
           return;
         }
-        if (emailPlan.changed)
+        if (emailPlan.changed) {
+          await models.User.ensureAccountIndexes();
           await models.User.updateOne(
             { id: uidUser.id },
-            { $set: { email: emailPlan.emails } }
+            { $set: { email: emailPlan.emails, primaryEmailClaim: emailPlan.email } }
           );
+        }
         user = uidUser;
       }
     }
@@ -434,37 +556,25 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
 
     if (!user && !bannedUser && !deletedUser) {
       //Create new account (5) (6)
-      var bannedSameIP = await models.User.find({
-        ip: ip,
-        banned: true,
-      }).select("_id");
-
-      // Plot Armor (dev/QA): a sign-up from the armored accounts' own network
-      // or device skips the ban-evasion checks below. Looked up once, only
-      // when one of them matches.
-      var armorShared = null;
-      var signupSharesArmor = async () => {
-        if (armorShared === null)
-          armorShared = await sharesSignupEvidenceWithArmor({
-            ip,
-            fingerprint: fingerprintMatch,
-          });
-        return armorShared;
-      };
-
-      const checks = { ip: bannedSameIP.length ? "match" : "no-match", fingerprint: "not-run" };
+      // Recheck each hop separately so an armored network cannot exempt a
+      // banned address used at the other step.
+      const signupSharesArmor = (address) => sharesSignupEvidenceWithArmor({
+        ip: address, fingerprint: fingerprintMatch,
+      });
+      const checks = { ip: "no-match", fingerprint: "not-run", blockedRange: ipBlocked ? "match" : "no-match" };
       const recordSignup = (outcome, fp, userId) => recordFingerprintDiagnostic({
         userId, source: "signup", raw: fingerprint, fp, checks, outcome,
+        diagnostic: pending?.diagnostic,
       });
-      if (bannedSameIP.length > 0) {
-        if (!(await signupSharesArmor())) {
+      for (const address of ips) {
+        if (!(await models.User.exists({ ip: address, banned: true }))) continue;
+        if (!(await signupSharesArmor(address))) {
+          checks.ip = "match";
           await recordSignup("blocked-ip", fingerprintMatch);
           return;
         }
         checks.ip = "exempt-match";
-        logger.warn(
-          `Plot Armor: allowed a sign-up from an IP shared with ${bannedSameIP.length} banned user(s), because it shares an IP or device with an armored account.`
-        );
+        logger.warn("Plot Armor: allowed a sign-up from an IP shared with a banned user.");
       }
 
       var aliasAccount = await findAliasAccount(email);
@@ -472,7 +582,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
 
       var fingerprintBan = fingerprintMatch ? await checkFingerprintBan(fingerprintMatch) : null;
       checks.fingerprint = fingerprintBan || (fingerprintMatch ? "no-match" : "not-run");
-      if (fingerprintBan && (await signupSharesArmor())) {
+      if (fingerprintBan && (await signupSharesArmor(ip))) {
         checks.fingerprintExempt = true;
         logger.warn(
           `Plot Armor: allowed a sign-up whose device fingerprint ${
@@ -490,31 +600,52 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       if (!isAllowedSignupEmail(email, provider || "", allowedEmailDomans))
         return;
 
-      var name = null;
-      if (discordProfile) {
-        name = discordProfile.global_name;
-        doesItExist = await models.User.findOne({ name: name }).select("id");
-        if (doesItExist.id) {
-          name = routeUtils.nameGen().slice(0, constants.maxUserNameLength);
-        }
-      } else {
-        name = routeUtils.nameGen().slice(0, constants.maxUserNameLength);
+      // Keep only verified identity fields, never provider tokens. Re-run the
+      // signup checks on submission before granting a session or writing a user.
+      if (chosenName === undefined) {
+        const token = crypto.randomBytes(24).toString("hex");
+        const key = signupKey(token);
+        await models.PendingSignup.init(); // Ensure the TTL index exists before storing evidence.
+        await models.PendingSignup.create({
+          _id: key, expiresAt: new Date(Date.now() + 15 * 60 * 1000),
+          uid, email, provider, ip,
+          fingerprint: fingerprintMatch,
+          diagnostic: prepareFingerprintDiagnostic(fingerprint, fingerprintMatch),
+          discord: discordProfile && {
+            id: discordProfile.id,
+            username: discordProfile.username,
+            global_name: discordProfile.global_name,
+          },
+        });
+        req.session.pendingSignup = key;
+        return { signupToken: token };
       }
+
+      const name = typeof chosenName === "string" ? chosenName.trim() : "";
+      if (name.length < 4 || name.length > constants.maxUserNameLength ||
+          !routeUtils.usernameRegex.test(name)) {
+        return { nameError: "Choose a valid username." };
+      }
+      const taken = { nameError: "That username is taken. Try another one." };
+      if (await models.User.exists({ name: new RegExp(`^${name}$`, "i") })) return taken;
+      await models.User.ensureAccountIndexes();
 
       id = shortid.generate();
       user = new models.User({
         id: id,
-        name: name,
+        name,
+        nameChanged: true,
+        accountClaims: ["name", uid ? "fbUid" : "discordId"],
+        primaryEmailClaim: email,
         email: email,
         fbUid: uid,
         joined: Date.now(),
         lastActive: Date.now(),
-        ip: [ip],
+        ip: ips,
         fingerprints: fingerprintMatch ? [fingerprintMatch] : [],
         discordId: discordProfile?.id,
         discordUsername: discordProfile?.username,
         discordName: discordProfile?.global_name,
-        redHearts: constants.initialRedHeartCapacity,
         goldHearts: constants.initialGoldHeartCapacity,
       });
 
@@ -522,7 +653,14 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
         user.dev = true;
       }
 
-      await user.save();
+      try {
+        await user.save();
+      } catch (err) {
+        if (err.code !== 11000) throw err;
+        if (err.keyPattern?.name) return taken;
+        // Another request claimed the verified identity. Don't sign in to it.
+        return;
+      }
 
       if (process.env.NODE_ENV.includes("development")) {
         var group = await models.Group.findOne({
@@ -544,10 +682,14 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       }
 
       var fingerprintRestricted = fingerprintBan === "restrict";
-      var suspicious = fingerprintRestricted;
-      var flagReason = fingerprintRestricted ? "Device fingerprint matches a banned user" : null;
+      var suspicious = fingerprintRestricted || ipBlocked;
+      var flagReason = ipBlocked
+        ? blockedIPReason()
+        : fingerprintRestricted
+        ? "Device fingerprint matches a banned user"
+        : null;
       var flaggedSameIP = await models.User.find({
-        ip: ip,
+        ip: { $in: ips },
         flagged: true,
       }).select("_id");
       if (!suspicious) {
@@ -564,10 +706,11 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
         if (suspicious) flagReason = "Shared email with flagged user";
       }
 
-      if (!suspicious && process.env.IP_API_IGNORE != "true") {
-        logger.warn(`Checking IP: ${ip}`);
+      for (const address of ips) {
+        if (suspicious || process.env.IP_API_IGNORE === "true") break;
+        logger.warn(`Checking IP: ${address}`);
         var res = await axios.get(
-          `${process.env.IP_API_URL}/${process.env.IP_API_KEY}/${ip}?${process.env.IP_API_PARAMS}`
+          `${process.env.IP_API_URL}/${process.env.IP_API_KEY}/${address}?${process.env.IP_API_PARAMS}`
         );
         suspicious =
           res.data && res.data.fraud_score >= Number(process.env.IP_API_THRESH);
@@ -609,7 +752,8 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       } else {
         await syncRankedCompetitiveAccess(id);
       }
-      checks.restriction = fingerprintRestricted ? "fingerprint" :
+      checks.restriction = ipBlocked ? "blocked-ip-range" :
+        fingerprintRestricted ? "fingerprint" :
         flagReason?.startsWith("High fraud score") ? "ip-reputation" :
         flagReason === "Shared IP with flagged user" ? "shared-ip" :
         flagReason === "Shared email with flagged user" ? "shared-email" : "none";
@@ -661,7 +805,10 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
           return;
         } else if (!user.fbUid) {
           // User exists but no Firebase UID yet - link it for legacy accounts
-          await models.User.updateOne({ id: id }, { $set: { fbUid: uid } });
+          await models.User.ensureAccountIndexes();
+          await models.User.updateOne(
+            { id }, { $set: { fbUid: uid }, $addToSet: { accountClaims: "fbUid" } }
+          );
         }
       }
 
@@ -671,12 +818,16 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
 
       await models.User.updateOne({ id: id }, { $addToSet: { ip: ip } });
       await recordLoginFingerprint(id, fingerprint);
+      if (ipBlocked) await restrictAccountForBlockedIP(id);
 
       // Link Discord profile if logging in with Discord.
       if (discordProfile && !user.discordId) {
+        if (await models.User.exists({ discordId: discordProfile.id })) return;
+        await models.User.ensureAccountIndexes();
         await models.User.updateOne(
-          { id: id },
+          { id },
           {
+            $addToSet: { accountClaims: "discordId" },
             $set: {
               discordId: discordProfile.id,
               discordUsername: discordProfile.username,
@@ -689,6 +840,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       await syncRankedCompetitiveAccess(id);
     }
 
+    delete req.session.pendingSignup;
     delete req.session.siteBan;
     req.session.user = {
       id,
@@ -696,15 +848,6 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       _id: user._id,
       csrf: crypto.randomInt(2 ** 48 - 1),
     };
-
-    // Fire-and-forget: record the login in SiteActivity. A failure here must
-    // not break the auth flow.
-    models.SiteActivity.create({
-      id: shortid.generate(),
-      type: "login",
-      actorId: id,
-      date: Date.now(),
-    }).catch(() => {});
 
     return id;
   } catch (e) {

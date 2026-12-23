@@ -1,11 +1,12 @@
 const assert = require("node:assert/strict");
 const Module = require("node:module");
+const { createHash } = require("node:crypto");
 const schemas = require("../db/schemas");
 const { createFingerprintMongo } = require("./helpers/fingerprintMongo");
 
 describe("Firebase auth fingerprint evidence parity", function () {
   this.timeout(20000);
-  let database, models, handler, identity;
+  let database, models, handler, identity, discordVerify, rename, syncEmail;
   const previous = new Map();
   const environment = new Map();
   const fp = { platform: "web", stable: "auth-device", unstable: "exact" };
@@ -23,14 +24,18 @@ describe("Firebase auth fingerprint evidence parity", function () {
   before(async function () {
     database = await createFingerprintMongo();
     models = database.models;
-    models.SiteActivity = models.User.db.model("SiteActivity", schemas.SiteActivity);
     models.FingerprintDiagnostic = models.User.db.model("FingerprintDiagnostic", schemas.FingerprintDiagnostic);
     for (const [name, value] of Object.entries({ NODE_ENV: "test", EMAIL_DOMAINS: '["example.test"]', FIREBASE_JSON_FILE: "parity-firebase-fixture.json", IP_API_IGNORE: "true", FINGERPRINT_DIAGNOSTICS: "true" })) {
       environment.set(name, process.env[name]);
       process.env[name] = value;
     }
     replace("../db/models", models);
-    replace("../modules/redis", { async hasPermission() { return true; }, async cacheUserPermissions() {} });
+    replace("../modules/redis", {
+      async hasPermission() { return true; }, async cacheUserPermissions() {},
+      async getUserItemsOwned() { return { nameChange: 1 }; }, async cacheUserInfo() {},
+    });
+    replace("../lib/StockMarket", {});
+    replace("../modules/skillRating", {});
     replace("../modules/logging", () => ({ error() {}, warn() {}, info() {} }));
     replace("../modules/userEligibility", { async syncRankedCompetitiveAccess() {} });
     replace("../routes/report", { sendFlaggedUserDiscordAlert() {} });
@@ -43,7 +48,9 @@ describe("Firebase auth fingerprint evidence parity", function () {
       } }; },
     });
     replace("passport", { use() {}, serializeUser() {}, deserializeUser() {}, authenticate() { return () => {}; } });
-    replace("passport-discord", { Strategy: class {} });
+    replace("passport-discord", { Strategy: class {
+      constructor(options, verify) { discordVerify = verify; }
+    } });
     reload("../modules/fingerprintBan");
     reload("../modules/fingerprintDiagnostics");
     reload("../modules/fingerprintLogin");
@@ -55,6 +62,10 @@ describe("Firebase auth fingerprint evidence parity", function () {
       return originalRequire.apply(this, arguments);
     };
     try {
+      const userRouter = reload("../routes/user");
+      const post = (path) => userRouter.stack.find((layer) => layer.route?.path === path && layer.route.methods.post).route.stack[0].handle;
+      rename = post("/name");
+      syncEmail = post("/account/email/sync");
       const router = reload("../routes/auth");
       handler = router.stack.find((layer) => layer.route && layer.route.path === "/" && layer.route.methods.post).route.stack[0].handle;
     } finally { Module.prototype.require = originalRequire; }
@@ -77,12 +88,319 @@ describe("Firebase auth fingerprint evidence parity", function () {
   async function account(extra = {}) {
     return models.User.create({ id: "login-user", name: "login", email: [identity.email], fbUid: "stored-uid", deleted: false, ...extra });
   }
-  async function login({ token = "valid", fingerprint = fp } = {}) {
-    const req = { body: { idToken: token, fingerprint }, session: {}, headers: { "x-forwarded-for": "198.51.100.20" }, connection: {} };
+  async function login({ token = "valid", fingerprint = fp, complete = true, ip = "198.51.100.20" } = {}) {
+    const req = { body: { idToken: token, fingerprint }, session: {}, headers: { "x-forwarded-for": ip }, connection: {} };
     const res = { statusCode: 200, body: null, status(code) { this.statusCode = code; return this; }, send(value) { this.body = value; return this; }, sendStatus(code) { this.statusCode = code; return this; } };
+    await handler(req, res);
+    if (res.body?.signupToken && complete) {
+      req.body = { signupToken: res.body.signupToken, name: "NewPlayer" };
+      await handler(req, res);
+    }
+    return { req, res };
+  }
+
+  async function finish({ req, res }, name, ip) {
+    // Concurrent requests have independent snapshots of the session store.
+    req = { ...req, session: structuredClone(req.session), body: { signupToken: res.body.signupToken, name } };
+    if (ip) req.connection = { remoteAddress: ip };
+    res = { ...res, body: null };
     await handler(req, res);
     return { req, res };
   }
+
+  // Complete a competing write after all the first request's checks but before
+  // its insert. No scheduling assumptions or sleeps.
+  async function raceSignup(first, competingWrite) {
+    const save = models.User.prototype.save;
+    let winner;
+    models.User.prototype.save = async function (...args) {
+      models.User.prototype.save = save;
+      winner = await competingWrite();
+      return save.apply(this, args);
+    };
+    try {
+      const loser = await finish(first, "NightOwl");
+      assert.equal(winner.res.statusCode, 200);
+      assert.equal(await models.User.countDocuments(), 1);
+      assert.equal(loser.req.session.user, undefined);
+      return loser;
+    } finally {
+      models.User.prototype.save = save;
+    }
+  }
+
+  for (const collision of ["same token", "same UID", "same email", "same username"]) {
+    it(`fences concurrent signups with the ${collision}`, async function () {
+      const first = await login({ complete: false });
+      if (collision !== "same UID") identity.uid = "second-uid";
+      if (collision !== "same email") identity.email = "second@example.test";
+      else identity.email = identity.email.toUpperCase();
+      const second = collision === "same token" ? first : await login({ complete: false });
+      const nameConflict = collision === "same username";
+      const loser = await raceSignup(first, () => finish(second, nameConflict ? "nightowl" : "OtherName"));
+      assert.equal(loser.res.statusCode, nameConflict ? 422 : 403);
+      if (nameConflict) {
+        assert.ok(loser.res.body.nameError);
+        assert.ok(loser.req.session.pendingSignup);
+      }
+    });
+  }
+
+  for (const stage of ["stale lookup", "duplicate insert"]) {
+    it(`preserves the shared cookie's winning session after a ${stage}`, async function () {
+      const session = require("express-session");
+      const MongoStore = require("connect-mongo")(session);
+      const app = require("express")();
+      app.use(require("express").json(), session({
+        secret: "signup-test", resave: false, saveUninitialized: false,
+        store: new MongoStore({ mongooseConnection: models.User.db, collection: models.Session.collection.name,
+          ttl: 14 * 86400, touchAfter: 86400, stringify: false }),
+      }));
+      app.post("/", handler);
+      app.get("/", (req, res) => res.json({ id: req.session.user?.id }));
+      const server = app.listen(0, "127.0.0.1");
+      await require("node:events").once(server, "listening");
+      const url = `http://127.0.0.1:${server.address().port}/`;
+      const post = (body, cookie = "") => fetch(url, {
+        method: "POST", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify(body),
+      });
+      const [target, key] = stage === "stale lookup" ? [models.User.collection, "findOne"] : [models.User.prototype, "save"];
+      const original = target[key];
+      try {
+        const start = await post({ idToken: "valid" });
+        const cookie = start.headers.get("set-cookie").split(";")[0];
+        const { signupToken } = await start.json();
+        let winner;
+        // Finish the other request, including the session store write, first.
+        target[key] = async function (...args) {
+          target[key] = original;
+          winner = await post({ signupToken, name: "Winner" }, cookie);
+          return original.apply(this, args);
+        };
+        const loser = await post({ signupToken, name: "Loser" }, cookie);
+        assert.equal(winner.status, 200);
+        assert.equal(loser.status, 403);
+        const saved = await fetch(url, { headers: { cookie } });
+        assert.equal((await saved.json()).id, (await models.User.findOne({ name: "Winner" })).id);
+      } finally {
+        target[key] = original;
+        await new Promise((resolve) => server.close(resolve));
+      }
+    });
+  }
+
+  it("returns the authenticated session and CSRF when pending cleanup fails", async function () {
+    const start = await login({ complete: false });
+    const remove = models.PendingSignup.deleteOne;
+    let attempted = false;
+    try {
+      models.PendingSignup.deleteOne = async () => {
+        attempted = true;
+        throw new Error("Temporary cleanup failure");
+      };
+      const { req, res } = await finish(start, "NightOwl");
+      assert.ok(attempted);
+      assert.equal(res.statusCode, 200);
+      assert.ok(res.body.csrf);
+      assert.equal(res.body.csrf, req.session.user.csrf);
+      assert.equal(req.session.pendingSignup, undefined);
+      assert.equal(await models.User.countDocuments(), 1);
+    } finally {
+      models.PendingSignup.deleteOne = remove;
+    }
+  });
+
+  for (const mode of ["automatic", "explicit"]) {
+    it(`rejects ${mode} sync to a case variant of another user's retained email`, async function () {
+      await account({ id: "owner", email: ["new@example.test", "CaseOld@example.test"] });
+      await account({ id: "other", fbUid: "other-uid", email: ["other@example.test"] });
+      identity = { uid: "other-uid", email: "caseold@example.test" };
+      if (mode === "automatic") {
+        const { req, res } = await login();
+        assert.equal(res.statusCode, 403);
+        assert.equal(req.session.user, undefined);
+      } else {
+        const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, send() {} };
+        await syncEmail({ session: { user: { id: "other" } }, body: { idToken: "valid" } }, res);
+        assert.equal(res.statusCode, 422);
+      }
+      const other = await models.User.findOne({ id: "other" }).lean();
+      assert.deepEqual(other.email, ["other@example.test"]);
+    });
+
+    it(`allows ${mode} primary email updates with a shared legacy secondary address`, async function () {
+      for (const id of ["one", "two"]) {
+        const old = `${id}-old@example.test`;
+        await account({ id, fbUid: id, email: [old, "shared@example.test"] });
+        identity = { uid: id, email: `${id}@example.test` };
+        if (mode === "automatic") {
+          assert.equal((await login()).res.statusCode, 200);
+        } else {
+          const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, send() {} };
+          await syncEmail({ session: { user: { id } }, body: { idToken: "valid", oldEmail: old } }, res);
+          assert.equal(res.statusCode, 200);
+        }
+        const user = await models.User.findOne({ id }).select("+primaryEmailClaim").lean();
+        assert.equal(user.primaryEmailClaim, identity.email);
+        assert.equal(user.email[0], identity.email);
+        assert.ok(user.email.includes("shared@example.test"));
+      }
+    });
+  }
+
+  it("fences a concurrent paid rename against signup, including case variants", async function () {
+    const first = await login({ complete: false });
+    await account({ email: ["other@example.test"], fbUid: "other", itemsOwned: { nameChange: 1 } });
+    const loser = await raceSignup(first, async () => {
+      const res = { ...first.res, statusCode: null };
+      await rename({ session: { user: { id: "login-user" } }, body: { name: "nightowl" } }, res);
+      return { res };
+    });
+    assert.equal(loser.res.statusCode, 422);
+    assert.equal((await models.User.findOne({ id: "login-user" })).name, "nightowl");
+  });
+
+  it("does not spend a name change when signup wins the race", async function () {
+    const first = await login({ complete: false });
+    await account({ email: ["other@example.test"], fbUid: "other", itemsOwned: { nameChange: 1 } });
+    const collection = models.User.collection;
+    const update = collection.updateOne;
+    let signup;
+    collection.updateOne = async function (...args) {
+      collection.updateOne = update;
+      signup = await finish(first, "NightOwl");
+      return update.apply(this, args);
+    };
+    const res = { ...first.res, statusCode: null };
+    try {
+      await rename({ session: { user: { id: "login-user" } }, body: { name: "nightowl" } }, res);
+    } finally {
+      collection.updateOne = update;
+    }
+    assert.equal(signup.res.statusCode, 200);
+    assert.equal(res.statusCode, 409);
+    const user = await models.User.findOne({ id: "login-user" }).lean();
+    assert.equal(user.name, "login");
+    assert.equal(user.itemsOwned.nameChange, 1);
+  });
+
+  async function discord(email = identity.email) {
+    const req = { session: {}, headers: {}, connection: { remoteAddress: "198.51.100.20" } };
+    const profile = { id: "d-1", email, username: "discord", global_name: "DiscordName" };
+    const result = await new Promise((resolve, reject) => {
+      discordVerify(req, "fixture-access", "fixture-refresh", { ...profile, extra: "private-profile" }, (err, value) => err ? reject(err) : resolve(value));
+    });
+    const res = { body: result, statusCode: 200, status(code) { this.statusCode = code; return this; }, send(value) { this.body = value; } };
+    return { req, res, profile };
+  }
+
+  it("refuses a pending Discord identity linked under another email", async function () {
+    const first = await discord();
+    await account({ email: ["other@example.test"], discordId: first.profile.id });
+    const { req, res } = await finish(first, "NightOwl");
+    assert.equal(res.statusCode, 403);
+    assert.equal(req.session.user, undefined);
+    assert.equal(await models.User.countDocuments({ discordId: first.profile.id }), 1);
+  });
+
+  it("fences a Discord link after the last signup check", async function () {
+    const first = await discord();
+    await account({ email: ["other@example.test"] });
+    const loser = await raceSignup(first, () => discord("other@example.test"));
+    assert.equal(loser.res.statusCode, 403);
+    assert.equal((await models.User.findOne({ discordId: first.profile.id })).id, "login-user");
+  });
+
+  for (const [initial, completion] of [
+    ["172.56.104.1", "198.51.100.21"],
+    ["198.51.100.21", "172.56.104.1"],
+  ]) {
+    it(`keeps both addresses and restricts a blocked range across ${initial} to ${completion}`, async function () {
+      const first = await login({ ip: initial, complete: false });
+      const { req, res } = await finish(first, "NightOwl", completion);
+      assert.equal(res.statusCode, 200);
+      const user = await models.User.findOne({ id: req.session.user.id }).lean();
+      assert.equal(user.flagged, true);
+      assert.deepEqual(user.ip, [initial, completion]);
+      assert.equal(await models.Ban.countDocuments({ userId: user.id, type: "ipFlag" }), 1);
+    });
+  }
+
+  for (const ip of ["198.51.100.20", "198.51.100.21"]) {
+    it(`rechecks banned IP ${ip} after the form opens`, async function () {
+      const first = await login({ complete: false });
+      await account({ fbUid: "other", email: ["other@example.test"], ip: [ip], banned: true });
+      const { req, res } = await finish(first, "NightOwl", "198.51.100.21");
+      assert.equal(res.statusCode, 403);
+      assert.equal(req.session.user, undefined);
+      assert.equal(await models.User.countDocuments(), 1);
+    });
+  }
+
+  it("restricts a signup sharing only its initial IP with a flagged account", async function () {
+    const first = await login({ complete: false });
+    await account({ fbUid: "other", email: ["other@example.test"], ip: ["198.51.100.20"], flagged: true });
+    const { req } = await finish(first, "NightOwl", "198.51.100.21");
+    assert.ok(await models.Ban.exists({ userId: req.session.user.id, type: "ipFlag" }));
+  });
+
+  it("requires a chosen name before creating an account or signing in", async function () {
+    const { req, res } = await login({ complete: false });
+    assert.equal(await models.User.countDocuments(), 0);
+    assert.equal(req.session.user, undefined);
+    assert.ok(res.body.signupToken);
+    req.body = { signupToken: res.body.signupToken, name: " NightOwl " };
+    await handler(req, res);
+    assert.equal(res.statusCode, 200);
+    const user = await models.User.findOne({ id: req.session.user.id });
+    assert.equal(user.name, "NightOwl");
+    assert.equal(user.nameChanged, true);
+    assert.equal(req.session.pendingSignup, undefined);
+  });
+
+  it("requires a chosen name even when Discord supplies a display name", async function () {
+    const first = await discord();
+    assert.ok(first.res.body.signupToken);
+    assert.doesNotMatch(JSON.stringify(first.req.session), /discord|fixture-access|fixture-refresh|private-profile/);
+    assert.doesNotMatch(JSON.stringify(await models.PendingSignup.findOne()), /fixture-access|fixture-refresh|private-profile/);
+    assert.equal(await models.User.countDocuments(), 0);
+    await finish(first, "ChosenName");
+    const user = await models.User.findOne({ discordId: first.profile.id });
+    assert.equal(user.name, "ChosenName");
+    assert.equal(user.discordName, first.profile.global_name);
+  });
+
+  it("does not complete a stale signup against an existing account", async function () {
+    const { req, res } = await login({ complete: false });
+    await account();
+    req.body = { signupToken: res.body.signupToken, name: "NotAnUpdate" };
+    await handler(req, res);
+    assert.equal(res.statusCode, 403);
+    assert.equal(req.session.user, undefined);
+    assert.equal(await models.PendingSignup.countDocuments(), 0);
+  });
+
+  it("keeps invalid and taken names pending and rejects stale signup tokens", async function () {
+    await models.User.create({ id: "other", name: "Taken", email: ["other@example.test"] });
+    const { req, res } = await login({ complete: false });
+    const { signupToken } = res.body;
+    for (const name of ["   ", "abc", "a".repeat(21), "bad_-name", "bad name", "TAKEN", {}]) {
+      req.body = { signupToken, name };
+      await handler(req, res);
+      assert.equal(res.statusCode, 422);
+      assert.ok(res.body.nameError);
+    }
+    req.body = { signupToken: "wrong", name: "NightOwl" };
+    await handler(req, res);
+    assert.equal(res.statusCode, 403);
+    await models.PendingSignup.updateOne({}, { $set: { expiresAt: new Date(Date.now() - 1) } });
+    req.body.signupToken = signupToken;
+    await handler(req, res);
+    assert.equal(res.statusCode, 403);
+    assert.equal(await models.PendingSignup.countDocuments(), 0);
+    assert.equal(req.session.user, undefined);
+    assert.equal(await models.User.countDocuments(), 1);
+  });
 
   [false, true].forEach((deleted) => {
     it(`records normalized device evidence for a denied ${deleted ? "deleted banned" : "banned"} login without creating a session`, async function () {
@@ -183,6 +501,76 @@ describe("Firebase auth fingerprint evidence parity", function () {
     const { req, res } = await login();
     assert.equal(res.statusCode, 200);
     assert.equal(req.session.user.id, "login-user");
+  });
+
+  it("expires abandoned signup evidence independently of the long-lived session", async function () {
+    const before = Date.now();
+    const first = await login({ complete: false });
+    assert.doesNotMatch(JSON.stringify(first.req.session), /auth-device|login@example|diagnostic/);
+    const pending = await models.PendingSignup.findOne().lean();
+    const ttl = (await models.PendingSignup.collection.indexes()).find((index) => index.key.expiresAt);
+    assert.equal(ttl.expireAfterSeconds, 0);
+    assert.ok(pending.expiresAt.getTime() >= before + 15 * 60000);
+    assert.ok(pending.expiresAt.getTime() <= Date.now() + 15 * 60000);
+    const foreign = { ...first, req: { ...first.req, session: {} } };
+    assert.equal((await finish(foreign, "NightOwl")).res.statusCode, 403);
+    assert.equal((await finish(first, "abc")).res.statusCode, 422);
+    assert.equal((await models.PendingSignup.findOne()).expiresAt.getTime(), pending.expiresAt.getTime());
+    assert.equal((await finish(first, "NightOwl")).res.statusCode, 200);
+    assert.equal(await models.PendingSignup.countDocuments(), 0);
+  });
+
+  it("discards pending evidence on a terminal device denial without saving a stale session", async function () {
+    const first = await login({ complete: false });
+    await gameBannedDevice();
+    const { req, res } = await finish(first, "NightOwl");
+    assert.equal(res.statusCode, 403);
+    assert.deepEqual(req.session, first.req.session);
+    assert.doesNotMatch(JSON.stringify(req.session), /auth-device|login@example|diagnostic/);
+    assert.equal(await models.PendingSignup.countDocuments(), 0);
+    await models.Ban.deleteMany({});
+    assert.equal((await finish(first, "NightOwl")).res.statusCode, 403);
+  });
+
+  it("carries verified diagnostics through signup without retaining raw components", async function () {
+    const canvas = "data:image/png;base64,AA==";
+    const stable = JSON.stringify({ platform: "test", hardwareConcurrency: 4, fonts: ["Arial"], canvas, webgl: null, screenSize: [1024, 768], navigatorKeyCount: 50 });
+    const unstable = JSON.stringify({ userAgent: "test", timeZone: "UTC", timezoneOffset: 0, language: "en", languages: ["en"] });
+    const digest = (s) => createHash("sha256").update(s).digest("hex");
+    const keys = { platform: "web", stable: `v2:${digest(stable)}`, unstable: `v2:${digest(unstable)}` };
+    const fingerprint = { ...keys, components: { version: "web-v2", stable, unstable }, extra: "not-for-storage" };
+    const first = await login({ fingerprint, complete: false });
+    assert.doesNotMatch(JSON.stringify(first.req.session), /canvasDigest|userAgent|diagnostic/);
+    assert.doesNotMatch(JSON.stringify(await models.PendingSignup.findOne()), /data:image|not-for-storage/);
+    const { req } = await finish(first, "NightOwl");
+    const row = await models.FingerprintDiagnostic.findOne({ userId: req.session.user.id })
+      .select("+components +fingerprint").lean();
+    assert.equal(row.componentStatus, "verified");
+    assert.equal(row.signal, "present");
+    assert.equal(row.components.stable.canvasDigest, digest(canvas));
+    assert.equal(row.components.stable.canvas, undefined);
+    assert.deepEqual(row.fingerprint, keys);
+  });
+
+  it("distinguishes an invalid fingerprint from absent evidence", async function () {
+    const first = await login({ fingerprint: { stable: { $gt: "invalid-input" } }, complete: false });
+    assert.doesNotMatch(JSON.stringify(first.req.session), /invalid-input/);
+    assert.doesNotMatch(JSON.stringify(await models.PendingSignup.findOne()), /invalid-input/);
+    const { req } = await finish(first, "NightOwl");
+    const row = await models.FingerprintDiagnostic.findOne({ userId: req.session.user.id }).lean();
+    assert.equal(row.signal, "invalid");
+    assert.equal(row.componentStatus, "absent");
+  });
+
+  it("retains invalid component status without retaining malformed input", async function () {
+    const fingerprint = { ...fp, components: { version: "web-v2", stable: "invalid-input", unstable: "{}" } };
+    const first = await login({ fingerprint, complete: false });
+    assert.doesNotMatch(JSON.stringify(first.req.session), /invalid-input/);
+    assert.doesNotMatch(JSON.stringify(await models.PendingSignup.findOne()), /invalid-input/);
+    const { req } = await finish(first, "NightOwl");
+    const row = await models.FingerprintDiagnostic.findOne({ userId: req.session.user.id }).lean();
+    assert.equal(row.signal, "present");
+    assert.equal(row.componentStatus, "invalid");
   });
 
   it("distinguishes absent signup evidence from a fingerprint seen at later sign-in", async function () {

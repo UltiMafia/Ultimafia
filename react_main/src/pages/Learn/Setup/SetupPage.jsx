@@ -1,3 +1,4 @@
+import UiIcon from "components/ui/UiIcon";
 import React, { useState, useEffect, useContext } from "react";
 import {
   Link as RouterLink,
@@ -53,7 +54,8 @@ import { SetupStrategiesSection } from "components/Strategies";
 import { NameWithAvatar } from "pages/User/UserWidgets";
 import { TextEditor } from "components/Form";
 import CustomMarkdown from "components/CustomMarkdown";
-import { Loading } from "components/Loading";
+import { PageSkeleton } from "components/Skeletons";
+import StatusPage from "components/StatusPage";
 import { VoteWidget } from "components/VoteWidget";
 import {
   getRowStubColor,
@@ -152,6 +154,8 @@ export function SetupPage() {
   const { setupId } = useParams();
 
   const [setup, setSetup] = useState();
+  const [setupProblemState, setSetupProblemState] = useState(null);
+  const [setupRefetchKey, setSetupRefetchKey] = useState(0);
   const [gameType, setGameType] = useState("");
   const [currentVersionNum, setCurrentVersionNum] = useState(0);
   const [selectedVersionNum, setSelectedVersionNum] = useState(0);
@@ -180,7 +184,7 @@ export function SetupPage() {
 
   const colorInfo = {
     ranked: setup ? setup.ranked : false,
-    lobby: gameType === "Mafia" ? (setup.closed ? "Sandbox" : "Main") : "Games",
+    lobby: gameType === "Mafia" ? (setup?.closed ? "Sandbox" : "Main") : "Games",
   };
   const setupHeadingIconColor = getRowStubColor(colorInfo);
   // Intentionally do not pass competitive — the comp state is expressed via
@@ -195,40 +199,67 @@ export function SetupPage() {
   const headerTextShadow = isLightMode ? "none" : "0 1px 3px rgba(0,0,0,0.75)";
 
   useEffect(() => {
-    if (setupId) {
-      axios
-        .get(`/api/setup/${setupId}`, { headers: { includeStats: true } })
-        .then((res) => {
-          let setup = res.data;
-          setup.roles = JSON.parse(setup.roles);
-          setSetup(res.data);
-          setGameType(setup.gameType);
-          setCurrentVersionNum(setup.version);
-          setSelectedVersionNum(setup.version);
-          setVersionTimestamp(setup.setupVersion.timestamp);
-          setVersionGamesPlayed(setup.setupVersion.played);
-          setDescription(setup.description ?? "");
+    if (!setupId) return;
+    const controller = new AbortController();
 
-          document.title = `${res.data.name} | UltiMafia`;
+    setSetup(undefined);
+    setSetupProblemState(null);
+    setLineage(null);
+    setVersionHistory(null);
 
-          if (setup.gameType === "Mafia") {
-            setStatsBundle(setup.stats || null);
-            setPieData(
-              getBasicPieStats(
-                setup.stats?.alignmentWinrate,
-                setup.stats?.roleWinrate,
-                siteInfo?.rolesRaw?.Mafia
-              )
-            );
+    axios
+      .get(`/api/setup/${setupId}`, {
+        headers: { includeStats: true },
+        signal: controller.signal,
+      })
+      .then((res) => {
+        let setup = res.data;
+        setup.roles = JSON.parse(setup.roles);
+        setSetup(res.data);
+        setGameType(setup.gameType);
+        setCurrentVersionNum(setup.version);
+        setSelectedVersionNum(setup.version);
+        setVersionTimestamp(setup.setupVersion.timestamp);
+        setVersionGamesPlayed(setup.setupVersion.played);
+        setDescription(setup.description ?? "");
 
-            const changelog = setup.setupVersion.changelog;
-            if (changelog) {
-              setDiff(JSON.parse(changelog));
-            }
+        document.title = `${res.data.name} | UltiMafia`;
+
+        if (setup.gameType === "Mafia") {
+          setStatsBundle(setup.stats || null);
+          setPieData(
+            getBasicPieStats(
+              setup.stats?.alignmentWinrate,
+              setup.stats?.roleWinrate,
+              siteInfo?.rolesRaw?.Mafia
+            )
+          );
+
+          const changelog = setup.setupVersion.changelog;
+          if (changelog) {
+            setDiff(JSON.parse(changelog));
           }
-        });
-    }
-  }, [setupId]);
+        }
+      })
+      .catch((e) => {
+        if (
+          e.code === "ERR_CANCELED" ||
+          e.name === "CanceledError" ||
+          e.name === "AbortError"
+        ) {
+          return;
+        }
+        const kind = e?.response?.status === 404 ? "not-found" : "retry";
+        setSetup(undefined);
+        setSetupProblemState({ setupId, kind });
+        document.title =
+          kind === "not-found"
+            ? "Setup not found | UltiMafia"
+            : "Couldn't load setup | UltiMafia";
+      });
+
+    return () => controller.abort();
+  }, [setupId, setupRefetchKey]);
 
   useEffect(() => {
     if (setupId && tabValue === 3) {
@@ -275,10 +306,50 @@ export function SetupPage() {
     }
   }, [setupId, tabValue, shouldDisplayChangelog, currentVersionNum, versionHistory]);
 
-  if (user.loaded && !user.loggedIn) return <Navigate to="/play" />;
   if (!setupId) return <Navigate to="/learn/games" replace />;
+  if (!user.loaded) return <PageSkeleton />;
 
-  if (!setup || !user.loaded) return <Loading small />;
+  const setupProblem =
+    setupProblemState && setupProblemState.setupId === setupId
+      ? setupProblemState.kind
+      : null;
+
+  if (setupProblem === "not-found") {
+    return (
+      <StatusPage
+        icon="question-circle"
+        title="Setup not found"
+        message={`We couldn't find a setup with the ID “${setupId}”. It may have been removed, or the link may be wrong.`}
+        actions={
+          <Button component={RouterLink} to="/learn/games">
+            Browse games
+          </Button>
+        }
+      />
+    );
+  }
+
+  if (setupProblem === "retry") {
+    return (
+      <StatusPage
+        icon="exclamation-triangle"
+        title="Couldn't load this setup"
+        message="Something went wrong while loading this setup. Check your connection and try again."
+        actions={
+          <>
+            <Button onClick={() => setSetupRefetchKey((k) => k + 1)}>
+              Retry
+            </Button>
+            <Button component={RouterLink} to="/learn/games" variant="outlined">
+              Browse games
+            </Button>
+          </>
+        }
+      />
+    );
+  }
+
+  if (!setup) return <PageSkeleton />;
 
   let commentLocation = `setup/${setupId}`;
   const isSetupCreator = user.loggedIn && setup?.creator && user.id === setup.creator.id;
@@ -464,7 +535,9 @@ export function SetupPage() {
     closedRoleInfo.push(
       <Typography key="uniqueRoles">
         {"Unique roles/modifiers: "}
-        {setup.unique ? "✅" : "❌"}
+        <span role="img" aria-label={setup.unique ? "Yes" : "No"}>
+          <UiIcon name={setup.unique ? "check-circle" : "times-circle"} size="1em" />
+        </span>
       </Typography>
     );
 
@@ -473,7 +546,9 @@ export function SetupPage() {
       closedRoleInfo.push(
         <Typography key="uniqueRolesWithoutModifier">
           {"Unique roles: "}
-          {setup.uniqueWithoutModifier ? "✅" : "❌"}
+          <span role="img" aria-label={setup.uniqueWithoutModifier ? "Yes" : "No"}>
+            <UiIcon name={setup.uniqueWithoutModifier ? "check-circle" : "times-circle"} size="1em" />
+          </span>
         </Typography>
       );
     }
@@ -589,7 +664,7 @@ export function SetupPage() {
           },
         }}
       >
-        {setup && (
+        {user.loggedIn && setup && (
           <HostGameDialogue
             open={ishostGameDialogueOpen}
             setOpen={setIshostGameDialogueOpen}
@@ -622,16 +697,31 @@ export function SetupPage() {
                 )
               }
             />
-            <IconButton
-              onClick={() => setIshostGameDialogueOpen(true)}
-              sx={{
-                p: isPhoneDevice ? 1 : 2,
-                borderRadius: "50%",
-                backgroundColor: setupHeadingIconColor,
-              }}
-            >
-              <GameIcon gameType={setup.gameType} size={iconSize} />
-            </IconButton>
+            {user.loggedIn ? (
+              <IconButton
+                onClick={() => setIshostGameDialogueOpen(true)}
+                sx={{
+                  p: isPhoneDevice ? 1 : 2,
+                  borderRadius: "50%",
+                  backgroundColor: setupHeadingIconColor,
+                }}
+              >
+                <GameIcon gameType={setup.gameType} size={iconSize} />
+              </IconButton>
+            ) : (
+              <Box
+                sx={{
+                  p: isPhoneDevice ? 1 : 2,
+                  borderRadius: "50%",
+                  backgroundColor: setupHeadingIconColor,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <GameIcon gameType={setup.gameType} size={iconSize} />
+              </Box>
+            )}
           </Stack>
 
           <Stack direction="column" spacing={0.5} sx={{ flex: 1, minWidth: 0 }}>
@@ -726,12 +816,14 @@ export function SetupPage() {
             spacing={1}
             alignItems={{ xs: "flex-start", md: "flex-end" }}
           >
-            <Button
-              onClick={() => setIshostGameDialogueOpen(true)}
-              sx={{ textShadow: "none" }}
-            >
-              Host
-            </Button>
+            {user.loggedIn && (
+              <Button
+                onClick={() => setIshostGameDialogueOpen(true)}
+                sx={{ textShadow: "none" }}
+              >
+                Host
+              </Button>
+            )}
             {shouldDisplayStats && (
               <Stack
                 direction="column"
@@ -836,14 +928,14 @@ export function SetupPage() {
                   ) : (
                     <>
                       <TextEditor value={description} onChange={setDescription} />
-                      <div className="buttons" style={{ marginTop: 8 }}>
-                        <div className="btn btn-theme" onClick={onSaveDescription}>
+                      <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
+                        <Button variant="contained" onClick={onSaveDescription}>
                           Submit
-                        </div>
-                        <div className="btn btn-theme-sec" onClick={onCancelEditDescription}>
+                        </Button>
+                        <Button variant="text" onClick={onCancelEditDescription}>
                           Cancel
-                        </div>
-                      </div>
+                        </Button>
+                      </Stack>
                     </>
                   )}
                 </div>
@@ -1129,7 +1221,7 @@ export function SetupPage() {
             The night order resolves from the lowest priority to the highest. Ties
             in priority are resolved by the player list
           </Typography>
-          <Box className="paragraph">
+          <Box>
             <TableContainer>
               <Table aria-label="night order">
                 <TableHead>

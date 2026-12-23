@@ -114,13 +114,13 @@ module.exports = class Game {
     this.heartsChargedAtStart = false;
     this.heartsRefundedOnIntegrityBreak = false;
     // Who was charged at start, and who has had that heart given back.
-    this.heartsCharged = null; // { userIds, red, gold }
+    this.heartsCharged = null; // { userIds }
     this.heartsRefundedUserIds = new Set();
     // Accounts that broke the integrity of the game and therefore keep paying.
     this.integrityBreakUserIds = new Set();
     // A refund owed but not paid yet: the batch that broke the game can still
     // produce more responsible players.
-    this.integrityRefundPending = null;
+    this.integrityRefundPending = false;
     // True only while the actions that broke the game are still being
     // processed (the vote timeout that vegs every non-voter runs as one loop).
     this.integrityBreakOpen = false;
@@ -1046,11 +1046,6 @@ module.exports = class Game {
       if (!(await routeUtils.verifyPermission(user.id, "playRanked"))) {
         return "You are unable to play ranked games. Please contact an admin if this is in error.";
       }
-
-      const info = await redis.getUserInfo(user.id);
-      if (!info || info.redHearts <= 0) {
-        return "You cannot play ranked games because your Red Hearts are depleted.";
-      }
     }
 
     if (this.competitive) {
@@ -1308,6 +1303,18 @@ module.exports = class Game {
     const userId = player.user && player.user.id;
     const wasHost = userId && userId === this.hostId;
 
+    // Look up the spectator's view before the seat is touched. Everything from
+    // removing the seat to adding the spectator entry below must run without
+    // an await, or a reconnect landing in the gap finds neither role, takes a
+    // fresh seat, and the user ends up seated and spectating at once.
+    // Deliberate moves already waited for permission before the last-seat check.
+    const omniscient = options.deliberate
+      ? options.omniscient
+      : await this.canSpectateOmnisciently(user);
+
+    if (this.started || this.starting) return null;
+    if (this.players[player.id] !== player) return null;
+
     // A seat opening breaks a running ready check or start countdown, the
     // same as leaving does. Without this the game could start one short.
     if (this.isReadyCheckActive || this.timers["pregameCountdown"]) {
@@ -1331,15 +1338,13 @@ module.exports = class Game {
       }
     }
 
+    // The spectator entry goes in before any await so a reconnect finds it.
+    const spectator = this.addSpectator(user, omniscient);
+
     // Spectators must not hold a seat or count as in a game.
     if (userId) await redis.leaveGame(userId);
 
     if (wasHost && this.players.length > 0) await this.reassignHost();
-
-    const spectator = this.addSpectator(
-      user,
-      await this.canSpectateOmnisciently(user)
-    );
 
     if (options.alert) {
       this.sendAlert(options.alert, undefined, undefined, ["info"]);
@@ -1467,11 +1472,6 @@ module.exports = class Game {
     const refusal = await this.spectatorJoinRefusal(player.user);
     if (refusal) return /[.!?]$/.test(refusal) ? refusal : `${refusal}.`;
 
-    // Moving the last seated player out would leave a lobby with no players.
-    if (this.players.length <= 1) {
-      return "You are the only player in this game, so you cannot move to spectators. Leave the game instead, or wait for another player to join.";
-    }
-
     return null;
   }
 
@@ -1489,12 +1489,19 @@ module.exports = class Game {
     if (!player || player.spectator) return null;
 
     let reason = await this.spectateFromSeatRefusal(player);
-    // The checks above wait on the database. The start may have begun, or
-    // the seat changed, in the meantime.
+    const omniscient =
+      !reason &&
+      (await this.canSpectateOmnisciently(options.user || player.user));
+
+    // Anyone may have left during the lookup. Do not await again before
+    // exchanging the seat for a spectator slot.
     if (!reason && (this.started || this.starting || this.currentState != -1))
       reason = "You can only move to spectators during pregame.";
-    else if (!reason && (!this.players[player.id] || player.left))
+    else if (!reason && (this.players[player.id] !== player || player.left))
       reason = "You are not seated in this game.";
+    else if (!reason && this.players.length <= 1)
+      reason =
+        "You are the only player in this game, so you cannot move to spectators. Leave the game instead, or wait for another player to join.";
     if (reason) {
       if (options.user) {
         player = player.setUser(options.user);
@@ -1516,6 +1523,7 @@ module.exports = class Game {
       user: options.user,
       alert: `${player.name} is now spectating.`,
       deliberate: true,
+      omniscient,
     });
   }
 
@@ -1646,13 +1654,12 @@ module.exports = class Game {
     } else {
       if (this.started && !this.finished && (player.alive || (this.graveyardParticipation == true && !player.exorcised) || (this.type == "Mafia" && player.requiresGraveyardParticipation()))) {
         this.broadcast("audio", "veg");
-        const wasRanked = this.ranked;
         const wasCompetitive = this.competitive;
         this.makeUnranked();
         this.makeUncompetitive();
 
         if (this.breakIntegrity(player)) {
-          this.queueIntegrityRefund(wasRanked, wasCompetitive);
+          if (wasCompetitive) this.queueIntegrityRefund();
           if (!player.isBot) {
             this.penalizePlayerForLeaving(userId);
           }
@@ -1693,7 +1700,6 @@ module.exports = class Game {
     if (player.hasEffect("Unveggable")) return;
     if (player.left) return;
     this.broadcast("audio", "veg");
-    const wasRanked = this.ranked;
     const wasCompetitive = this.competitive;
     this.makeUnranked();
     this.makeUncompetitive();
@@ -1705,7 +1711,7 @@ module.exports = class Game {
     this.exorcisePlayer(player);
 
     if (this.breakIntegrity(player)) {
-      this.queueIntegrityRefund(wasRanked, wasCompetitive);
+      if (wasCompetitive) this.queueIntegrityRefund();
       if (!player.isBot) {
         const userId = player.userId || player.user.id;
         this.penalizePlayerForLeaving(userId);
@@ -1764,13 +1770,12 @@ module.exports = class Game {
 
   // The refund is owed as soon as integrity breaks, but it is paid when the
   // phase ends: paying immediately refunded the rest of a mass veg.
-  queueIntegrityRefund(wasRanked, wasCompetitive) {
+  queueIntegrityRefund() {
     if (!this.heartsChargedAtStart) return;
-    if (!wasRanked && !wasCompetitive) return;
     if (this.integrityRefundPending || this.heartsRefundedOnIntegrityBreak)
       return;
 
-    this.integrityRefundPending = { wasRanked, wasCompetitive };
+    this.integrityRefundPending = true;
   }
 
   // A caller that runs several actions as one batch holds responsibility open
@@ -1808,20 +1813,18 @@ module.exports = class Game {
   // than started again — callers can await it and see the writes settle.
   flushIntegrityRefund() {
     if (!this.integrityRefundPromise) {
-      const pending = this.integrityRefundPending;
-      if (!pending) return Promise.resolve();
+      if (!this.integrityRefundPending) return Promise.resolve();
 
-      this.integrityRefundPending = null;
-      this.integrityRefundPromise = this.refundHeartsForIntegrityBreak(pending);
+      this.integrityRefundPending = false;
+      this.integrityRefundPromise = this.refundHeartsForIntegrityBreak();
     }
 
     return this.integrityRefundPromise;
   }
 
-  async refundHeartsForIntegrityBreak({ wasRanked, wasCompetitive } = {}) {
+  async refundHeartsForIntegrityBreak() {
     if (!this.heartsChargedAtStart) return;
     if (this.heartsRefundedOnIntegrityBreak) return;
-    if (!wasRanked && !wasCompetitive) return;
 
     this.heartsRefundedOnIntegrityBreak = true;
 
@@ -1839,33 +1842,23 @@ module.exports = class Game {
       this.heartsRefundedUserIds.add(userId);
       await models.User.updateOne(
         { id: userId },
-        {
-          $inc: {
-            redHearts: wasRanked ? 1 : 0,
-            goldHearts: wasCompetitive ? 1 : 0,
-          },
-        }
+        { $inc: { goldHearts: 1 } }
       ).exec();
       await redis.cacheUserInfo(userId, true);
     }
   }
 
-  // Ranked costs a red heart and competitive a gold one, charged at start.
-  // Games with a test bot in them are free.
+  // Only competitive games without test bots cost a gold heart.
   async chargeHeartsAtStart() {
-    if (!this.ranked && !this.competitive) return;
+    if (!this.competitive) return;
     if (this.hasTestBots()) return;
-    const charged = {
-      userIds: [],
-      red: this.ranked ? 1 : 0,
-      gold: this.competitive ? 1 : 0,
-    };
+    const charged = { userIds: [] };
     for (let player of this.players) {
       if (player.isBot) continue;
       const userId = player.userId || player.user.id;
       await models.User.updateOne(
         { id: userId },
-        { $inc: { redHearts: -charged.red, goldHearts: -charged.gold } }
+        { $inc: { goldHearts: -1 } }
       ).exec();
       await redis.cacheUserInfo(userId, true);
       charged.userIds.push(userId);
@@ -1880,13 +1873,13 @@ module.exports = class Game {
   async refundHeartsForBotGame() {
     if (!this.heartsChargedAtStart || !this.heartsCharged) return;
     if (!this.hasTestBots()) return;
-    const { userIds, red, gold } = this.heartsCharged;
+    const { userIds } = this.heartsCharged;
     for (const userId of userIds) {
       if (this.heartsRefundedUserIds.has(userId)) continue;
       this.heartsRefundedUserIds.add(userId);
       await models.User.updateOne(
         { id: userId },
-        { $inc: { redHearts: red, goldHearts: gold } }
+        { $inc: { goldHearts: 1 } }
       ).exec();
       await redis.cacheUserInfo(userId, true);
     }
@@ -2490,14 +2483,14 @@ module.exports = class Game {
   // Undoes chargeHeartsAtStart for a start that did not happen.
   async refundHeartsChargedAtStart() {
     if (!this.heartsChargedAtStart || !this.heartsCharged) return;
-    const { userIds, red, gold } = this.heartsCharged;
+    const { userIds } = this.heartsCharged;
     this.heartsCharged = null;
     this.heartsChargedAtStart = false;
     for (const userId of userIds) {
       if (this.heartsRefundedUserIds.has(userId)) continue;
       await models.User.updateOne(
         { id: userId },
-        { $inc: { redHearts: red, goldHearts: gold } }
+        { $inc: { goldHearts: 1 } }
       ).exec();
       await redis.cacheUserInfo(userId, true);
     }
@@ -2545,7 +2538,7 @@ module.exports = class Game {
     this.startTime = Date.now();
     this.clearTimer("pregameWait");
 
-    // Charge hearts at game start so players cannot queue extra games before deduction.
+    // Charge competitive hearts at game start so players cannot queue extra games before deduction.
     if (this.ranked || this.competitive) {
       await this.chargeHeartsAtStart();
 
@@ -6098,22 +6091,6 @@ module.exports = class Game {
                 },
               }
             ).exec();
-          }
-
-          // A bot game cost no heart, so it doesn't start a refill timer.
-          if (this.ranked && !player.isBot && countsForRankings) {
-            let heartRefresh = await models.HeartRefresh.findOne({
-              userId: player.user.id,
-              type: "red",
-            }).select("_id");
-            if (!heartRefresh) {
-              heartRefresh = new models.HeartRefresh({
-                userId: player.user.id,
-                when: Date.now() + constants.redHeartRefreshIntervalMillis,
-                type: "red",
-              });
-              await heartRefresh.save();
-            }
           }
 
           let dailyRefresh =

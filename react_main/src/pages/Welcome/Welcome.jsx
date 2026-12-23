@@ -2,6 +2,7 @@ import React, { useContext, useEffect, useState } from "react";
 import { Box, Button, Container, Stack, Typography, Paper, Grid2 } from "@mui/material";
 import { ViewNavigate as Navigate } from "hooks/useViewActivity";
 import "css/main.css";
+import SignupProfile from "../../components/SignupProfile";
 import { Auth } from "../../components/Auth";
 import IconGallery from "../../components/IconGallery";
 import bannerImage from "../../images/welcome_page/banner.webp";
@@ -18,7 +19,7 @@ import {
 import axios from "axios";
 import { collectFingerprint } from "../../utils/fingerprint";
 import { useSnackbar } from "hooks/useSnackbar";
-import { Loading } from "../../components/Loading";
+import { PageSkeleton } from "../../components/Skeletons";
 import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
 import { UserContext } from "Contexts";
 
@@ -33,11 +34,14 @@ if (localStorage.getItem("showChatTab") !== null) {
 
 export const Welcome = () => {
   const user = useContext(UserContext);
+  const signupToken = new URLSearchParams(window.location.search).has("signup")
+    ? window.location.hash.slice(1) : null;
   const [isLoading, setIsLoading] = useState(true);
   const isPhoneDevice = useIsPhoneDevice();
   const snackbarHook = useSnackbar();
 
   useEffect(() => {
+    if (signupToken) return;
     const auth = getAuth();
     auth.setPersistence(inMemoryPersistence);
 
@@ -48,7 +52,11 @@ export const Welcome = () => {
         const fingerprint = await collectFingerprint();
         axios
           .post("/api/auth", { idToken, fingerprint })
-          .then(async () => {
+          .then(async ({ data }) => {
+            if (data.signupToken) {
+              window.location.replace(`/welcome?signup=1#${data.signupToken}`);
+              return;
+            }
             // Refresh the session in place instead of reloading the document.
             // The Welcome page redirects to /play once the user is logged in.
             await user.refreshUser();
@@ -103,8 +111,10 @@ export const Welcome = () => {
     return <Navigate to="/play" />;
   }
 
+  if (signupToken) return <SignupProfile signupToken={signupToken} />;
+
   if (isLoading) {
-    return <Loading />;
+    return <PageSkeleton />;
   }
 
   return (
@@ -192,6 +202,7 @@ export const Welcome = () => {
             >
               <Box
                 component="img"
+                className="pixel-art"
                 src={welcomeImage1}
                 alt="Welcome feature 1"
                 sx={{
@@ -219,6 +230,7 @@ export const Welcome = () => {
             >
               <Box
                 component="img"
+                className="pixel-art"
                 src={welcomeImage2}
                 alt="Welcome feature 2"
                 sx={{
@@ -246,6 +258,7 @@ export const Welcome = () => {
             >
               <Box
                 component="img"
+                className="pixel-art"
                 src={welcomeImage3}
                 alt="Welcome feature 3"
                 sx={{
@@ -273,6 +286,7 @@ export const Welcome = () => {
             >
               <Box
                 component="img"
+                className="pixel-art"
                 src={welcomeImage4}
                 alt="Welcome feature 4"
                 sx={{

@@ -52,6 +52,10 @@ export function VoteWidget(props) {
   }
 
   function onVote(itemId, direction) {
+    if (!user.loggedIn) {
+      errorAlert("You must be logged in to vote.");
+      return;
+    }
     if (!user.perms?.vote) return;
 
     axios
@@ -93,6 +97,10 @@ export function VoteWidget(props) {
   }
 
   function getVotes(e, itemId) {
+    if (!user.loggedIn) {
+      errorAlert("You must be logged in to see who voted.");
+      return;
+    }
     if (!user.perms?.viewVotes) return;
     handleClick(e);
     axios.get(`/api/votes/${itemId}`).then((res) => {
@@ -104,6 +112,7 @@ export function VoteWidget(props) {
     <Stack direction="column">
       <IconButton
         className={`fas fa-arrow-up`}
+        aria-label={item.vote === 1 ? "Remove upvote" : "Upvote"}
         sx={{
           fontSize: "1em",
           color: "inherit",
@@ -113,6 +122,7 @@ export function VoteWidget(props) {
       />
       <IconButton
         onClick={(e) => getVotes(e, item.id)}
+        aria-label={`Votes: ${item.voteCount ?? 0}`}
         sx={{
           position: "relative",
           fontSize: "1em",
@@ -133,6 +143,7 @@ export function VoteWidget(props) {
       </IconButton>
       <IconButton
         className={`fas fa-arrow-down`}
+        aria-label={item.vote === -1 ? "Remove downvote" : "Downvote"}
         sx={{
           fontSize: "1em",
           color: "inherit",

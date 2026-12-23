@@ -23,6 +23,7 @@ import { KUDOS_ICON } from "pages/User/profileIcons";
 import { useSheet } from "./Sheet";
 import { useAppLocation, useViewActive } from "../hooks/useViewActivity";
 import { LatestRequest } from "../lib/latestRequest.js";
+import { activateOnEnterOrSpace } from "../utils/keyboard";
 
 export function PopoverContent({ title, content, page = null, icon = <></>, subTitle = <></> }) {
   let wrappedTitle = (
@@ -52,7 +53,11 @@ export function PopoverContent({ title, content, page = null, icon = <></>, subT
 
   if (page) {
     wrappedTitle = (
-      <Link component={RouterLink} to={page}>
+      <Link
+        component={RouterLink}
+        to={page}
+        sx={{ opacity: 1, "&:hover": { opacity: 1 } }}
+      >
         {wrappedTitle}
       </Link>
     );
@@ -80,6 +85,8 @@ export const InfoPopover = function ({
   icon,
   subTitle,
   sheetRequestRef,
+  anchorOrigin = { vertical: "center", horizontal: "right" },
+  transformOrigin = { vertical: "center", horizontal: "left" },
 }) {
   // Every hook lives above the early returns.
   //
@@ -128,14 +135,8 @@ export const InfoPopover = function ({
         open={showPopover !== false && popoverOpen}
         sx={{ pointerEvents: openByClick ? "auto" : "none" }}
         anchorEl={anchorEl}
-        anchorOrigin={{
-          vertical: "center",
-          horizontal: "right",
-        }}
-        transformOrigin={{
-          vertical: "center",
-          horizontal: "left",
-        }}
+        anchorOrigin={anchorOrigin}
+        transformOrigin={transformOrigin}
         onClose={closePopover}
         disableScrollLock
         disableRestoreFocus
@@ -207,6 +208,8 @@ export function usePopover({ path, type, postprocessData, onData }) {
         return parseSetupPopover(data, siteInfo);
       case "deck":
         return parseDeckPopover(data);
+      case "wordDeck":
+        return parseWordDeckPopover(data);
       case "rolePrediction":
         return parseRolePredictionPopover(data);
       case "role":
@@ -259,16 +262,27 @@ export function usePopover({ path, type, postprocessData, onData }) {
     };
   }, []);
 
+  const clickWithSheet = (event) => openWithSheet(event, handleClick);
+  const interactiveProps = {
+    role: "button",
+    tabIndex: 0,
+    onClick: clickWithSheet,
+    onKeyDown: (event) => activateOnEnterOrSpace(event, clickWithSheet),
+    "aria-haspopup": "true",
+    "aria-expanded": popoverOpen,
+  };
+
   return {
     popoverOpen,
     openByClick,
     anchorEl,
-    handleClick: (event) => openWithSheet(event, handleClick),
+    handleClick: clickWithSheet,
     handleMouseEnter: isPhone ? undefined : handleMouseEnter,
     handleMouseLeave: isPhone ? undefined : handleMouseLeave,
     closePopover: closePopoverAndSheet,
     content,
     sheetRequestRef,
+    interactiveProps,
   };
 }
 
@@ -547,6 +561,17 @@ export function parseSetupPopover(setup, siteInfo, gameTypeOptions = {}) {
         </InfoSection>
       );
       break;
+    case "Bounce":
+      if (!hasGameTypeOptions) break;
+      result.push(
+        <InfoSection title="Bounce settings">
+          <InfoRow title="Mode" content={gameTypeOptions.mode} key="mode" />
+          <InfoRow title="Rounds to Win" content={gameTypeOptions.roundsToWin} key="roundsToWin" />
+          <InfoRow title="Round Time" content={`${gameTypeOptions.roundTime}s`} key="roundTime" />
+          <InfoRow title="Map" content={gameTypeOptions.mapName} key="mapName" />
+        </InfoSection>
+      );
+      break;
     case "Liars Dice":
       if (!hasGameTypeOptions) break;
       result.push(
@@ -693,22 +718,83 @@ export function parseDeckPopover(deck) {
     );
   }
 
-  // Words
+  // Profiles
   result.push(
-    <InfoSection title="Profiles" key="profiles">
-      {deck.profiles.map((profile) => {
-        return (
-          <NameWithAvatar
-            noLink={true}
-            deckProfile={true}
-            small
-            id={profile.id}
-            name={profile.name}
-            avatar={profile.avatar !== undefined}
-            avatarId={profile.id}
-          />
-        );
-      })}
+    <InfoSection
+      title={`Profiles (${deck.profiles?.length || 0})`}
+      key="profiles"
+    >
+      <Box
+        sx={{
+          display: "flex",
+          flexDirection: "column",
+          gap: 0.75,
+          maxHeight: 240,
+          overflowY: "auto",
+        }}
+      >
+        {(deck.profiles || []).map((profile) => {
+          return (
+            <NameWithAvatar
+              noLink={true}
+              deckProfile={true}
+              small
+              id={profile.id}
+              name={profile.name}
+              avatar={profile.avatar !== undefined}
+              avatarId={profile.id}
+              key={profile.id}
+            />
+          );
+        })}
+      </Box>
+    </InfoSection>
+  );
+
+  return result;
+}
+
+export function parseWordDeckPopover(deck) {
+  const result = [];
+
+  result.push(<InfoRow title="ID" content={deck.id} key="id" />);
+
+  if (deck.creator) {
+    const name = (
+      <NameWithAvatar
+        small
+        id={deck.creator.id}
+        name={deck.creator.name}
+        avatar={deck.creator.avatar}
+      />
+    );
+    result.push(<InfoRow title="Created By" content={name} key="createdBy" />);
+  }
+
+  if (deck.disabled) {
+    result.push(
+      <InfoRow
+        title="Disabled"
+        content="The deck has been disabled by a moderator and cannot be used."
+        key="disabled"
+      />
+    );
+  }
+
+  if (deck.description) {
+    result.push(
+      <InfoRow title="Description" content={deck.description} key="description" />
+    );
+  }
+
+  const words = Array.isArray(deck.words) ? deck.words : [];
+  result.push(
+    <InfoSection title={`Words (${words.length})`} key="words">
+      <Box sx={{ maxHeight: 240, overflowY: "auto" }}>
+        <Typography variant="body2" sx={{ lineHeight: 1.5 }}>
+          {words.length ? words.join(", ") : "(no words)"}
+        </Typography>
+      </Box>
     </InfoSection>
   );
 
@@ -822,6 +908,7 @@ export function parseGamePopover(game) {
     if (isKudos) {
       trophies.push(
         <img
+          className="pixel-art"
           src={KUDOS_ICON}
           alt="Kudos"
           width="20px"
@@ -1159,6 +1246,31 @@ export function parseGamePopover(game) {
             title="Word Deck"
             content={wordDeckIdDI || "(default)"}
             key="wordDeckId"
+          />
+        </InfoSection>
+      );
+      break;
+    case "Bounce":
+      const bounceOptions = game.settings.gameTypeOptions || {};
+      result.push(
+        <InfoSection title="Bounce specific settings">
+          <InfoRow title="Mode" content={bounceOptions.mode} key="mode" />
+          <InfoRow
+            title="Rounds to Win"
+            content={bounceOptions.roundsToWin}
+            key="roundsToWin"
+          />
+          <InfoRow
+            title="Round Time"
+            content={`${bounceOptions.roundTime}s`}
+            key="roundTime"
+          />
+          <InfoRow
+            title="Map"
+            content={`${bounceOptions.mapName || "Classic"} — ${
+              bounceOptions.mapAuthor || "Chaz (bonk.io)"
+            }`}
+            key="mapName"
           />
         </InfoSection>
       );

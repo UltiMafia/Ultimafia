@@ -12,7 +12,7 @@ import {
 } from "@mui/material";
 
 import godfather from "images/roles/mafia/godfather-vivid.png";
-import exit from "images/emotes/exit.png";
+import UiIcon from "components/ui/UiIcon";
 import { useDismissOnBack } from "../hooks/useDismissOnBack";
 
 const DEFAULT_LOCK_SECONDS = 10;
@@ -88,7 +88,7 @@ export default function LeaveGameDialog({
             alt="godfather"
             width="60"
             height="60"
-            style={{ flexShrink: 0 }}
+            style={{ flexShrink: 0, imageRendering: "pixelated" }}
           />
           <DialogTitle
             sx={{
@@ -131,7 +131,7 @@ export default function LeaveGameDialog({
               color="primary"
               fullWidth
               disabled={isLocked}
-              startIcon={<img src={exit} alt="Leave" />}
+              startIcon={<UiIcon name="logout" size={20} />}
               sx={{ whiteSpace: "nowrap" }}
             >
               {isLocked ? `Leave (${lockRemaining})` : "Leave"}

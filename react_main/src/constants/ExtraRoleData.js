@@ -48,4 +48,5 @@ export const ExtraRoleData = {
   "Spot It": {},
   Ratscrew: {},
   Battleship: {},
+  Bounce: {},
 };

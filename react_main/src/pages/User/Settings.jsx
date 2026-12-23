@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useContext } from "react";
-import { Link, Route, Routes } from "react-router-dom";
+import { Link, Route, Routes, useLocation } from "react-router-dom";
 import { ViewNavigate as Navigate, useViewNavigate as useNavigate } from "hooks/useViewActivity";
 import axios from "axios";
 import update from "immutability-helper";
@@ -19,8 +19,6 @@ import {
   ButtonGroup,
   Stack,
   Divider,
-  Tabs,
-  Tab,
   Checkbox,
   FormControlLabel,
   Switch,
@@ -43,7 +41,7 @@ import "css/settings.css";
 import { setCaptchaVisible } from "utils";
 import { PageSkeleton } from "components/Skeletons";
 import { Loading } from "components/Loading";
-import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
+import SectionSidebar from "components/SectionSidebar";
 
 const githubStatusChips = {
   pending: { label: "Pending approval", color: "warning" },
@@ -261,8 +259,7 @@ function CookieSettings() {
   );
 }
 
-function SettingsSection({ sections, activeSection }) {
-  const isPhoneDevice = useIsPhoneDevice();
+function SettingsSection({ activeSection }) {
   const wrapInPaper = activeSection.wrapInPaper === true;
 
   let content = activeSection.content;
@@ -274,31 +271,7 @@ function SettingsSection({ sections, activeSection }) {
     );
   }
 
-  return (
-    <Stack direction="column" spacing={1}>
-      <Stack
-        direction="row"
-        spacing={1}
-      >
-        <Tabs value={activeSection.path} aria-label="Settings Sections">
-          {sections.map((section) => (
-            <Tab
-              label={section.title}
-              key={section.path}
-              value={section.path}
-              color="inherit"
-              component={Link}
-              to={`../${section.path}`}
-              sx={{
-                minWidth: isPhoneDevice ? 0 : undefined,
-              }}
-            />
-          ))}
-        </Tabs>
-      </Stack>
-      {content}
-    </Stack>
-  );
+  return content;
 }
 
 export default function Settings() {
@@ -315,6 +288,7 @@ export default function Settings() {
   const [familyLoaded, setFamilyLoaded] = useState(false);
   const [transferLeaderUserId, setTransferLeaderUserId] = useState("");
   const { mode, setMode } = useColorScheme();
+  const location = useLocation();
 
   const user = useContext(UserContext);
   const siteInfo = useContext(SiteInfoContext);
@@ -359,6 +333,14 @@ export default function Settings() {
       type: "boolean",
       groupName: "Censors",
       showIf: (deps) => deps.user.perms.disableAllCensors,
+    },
+    {
+      label: "Skip External Link Warnings",
+      ref: "hideExternalLinkWarning",
+      type: "boolean",
+      default: false,
+      extraInfo:
+        "Skip warnings for posted links on this account. Turn this off to show the warning again. Links still open in a new tab.",
     },
     {
       label: "Hide Deleted Posts",
@@ -1320,7 +1302,7 @@ export default function Settings() {
           )}
 
           {/* Create Family Section */}
-          {user.itemsOwned?.createFamily && (
+          {!!user.itemsOwned?.createFamily && (
             <Box>
               <Typography variant="h4" sx={{ mb: 2 }}>
                 Create Family
@@ -1378,7 +1360,6 @@ export default function Settings() {
           {/* Manage Family Section - Leader */}
           {userFamily && userFamily.isLeader && (
             <Box>
-              <Divider sx={{ my: 2 }} />
               <Typography variant="h4" sx={{ mb: 2 }}>
                 Manage Family
               </Typography>
@@ -1674,7 +1655,6 @@ export default function Settings() {
           {/* Manage Family Section - Member */}
           {userFamily && !userFamily.isLeader && (
             <Box>
-              <Divider sx={{ my: 2 }} />
               <Typography variant="h4" sx={{ mb: 2 }}>
                 Manage Family
               </Typography>
@@ -1726,19 +1706,41 @@ export default function Settings() {
     },
   ];
 
+  const activeSegment = location.pathname.split("/").filter(Boolean).pop();
+  const activePath = sections.some((section) => section.path === activeSegment)
+    ? activeSegment
+    : sections[0].path;
+
   return (
-    <Routes>
-      {sections.map((section) => (
-        <Route
-          key={section.path}
-          path={section.path}
-          element={
-            <SettingsSection sections={sections} activeSection={section} />
-          }
-        />
-      ))}
-      <Route path="*" element={<Navigate to={sections[0].path} replace />} />
-    </Routes>
+    <Box
+      sx={{
+        display: "grid",
+        gridTemplateColumns: { xs: "minmax(0, 1fr)", md: "180px minmax(0, 720px)" },
+        gap: { xs: 2.5, md: 5 },
+        alignItems: "start",
+      }}
+    >
+      <SectionSidebar
+        label="Settings sections"
+        items={sections.map((section) => ({
+          to: `/user/settings/${section.path}`,
+          label: section.title,
+          active: section.path === activePath,
+        }))}
+      />
+      <Box sx={{ minWidth: 0 }}>
+        <Routes>
+          {sections.map((section) => (
+            <Route
+              key={section.path}
+              path={section.path}
+              element={<SettingsSection activeSection={section} />}
+            />
+          ))}
+          <Route path="*" element={<Navigate to={sections[0].path} replace />} />
+        </Routes>
+      </Box>
+    </Box>
   );
 
   function onSettingChange(action, update) {

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useContext } from "react";
 import { useParams, Link } from "react-router-dom";
 import { ViewNavigate as Navigate } from "hooks/useViewActivity";
 import axios from "axios";
+import { Button } from "@mui/material";
 
 import { useErrorAlert } from "../../../components/Alerts";
 import { getPageNavFilterArg, PageNav } from "../../../components/Nav";
@@ -196,14 +197,15 @@ export default function Board(props) {
           <i className={`fas fa-fw fa-${boardInfo.icon || "comments"} board-icon`} />
           <div className="board-title">{boardInfo.name}</div>
         </div>
-        <div
-          className="create-thread btn btn-theme"
+        <Button
+          className="create-thread"
+          variant="contained"
           onClick={onCreateThreadClick}
           disabled={!user.perms.createThread}
         >
           <i className="fas fa-plus" />
           Create Thread
-        </div>
+        </Button>
       </div>
       {pinnedThreads.length > 0 && (
         <div className="threads pinned-threads span-panel">{pinnedThreads}</div>
@@ -348,12 +350,12 @@ function CreateThreadModal(props) {
 
   const footer = (
     <div className="control">
-      <div className="post btn btn-theme" onClick={onPostThread}>
+      <Button className="post" variant="contained" onClick={onPostThread}>
         Post
-      </div>
-      <div className="cancel btn btn-theme-sec" onClick={onCancel}>
+      </Button>
+      <Button className="cancel" variant="text" onClick={onCancel}>
         Cancel
-      </div>
+      </Button>
     </div>
   );
 

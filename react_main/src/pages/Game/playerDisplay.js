@@ -1,4 +1,4 @@
-import { resolveDisplayNameColor } from "../../utils/accessibleNameColors";
+import { resolveDisplayNameColor } from "../../utils/accessibleNameColors.js";
 
 // Props for <NameWithAvatar> that render a game player the way the player
 // list does (avatar or anonymous deck avatar, name color, animated name
@@ -10,25 +10,28 @@ export function playerNameWithAvatarProps(
 ) {
   if (!player) return { name: "?" };
   const accessibleNameColors = user?.settings?.accessibleNameColors;
+  const anonymous = player.anonId !== undefined;
   return {
-    id: player.userId,
-    avatarId: player.anonId === undefined ? player.userId : player.anonId,
+    id: anonymous ? undefined : player.userId,
+    avatarId: anonymous ? player.anonId : player.userId,
     name: player.name,
     avatar: player.avatar,
-    isSquare: !!square && player.avatarShape === "square",
+    isSquare: !anonymous && !!square && player.avatarShape === "square",
     color: resolveDisplayNameColor({
       accessibleNameColors,
       ignoreTextColor: user?.settings?.ignoreTextColor,
-      rawNameColor: player.nameColor,
+      rawNameColor: anonymous ? null : player.nameColor,
       autoContrastColor: user.autoContrastColor.bind(user),
       theme,
     }),
     nameColorSwatch:
-      accessibleNameColors && player.nameColor ? player.nameColor : undefined,
-    nameFont: player.nameFont,
-    animatedNameColor: player.animatedNameColor,
-    nameGradientColorA: player.nameGradientColorA,
-    nameGradientColorB: player.nameGradientColorB,
-    nameGradientColorC: player.nameGradientColorC,
+      !anonymous && accessibleNameColors && player.nameColor
+        ? player.nameColor
+        : undefined,
+    nameFont: anonymous ? undefined : player.nameFont,
+    animatedNameColor: anonymous ? undefined : player.animatedNameColor,
+    nameGradientColorA: anonymous ? undefined : player.nameGradientColorA,
+    nameGradientColorB: anonymous ? undefined : player.nameGradientColorB,
+    nameGradientColorC: anonymous ? undefined : player.nameGradientColorC,
   };
 }

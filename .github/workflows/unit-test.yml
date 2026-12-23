@@ -63,6 +63,7 @@ jobs:
       - name: Unit Test
         run: npm run test
         env:
+          TEST_JOBS: 4
           NODE_ENV: development
           PORT: 3000
           UPLOAD_PATH: uploads

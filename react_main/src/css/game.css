@@ -92,7 +92,7 @@
 }
 
 .game .title-box {
-  min-height: calc(1em + 4 * var(--mui-spacing));
+  min-height: calc(1.5em + 4 * var(--mui-spacing));
   height: auto;
   padding: var(--mui-spacing);
   line-height: normal;
@@ -111,6 +111,11 @@
   gap: var(--mui-spacing);
 
   background-color: var(--scheme-color-background);
+}
+
+.game .meeting-tabs .MuiTab-root {
+  padding-top: 10px;
+  padding-bottom: 10px;
 }
 
 /* While the on-screen keyboard is open, hide the meeting-tabs + timer bar so
@@ -213,7 +218,8 @@ html[data-keyboard="open"] .game .meeting-tabs {
 }
 
 /* A reply preview stays above both columns, not beside the nameplate. */
-.game .message .message-inner-aligned > .reply-reference {
+.game .message .message-inner-aligned > .reply-reference,
+.game .message .message-inner-aligned > .reply-reference-timestamps {
   grid-column: 1 / -1;
 }
 
@@ -925,10 +931,6 @@ html[data-keyboard="open"] .game .meeting-tabs {
   font-weight: bold;
 }
 
-.game .action .btn {
-  margin-top: 10px;
-}
-
 .game .action .votes {
   display: flex;
   flex-flow: column;
@@ -1246,6 +1248,7 @@ html[data-keyboard="open"] .game .meeting-tabs {
   }
 
   .game .title-box {
+    min-height: calc(1em + 4 * var(--mui-spacing));
     border-top-left-radius: unset !important;
     border-top-right-radius: unset !important;
   }
@@ -1319,10 +1322,11 @@ html[data-keyboard="open"] .game .meeting-tabs {
   pointer-events: none;
 }
 
-.game .message.swipe-to-reply.reply-swiping::after {
-  content: "\f3e5";
-  font-family: "Font Awesome 5 Free";
-  font-weight: 900;
+.game .reply-swipe-cue {
+  display: none;
+}
+
+.game .message.reply-swiping > .reply-swipe-cue {
   position: absolute;
   right: calc(-36px - 16px * var(--reply-cue-scale, 1));
   top: 50%;
@@ -1339,7 +1343,7 @@ html[data-keyboard="open"] .game .meeting-tabs {
   pointer-events: none;
 }
 
-.game .message.reply-swiping.reply-swipe-ready::after {
+.game .message.reply-swiping.reply-swipe-ready > .reply-swipe-cue {
   opacity: 1;
   color: var(--scheme-color-text);
   background: var(--scheme-color-sec);
@@ -1355,7 +1359,7 @@ html[data-keyboard="open"] .game .meeting-tabs {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .game .message.reply-swiping.reply-swipe-ready::after {
+  .game .message.reply-swiping.reply-swipe-ready > .reply-swipe-cue {
     animation: none;
   }
 }
@@ -1475,8 +1479,23 @@ html[data-keyboard="open"] .game .meeting-tabs {
   margin-left: 27px;
 }
 
-.game .message .reply-reference.reply-reference-dense.reply-reference-timestamps {
-  margin-left: 62px;
+/* Reserve the width of the header's mm:ss and its gap. The system font
+   determines how wide the digits and colon actually are. */
+.game .message .reply-reference-timestamps {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+}
+
+.game .message .reply-reference-timestamps::before {
+  content: "00:00";
+  visibility: hidden;
+  flex: none;
+  font-size: 12px;
+}
+
+.game .message .reply-reference-timestamps > .reply-reference {
+  flex: 1;
 }
 
 .game .message .reply-reference .reply-reference-sender {

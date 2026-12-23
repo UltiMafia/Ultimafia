@@ -5,15 +5,14 @@
 // too-fast message gets.
 const chai = require("chai"),
   expect = chai.expect;
-const path = require("path");
-const { spawn } = require("child_process");
 const WebSocket = require("ws");
 const db = require("../db/db");
 const redis = require("../modules/redis");
 const models = require("../db/models");
 const { stringifyMessage, parseMessage } = require("../lib/sockets");
+const { startChatServer, stopChatServer } = require("./helpers/chatServer");
 
-const PORT = 3990 + Math.floor(Math.random() * 90);
+let PORT;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function client(userId) {
@@ -23,7 +22,7 @@ function client(userId) {
     events,
     send: (e, d) => ws.send(stringifyMessage(e, d)),
     close: () => ws.terminate(),
-    async waitFor(name, pred = () => true, ms = 4000) {
+    async waitFor(name, pred = () => true, ms = 10000) {
       const end = Date.now() + ms;
       while (Date.now() < end) {
         const hit = events.find(([e, d]) => e === name && pred(d));
@@ -54,7 +53,7 @@ function client(userId) {
 
 describe("Chat server DM previews and group DMs", function () {
   this.timeout(30000);
-  let proc;
+  let server;
   const ids = ["pvA", "pvB", "pvC"];
 
   before(async function () {
@@ -72,24 +71,12 @@ describe("Chat server DM previews and group DMs", function () {
       });
       await redis.cacheUserInfo(id, true);
     }
-    proc = spawn(process.execPath, [path.join(__dirname, "../modules/chat.js")], {
-      env: { ...process.env, CHAT_PORT: String(PORT), SOCKET_PING_INTERVAL: "60000", SERVER_SOCKET_PING_INTERVAL: "60000" },
-      stdio: "ignore",
-    });
-    for (let i = 0; i < 60; i++) {
-      await sleep(100);
-      const ok = await new Promise((res) => {
-        const ws = new WebSocket(`ws://127.0.0.1:${PORT}`);
-        ws.on("open", () => { ws.terminate(); res(true); });
-        ws.on("error", () => res(false));
-      });
-      if (ok) return;
-    }
-    throw new Error("chat server did not start");
+    server = await startChatServer();
+    PORT = server.port;
   });
 
   after(async function () {
-    if (proc) proc.kill("SIGKILL");
+    stopChatServer(server);
     await models.User.deleteMany({ id: { $in: ids } });
     await models.ChatChannel.deleteMany({ memberIds: { $in: ids } });
     await models.ChannelOpen.deleteMany({ user: { $in: ids } });
@@ -124,6 +111,7 @@ describe("Chat server DM previews and group DMs", function () {
     for (const s of [b, c]) {
       const nd = await s.waitFor("newDirectChannel", (d) => d.channel.id === groupId);
       expect(nd.focus).to.equal(false);
+      expect(nd.channel.creatorId).to.equal("pvA");
       expect(nd.channel.lastMessage).to.include({ content: "hello group", senderId: "pvA" });
       for (const m of nd.channel.members)
         expect(Object.keys(m).sort()).to.deep.equal(["avatar", "id", "name"]);
@@ -155,7 +143,11 @@ describe("Chat server DM previews and group DMs", function () {
   });
 
   it("all members can send and receive in the group", async function () {
-    for (const s of [b, c]) { s.send("getChannel", groupId); await s.waitFor("channel"); }
+    for (const s of [b, c]) {
+      s.send("getChannel", groupId);
+      const channel = await s.waitFor("channel");
+      expect(channel.creatorId).to.equal("pvA");
+    }
     a.clear(); b.clear(); c.clear();
     await b.say("bob here");
     await c.say("carl here");
