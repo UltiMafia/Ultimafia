@@ -101,7 +101,7 @@ var retiring = false;
         var user;
 
         socket.logId = shortid.generate();
-        socket.send("connected", { serverAuthentication: true });
+        socket.send("connected", { serverAuthentication: true, leaveRequestIds: true });
 
         socket.on("auth", async (token) => {
           try {
@@ -368,6 +368,10 @@ var retiring = false;
               throw new Error("Not authenticated as server.");
 
             const gameId = await redis.inGame(data.userId);
+            if (data.gameId && gameId !== data.gameId) {
+              socket.send("gameLeft", data.requestId || data.userId);
+              return;
+            }
             const game = games[gameId];
 
             if (!game)
@@ -381,10 +385,11 @@ var retiring = false;
             // userLeave can be a no-op when Redis still lists a player that
             // the in-memory game no longer knows about.
             await redis.leaveGame(data.userId, gameId);
-            socket.send("gameLeft", data.userId);
+            socket.send("gameLeft", data.requestId || data.userId);
           } catch (e) {
             logger.error(e);
             socket.send("gameLeaveError", {
+              requestId: data.requestId,
               userId: data.userId,
               error: e.message,
             });

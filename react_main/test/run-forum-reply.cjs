@@ -43,6 +43,19 @@ const { chromium } = require(playwrightPath);
       const alignment = await p.locator(".thread-wrapper .md-content").first().evaluate(el => getComputedStyle(el).textAlign);
       assert.equal(alignment, "start");
     });
+    await test("revoking edit permission disables an open editor without losing its draft", async p => {
+      await p.goto(new URL("/community/forums/thread/edit-fixture", p.url()).href);
+      await p.locator(".btns-wrapper .fa-pencil-alt").click();
+      const draft = p.locator(".edit-wrapper textarea");
+      await draft.fill("Unsent edit");
+      const save = p.locator(".edit-wrapper").getByRole("button", {name:"Save", exact:true});
+      assert.equal(await save.isEnabled(), true);
+      await button(p, "Toggle edit permission").click();
+      assert.equal(await save.isDisabled(), true);
+      await button(p, "Toggle edit permission").click();
+      assert.equal(await save.isEnabled(), true);
+      assert.equal(await draft.inputValue(), "Unsent edit");
+    });
     for (const fail of [false, true]) for (const nav of [false, true]) {
       await test("delayed " + (fail ? "failure" : "success") + (nav ? " with pagination" : " control"), async p => {
         await open(p); await button(p, "Toggle 2-second delay").click();

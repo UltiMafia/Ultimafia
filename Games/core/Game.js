@@ -926,7 +926,8 @@ module.exports = class Game {
       if (
         currentGame &&
         currentGame !== this.id &&
-        (await redis.gameExists(currentGame))
+        (await redis.gameExists(currentGame)) &&
+        !(spectate && (await redis.getGameState(currentGame)) === "Postgame")
       ) {
         user.send(
           "error",
@@ -5403,11 +5404,12 @@ module.exports = class Game {
       let stateInfo = this.getStateInfo();
       stateInfo.winners = winnersInfo;
       gameEventLog.server(this, "end", winnersInfo);
+      await redis.setGameState(this.id, stateInfo.name).catch((e) => logger.error(e));
+      if (this._tutorialClosing) return;
       this.broadcastState(stateInfo);
       this.addStateToHistories(stateInfo.name);
       this.addStateExtraInfoToHistories(stateInfo.extraInfo);
       this.broadcast("winners", winnersInfo);
-      redis.setGameState(this.id, stateInfo.name);
       redis.setWinnersInfo(this.id, winnersInfo);
 
       this.events.emit("aboutToFinish");

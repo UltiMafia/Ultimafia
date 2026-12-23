@@ -95,6 +95,38 @@ describe("Games/SpectateJoin", function () {
     return game;
   }
 
+  it("allows spectating from postgame without releasing the old seat", async function () {
+    const game = await openGame.call(this);
+    const old = await makeGame();
+    try {
+      const user = makeUser(old.hostId, "watcher");
+      await redis.setGameState(old.id, "Postgame");
+      await game.userJoin(user, { spectate: true });
+      expect(game.spectators).to.have.lengthOf(1);
+      expect(events(user.socket, "loaded")).to.have.lengthOf(1);
+      expect(await redis.inGame(user.id)).to.equal(old.id);
+      expect(game.players).to.have.lengthOf(0);
+    } finally {
+      old.clearTimers();
+      await old.cancel();
+    }
+  });
+
+  it("still refuses spectating from an unfinished game", async function () {
+    const game = await openGame.call(this);
+    const old = await makeGame();
+    try {
+      const user = makeUser(old.hostId, "watcher");
+      await game.userJoin(user, { spectate: true });
+      expect(game.spectators).to.have.lengthOf(0);
+      expect(events(user.socket, "error")[0].data).to.match(/leave your current game/);
+      expect(await redis.inGame(user.id)).to.equal(old.id);
+    } finally {
+      old.clearTimers();
+      await old.cancel();
+    }
+  });
+
   it("spectate intent does not take a seat and can speak in pregame", async function () {
     const game = await openGame.call(this, { total: 3 });
     const player = makeUser(game.hostId, "host");
