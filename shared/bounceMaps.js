@@ -641,6 +641,9 @@ function nativeMapToDisplayMap(entry) {
     const shape = rawShapes[fixture.sh];
     if (!shape) return;
     const bodyIndex = ownerByFixture.get(fixtureIndex);
+    // bonk.io only builds fixtures listed on a body. Decoded maps can still
+    // contain orphan fixtures from deleted shapes; they are not rendered.
+    if (bodyIndex === undefined) return;
     const body = rawBodies[bodyIndex] || { p: [0, 0], a: 0, s: {} };
     const bodyP = body.p || [0, 0];
     const bodyAngle = Number(body.a) || 0;
@@ -854,6 +857,18 @@ function toNativeMap(rawMap) {
   const rawDisplayY = (y) => (y - map.height / 2) / DISPLAY_SCALE;
   const rawShapes = template ? new Array(template.shapes.length).fill(null) : [];
   const rawFixtures = template ? new Array(template.fixtures.length).fill(null) : [];
+  if (template && base) {
+    const visibleFixtures = new Set(
+      base.shapes.map((shape) => shape.nativeIndex).filter(Number.isInteger)
+    );
+    for (let fixtureIndex = 0; fixtureIndex < template.fixtures.length; fixtureIndex++) {
+      const fixture = template.fixtures[fixtureIndex];
+      if (!fixture || visibleFixtures.has(fixtureIndex)) continue;
+      rawFixtures[fixtureIndex] = JSON.parse(JSON.stringify(fixture));
+      const shape = template.shapes[fixture.sh];
+      if (shape) rawShapes[fixture.sh] = JSON.parse(JSON.stringify(shape));
+    }
+  }
   const rawBodies = template
     ? template.bodies.map((body) => (body
       ? { ...body, p: [body.p[0] + geometry.shiftX, body.p[1] + geometry.shiftY], fx: [] }

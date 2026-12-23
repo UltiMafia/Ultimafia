@@ -714,6 +714,10 @@ describe("Games/Bounce", function () {
 
       const parkour = DEFAULT_MAPS.find((m) => m.id === "parkour-floors-2-kklkkj");
       expect(parkour).to.exist;
+      // Fixture 0 is an orphan deleted shape in the authored map; bonk.io
+      // never builds it, so it must not render either.
+      expect(parkour.shapes.some((shape) => shape.nativeIndex === 0)).to.equal(false);
+      expect(parkour.shapes).to.have.length(46);
       expect(parkour.spawns).to.have.length(1);
       expect(parkour.nativeMap.physics.joints).to.have.length(4);
       expect(parkour.nativeMap.capZones).to.have.length(1);
