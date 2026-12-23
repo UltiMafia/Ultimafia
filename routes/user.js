@@ -150,9 +150,9 @@ router.get("/info", async function (req, res) {
     user.guestGamesPlayed = (userDb && userDb.guestGamesPlayed) || 0;
     user.guestLimit = constants.guestGameLimit;
     user.guestSignupsEnabled = await guestSignupsEnabled();
-    // Soft tutorial prompt: only accounts created since the tutorial shipped.
+    // Soft tutorial prompt: accounts created since the tutorial shipped,
+    // including guests, who can play the same skippable tutorial.
     user.tutorialPrompt =
-      !user.guest &&
       !user.tutorialCompleted &&
       !!userDb &&
       Number(userDb.joined) >= constants.tutorialPromptSince;
