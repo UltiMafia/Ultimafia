@@ -3,6 +3,7 @@ import { useViewNavigate as useNavigate } from "hooks/useViewActivity";
 import { LatestRequest } from "../lib/latestRequest.js";
 
 import Dialog from "@mui/material/Dialog";
+import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 
 import axios from "axios";
@@ -251,42 +252,15 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
           scroll="body"
           fullScreen={isPhoneDevice}
         >
-          <DialogContent sx={{ px: 2, py: 1.5 }}>
-            <Box
-              component="form"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (guestsEnabled) submitGuest();
-              }}
-            >
+          <Box
+            component="form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (guestsEnabled) submitGuest();
+            }}
+          >
+            <DialogContent sx={{ px: 2, pt: 2, pb: 1 }}>
               <Stack direction="column" spacing={1.25}>
-                <Stack direction="row">
-                  <Button
-                    variant="outlined"
-                    onClick={() => setOpen(false)}
-                    sx={{ flex: 1 }}
-                  >
-                    Cancel
-                  </Button>
-                  <div style={{ flex: 1 }} />
-                  {guestsEnabled ? (
-                    <Button
-                      type="submit"
-                      disabled={guestBusy}
-                      sx={{ flex: 1 }}
-                    >
-                      {guestBusy ? "Starting…" : "Continue"}
-                    </Button>
-                  ) : (
-                    <Button
-                      type="button"
-                      onClick={() => setSignInOpen(true)}
-                      sx={{ flex: 1 }}
-                    >
-                      Sign in
-                    </Button>
-                  )}
-                </Stack>
                 {guestsEnabled ? (
                   <>
                     <Typography variant="h6" sx={{ fontWeight: 700 }}>
@@ -330,8 +304,22 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
                   </Alert>
                 )}
               </Stack>
-            </Box>
-          </DialogContent>
+            </DialogContent>
+            <DialogActions sx={{ px: 2, pb: 2, pt: 0 }}>
+              <Button variant="outlined" onClick={() => setOpen(false)}>
+                Cancel
+              </Button>
+              {guestsEnabled ? (
+                <Button type="submit" disabled={guestBusy}>
+                  {guestBusy ? "Starting…" : "Continue"}
+                </Button>
+              ) : (
+                <Button type="button" onClick={() => setSignInOpen(true)}>
+                  Sign in
+                </Button>
+              )}
+            </DialogActions>
+          </Box>
         </Dialog>
         <React.Suspense fallback={null}>
           <AuthDialog
@@ -369,34 +357,8 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
         scroll="body"
         fullScreen={isPhoneDevice}
       >
-        <DialogContent
-          sx={{
-            px: 2,
-            py: 1.5,
-          }}
-        >
+        <DialogContent sx={{ px: 2, pt: 2, pb: 1 }}>
           <Stack direction="column" spacing={1}>
-            <Stack direction="row">
-              <Button
-                variant="outlined"
-                onClick={() => setOpen(false)}
-                sx={{
-                  flex: "1",
-                }}
-              >
-                Cancel
-              </Button>
-              <div style={{ flex: "1" }} />
-              <Button
-                onClick={onHostGameWrapper}
-                disabled={hosting || !canHost}
-                sx={{
-                  flex: "1",
-                }}
-              >
-                Host
-              </Button>
-            </Stack>
             <Setup
               setup={setup}
               backgroundColor={getSetupBackgroundColor(
@@ -418,6 +380,14 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
             {canHost && <Form compact fields={formFields} onChange={updateFormFields} />}
           </Stack>
         </DialogContent>
+        <DialogActions sx={{ px: 2, pb: 2, pt: 0 }}>
+          <Button variant="outlined" onClick={() => setOpen(false)}>
+            Cancel
+          </Button>
+          <Button onClick={onHostGameWrapper} disabled={hosting || !canHost}>
+            Host
+          </Button>
+        </DialogActions>
       </Dialog>
     </>
   );
