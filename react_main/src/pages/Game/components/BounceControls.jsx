@@ -91,7 +91,9 @@ export default function BounceControls({ active, mode, touch, onInput }) {
       if (!action || (action === "special" && mode === "Classic") || visibleModal()) return;
       event.preventDefault();
       event.stopPropagation();
-      if (!event.repeat) update(code, action);
+      // Repeats are idempotent; this also restores a key held across a
+      // re-render/blur instead of dropping movement until the next press.
+      update(code, action);
     }
     function keyUp(event) {
       const code = keyCode(event);

@@ -75,14 +75,23 @@ export class BounceAimPredictor {
     this.lastTime = nowSec;
     if (dt === 0) return;
 
-    const activeDraw = this.input.special && this.energy >= 1000;
-    if (activeDraw) {
+    if (this.input.special) {
+      let remaining = dt;
+      if (this.energy < 1000) {
+        const readyIn = (1000 - this.energy) / ENERGY_PER_SEC;
+        if (remaining <= readyIn) {
+          this.energy = Math.min(1000, this.energy + remaining * ENERGY_PER_SEC);
+          return;
+        }
+        this.energy = 1000;
+        remaining -= readyIn;
+      }
       if (this.charge < 1) {
-        this.charge = Math.min(1, this.charge + dt * CHARGE_PER_SEC);
+        this.charge = Math.min(1, this.charge + remaining * CHARGE_PER_SEC);
       }
       if (this.input.left !== this.input.right) {
         const dir = this.input.right ? 1 : -1;
-        this.angleDeg = wrapDegrees(this.angleDeg + dir * AIM_DEG_PER_SEC * dt);
+        this.angleDeg = wrapDegrees(this.angleDeg + dir * AIM_DEG_PER_SEC * remaining);
       }
     } else if (this.energy < 1000) {
       this.energy = Math.min(1000, this.energy + dt * ENERGY_PER_SEC);

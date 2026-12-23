@@ -505,6 +505,9 @@ async function tests() {
     overlay.hidden = true;
     document.body.append(overlay);
     try {
+      key("keydown", "KeyW");
+      assert(input().at(-1) === "up", "W did not control immediately without a canvas click");
+      key("keyup", "KeyW");
       key("keydown", "KeyZ");
       key("keydown", "ArrowRight");
       for (const type of ["pointerdown", "pointermove", "pointerup"]) {
@@ -512,32 +515,32 @@ async function tests() {
       }
       key("keydown", "KeyD");
       key("keyup", "ArrowRight");
-      assert(input().join("|") === "special|right,special", "pointer or alias changed the held shot");
+      assert(input().slice(-2).join("|") === "special|right,special", "pointer or alias changed the held shot");
       key("keyup", "KeyZ");
       assert(input().at(-1) === "right", "releasing Draw also released movement");
       root.querySelector('[data-tutorial="chat-tab"]').click();
       await until(() => !controls() && input().at(-1) === "", "Chat releases the Arena");
       key("keydown", "KeyX");
       key("keyup", "KeyD");
-      assert(input().length === 4, "hidden panel processed input");
+      assert(input().length === 6, "hidden panel processed input");
       root.querySelector('[data-tutorial="actions-tab"]').click();
       await until(controls, "back to Arena");
       overlay.hidden = false;
       key("keydown", "KeyZ");
-      assert(input().length === 4, "visible dialog passed keys through to Arena");
+      assert(input().length === 6, "visible dialog passed keys through to Arena");
       overlay.hidden = true;
       key("keydown", "KeyY");
       assert(input().at(-1) === "special", "alternate Draw binding missing");
       api.navigate("/user/fixture-player");
       await until(() => !api.inGame && input().at(-1) === "", "retained game did not release Draw");
       key("keydown", "ArrowUp");
-      assert(input().length === 6, "inactive game received keys");
+      assert(input().length === 8, "inactive game received keys");
       api.navigate("/game/fixture-game");
       await until(controls, "return to same match");
       native.message("isSpectator:boolean:true");
       await until(() => !controls(), "spectators cannot control the Arena");
       key("keydown", "ArrowLeft");
-      assert(input().length === 6, "spectator input reached the server");
+      assert(input().length === 8, "spectator input reached the server");
       assert(FakeSocket.all.length === 1, "return replaced the game connection");
     } finally {
       overlay.remove();

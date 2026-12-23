@@ -22,6 +22,16 @@ const {
   getShapeTransform,
 } = require("../../../shared/bounceMaps");
 const { normalizeNativeMap } = require("../../../shared/bonk_native/core/native-map-state");
+const {
+  ARROW_HALF_WIDTH,
+  ARROW_HALF_HEIGHT,
+  ARROW_FULL_WIDTH,
+  ARROW_FULL_HEIGHT,
+  ARROW_SPAWN_OFFSET,
+  ARROW_SPEED_BASE,
+  ARROW_LIFETIME,
+  ARROW_ENERGY_RECHARGE,
+} = require("../../../shared/bounceArrow");
 const BounceGame = require("../../../Games/types/Bounce/Game");
 const db = require("../../../db/db");
 const redis = require("../../../modules/redis");
@@ -383,6 +393,108 @@ describe("Games/Bounce", function () {
       heavy.dispose();
     });
 
+    it("matches bonk.io arrow size, spawn point, flight rotation and draw rates", function () {
+      // The visual rectangle and Box2D fixture share these world-unit sizes:
+      // 1 x 0.5 world units, where 1 world unit = playerRadius in display px.
+      expect(ARROW_HALF_WIDTH).to.equal(0.5);
+      expect(ARROW_HALF_HEIGHT).to.equal(0.25);
+      expect(ARROW_FULL_WIDTH).to.equal(ARROW_HALF_WIDTH * 2);
+      expect(ARROW_FULL_HEIGHT).to.equal(ARROW_HALF_HEIGHT * 2);
+      expect(ARROW_SPAWN_OFFSET).to.equal(1);
+
+      const still = flatMap({
+        gravity: 0,
+        spawns: [{ x: 360, y: 300 }, { x: 840, y: 300 }],
+        shapes: [],
+      });
+      const world = makeWorld({ map: still, mode: "Arrows" });
+      expect(world.snapshot().players[0].energy).to.equal(750);
+      step(world, 32);
+      expect(world.snapshot().players[0].energy).to.equal(1000);
+
+      // Draw strength rises 1 per 30 Hz tick, reaching full strength in 100 ticks.
+      world.setInput("a", { special: true });
+      world.step();
+      expect(world.discs[0].ds).to.equal(1);
+      expect(world.snapshot().players[0].charge).to.equal(0.01);
+      step(world, 98);
+      expect(world.discs[0].ds).to.equal(99);
+      expect(world.snapshot().players[0].charge).to.equal(0.99);
+      world.step();
+      expect(world.discs[0].ds).to.equal(100);
+      expect(world.snapshot().players[0].charge).to.equal(1);
+
+      // The arrow center starts one world radius along the aim vector.
+      world.setInput("a", {});
+      const shooter = world.snapshot().players[0];
+      world.step();
+      const fired = world.snapshot();
+      const arrow = fired.arrows[0];
+      expect(arrow).to.be.an("object");
+      expect(arrow.x).to.be.closeTo(shooter.x + shooter.aim.x * shooter.r, 0.05);
+      expect(arrow.y).to.be.closeTo(shooter.y + shooter.aim.y * shooter.r, 0.05);
+      expect(Math.hypot(arrow.vx, arrow.vy)).to.be.closeTo(
+        world.displayScale * (ARROW_SPEED_BASE + 100),
+        0.05
+      );
+      expect(Math.cos(arrow.angle - Math.atan2(arrow.vy, arrow.vx))).to.be.closeTo(1, 0.0001);
+      expect(fired.players[0].energy).to.equal(500);
+      expect(fired.players[0].cooldown).to.be.closeTo(63 / 30, 1e-9);
+      expect(fired.players[0].charge).to.equal(0);
+
+      // Cooldown recharges 8 energy per tick: 63 ticks total, and the arrow
+      // finishes its 150 simulated steps.
+      const arrowId = arrow.id;
+      let flight = 0;
+      while (world.snapshot().arrows.some((item) => item.id === arrowId) && flight < 200) {
+        world.step();
+        flight += 1;
+        if (flight === 62) {
+          expect(world.snapshot().players[0].energy).to.equal(996);
+          expect(world.snapshot().players[0].cooldown).to.be.closeTo(1 / 30, 1e-9);
+        }
+        if (flight === 63) {
+          expect(world.snapshot().players[0].energy).to.equal(1000);
+          expect(world.snapshot().players[0].cooldown).to.equal(0);
+        }
+      }
+      expect(ARROW_ENERGY_RECHARGE).to.equal(8);
+      expect(flight).to.equal(ARROW_LIFETIME + 1);
+      world.dispose();
+
+      // In flight the body's stored angle follows the previous tick's velocity,
+      // matching the native rebuild before each Box2D step as gravity bends it.
+      const arcMap = flatMap({
+        height: 2400,
+        spawns: [{ x: 250, y: 300 }, { x: 1000, y: 300 }],
+        shapes: [{
+          id: "floor", type: "rect", x: 600, y: 2300,
+          width: 1100, height: 32, bounce: 0, friction: 0.5,
+        }],
+      });
+      const arcing = makeWorld({ map: arcMap, mode: "Arrows", roundsToWin: 1 });
+      step(arcing, 32);
+      arcing.setInput("a", { special: true, right: true });
+      step(arcing, 18);
+      expect(arcing.snapshot().players[0].aimDegrees).to.equal(0);
+      arcing.setInput("a", {});
+      arcing.step();
+      let previous = arcing.snapshot().arrows[0];
+      expect(previous).to.be.an("object");
+      expect(Math.cos(previous.angle - Math.atan2(previous.vy, previous.vx)))
+        .to.be.closeTo(1, 0.0001);
+      for (let i = 0; i < 10; i++) {
+        arcing.step();
+        const next = arcing.snapshot().arrows[0];
+        expect(next).to.be.an("object");
+        const expected = Math.atan2(previous.vy, previous.vx);
+        const diff = Math.atan2(Math.sin(next.angle - expected), Math.cos(next.angle - expected));
+        expect(Math.abs(diff)).to.be.lessThan(0.001);
+        previous = next;
+      }
+      arcing.dispose();
+    });
+
     it("charges and fires arrows that knock opponents back", function () {
       const world = makeWorld({ map: arenaMap(), mode: "Arrows" });
       drawRight(world);
@@ -656,6 +768,81 @@ describe("Games/Bounce", function () {
       world.dispose();
     });
 
+    it("matches bonk.io grapple hold time, red recharge window and fire threshold", function () {
+      const grappleMap = () => normalizeMap({
+        name: "Grapple Rate Test",
+        author: "Test",
+        width: 1200,
+        height: 820,
+        gravity: 0,
+        spawns: [
+          { x: 500, y: 400 },
+          { x: 900, y: 400 },
+        ],
+        shapes: [
+          {
+            id: "ceiling",
+            type: "rect",
+            x: 500,
+            y: 220,
+            width: 900,
+            height: 30,
+          },
+        ],
+      });
+      const world = makeWorld({ map: grappleMap(), mode: "Grapple", roundsToWin: 2 });
+      world.setInput("a", { special: true });
+      world.step();
+      let player = () => world.snapshot().players[0];
+      expect(player().grapple).to.not.equal(null);
+      expect(player().energy).to.equal(1000);
+      expect(player().energy < 500).to.equal(false);
+
+      // Draining 4/tick from 1000 leaves exactly 500 after 125 held ticks;
+      // the following tick is below 500, forcing release and zeroing energy.
+      for (let tick = 1; tick <= 125; tick++) {
+        world.step();
+        expect(player().energy).to.equal(1000 - tick * 4);
+        expect(player().grapple).to.not.equal(null);
+        expect(player().energy < 500).to.equal(false);
+      }
+      expect(player().energy).to.equal(500);
+      world.step();
+      expect(player().grapple).to.equal(null);
+      expect(player().energy).to.equal(0);
+      expect(player().energy < 500).to.equal(true);
+
+      // While holding special, the red (<500) state recharges +3/tick for
+      // 166 ticks (ending at 498) and can re-fire on the 167th tick at 501.
+      for (let tick = 1; tick <= 166; tick++) {
+        world.step();
+        expect(player().energy).to.equal(tick * 3);
+        expect(player().grapple).to.equal(null);
+        expect(player().energy < 500).to.equal(true);
+      }
+      world.step();
+      expect(player().energy).to.equal(501);
+      expect(player().energy < 500).to.equal(false);
+      expect(player().grapple).to.not.equal(null);
+      world.dispose();
+
+      // Full recharge caps at 1000: 0 -> 999 after 333 ticks, 1000 on 334.
+      const capped = makeWorld({ map: grappleMap(), mode: "Grapple", roundsToWin: 2 });
+      capped.setInput("a", { special: true });
+      capped.step();
+      for (let tick = 0; tick < 126; tick++) capped.step();
+      let cappedPlayer = () => capped.snapshot().players[0];
+      expect(cappedPlayer().energy).to.equal(0);
+      capped.setInput("a", { special: false });
+      for (let tick = 1; tick <= 333; tick++) capped.step();
+      expect(cappedPlayer().energy).to.equal(999);
+      capped.step();
+      expect(cappedPlayer().energy).to.equal(1000);
+      capped.step();
+      expect(cappedPlayer().energy).to.equal(1000);
+      capped.dispose();
+    });
+
     it("rotates a pushed pinned platform and keeps an untouched one still", function () {
       const map = DEFAULT_MAPS.find((m) => m.id === "classic-chaz");
       expect(map).to.exist;
@@ -810,6 +997,26 @@ describe("Games/Bounce", function () {
       }
       expect(shakes.length).to.be.greaterThan(0);
       expect(Math.max(...shakes.map((event) => Math.hypot(event.x, event.y)))).to.be.greaterThan(5);
+      world.dispose();
+    });
+
+    it("stays quiet for normal Gang Grounds landings", function () {
+      const map = DEFAULT_MAPS.find((m) => m.id === "gang-grounds-2-billioninjoe");
+      const world = makeWorld({
+        map, mode: "Classic", roundsToWin: 1,
+        players: [{ id: "a", name: "A" }, { id: "b", name: "B" }],
+      });
+      step(world, 150);
+      world.drainEvents();
+      world.setInput("a", { up: true });
+      world.step();
+      world.setInput("a", {});
+      const shakes = [];
+      for (let i = 0; i < 90; i++) {
+        world.step();
+        shakes.push(...world.drainEvents().filter((event) => event.type === "shake"));
+      }
+      expect(shakes).to.have.length(0);
       world.dispose();
     });
 

@@ -59,17 +59,19 @@ const INPUT_UP = 4;
 const INPUT_DOWN = 8;
 const INPUT_HEAVY = 16;
 const INPUT_SECONDARY = 32;
-const ARROW_SPEED_BASE = 15;
-const ARROW_SPAWN_OFFSET = 1;
-const ARROW_MIN_ANGLE_SPEED = 4;
-const ARROW_LIFETIME = 150;
-const ARROW_HALF_WIDTH = 0.5;
-const ARROW_HALF_HEIGHT = 0.25;
-const ARROW_DENSITY = 2.5;
-const ARROW_FRICTION = 0.5;
-const ARROW_RESTITUTION = 1;
-const ARROW_FIRE_ENERGY = 500;
-const ARROW_ENERGY_RECHARGE = 8;
+const {
+    ARROW_SPEED_BASE,
+    ARROW_SPAWN_OFFSET,
+    ARROW_MIN_ANGLE_SPEED,
+    ARROW_LIFETIME,
+    ARROW_HALF_WIDTH,
+    ARROW_HALF_HEIGHT,
+    ARROW_DENSITY,
+    ARROW_FRICTION,
+    ARROW_RESTITUTION,
+    ARROW_FIRE_ENERGY,
+    ARROW_ENERGY_RECHARGE,
+} = require('../../bounceArrow');
 exports.ARROW_ENERGY_RECHARGE = ARROW_ENERGY_RECHARGE;
 const FOOT_HALF_WIDTH = 0.3;
 const FOOT_HALF_HEIGHT = 0.2;
@@ -723,16 +725,19 @@ function createNativeClassicWorld({ gravity = 20, width = 730, height = 500 } = 
                         multiplier = 6;
                     }
                     else {
-                        if (dataA?.type === 'phys' && bodyA.GetType() === 0)
+                        // Native reverses the impulse when the physical fixture is a
+                        // circle (b2ShapeType.e_circleShape === 0), not for static bodies.
+                        if (dataA?.type === 'phys' && contact.GetFixtureA().GetShape().GetType() === 0)
                             reverse = true;
-                        if (dataB?.type === 'phys' && bodyB.GetType() === 0)
+                        if (dataB?.type === 'phys' && contact.GetFixtureB().GetShape().GetType() === 0)
                             reverse = true;
                     }
                     const scale = normalImpulse * SHAKE_AMOUNT * multiplier;
                     const worldManifold = new B.Collision.b2WorldManifold();
                     contact.GetWorldManifold(worldManifold);
-                    let shakeX = worldManifold.m_normal.x * scale * 2;
-                    let shakeY = worldManifold.m_normal.y * scale * 2;
+                    // Native subtracts the two offset manifold points: -2 * normal * scale.
+                    let shakeX = worldManifold.m_normal.x * scale * -2;
+                    let shakeY = worldManifold.m_normal.y * scale * -2;
                     shakeX = Math.max(-SHAKE_LIMIT, Math.min(SHAKE_LIMIT, shakeX));
                     shakeY = Math.max(-SHAKE_LIMIT, Math.min(SHAKE_LIMIT, shakeY));
                     if (reverse) {

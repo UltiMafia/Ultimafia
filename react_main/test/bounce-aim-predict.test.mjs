@@ -147,3 +147,16 @@ test("server snapshots never overwrite or jump aim mid-round; resets only on rou
   pred.reconcile(snap({ mode: "Classic" }), "self", 0.15);
   assert.equal(pred.sample(0.17), null);
 });
+test("readiness crossing starts the draw without losing the rest of the frame", () => {
+  const pred = new BounceAimPredictor();
+  pred.reconcile(snap({ aimDegrees: 270, energy: 990 }), "self", 0);
+  pred.setInput({ left: false, right: false, special: true }, 0);
+  // 10 energy at 240/s takes 41.667 ms; 40 ms is still recharging.
+  let s = pred.sample(0.04);
+  assert.ok(Math.abs(s.energy - 999.6) < 1e-6);
+  assert.equal(s.charge, 0);
+  // The remaining 8.333 ms of this frame draws at 0.3 charge/s.
+  s = pred.sample(0.05);
+  assert.equal(s.energy, 1000);
+  assert.ok(Math.abs(s.charge - 0.0025) < 1e-6);
+});

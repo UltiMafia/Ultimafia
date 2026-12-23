@@ -698,9 +698,10 @@ class BounceWorld {
       this.nativeMode === "ar" || this.nativeMode === "ard"
         ? result.projectiles || []
         : [];
-    const shakeX = (result.shake?.x || 0) * DISPLAY_SCALE;
-    const shakeY = (result.shake?.y || 0) * DISPLAY_SCALE;
-    // Ignore resting-contact impulses below half a display pixel.
+    // Native `shk` is applied directly in arena pixels, not scaled by ppm or
+    // display scale. Ignore sub-pixel resting-contact noise below 0.5 px.
+    const shakeX = result.shake?.x || 0;
+    const shakeY = result.shake?.y || 0;
     if (Math.hypot(shakeX, shakeY) >= 0.5) {
       this.events.push({
         type: "shake",

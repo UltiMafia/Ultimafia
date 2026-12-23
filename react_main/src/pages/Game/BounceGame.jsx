@@ -286,6 +286,15 @@ export default function BounceGame() {
     }
   }, [inMatch, isPhone, setSelectedPanel]);
 
+  // Give the live arena focus when the match opens so keyboard controls work
+  // immediately without a click. Do not pull focus out of an active field.
+  useEffect(() => {
+    if (!active || !connected || !inMatch) return;
+    const current = document.activeElement;
+    if (current && current !== document.body && current !== document.documentElement) return;
+    document.querySelector(".bounce-canvas")?.focus?.({ preventScroll: true });
+  }, [active, connected, inMatch]);
+
   const onSyncAim = useCallback((angleDeg) => {
     if (socket.readyState === 1) socket.send("bounceAim", Math.round(angleDeg * 100) / 100);
   }, [socket]);

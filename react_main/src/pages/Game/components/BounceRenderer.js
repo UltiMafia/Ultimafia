@@ -1,7 +1,8 @@
 import { DISPLAY_SCALE, TEAM_COLORS, getShapeTransform, playerRadius } from "shared/bounceMaps";
+import { ARROW_FULL_WIDTH, ARROW_FULL_HEIGHT } from "shared/bounceArrow";
 import defaultAvatarUrl from "images/avatar.webp";
 import { editorHandles } from "./bounceEditor";
-import { interpolateJoints } from "./bounceInterpolation";
+import { interpolateArrows, interpolateJoints, lerpAngle } from "./bounceInterpolation";
 import { bonkShakeOffset, SHAKE_TOTAL_SECONDS } from "./bounceShake";
 
 const TAU = 2 * Math.PI;
@@ -11,7 +12,6 @@ const MAX_EXTRAPOLATION = 0.05;
 const BONK_SCALE = DISPLAY_SCALE;
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const lerp = (a, b, t) => a + (b - a) * t;
-const lerpAngle = (a, b, t) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t;
 
 const emptyImpactShake = () => ({ x: 0, y: 0, age: 0, active: false });
 
@@ -340,16 +340,7 @@ export function interpolateSnapshots(prev, next, alpha, renderT = next.t) {
       } : p.grapple,
     };
   });
-  const prevArrows = new Map(prev.arrows.map((a) => [a.id, a]));
-  const arrows = next.arrows.map((arrow) => {
-    const a = prevArrows.get(arrow.id) || arrow;
-    return {
-      ...arrow,
-      x: lerp(a.x, arrow.x, alpha) + arrow.vx * dt,
-      y: lerp(a.y, arrow.y, alpha) + arrow.vy * dt,
-      angle: lerpAngle(a.angle, arrow.angle, alpha),
-    };
-  });
+  const arrows = interpolateArrows(prev.arrows, next.arrows, alpha, renderT, next.t);
   const prevZones = new Map((prev.capZones || []).map((zone) => [zone.i, zone]));
   const capZones = (next.capZones || []).map((zone) => {
     const a = prevZones.get(zone.i);
@@ -639,8 +630,8 @@ export function drawMap(ctx, map, options = {}) {
 // Regular Arrows are tinted rectangles with no outline; Death Arrows use the
 // same shape with a thick black border.
 function drawArrowRect(ctx, arrow, r, ownerColor, unit) {
-  const width = r;
-  const height = r * 0.5;
+  const width = r * ARROW_FULL_WIDTH;
+  const height = r * ARROW_FULL_HEIGHT;
   ctx.save();
   ctx.translate(arrow.x, arrow.y);
   ctx.rotate(arrow.angle);
@@ -724,8 +715,8 @@ function drawBowAndAim(ctx, p, mode, scale) {
   const offset = Math.sqrt(charge * 100) / 4 * R;
   const arrowX = R / 2 - offset;
   const arrowY = -R / 4;
-  const arrowW = R;
-  const arrowH = R / 2;
+  const arrowW = R * ARROW_FULL_WIDTH;
+  const arrowH = R * ARROW_FULL_HEIGHT;
 
   ctx.save();
   ctx.translate(p.x, p.y);

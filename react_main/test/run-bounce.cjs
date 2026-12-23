@@ -109,8 +109,15 @@ async function run(browser) {
           }, 0);
         }
         if (wire.startsWith("bounce")) {
-          const [name, json] = wire.split(/:object:(.*)/);
-          this.sent.push({ name, data: JSON.parse(json) });
+          const [name, rest] = wire.split(/:(.*)/s);
+          if (rest === undefined) return;
+          const [type, raw] = rest.split(/:(.*)/s);
+          if (raw === undefined) return;
+          let data = raw;
+          if (type === "object") data = JSON.parse(raw);
+          else if (type === "number") data = Number(raw);
+          else if (type === "boolean") data = raw !== "false";
+          this.sent.push({ name, data });
         }
       }
       close() {
@@ -122,7 +129,7 @@ async function run(browser) {
     window.meter = [];
     const paint = CanvasRenderingContext2D.prototype.fillText;
     CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
-      if (this.canvas.classList.contains("bounce-canvas") && /^(Draw |Arrow ready|Ready in|Next round|Match complete)/.test(text)) {
+      if (this.canvas.classList.contains("bounce-canvas") && /^(Draw |Arrow ready|Ready in|.+ wins round |.+ wins!|Round \d+ draw|Match complete)/.test(text)) {
         window.meter.push(text);
       }
       return paint.call(this, text, ...args);
@@ -493,12 +500,14 @@ async function run(browser) {
     world.step();
     await send("bounceState", world.snapshot());
     await stage.locator(".bounce-score-chip-out").waitFor();
-    if (round === 1) await page.waitForFunction(() => window.meter.at(-1)?.startsWith("Next round"));
+    if (round === 1) await page.waitForFunction(() => window.meter.at(-1)?.includes("wins round 1"));
     for (let i = 0; i < 150 && world.phase === "intermission"; i++) world.step();
     await send("bounceState", world.snapshot());
     if (round === 1) {
       await stage.getByText("Round 2", { exact: true }).waitFor();
       await stage.locator(".bounce-score-chip-out").waitFor({ state: "detached" });
+      for (let i = 0; i < 200 && world.phase === "countdown"; i++) world.step();
+      await send("bounceState", world.snapshot());
     }
   }
   const extraInfo = { finalSnapshot: world.snapshot(), mode: init.mode, mapName: map.name, roundsToWin: 2 };
