@@ -20,6 +20,7 @@ import { usePopoverOpen } from "hooks/usePopoverOpen";
 import { useViewActive } from "hooks/useViewActivity";
 import { useAvatarImageUrl, AvatarPhoto } from "utils/avatarUrl";
 import { observeNameAnimation } from "utils/nameAnimationViewport";
+import { rememberGuestStatus, useGuestStatus } from "utils/guestDirectory";
 import { nameGlowStyle, applyNameGlowStyle } from "utils/nameGlowStyle";
 
 import santaDir from "images/holiday/santahat.png";
@@ -662,7 +663,9 @@ export function NameWithAvatar(props) {
   const active = props.active;
   const groups = props.groups;
   const dead = props.dead;
-  const guest = props.guest;
+  const guestHint = props.guest === true;
+  const directoryGuest = useGuestStatus(id, guestHint);
+  const guest = guestHint || directoryGuest;
   const avatarId = props.avatarId;
   const deckProfile = props.deckProfile;
   const includeMiniprofile = props.includeMiniprofile;
@@ -763,7 +766,10 @@ export function NameWithAvatar(props) {
       axios
         .get(`/api/user/${id}/profile`, { signal: controller.signal })
         .then((res) => {
-          if (!controller.signal.aborted) setUserProfile(res.data);
+          if (!controller.signal.aborted) {
+            setUserProfile(res.data);
+            rememberGuestStatus(id, res.data.guest === true);
+          }
         })
         .catch((error) => {
           if (controller.signal.aborted) return;
