@@ -731,60 +731,150 @@ module.exports = class Game {
     return this.setup;
   }
 
+  // The account id behind a seat, preferring the authenticated connection's
+  // account over anonymous display identities.
+  seatAccountId(player) {
+    if (!player) return undefined;
+    return (
+      player.connectionAccountId ||
+      player.userId ||
+      (player.user && player.user.id) ||
+      accountIdOf(player)
+    );
+  }
+
+  // Add the database's previously recorded IPs and restrict fingerprints to a
+  // connection view. Current evidence can be changed between sessions, so the
+  // stored evidence is unioned with it rather than trusted alone.
+  evidenceView(entity, stored) {
+    if (!entity || !stored) return entity;
+    return {
+      connectionIp: entity.connectionIp,
+      ip: entity.ip,
+      connectionFingerprint: entity.connectionFingerprint,
+      fingerprint: entity.fingerprint,
+      connectionRestrictDigest: entity.connectionRestrictDigest,
+      restrictDigest: entity.restrictDigest,
+      user: entity.user,
+      storedEvidence: stored,
+    };
+  }
+
+  async loadStoredEvidence(ids) {
+    const unique = [
+      ...new Set(
+        (ids || []).filter((id) => typeof id === "string" && id.length > 0)
+      ),
+    ];
+    if (!unique.length || !models.User || typeof models.User.find !== "function") {
+      return new Map();
+    }
+    const docs = await models.User.find({ id: { $in: unique } })
+      .select("id ip fingerprints -_id")
+      .lean();
+    return new Map(
+      (docs || []).filter((doc) => doc && doc.id).map((doc) => [doc.id, doc])
+    );
+  }
+
+  evidenceSummary(entity) {
+    const summary = { ips: new Set(), devices: new Set() };
+    if (!entity) return summary;
+
+    const addIp = (value) => {
+      if (Array.isArray(value)) {
+        for (const item of value) addIp(item);
+        return;
+      }
+      if (typeof value === "string" && value.trim()) summary.ips.add(value.trim());
+    };
+    const addDevice = (platform, digest) => {
+      if (typeof platform !== "string" || !platform) return;
+      const valid = restrictDigestOf({ restrictDigest: digest });
+      if (valid) summary.devices.add(`${platform}\0${valid}`);
+    };
+
+    const currentUser = entity.user || null;
+    addIp(
+      entity.connectionIp ||
+        entity.ip ||
+        (currentUser && currentUser.ip)
+    );
+    const fp =
+      entity.connectionFingerprint ||
+      entity.fingerprint ||
+      (currentUser && currentUser.fingerprint);
+    const digest =
+      entity.connectionRestrictDigest ||
+      entity.restrictDigest ||
+      (currentUser && currentUser.restrictDigest) ||
+      (fp && fp.restrictDigest);
+    if (fp) addDevice(fp.platform, digest);
+
+    const stored = entity.storedEvidence;
+    if (stored) {
+      addIp(stored.ip);
+      if (Array.isArray(stored.fingerprints)) {
+        for (const record of stored.fingerprints) {
+          if (record) addDevice(record.platform, record.restrictDigest);
+        }
+      }
+    }
+    return summary;
+  }
+
   // Whether two connections look like the same network or device. Device
   // matching uses the approved restrict fingerprint tier (stable fields minus
   // canvasDigest, plus language and timezone) via the server-derived digest,
   // never the canvas-bearing stable hash; network matching uses the exact IP.
+  // Both the current connection and previously recorded evidence are included.
   connectionsShareEvidence(a, b) {
     if (!a || !b) return false;
-    // Seated players keep the connection evidence on connection*; a joining
-    // User object carries it on ip/fingerprint/restrictDigest.
-    const fpA = a.connectionFingerprint || a.fingerprint;
-    const fpB = b.connectionFingerprint || b.fingerprint;
-    const digestA = restrictDigestOf({
-      restrictDigest: a.connectionRestrictDigest || a.restrictDigest,
-    });
-    const digestB = restrictDigestOf({
-      restrictDigest: b.connectionRestrictDigest || b.restrictDigest,
-    });
-    if (
-      fpA &&
-      fpB &&
-      fpA.platform &&
-      fpB.platform &&
-      fpA.platform === fpB.platform &&
-      digestA &&
-      digestA === digestB
-    ) {
-      return true;
+    const left = this.evidenceSummary(a);
+    const right = this.evidenceSummary(b);
+    for (const ip of left.ips) {
+      if (right.ips.has(ip)) return true;
     }
-    const ipA = a.connectionIp || a.ip;
-    const ipB = b.connectionIp || b.ip;
-    return !!(ipA && ipB && ipA === ipB);
+    for (const device of left.devices) {
+      if (right.devices.has(device)) return true;
+    }
+    return false;
   }
 
   // True when a seated human player shares this connection's network or
-  // device. this.players is an ArrayHash (no .some), so go through filter.
-  // Plot-Armored dev/QA accounts are exempt so a local guest smoke test can
-  // sit at the same table as the tester's own account on one network.
-  hasConflictingSeat(user) {
-    return (
-      this.players.filter(
-        (p) =>
-          p &&
-          !p.left &&
-          !p.isBot &&
-          !isArmored(p.userId || (p.user && p.user.id)) &&
-          this.connectionsShareEvidence(p, user)
-      ).length > 0
+  // device, using both current and previously recorded evidence. this.players
+  // is an ArrayHash (no .some), so go through filter. Plot-Armored dev/QA
+  // accounts are exempt so a local guest smoke test can sit at the same table
+  // as the tester's own account on one network.
+  async hasConflictingSeat(user) {
+    if (!user) return false;
+    const seated = this.players.filter(
+      (p) =>
+        p &&
+        !p.left &&
+        !p.isBot &&
+        !isArmored(p.userId || (p.user && p.user.id))
     );
+    if (!seated.length) return false;
+    const stored = await this.loadStoredEvidence([
+      user.id,
+      ...seated.map((p) => this.seatAccountId(p)),
+    ]);
+    const userView = this.evidenceView(user, stored.get(user.id));
+    return seated.some((p) => {
+      const id = this.seatAccountId(p);
+      return this.connectionsShareEvidence(
+        this.evidenceView(p, stored.get(id)),
+        userView
+      );
+    });
   }
 
   // Real accounts outrank guests. When an account joins a lobby, any guest
-  // whose connection matches the account's IP or device loses its seat (moved
-  // to spectators); a guest may not take a seat beside a matching player.
-  // Account-vs-account matches are intentionally ignored: shared networks cause
-  // false positives and must not penalise real users.
+  // whose current or previously recorded IP/device matches the account loses
+  // its seat (moved to spectators); a guest may not take a seat beside a
+  // matching player. Account-vs-account matches are intentionally ignored:
+  // shared networks cause false positives and must not penalise real users.
   async guestSeatPriority(user, isBot, excludePlayer) {
     if (
       this.started ||
@@ -803,11 +893,20 @@ module.exports = class Game {
       // Plot-Armored dev/QA accounts may join beside test guests on the same
       // local network instead of displacing them.
       if (isArmored(user.id)) return { allowed: true };
-      const matchingGuests = seated.filter(
-        (player) =>
-          player.isGuestAccount &&
-          this.connectionsShareEvidence(player, user)
-      );
+      const guestSeats = seated.filter((player) => player.isGuestAccount);
+      if (!guestSeats.length) return { allowed: true };
+      const stored = await this.loadStoredEvidence([
+        user.id,
+        ...guestSeats.map((p) => this.seatAccountId(p)),
+      ]);
+      const userView = this.evidenceView(user, stored.get(user.id));
+      const matchingGuests = guestSeats.filter((player) => {
+        const id = this.seatAccountId(player);
+        return this.connectionsShareEvidence(
+          this.evidenceView(player, stored.get(id)),
+          userView
+        );
+      });
       if (matchingGuests.length > 0) {
         // Do not displace a guest for an account that cannot actually take a
         // seat (leave penalty, ranked/competitive lock, etc.).
@@ -821,11 +920,23 @@ module.exports = class Game {
       }
       return { allowed: true };
     }
-    const conflict = seated.find(
+    const candidates = seated.filter(
       (player) =>
-        !isArmored(player.userId || (player.user && player.user.id)) &&
-        this.connectionsShareEvidence(player, user)
+        !isArmored(player.userId || (player.user && player.user.id))
     );
+    if (!candidates.length) return { allowed: true };
+    const stored = await this.loadStoredEvidence([
+      user.id,
+      ...candidates.map((p) => this.seatAccountId(p)),
+    ]);
+    const userView = this.evidenceView(user, stored.get(user.id));
+    const conflict = candidates.find((player) => {
+      const id = this.seatAccountId(player);
+      return this.connectionsShareEvidence(
+        this.evidenceView(player, stored.get(id)),
+        userView
+      );
+    });
     if (conflict) {
       return {
         allowed: false,
@@ -1371,7 +1482,7 @@ module.exports = class Game {
       }
       // A guest may never hold a seat beside a connection from the same
       // network or device (see guestSeatPriority).
-      if (user.guest && !isBot && this.hasConflictingSeat(user)) {
+      if (user.guest && !isBot && (await this.hasConflictingSeat(user))) {
         return null;
       }
 
@@ -1688,7 +1799,7 @@ module.exports = class Game {
 
     // A guest whose device/network is already seated must not be invited back
     // to a seat.
-    if (spectator.user.guest && this.hasConflictingSeat(spectator.user)) {
+    if (spectator.user.guest && (await this.hasConflictingSeat(spectator.user))) {
       return;
     }
 

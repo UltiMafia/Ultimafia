@@ -53,6 +53,42 @@ function loadGame(overrides = {}) {
   return loadModule("Games/core/Game.js", deps);
 }
 
+function loadGameWithHistory(history) {
+  return loadGame({
+    "../../db/models": {
+      User: {
+        find(filter) {
+          const ids =
+            filter && filter.id && Array.isArray(filter.id.$in)
+              ? filter.id.$in
+              : [];
+          return {
+            select() {
+              return {
+                async lean() {
+                  return ids.map((id) => history[id]).filter(Boolean);
+                },
+              };
+            },
+          };
+        },
+        findOne() {
+          return {
+            select() {
+              return {
+                async lean() {
+                  return { guestGamesPlayed: 0 };
+                },
+              };
+            },
+          };
+        },
+      },
+      LeavePenalty: { findOne() { return { select: async () => null }; } },
+    },
+  });
+}
+
 function makeGame(Game, options = {}) {
   const game = Object.create(Game.prototype);
   // Production stores seats in an ArrayHash keyed by player id; use the real
@@ -262,7 +298,7 @@ describe("Guest seat priority", function () {
     expect(game.demoted).to.deep.equal([]);
   });
 
-  it("detects a matching seated player through the ArrayHash player container", function () {
+  it("detects a matching seated player through the ArrayHash player container", async function () {
     const guestSeat = player({
       id: "g1",
       isGuestAccount: true,
@@ -271,9 +307,9 @@ describe("Guest seat priority", function () {
       connectionRestrictDigest: DIGEST_A,
     });
     const game = makeGame(Game, { players: [guestSeat] });
-    expect(game.hasConflictingSeat({ guest: true, ip: "1.2.3.4", fingerprint: null })).to.equal(true);
+    expect(await game.hasConflictingSeat({ guest: true, ip: "1.2.3.4", fingerprint: null })).to.equal(true);
     expect(
-      game.hasConflictingSeat({
+      await game.hasConflictingSeat({
         guest: true,
         ip: "5.6.7.8",
         fingerprint: { platform: "web", stable: "s2", unstable: "u2" },
@@ -281,7 +317,7 @@ describe("Guest seat priority", function () {
       })
     ).to.equal(true);
     expect(
-      game.hasConflictingSeat({
+      await game.hasConflictingSeat({
         guest: true,
         ip: "5.6.7.8",
         fingerprint: { platform: "web", stable: "s1", unstable: "u1" },
@@ -327,6 +363,169 @@ describe("Guest seat priority", function () {
     expect((await game.guestSeatPriority(guest, false)).allowed).to.equal(true);
     game.started = false;
     expect((await game.guestSeatPriority(guest, true)).allowed).to.equal(true);
+  });
+
+  it("refuses guests when only previously recorded IP evidence matches a seat", async function () {
+    const HistoryGame = loadGameWithHistory({
+      "guest-acct": {
+        id: "guest-acct",
+        ip: ["9.9.9.9"],
+        fingerprints: [],
+      },
+      "seat-acct": {
+        id: "seat-acct",
+        ip: ["9.9.9.9"],
+        fingerprints: [],
+      },
+    });
+
+    const seat = player({
+      id: "p1",
+      connectionAccountId: "seat-acct",
+      connectionIp: "9.9.9.9",
+    });
+    const game = makeGame(HistoryGame, { players: [seat] });
+    const guestCurrentDifferent = {
+      id: "guest-acct",
+      guest: true,
+      ip: "8.8.8.8",
+      fingerprint: null,
+    };
+    expect((await game.guestSeatPriority(guestCurrentDifferent, false)).allowed).to.equal(false);
+    expect(await game.hasConflictingSeat(guestCurrentDifferent)).to.equal(true);
+
+    const seat2 = player({
+      id: "p1",
+      connectionAccountId: "seat-acct",
+      connectionIp: "7.7.7.7",
+    });
+    const game2 = makeGame(HistoryGame, { players: [seat2] });
+    const guestCurrentMatchesSeatStored = {
+      id: "guest-acct",
+      guest: true,
+      ip: "9.9.9.9",
+      fingerprint: null,
+    };
+    expect(
+      (await game2.guestSeatPriority(guestCurrentMatchesSeatStored, false)).allowed
+    ).to.equal(false);
+  });
+
+  it("refuses guests when only previously recorded fingerprint evidence matches a seat", async function () {
+    const fp = { platform: "web", stable: "s1", unstable: "u1" };
+    const HistoryGame = loadGameWithHistory({
+      "guest-acct": {
+        id: "guest-acct",
+        ip: [],
+        fingerprints: [{ ...fp, restrictDigest: DIGEST_A }],
+      },
+      "seat-acct": {
+        id: "seat-acct",
+        ip: [],
+        fingerprints: [{ ...fp, restrictDigest: DIGEST_A }],
+      },
+    });
+
+    const seatCurrent = player({
+      id: "p1",
+      connectionAccountId: "seat-acct",
+      connectionIp: "9.9.9.9",
+      connectionFingerprint: { platform: "web", stable: "s2", unstable: "u2" },
+      connectionRestrictDigest: DIGEST_A,
+    });
+    const game = makeGame(HistoryGame, { players: [seatCurrent] });
+    const guestStoredOnly = {
+      id: "guest-acct",
+      guest: true,
+      ip: "8.8.8.8",
+      fingerprint: { platform: "web", stable: "s3", unstable: "u3" },
+      restrictDigest: DIGEST_B,
+    };
+    expect((await game.guestSeatPriority(guestStoredOnly, false)).allowed).to.equal(false);
+
+    const seatStoredOnly = player({
+      id: "p1",
+      connectionAccountId: "seat-acct",
+      connectionIp: "7.7.7.7",
+      connectionFingerprint: { platform: "web", stable: "s4", unstable: "u4" },
+      connectionRestrictDigest: DIGEST_B,
+    });
+    const game2 = makeGame(HistoryGame, { players: [seatStoredOnly] });
+    const guestCurrentMatchesSeatStored = {
+      id: "guest-acct",
+      guest: true,
+      ip: "8.8.8.8",
+      fingerprint: { platform: "web", stable: "s5", unstable: "u5" },
+      restrictDigest: DIGEST_A,
+    };
+    expect(
+      (await game2.guestSeatPriority(guestCurrentMatchesSeatStored, false)).allowed
+    ).to.equal(false);
+  });
+
+  it("displaces a guest using previously recorded evidence when an account joins", async function () {
+    const fp = { platform: "web", stable: "s1", unstable: "u1" };
+    const HistoryGame = loadGameWithHistory({
+      "guest-acct": {
+        id: "guest-acct",
+        ip: ["9.9.9.9"],
+        fingerprints: [{ ...fp, restrictDigest: DIGEST_A }],
+      },
+      "acct": {
+        id: "acct",
+        ip: [],
+        fingerprints: [],
+      },
+    });
+    const guestSeat = player({
+      id: "g1",
+      isGuestAccount: true,
+      connectionAccountId: "guest-acct",
+      connectionIp: "8.8.8.8",
+      connectionFingerprint: { platform: "web", stable: "s2", unstable: "u2" },
+      connectionRestrictDigest: DIGEST_B,
+    });
+    const game = makeGame(HistoryGame, { players: [guestSeat] });
+    const joining = {
+      id: "acct",
+      guest: false,
+      ip: "7.7.7.7",
+      fingerprint: { platform: "web", stable: "s3", unstable: "u3" },
+      restrictDigest: DIGEST_A,
+    };
+    const result = await game.guestSeatPriority(joining, false);
+    expect(result.allowed).to.equal(true);
+    expect(game.demoted).to.deep.equal([guestSeat]);
+  });
+
+  it("still ignores real-vs-real matches from stored evidence", async function () {
+    const HistoryGame = loadGameWithHistory({
+      "seat-acct": {
+        id: "seat-acct",
+        ip: ["9.9.9.9"],
+        fingerprints: [],
+      },
+      "acct": {
+        id: "acct",
+        ip: ["9.9.9.9"],
+        fingerprints: [],
+      },
+    });
+    const seat = player({
+      id: "p1",
+      connectionAccountId: "seat-acct",
+      connectionIp: "7.7.7.7",
+    });
+    const game = makeGame(HistoryGame, { players: [seat] });
+    const joining = {
+      id: "acct",
+      guest: false,
+      ip: "8.8.8.8",
+      fingerprint: null,
+    };
+    const result = await game.guestSeatPriority(joining, false);
+    expect(result.allowed).to.equal(true);
+    expect(game.demoted).to.deep.equal([]);
   });
 
   it("counts finished guest games before the finished event and only once", async function () {
