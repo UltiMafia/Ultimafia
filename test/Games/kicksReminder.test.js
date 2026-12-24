@@ -144,12 +144,12 @@ describe("Games/core/kicksReminder", function () {
       kicksReminder.recipients(game).should.have.lengthOf(0);
     });
 
-    it("excludes dead, departed, bot and guest players", function () {
+    it("excludes dead, departed, bot and legacy anonymous guests but includes persistent guests", function () {
       const game = makeGame([
         makePlayer("dead", { alive: false }),
         makePlayer("gone", { left: true }),
         makePlayer("bot", { isBot: true }),
-        makePlayer("guest", { user: { id: "account-guest", guestId: "g" } }),
+        makePlayer("guest", { user: { id: "account-guest", guest: true } }),
         makePlayer("anonymous-bot", {
           isBot: true, user: {}, originalProfile: { userId: "account-bot" },
         }),
@@ -162,7 +162,7 @@ describe("Games/core/kicksReminder", function () {
       ]);
 
       const ids = kicksReminder.recipients(game).map((p) => p.id);
-      ids.should.deep.equal(["live"]);
+      ids.should.deep.equal(["guest", "live"]);
     });
 
     it("excludes everyone in a noVeg game", function () {

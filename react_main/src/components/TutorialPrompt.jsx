@@ -79,18 +79,27 @@ export function TutorialLobbyBanner() {
 
 // Wrap a ranked/competitive Join: returns an onClick that shows the dialog
 // first (once per browser session) and the dialog element to render.
-export function useRankedTutorialGate(onProceed) {
+export function useRankedTutorialGate(onProceed, onDismiss) {
   const eligible = useTutorialPrompt();
   const [open, setOpen] = useState(false);
 
-  function guard(e) {
-    if (!eligible || sessionStorage.getItem(RANKED_SKIP_KEY) === "1") return;
-    e.preventDefault();
+  function offer() {
+    if (!eligible || sessionStorage.getItem(RANKED_SKIP_KEY) === "1") return false;
     setOpen(true);
+    return true;
+  }
+
+  function guard(e) {
+    if (offer()) e.preventDefault();
+  }
+
+  function dismiss() {
+    setOpen(false);
+    onDismiss?.();
   }
 
   const dialog = (
-    <Dialog open={open} onClose={() => setOpen(false)} data-testid="tutorial-ranked-dialog">
+    <Dialog open={open} onClose={dismiss} data-testid="tutorial-ranked-dialog">
       <DialogTitle>Try the tutorial first?</DialogTitle>
       <DialogContent>
         <Typography variant="body2">
@@ -109,12 +118,12 @@ export function useRankedTutorialGate(onProceed) {
         >
           Skip, join ranked
         </Button>
-        <Button component={Link} to="/play/tutorial" variant="contained" onClick={() => setOpen(false)}>
+        <Button component={Link} to="/play/tutorial" variant="contained" onClick={dismiss}>
           Play tutorial
         </Button>
       </DialogActions>
     </Dialog>
   );
 
-  return { guard, dialog };
+  return { guard, dialog, offer, open };
 }

@@ -87,17 +87,50 @@ describe("modules/fingerprintBan", function () {
       ).should.equal("block");
     });
 
-    it("restricts when only platform and stable match", function () {
-      classifyFingerprintMatch([{ ...fp, unstable: "other" }], fp).should.equal(
-        "restrict"
+    it("does not match on stable alone without a locale-bound digest", function () {
+      should.equal(
+        classifyFingerprintMatch([{ ...fp, unstable: "other" }], fp),
+        null
       );
     });
 
-    it("treats a missing banned unstable as an empty string", function () {
+    it("restricts when the locale-bound restrict digest matches", function () {
+      const restrictDigest = "v1:" + "a".repeat(64);
       classifyFingerprintMatch(
-        [{ platform: "web", stable: "s" }],
-        { ...fp, unstable: "" }
-      ).should.equal("block");
+        [{ platform: "web", stable: "other-stable", unstable: "other", restrictDigest }],
+        fp,
+        restrictDigest
+      ).should.equal("restrict");
+      should.equal(
+        classifyFingerprintMatch(
+          [{ platform: "ios", stable: "other", unstable: "other", restrictDigest }],
+          fp,
+          restrictDigest
+        ),
+        null
+      );
+      should.equal(
+        classifyFingerprintMatch(
+          [{ platform: "web", stable: "other", unstable: "other", restrictDigest: "v1:" + "b".repeat(64) }],
+          fp,
+          restrictDigest
+        ),
+        null
+      );
+      should.equal(
+        classifyFingerprintMatch([{ ...fp, unstable: "other" }], fp, restrictDigest),
+        null
+      );
+    });
+
+    it("does not block when the unstable component is empty on both records", function () {
+      should.equal(
+        classifyFingerprintMatch(
+          [{ platform: "web", stable: "s" }],
+          { ...fp, unstable: "" }
+        ),
+        null
+      );
     });
 
     it("does not match on a different stable", function () {

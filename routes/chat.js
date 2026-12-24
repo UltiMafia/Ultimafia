@@ -33,6 +33,7 @@ router.get("/connect", async function (req, res) {
 // { locked: true, gameId, message, unreadChannels }. The chat server enforces
 // the same rule; this only lets clients show the locked state.
 router.get("/dmAccess", async function (req, res) {
+  res.set("Cache-Control", "no-store");
   try {
     var userId = await routeUtils.verifyLoggedIn(req, true);
     if (!userId) {

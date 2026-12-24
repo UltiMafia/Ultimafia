@@ -10,7 +10,6 @@ import {
   CardContent,
   Chip,
   FormControl,
-  Grid,
   InputLabel,
   MenuItem,
   Select,
@@ -188,73 +187,62 @@ export default function Reports({ basePath = "/policy" }) {
         Reports
       </Typography>
 
-      <Stack spacing={2} sx={{ mb: 2 }}>
-        <Grid container spacing={2}>
-          <Grid item xs={12} sm={4}>
-            <FormControl fullWidth>
-              <InputLabel id="report-status-label">Status</InputLabel>
-              <Select
-                labelId="report-status-label"
-                value={statusFilter}
-                label="Status"
-                onChange={(e) => {
-                  setStatusFilter(e.target.value);
-                  setPage(1);
-                }}
-              >
-                <MenuItem value="">All</MenuItem>
-                <MenuItem value="open">Open</MenuItem>
-                <MenuItem value="in-progress">In Progress</MenuItem>
-                <MenuItem value="complete">Complete</MenuItem>
-              </Select>
-            </FormControl>
-          </Grid>
-          <Grid item xs={12} sm={4}>
-            <Autocomplete
-              options={assigneeOptions}
-              inputValue={assigneeQuery}
-              onInputChange={(e, newValue) => {
-                setAssigneeQuery(newValue);
-              }}
-              onChange={(e, newValue) => {
-                setAssigneeFilter(newValue ? assigneeIdMap[newValue] || "" : "");
-                setPage(1);
-              }}
-              renderInput={(params) => (
-                <TextField
-                  {...params}
-                  fullWidth
-                  label="Assignee"
-                />
-              )}
-              freeSolo
-              clearOnEscape
-            />
-          </Grid>
-          <Grid item xs={12} sm={4}>
-            <Autocomplete
-              options={reportedUserOptions}
-              inputValue={reportedUserQuery}
-              onInputChange={(e, newValue) => {
-                setReportedUserQuery(newValue);
-              }}
-              onChange={(e, newValue) => {
-                setReportedUserFilter(newValue ? reportedUserIdMap[newValue] || "" : "");
-                setPage(1);
-              }}
-              renderInput={(params) => (
-                <TextField
-                  {...params}
-                  fullWidth
-                  label="Reported User"
-                />
-              )}
-              freeSolo
-              clearOnEscape
-            />
-          </Grid>
-        </Grid>
-      </Stack>
+      <Box
+        sx={{
+          display: "grid",
+          gridTemplateColumns: { xs: "minmax(0, 1fr)", sm: "repeat(3, minmax(0, 1fr))" },
+          gap: 2,
+          mb: 2,
+        }}
+      >
+        <FormControl fullWidth size="small">
+          <InputLabel id="report-status-label">Status</InputLabel>
+          <Select
+            labelId="report-status-label"
+            value={statusFilter}
+            label="Status"
+            onChange={(e) => {
+              setStatusFilter(e.target.value);
+              setPage(1);
+            }}
+          >
+            <MenuItem value="">All</MenuItem>
+            <MenuItem value="open">Open</MenuItem>
+            <MenuItem value="in-progress">In Progress</MenuItem>
+            <MenuItem value="complete">Complete</MenuItem>
+          </Select>
+        </FormControl>
+        <Autocomplete
+          size="small"
+          options={assigneeOptions}
+          inputValue={assigneeQuery}
+          onInputChange={(e, newValue) => {
+            setAssigneeQuery(newValue);
+          }}
+          onChange={(e, newValue) => {
+            setAssigneeFilter(newValue ? assigneeIdMap[newValue] || "" : "");
+            setPage(1);
+          }}
+          renderInput={(params) => <TextField {...params} label="Assignee" />}
+          freeSolo
+          clearOnEscape
+        />
+        <Autocomplete
+          size="small"
+          options={reportedUserOptions}
+          inputValue={reportedUserQuery}
+          onInputChange={(e, newValue) => {
+            setReportedUserQuery(newValue);
+          }}
+          onChange={(e, newValue) => {
+            setReportedUserFilter(newValue ? reportedUserIdMap[newValue] || "" : "");
+            setPage(1);
+          }}
+          renderInput={(params) => <TextField {...params} label="Reported User" />}
+          freeSolo
+          clearOnEscape
+        />
+      </Box>
 
       {isMobile ? (
         <Stack spacing={1}>
@@ -275,7 +263,7 @@ export default function Reports({ basePath = "/policy" }) {
                     <Chip label={report.status} color={getStatusColor(report.status)} size="small" />
                   </Stack>
                   <ReportField label="Reported user">
-                    <NameWithAvatar small id={report.reportedUserId} name={report.reportedUserName || report.reportedUserId} avatar={report.reportedUserAvatar} />
+                    <NameWithAvatar small id={report.reportedUserId} name={report.reportedUserName || report.reportedUserId} avatar={report.reportedUserAvatar} guest={report.reportedUserGuest === true} />
                   </ReportField>
                   <ReportField label={report.reporterInfo?.length > 1 ? "Reporters" : "Reporter"}>
                     <Reporters report={report} small />
@@ -349,6 +337,7 @@ export default function Reports({ basePath = "/policy" }) {
                       id={report.reportedUserId}
                       name={report.reportedUserName || report.reportedUserId}
                       avatar={report.reportedUserAvatar}
+                      guest={report.reportedUserGuest === true}
                     />
                   </TableCell>
                   <TableCell>
@@ -401,7 +390,7 @@ function Reporters({ report, small = false }) {
     return (
       <Stack direction={small ? "column" : "row"} spacing={0.5} flexWrap="wrap" alignItems={small ? "flex-start" : "center"}>
         {report.reporterInfo.slice(0, 2).map((r) => (
-          <NameWithAvatar key={r.id} id={r.id} name={r.name || r.id} avatar={r.avatar} small={small} />
+          <NameWithAvatar key={r.id} id={r.id} name={r.name || r.id} avatar={r.avatar} guest={r.guest === true} small={small} />
         ))}
         {report.reporterInfo.length > 2 && (
           <Typography variant="caption" color="textSecondary">+{report.reporterInfo.length - 2}</Typography>
@@ -409,7 +398,7 @@ function Reporters({ report, small = false }) {
       </Stack>
     );
   }
-  return <NameWithAvatar id={report.reporterId} name={report.reporterName || report.reporterId} avatar={report.reporterAvatar} small={small} />;
+  return <NameWithAvatar id={report.reporterId} name={report.reporterName || report.reporterId} avatar={report.reporterAvatar} guest={report.reporterGuest === true} small={small} />;
 }
 
 function ReportAssignees({ report, small = false }) {
@@ -420,7 +409,8 @@ function ReportAssignees({ report, small = false }) {
       {(report.assigneeInfo || report.assignees).slice(0, 3).map((assignee) => {
         const id = typeof assignee === "string" ? assignee : assignee.id;
         return <NameWithAvatar key={id} id={id} name={typeof assignee === "string" ? assignee : assignee.name || id}
-          avatar={typeof assignee === "string" ? false : assignee.avatar} small={small} />;
+          avatar={typeof assignee === "string" ? false : assignee.avatar}
+          guest={typeof assignee === "string" ? false : assignee.guest === true} small={small} />;
       })}
       {report.assignees.length > 3 && <Typography variant="caption">+{report.assignees.length - 3}</Typography>}
     </Stack>

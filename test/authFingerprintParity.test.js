@@ -6,7 +6,7 @@ const { createFingerprintMongo } = require("./helpers/fingerprintMongo");
 
 describe("Firebase auth fingerprint evidence parity", function () {
   this.timeout(20000);
-  let database, models, handler, identity, discordVerify, rename, syncEmail;
+  let database, models, handler, discordPrepare, discordStart, discordCallback, identity, discordVerify, rename, syncEmail, diagnostics;
   const previous = new Map();
   const environment = new Map();
   const fp = { platform: "web", stable: "auth-device", unstable: "exact" };
@@ -47,12 +47,19 @@ describe("Firebase auth fingerprint evidence parity", function () {
         return { ...identity, email_verified: token !== "unverified" };
       } }; },
     });
-    replace("passport", { use() {}, serializeUser() {}, deserializeUser() {}, authenticate() { return () => {}; } });
+    replace("passport", {
+      use() {}, serializeUser() {}, deserializeUser() {},
+      authenticate(_strategy, options, callback) {
+        if (!callback) return (req, res) => { res.oauthState = options.state; };
+        return (req, res) => discordVerify(req, null, null, req.discordProfile,
+          (err, user, info) => callback(err, user, info));
+      },
+    });
     replace("passport-discord", { Strategy: class {
       constructor(options, verify) { discordVerify = verify; }
     } });
     reload("../modules/fingerprintBan");
-    reload("../modules/fingerprintDiagnostics");
+    diagnostics = reload("../modules/fingerprintDiagnostics");
     reload("../modules/fingerprintLogin");
     reload("../modules/accountLinkage");
     reload("../routes/utils");
@@ -67,7 +74,12 @@ describe("Firebase auth fingerprint evidence parity", function () {
       rename = post("/name");
       syncEmail = post("/account/email/sync");
       const router = reload("../routes/auth");
-      handler = router.stack.find((layer) => layer.route && layer.route.path === "/" && layer.route.methods.post).route.stack[0].handle;
+      const postHandler = (path) => router.stack.find((layer) => layer.route && layer.route.path === path && layer.route.methods.post)?.route.stack[0].handle;
+      handler = postHandler("/");
+      discordPrepare = postHandler("/discord/fingerprint");
+      const getHandler = (path) => router.stack.find((layer) => layer.route?.path === path && layer.route.methods.get).route.stack[0].handle;
+      discordStart = getHandler("/discord");
+      discordCallback = getHandler("/discord/redirect");
     } finally { Module.prototype.require = originalRequire; }
   });
   beforeEach(async function () {
@@ -97,6 +109,13 @@ describe("Firebase auth fingerprint evidence parity", function () {
       await handler(req, res);
     }
     return { req, res };
+  }
+
+  function componentFingerprint({ canvas = "data:image/png;base64,AA==", userAgent = "test-agent", timeZone = "UTC", language = "en", fonts = ["Arial"] } = {}) {
+    const stable = JSON.stringify({ platform: "Win32", hardwareConcurrency: 8, fonts, canvas, webgl: null, screenSize: [1920, 1080], navigatorKeyCount: 72 });
+    const unstable = JSON.stringify({ userAgent, timeZone, timezoneOffset: 0, language, languages: [language] });
+    const hash = (value) => "v2:" + createHash("sha256").update(value).digest("hex");
+    return { platform: "web", stable: hash(stable), unstable: hash(unstable), components: { version: "web-v2", stable, unstable } };
   }
 
   async function finish({ req, res }, name, ip) {
@@ -462,21 +481,30 @@ describe("Firebase auth fingerprint evidence parity", function () {
     });
   }
 
-  for (const [description, fingerprints, fingerprint] of [
-    ["stable-only match", [{ ...fp, unstable: "other" }], fp],
-    ["match across different records", [{ ...fp, platform: "ios" }, { ...fp, unstable: "other" }], fp],
-    ["match with no unstable component", [{ ...fp, unstable: "" }], { ...fp, unstable: "" }],
-  ]) {
-    it(`creates a restricted account for a ${description} to an active game ban`, async function () {
-      await gameBannedDevice({ fingerprints });
-      const { req, res } = await login({ fingerprint });
-      assert.equal(res.statusCode, 200);
-      const user = await models.User.findOne({ email: identity.email }).lean();
-      assert.equal(req.session.user.id, user.id);
-      assert.equal(user.flagged, true);
-      assert.equal(await models.Ban.countDocuments({ userId: user.id, type: "ipFlag", permissions: "playGame" }), 1);
+  it("creates a restricted account for a locale-bound core match to an active game ban", async function () {
+    const reference = componentFingerprint({ canvas: "data:image/png;base64,AA==", userAgent: "reference-agent" });
+    const candidate = componentFingerprint({ canvas: "data:image/png;base64,BB==", userAgent: "candidate-agent" });
+    const referenceInfo = diagnostics.inspectComponents(reference.components, reference);
+    const candidateInfo = diagnostics.inspectComponents(candidate.components, candidate);
+    assert.equal(referenceInfo.componentStatus, "verified");
+    assert.equal(candidateInfo.restrictDigest, referenceInfo.restrictDigest);
+    assert.notEqual(reference.stable, candidate.stable);
+    assert.notEqual(reference.unstable, candidate.unstable);
+    await gameBannedDevice({
+      fingerprints: [{
+        platform: reference.platform,
+        stable: reference.stable,
+        unstable: reference.unstable,
+        restrictDigest: referenceInfo.restrictDigest,
+      }],
     });
-  }
+    const { req, res } = await login({ fingerprint: candidate });
+    assert.equal(res.statusCode, 200);
+    const user = await models.User.findOne({ email: identity.email }).lean();
+    assert.equal(req.session.user.id, user.id);
+    assert.equal(user.flagged, true);
+    assert.equal(await models.Ban.countDocuments({ userId: user.id, type: "ipFlag", permissions: "playGame" }), 1);
+  });
 
   for (const [description, device, ban, fingerprint] of [
     ["expired game ban", [fp], () => ({ expires: Date.now() - 60000 })],
@@ -484,6 +512,9 @@ describe("Firebase auth fingerprint evidence parity", function () {
     ["different platform", [{ ...fp, platform: "ios" }], () => ({})],
     ["chat ban", [fp], () => ({ type: "chat", permissions: ["publicChat"] })],
     ["automatic signup flag", [fp], () => ({ type: "ipFlag" })],
+    ["stable-only match without a digest", [{ ...fp, unstable: "other" }], () => ({}), fp],
+    ["cross-record match without a digest", [{ ...fp, platform: "ios" }, { ...fp, unstable: "other" }], () => ({}), fp],
+    ["match with no unstable component", [{ ...fp, unstable: "" }], () => ({}), { ...fp, unstable: "" }],
   ]) {
     it(`does not block or flag signup for a ${description}`, async function () {
       await gameBannedDevice({ fingerprints: device, ban: ban() });
@@ -593,14 +624,224 @@ describe("Firebase auth fingerprint evidence parity", function () {
     assert.equal(await models.User.countDocuments({ email: identity.email }), 0);
   });
 
-  it("still restricts rather than hard-blocks a stable-only banned-device signup", async function () {
+  it("does not restrict a stable-only banned-device signup without a digest", async function () {
     await models.User.create({ id: "banned", name: "banned", email: ["other@example.test"], banned: true, fingerprints: [{ ...fp, unstable: "other" }] });
     const { req, res } = await login();
     assert.equal(res.statusCode, 200);
     const user = await models.User.findOne({ email: identity.email }).lean();
-    assert.equal(user.flagged, true);
+    assert.equal(user.flagged, false);
     assert.equal(req.session.user.id, user.id);
     assert.deepEqual(user.fingerprints, [fp]);
+    assert.equal(await models.Ban.countDocuments({ userId: user.id, type: "ipFlag" }), 0);
+  });
+
+  it("restricts rather than hard-blocks a locale-bound banned-device signup", async function () {
+    const reference = componentFingerprint({ canvas: "data:image/png;base64,AA==", userAgent: "reference-agent" });
+    const candidate = componentFingerprint({ canvas: "data:image/png;base64,BB==", userAgent: "candidate-agent" });
+    const referenceInfo = diagnostics.inspectComponents(reference.components, reference);
+    assert.equal(referenceInfo.componentStatus, "verified");
+    await models.User.create({
+      id: "banned", name: "banned", email: ["other@example.test"], banned: true,
+      fingerprints: [{
+        platform: reference.platform,
+        stable: reference.stable,
+        unstable: reference.unstable,
+        restrictDigest: referenceInfo.restrictDigest,
+      }],
+    });
+    const { req, res } = await login({ fingerprint: candidate });
+    assert.equal(res.statusCode, 200);
+    const user = await models.User.findOne({ email: identity.email }).lean();
+    assert.equal(req.session.user.id, user.id);
+    assert.equal(user.flagged, true);
+    assert.equal(user.fingerprints.length, 1);
+    assert.match(user.fingerprints[0].restrictDigest, /^v1:[0-9a-f]{64}$/);
     assert.equal(await models.Ban.countDocuments({ userId: user.id, type: "ipFlag" }), 1);
+  });
+
+  for (const [name, existing, returnTo, expected] of [
+    ["login", true, "/game/clicked?spectate=true", "/game/clicked?spectate=true"],
+    ["signup", false, "/game/clicked?spectate=true", "/welcome?signup=1&redirect=%2Fgame%2Fclicked%3Fspectate%3Dtrue"],
+    ["login with unsafe return", true, "/\t/attacker.example", "/"],
+  ]) {
+    it(`returns the Discord ${name} to a validated destination even without fingerprint evidence`, async function () {
+      if (existing) await account({ discordId: "discord-return" });
+      const session = {};
+      const prepRes = { send(body) { this.body = body; } };
+      await discordPrepare({ body: { returnTo }, session }, prepRes);
+      const startRes = {};
+      discordStart({ query: { attempt: prepRes.body.attemptId }, session }, startRes);
+      if (expected !== "/") {
+        assert.match(startRes.oauthState, /^[a-f0-9]{24}$/);
+        assert.equal(startRes.oauthState, prepRes.body.attemptId);
+      }
+      const target = await new Promise((resolve, reject) => {
+        discordCallback({
+          session,
+          query: { state: startRes.oauthState },
+          discordProfile: { id: "discord-return", email: identity.email, username: "discord" },
+          headers: { "x-forwarded-for": "198.51.100.20" }, connection: {},
+        }, { redirect: resolve, status() { return this; }, send: reject });
+      });
+      if (existing) assert.equal(target, expected);
+      else {
+        const [path, token] = target.split("#");
+        assert.equal(path, expected);
+        assert.ok(token);
+      }
+    });
+  }
+
+  it("collects and records a fingerprint through the Discord OAuth path", async function () {
+    await account();
+    const raw = componentFingerprint({ canvas: "data:image/png;base64,CC==", userAgent: "discord-agent" });
+    const prepReq = { session: {}, body: { fingerprint: raw } };
+    const prepRes = {
+      statusCode: 200, body: null,
+      status(code) { this.statusCode = code; return this; },
+      send(body) { this.body = body; return this; },
+      sendStatus(code) { this.statusCode = code; return this; },
+    };
+    await discordPrepare(prepReq, prepRes);
+    assert.equal(prepRes.statusCode, 200);
+    const attemptId = prepRes.body.attemptId;
+    assert.match(attemptId, /^[a-f0-9]{24}$/);
+    assert.ok(prepReq.session.discordFingerprints[attemptId]?.diagnostic?.components);
+
+    const req = {
+      ...prepReq,
+      query: { state: attemptId },
+      headers: { "x-forwarded-for": "198.51.100.20" },
+      connection: {},
+    };
+    const doneValue = await new Promise((resolve, reject) => {
+      discordVerify(
+        req, "fixture-access", "fixture-refresh",
+        { id: "d-1", email: identity.email, username: "discord", global_name: "DiscordName" },
+        (err, value) => (err ? reject(err) : resolve(value))
+      );
+    });
+    assert.ok(doneValue);
+    assert.equal(Object.keys(req.session.discordFingerprints).length, 0);
+    const user = await models.User.findOne({ id: "login-user" }).lean();
+    assert.equal(user.fingerprints.length, 1);
+    assert.equal(user.fingerprints[0].stable, raw.stable);
+    assert.match(user.fingerprints[0].restrictDigest, /^v1:[0-9a-f]{64}$/);
+    const row = await models.FingerprintDiagnostic.findOne({ userId: "login-user", source: "login" })
+      .select("+components").lean();
+    assert.ok(row);
+    assert.equal(row.components.stable.platform, "Win32");
+    assert.equal(row.components.stable.canvas, undefined);
+  });
+
+  it("carries a Discord fingerprint through signup and stores its components", async function () {
+    const raw = componentFingerprint({ canvas: "data:image/png;base64,CC==", userAgent: "discord-signup" });
+    const prepReq = { session: {}, body: { fingerprint: raw } };
+    const prepRes = {
+      statusCode: 200, body: null,
+      status(code) { this.statusCode = code; return this; },
+      send(body) { this.body = body; return this; },
+      sendStatus(code) { this.statusCode = code; return this; },
+    };
+    await discordPrepare(prepReq, prepRes);
+    const attemptId = prepRes.body.attemptId;
+    assert.match(attemptId, /^[a-f0-9]{24}$/);
+    const req = {
+      ...prepReq,
+      query: { state: attemptId },
+      headers: { "x-forwarded-for": "198.51.100.20" },
+      connection: {},
+    };
+    const result = await new Promise((resolve, reject) => {
+      discordVerify(
+        req, "fixture-access", "fixture-refresh",
+        { id: "d-1", email: "new-discord@example.test", username: "discord", global_name: "DiscordName" },
+        (err, value) => (err ? reject(err) : resolve(value))
+      );
+    });
+    assert.ok(result?.signupToken);
+    const pending = await models.PendingSignup.findOne().lean();
+    assert.equal(pending.fingerprint.stable, raw.stable);
+    assert.match(pending.diagnostic.restrictDigest, /^v1:[0-9a-f]{64}$/);
+    const res = {
+      body: result, statusCode: 200,
+      status(code) { this.statusCode = code; return this; },
+      send(body) { this.body = body; return this; },
+      sendStatus(code) { this.statusCode = code; return this; },
+    };
+    const finished = await finish({ req, res }, "DiscordNew");
+    assert.equal(finished.res.statusCode, 200);
+    const user = await models.User.findOne({ email: "new-discord@example.test" }).lean();
+    assert.ok(user);
+    assert.equal(user.fingerprints.length, 1);
+    assert.equal(user.fingerprints[0].stable, raw.stable);
+    assert.match(user.fingerprints[0].restrictDigest, /^v1:[0-9a-f]{64}$/);
+    const rows = await models.FingerprintDiagnostic.find({ userId: user.id, source: "signup" }).select("+components").lean();
+    assert.equal(rows.length, 1);
+    assert.ok(rows[0].components);
+    assert.equal(rows[0].components.stable.canvas, undefined);
+  });
+
+  it("binds Discord evidence to the matching OAuth attempt", async function () {
+    await account();
+    const rawA = componentFingerprint({ canvas: "data:image/png;base64,AA==", userAgent: "attempt-a", timeZone: "UTC" });
+    const rawB = componentFingerprint({ canvas: "data:image/png;base64,BB==", userAgent: "attempt-b", timeZone: "America/New_York" });
+    const prepReq = { session: {}, body: {} };
+    const prepRes = () => ({
+      statusCode: 200, body: null,
+      status(code) { this.statusCode = code; return this; },
+      send(body) { this.body = body; return this; },
+      sendStatus(code) { this.statusCode = code; return this; },
+    });
+    prepReq.body = { fingerprint: rawA };
+    const resA = prepRes();
+    await discordPrepare(prepReq, resA);
+    prepReq.body = { fingerprint: rawB };
+    const resB = prepRes();
+    await discordPrepare(prepReq, resB);
+    const idA = resA.body.attemptId;
+    const idB = resB.body.attemptId;
+    assert.notEqual(idA, idB);
+    const req = {
+      ...prepReq,
+      query: { state: idB },
+      headers: { "x-forwarded-for": "198.51.100.20" },
+      connection: {},
+    };
+    await new Promise((resolve, reject) => {
+      discordVerify(
+        req, "fixture-access", "fixture-refresh",
+        { id: "d-1", email: identity.email, username: "discord", global_name: "DiscordName" },
+        (err, value) => (err ? reject(err) : resolve(value))
+      );
+    });
+    const user = await models.User.findOne({ id: "login-user" }).lean();
+    assert.equal(user.fingerprints.length, 1);
+    assert.equal(user.fingerprints[0].stable, rawB.stable);
+    assert.ok(req.session.discordFingerprints[idA]);
+    assert.equal(req.session.discordFingerprints[idB], undefined);
+  });
+
+  it("records an absent login diagnostic when a returning login has no fingerprint", async function () {
+    await account();
+    const { req, res } = await login({ fingerprint: null });
+    assert.equal(res.statusCode, 200);
+    const row = await models.FingerprintDiagnostic.findOne({ userId: "login-user", source: "login" }).lean();
+    assert.ok(row);
+    assert.equal(row.signal, "absent");
+  });
+
+  it("records component evidence for a disallowed-domain signup denial", async function () {
+    const raw = componentFingerprint({ canvas: "data:image/png;base64,DD==", userAgent: "domain-denied" });
+    // identity.test is outside the configured example.test domain.
+    identity.email = "blocked@notallowed.invalid";
+    const denied = await login({ fingerprint: raw });
+    assert.equal(denied.res.statusCode, 403);
+    const row = await models.FingerprintDiagnostic.findOne({ source: "signup", outcome: "blocked-email-domain" })
+      .select("+components").lean();
+    assert.ok(row);
+    assert.ok(row.components);
+    assert.equal(row.components.stable.canvas, undefined);
+    assert.equal(row.userId, undefined);
   });
 });

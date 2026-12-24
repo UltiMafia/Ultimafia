@@ -17,7 +17,7 @@ import {
 } from "@mui/material";
 import { alpha, useTheme } from "@mui/material/styles";
 
-import { Avatar, StatusIcon } from "../../pages/User/UserWidgets";
+import { Avatar, StatusIcon, GuestLeaf } from "../../pages/User/UserWidgets";
 import { UserText } from "../Basic";
 import EmotePicker from "../EmotePicker";
 import { MaxChatMessageLength } from "../../Constants";
@@ -453,6 +453,7 @@ export function ConversationView(props) {
     setTextInput,
     onSend,
     sendError,
+    sendDisabledReason,
     clearSendError,
     messageListRef,
     onMessagesScroll,
@@ -507,6 +508,7 @@ export function ConversationView(props) {
                   {props.publicRoom && !g.sender.site ? (
                     <Link to={`/user/${g.sender.vanityUrl || g.sender.id}`}>{g.sender.name}</Link>
                   ) : g.sender.name}
+                  {!g.sender.site && g.sender.guest && <GuestLeaf small />}
                 </Typography>
               )}
               <Stack direction="row" alignItems="flex-end" spacing={0.75} sx={{ maxWidth: "100%" }}>
@@ -545,7 +547,7 @@ export function ConversationView(props) {
           );
         })}
       </Box>
-      {sendError && <InlineError text={sendError} />}
+      {(sendDisabledReason || sendError) && <InlineError text={sendDisabledReason || sendError} />}
       <Box sx={{ px: 1.5, py: 1, borderTop: `1px solid ${theme.palette.divider}` }}>
         <Stack
           direction="row"
@@ -566,7 +568,7 @@ export function ConversationView(props) {
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
-                onSend(textInput);
+                 if (!sendDisabledReason) onSend(textInput);
               }
             }}
             placeholder="Start a new message"
@@ -606,7 +608,7 @@ export function ConversationView(props) {
             color="primary"
             aria-label="Send"
             data-testid="dm-send"
-            disabled={!loaded || !textInput.trim().length}
+             disabled={!loaded || Boolean(sendDisabledReason) || !textInput.trim().length}
             onClick={() => onSend(textInput)}
           >
             <i className="fas fa-paper-plane" style={{ fontSize: 14 }} />

@@ -47,7 +47,7 @@ async function main() {
       blocked.push(url.origin);
       return route.abort();
     });
-    await page.goto(`http://127.0.0.1:${server.address().port}/${process.argv.includes("--escape-leave") ? "?escapeLeave" : ""}`);
+    await page.goto(`http://127.0.0.1:${server.address().port}/${process.argv.includes("--guest-entry") ? "?guestEntry" : process.argv.includes("--escape-leave") ? "?escapeLeave" : ""}`);
     await page.waitForFunction(() => window.__lifecycleResults, null, {timeout:45000});
     const result = await page.evaluate(() => window.__lifecycleResults);
     if (process.argv.includes("--escape-leave")) {

@@ -925,6 +925,7 @@ function onAddTag(targetUserId) {
                       name={entry.user.name}
                       avatar={entry.user.avatar}
                       vanityUrl={entry.user.vanityUrl}
+                      guest={entry.user.guest === true}
                     />
                     <div className="roster-tags">
                       {(entry.tags || []).map((tag) => (
@@ -1119,6 +1120,7 @@ function onAddTag(targetUserId) {
                         name=" "
                         avatar={signer.avatar}
                         vanityUrl={signer.vanityUrl}
+                        guest={signer.guest === true}
                       />
                     </div>
                   ))}
@@ -1208,6 +1210,9 @@ const Post = React.memo(function Post(props) {
   const [editContent, setEditContent] = useState(postInfo.content);
   const [anchorEl, setAnchorEl] = useState(null);
   const user = useContext(UserContext);
+  const canEdit = user.perms.editPost &&
+    postInfo.author.id === user.id &&
+    (!locked || user.perms.postInLocked);
   const errorAlert = useErrorAlert();
   const profileJoinDate = formatForumDate(
     getFirstDateValue(postInfo.author, [
@@ -1268,6 +1273,7 @@ const Post = React.memo(function Post(props) {
   }
 
   function onEditSave() {
+    if (!canEdit) return;
     axios
       .post(`/api/forums/${itemType}/edit`, {
         [itemType]: postInfo.id,
@@ -1358,6 +1364,7 @@ const Post = React.memo(function Post(props) {
                   avatar={postInfo.author.avatar}
                   groups={postInfo.author.groups}
                   vanityUrl={postInfo.author.vanityUrl}
+                  guest={postInfo.author.guest === true}
                   includeMiniprofile
                   large
                   subContent={authorSubContent}
@@ -1376,6 +1383,7 @@ const Post = React.memo(function Post(props) {
             {!postInfo.deleted && (
               <>
                 {onReplyClick &&
+                  !user.guest &&
                   user.perms.postReply &&
                   (!locked || user.perms.postInLocked) &&
                   canReply && (
@@ -1405,11 +1413,7 @@ const Post = React.memo(function Post(props) {
                     postInfo.author.id === user.id)) && (
                   <i className="fas fa-trash" onClick={onDeleteClick} />
                 )}
-                {user.perms.editPost &&
-                  postInfo.author.id === user.id &&
-                  (!locked || user.perms.postInLocked) && (
-                    <i className="fas fa-pencil-alt" onClick={onEditClick} />
-                  )}
+                {canEdit && <i className="fas fa-pencil-alt" onClick={onEditClick} />}
                 {itemType === "thread" && user.loggedIn && (
                   <>
                     <i
@@ -1530,6 +1534,7 @@ const Post = React.memo(function Post(props) {
                 variant="contained"
                 className="post-reply"
                 onClick={onEditSave}
+                disabled={!canEdit}
               >
                 Save
               </Button>

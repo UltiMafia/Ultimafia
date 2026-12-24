@@ -38,7 +38,7 @@ import { newspaperPlayer } from "../../utils/newspaperPlayers";
 import { legacyObituaryMessages } from "../../utils/legacyObituaries";
 import { gameUrlTarget } from "../../utils/gameUrlSync";
 import { pathSocketProtocol } from "../../utils/socketProtocol";
-import { classifyGameConnectError } from "../../utils/gameConnectError";
+import { classifyGameConnectError, isCompetitiveAccountRequired } from "../../utils/gameConnectError";
 import { gameIdAt } from "../../hooks/useHostedGameSession";
 import { pingSenderName } from "../../utils/pingSender";
 import MafiaGame from "./MafiaGame";
@@ -65,7 +65,9 @@ import Setup from "../../components/Setup";
 import { NameWithAvatar } from "../User/UserWidgets";
 import { ClientSocket as Socket, subscribeSocketListeners } from "../../Socket";
 import { LatestRequest } from "../../lib/latestRequest.js";
-import { useViewActive } from "../../hooks/useViewActivity";
+import { useViewActive, ViewNavigate } from "../../hooks/useViewActivity";
+import { gameConnect, guestAtLimit, isGuestLimitError, isGuestLimitMessage } from "../../utils/guest";
+import { welcomeRedirectTarget, welcomeUrlFor } from "../../utils/authReturn";
 import { useSpeechFilterShortcut } from "../../hooks/useSpeechFilterShortcut";
 import { useGameMembership } from "../../hooks/useGameMembership";
 import { useGameSessionIdentity } from "../../hooks/useGameSessionIdentity";
@@ -76,6 +78,9 @@ import { Modal } from "../../components/Modal";
 import SiteLogo from "../../components/SiteLogo";
 import LeaveGameDialog from "../../components/LeaveGameDialog";
 import { SportsmanshipJoinModal } from "../../components/SportsmanshipJoinModal";
+import GuestNamePicker from "../../components/GuestNamePicker";
+import GuestLimitDialog from "../../components/GuestLimitDialog";
+import { useRankedTutorialGate } from "../../components/TutorialPrompt";
 import { useErrorAlert } from "../../components/Alerts";
 import {
   MaxGameMessageLength,
@@ -366,10 +371,28 @@ export default function Game(props) {
   const [reviewAttempt, setReviewAttempt] = useState(0);
   const [gameProblem, setGameProblem] = useState(null);
   const [signInOpen, setSignInOpen] = useState(false);
+  const signInFromGameRef = useRef(false);
   const initialIdentity = useRef(user.id || null);
   const [leave, setLeave] = useState(false);
   const leaveCauseRef = useRef(null);
   const [finished, setFinished] = useState(false);
+  const [signupRedirect, setSignupRedirect] = useState(null);
+  const [guestLimitPromptOpen, setGuestLimitPromptOpen] = useState(false);
+  const [seatConversion, setSeatConversion] = useState(null);
+  const continueRankedJoin = useRef(null);
+  const tutorialGate = useRankedTutorialGate(
+    () => continueRankedJoin.current?.(),
+    () => setLeave(true)
+  );
+  const acceptingGuestRef = useRef(false);
+  const guestPostgameRef = useRef({ started: false, done: false, atLimit: false });
+  const finishedRef = useRef(false);
+  finishedRef.current = finished;
+  const guestPromptShownRef = useRef(false);
+  const [guestPromptOpen, setGuestPromptOpen] = useState(false);
+  const guestNameSuggestionRef = useRef(
+    "Guest" + Math.floor(1000 + Math.random() * 9000)
+  );
   const [port, setPort] = useState();
   const [gameType, setGameType] = useState();
   const [startTime, setStartTime] = useState(Date.now());
@@ -509,8 +532,7 @@ export default function Game(props) {
     !loaded &&
     !leave &&
     active &&
-    needsSignIn &&
-    initialIdentity.current === null &&
+    (initialIdentity.current === null || signInFromGameRef.current) &&
     Boolean(user.id) &&
     gameIdAt(window.location.pathname) === gameId;
   const sessionIdentityValid = useGameSessionIdentity(() => {
@@ -521,7 +543,20 @@ export default function Game(props) {
       return;
     }
     setLeave(true);
-  });
+  }, acceptingGuestRef.current);
+  useEffect(() => {
+    if (
+      !signInFromGameRef.current ||
+      !user.loaded ||
+      !user.loggedIn ||
+      user.guest ||
+      gameIdAt(window.location.pathname) !== gameId
+    ) {
+      return;
+    }
+    signInFromGameRef.current = false;
+    window.location.reload();
+  }, [user.loaded, user.loggedIn, user.guest, user.id, gameId]);
   useGameMembership(socket, gameId, sessionIdentityValid);
   // Socket handlers are created once and would otherwise capture the value of
   // `active` from when they were registered.
@@ -659,6 +694,10 @@ export default function Game(props) {
   // whose click lands after that gets the existing lobby back and joins it.
   function onRehostClick() {
     if (rehostPending || review) return;
+    if (!tutorialGameRef.current && guestAtLimit(user)) {
+      setSignupRedirect(`/game/${gameId}`);
+      return;
+    }
     setRehostPending(true);
 
     // A tutorial is rehosted exactly like Play again: the server closes this
@@ -675,7 +714,11 @@ export default function Game(props) {
         .catch((e) => {
           noLeaveRef.current = false;
           setRehostPending(false);
-          errorAlert(e);
+          if (isGuestLimitError(e)) {
+            setSignupRedirect(`/game/${gameId}`);
+          } else {
+            errorAlert(e);
+          }
         });
       return;
     }
@@ -700,7 +743,6 @@ export default function Game(props) {
             options.lobbyNameCustom === false ? undefined : options.lobbyName,
           private: options.private,
           spectating: options.spectating,
-          guests: options.guests,
           // As the host set them, not as a leaver left them.
           ranked: options.originalRanked ?? options.ranked,
           competitive: options.originalCompetitive ?? options.competitive,
@@ -719,13 +761,21 @@ export default function Game(props) {
         .catch((e) => {
           noLeaveRef.current = false;
           setRehostPending(false);
-          errorAlert(e);
+          if (isGuestLimitError(e)) {
+            setSignupRedirect(`/game/${gameId}`);
+          } else {
+            errorAlert(e);
+          }
         });
     }, 500);
   }
 
   function onJoinRehostClick() {
     if (!rehostInvite) return;
+    if (guestAtLimit(user)) {
+      setSignupRedirect(`/game/${rehostInvite.gameId}`);
+      return;
+    }
 
     // Same leave-then-navigate dance as the Rehost button: leave this
     // postgame lobby first so the new game accepts the join.
@@ -785,6 +835,17 @@ export default function Game(props) {
 
     setLeaveDialogOpen(false);
   }
+
+  // A conversion can be opened from the in-game prompt or the lobby while
+  // this spectator session is retained. Before auth changes the account,
+  // release the old spectator intent (signup keeps the same account id).
+  useEffect(() => {
+    if (!loaded || leave || !isSpectator || location.pathname !== "/welcome") return;
+    const params = new URLSearchParams(location.search);
+    if (!params.has("login") && !params.has("signup")) return;
+    if (welcomeRedirectTarget(location.search) === `/game/${gameId}`) leaveGame();
+  }, [loaded, leave, isSpectator, location.pathname, location.search, gameId]);
+
 
   // Message the next chat line replies to (shown above the chat box). The ref
   // lets the window Escape handler see the current value.
@@ -1071,10 +1132,38 @@ export default function Game(props) {
 
   useEffect(() => {
     if (finished) {
-      socket.clear();
+      socket.clear?.();
       setSocket({ send: () => {} });
     }
   }, [finished]);
+
+  useEffect(() => {
+    if (!active || review || !user.guest || leave) return;
+    const postgame = finished || history.currentState === -2;
+    if (!postgame) return;
+    const state = guestPostgameRef.current;
+    if (!state.started) {
+      state.started = true;
+      user.refreshUser().then((session) => {
+        state.done = true;
+        state.atLimit = guestAtLimit(session);
+        if (state.atLimit) {
+          setGuestLimitPromptOpen(true);
+        } else if (finishedRef.current) {
+          endSessionFromServer();
+        }
+      });
+      return;
+    }
+    if (finished && state.done && !state.atLimit) {
+      endSessionFromServer();
+    }
+  }, [active, review, finished, history.currentState, user.guest, leave]);
+
+  useEffect(() => {
+    // Leave the retained game only after the signup navigation has committed.
+    if (signupRedirect && !active) setLeave(true);
+  }, [signupRedirect, active]);
 
   useEffect(() => {
     ignoreDeathSoundsRef.current = !!user?.settings?.ignoreDeathSounds;
@@ -1161,6 +1250,10 @@ export default function Game(props) {
             players[data.players[i]] = {
               id: data.players[i],
               name: data.names[i],
+              guest:
+                !data.anonymousGame &&
+                data.users[i] &&
+                data.users[i].guest === true,
               userId: data.users[i] ? data.users[i].id : "",
               avatar: data.users[i] ? data.users[i].avatar : false,
               textColor: data.users[i] && data.users[i].settings.textColor,
@@ -1191,6 +1284,9 @@ export default function Game(props) {
             spectators[data.spectators[i]] = {
               id: data.spectators[i],
               name: data.spectatorNames[i],
+              guest:
+                data.spectatorsUsers[i] &&
+                data.spectatorsUsers[i].guest === true,
               userId: data.spectatorsUsers[i] ? data.spectatorsUsers[i].id : "",
               avatar: data.spectatorsUsers[i] ? data.spectatorsUsers[i].avatar : false,
               textColor: data.spectatorsUsers[i] && data.spectatorsUsers[i].settings.textColor,
@@ -1265,15 +1361,65 @@ export default function Game(props) {
   }, [spectators]);
 
   useEffect(() => {
+    if (
+      !active || !user.loaded || user.loggedIn || leave || review ||
+      signupRedirect || locationGameId !== gameId
+    ) return;
+
+    // A review does not need a guest session. Resolve archived/missing games
+    // before signing up, including when a review URL is opened directly.
+    const request = new AbortController();
+    axios.get(`/api/game/${gameId}/info`, { signal: request.signal })
+      .then(async ({ data }) => {
+        if (request.signal.aborted) return;
+        if (data.endTime && !data.status) {
+          setReview(true);
+          return;
+        }
+        if (data.settings?.competitive && !joinOptionsRef.current.spectate) {
+          setGuestPromptOpen(false);
+          setGameProblem({
+            kind: "sign-in",
+            message: "Competitive games require an account. Sign in to play.",
+          });
+          return;
+        }
+        if (user.guestSignupsEnabled === false) {
+          setGuestPromptOpen(false);
+          setGameProblem({
+            kind: "sign-in",
+            message: "Guest play is currently unavailable. Please sign in to continue.",
+          });
+          return;
+        }
+        acceptingGuestRef.current = true;
+        if (!guestPromptShownRef.current) {
+          guestPromptShownRef.current = true;
+          setGuestPromptOpen(true);
+        }
+      })
+      .catch((e) => {
+        if (request.signal.aborted) return;
+        if (e.response?.status === 404) setReview(true);
+        else {
+          errorAlert(e);
+          setLeave(true);
+        }
+      });
+    return () => request.abort();
+  }, [active, user.loaded, user.loggedIn, user.guestSignupsEnabled, leave, review, signupRedirect, gameId, locationGameId, errorAlert]);
+
+  useEffect(() => {
+    if (
+      !sessionIdentityValid || !user.loggedIn || leave || finished || review ||
+      signupRedirect || gameProblem
+    ) {
+      return;
+    }
     if (socket.readyState !== 1) {
       if (
         (socket.readyState == null || socket.readyState === 3) &&
-        !leave &&
-        !finished &&
-        !review &&
-        !gameProblem &&
-        user.loaded &&
-        !sportsmanshipModal.open
+        !sportsmanshipModal.open && !tutorialGate.open
       ) {
         getConnectionInfo();
       }
@@ -1283,13 +1429,7 @@ export default function Game(props) {
 
     console.log("[WEBSOCKET] Successfully connected");
 
-    if (token) socket.send("auth", token);
-    else
-      socket.send("join", {
-        gameId,
-        guestId: window.localStorage.getItem("cacheVal"),
-        spectate: joinOptionsRef.current.spectate,
-      });
+    socket.send("auth", token);
 
     const replay = registeredSocketRef.current !== socket;
     registeredSocketRef.current = socket;
@@ -1325,7 +1465,7 @@ export default function Game(props) {
 
     socket.on("finished", () => {
       setFinished(true);
-      endSessionFromServer();
+      if (!user.guest) endSessionFromServer();
     });
 
     // Tutorial games have no kudos at all (the server never starts a vote).
@@ -1631,7 +1771,13 @@ export default function Game(props) {
     });
 
     socket.on("takeSeatFailed", (message) => {
-      errorAlert(message);
+      if (isCompetitiveAccountRequired(message)) {
+        setSeatConversion({ kind: "login", message });
+      } else if (isGuestLimitMessage(message)) {
+        setSeatConversion({ kind: "signup" });
+      } else {
+        errorAlert(message);
+      }
     });
 
     socket.on("spectateFailed", (message) => {
@@ -1692,7 +1838,13 @@ export default function Game(props) {
   }, [
     connected,
     user.loaded,
+    user.loggedIn,
     sportsmanshipModal.open,
+    sessionIdentityValid,
+    leave,
+    finished,
+    review,
+    signupRedirect,
     gameProblem,
   ]);
 
@@ -1702,13 +1854,13 @@ export default function Game(props) {
 
   function connectToGame(isSpectating) {
     const request = connectionRequests.current.begin();
-    const url = `/api/game/${gameId}/connect${
-      isSpectating ? "?spectate=true" : ""
-    }`;
-
     const started = isSpectating &&
       props.takeSpectatorEntry?.(gameId, user.id, request.signal);
-    const response = started || axios.get(url, { signal: request.signal });
+    const response = started ||
+      gameConnect(gameId, isSpectating, {
+        signal: request.signal,
+        bot: joinOptionsRef.current.isBot,
+      });
     response
       .then((res) => {
         if (!request.isCurrent()) return;
@@ -1723,6 +1875,11 @@ export default function Game(props) {
       })
       .catch((e) => {
         if (!request.isCurrent()) return;
+        if (isGuestLimitError(e)) {
+          setSignupRedirect(`/game/${gameId}`);
+          user.refreshUser();
+          return;
+        }
         const problem = classifyGameConnectError(e);
         if (problem.kind === "review") {
           setReview(true);
@@ -1769,16 +1926,27 @@ export default function Game(props) {
           !isHost &&
           (ranked || competitive)
         ) {
-          const type = competitive ? "competitive" : "ranked";
-          const hideSetting =
-            type === "competitive"
-              ? user.settings?.hideCompetitiveModal
-              : user.settings?.hideRankedModal;
-
-          if (!settingIsTrue(hideSetting)) {
-            setSportsmanshipModal({ open: true, type });
-            return;
+          const proceed = () => {
+            if (!request.isCurrent()) return;
+            const type = competitive ? "competitive" : "ranked";
+            const hideSetting =
+              type === "competitive"
+                ? user.settings?.hideCompetitiveModal
+                : user.settings?.hideRankedModal;
+            if (!settingIsTrue(hideSetting)) {
+              setSportsmanshipModal({ open: true, type });
+            } else {
+              connectToGame(isSpectating);
+            }
+          };
+          // The lobby couldn't recommend the tutorial before guest creation.
+          // Offer the same gate here, then continue this exact join on Skip.
+          if (user.guest && ranked && !competitive && !joinOptionsRef.current.isBot && tutorialGate.offer()) {
+            continueRankedJoin.current = proceed;
+          } else {
+            proceed();
           }
+          return;
         }
 
         connectToGame(isSpectating);
@@ -1852,26 +2020,63 @@ export default function Game(props) {
     return null;
   }
 
+  function cancelGuestPrompt() {
+    setGuestPromptOpen(false);
+    setLeave(true);
+  }
+
+  function openGameSignIn() {
+    signInFromGameRef.current = true;
+    setSignInOpen(true);
+  }
+
+  function signInFromGuestPrompt() {
+    setGuestPromptOpen(false);
+    openGameSignIn();
+  }
+
   // Stay on the game URL until the reload above; redirecting would lose it.
   if (!sessionIdentityValid && reopeningSession) return null;
   if (leave || !sessionIdentityValid) return props.onLeave ? null : <Navigate to="/play" />;
 
-  const signInDialog = active && signInOpen && needsSignIn && (
+  if (signupRedirect) {
+    return locationGameId === gameId ? (
+      <ViewNavigate to={welcomeUrlFor(signupRedirect, { signup: true })} replace />
+    ) : null;
+  }
+
+  const closeSignInDialog = () => {
+    setSignInOpen(false);
+    if (!user.loggedIn && user.guestSignupsEnabled !== false) {
+      setGuestPromptOpen(true);
+    }
+  };
+  const signInDialog = active && signInOpen && (
     <React.Suspense fallback={null}>
       <GameSignIn
         asDialog
         open
-        onClose={() => setSignInOpen(false)}
+        onClose={closeSignInDialog}
       />
     </React.Suspense>
   );
+
+  // Sign-in from the guest prompt stays on the invite/game URL and reloads as
+  // the authenticated account once login completes.
+  if (active && signInOpen && !needsSignIn) {
+    return (
+      <div className="game">
+        {signInDialog}
+      </div>
+    );
+  }
 
   if (reviewProblem) {
     const problem = reviewProblemContent[reviewProblem];
     return (
       <GameStatusScreen
         problem={problem}
-        onSignIn={() => setSignInOpen(true)}
+        onSignIn={openGameSignIn}
         onRetry={() => {
           setReviewProblem(null);
           setReviewAttempt((attempt) => attempt + 1);
@@ -1890,12 +2095,27 @@ export default function Game(props) {
     return (
       <GameStatusScreen
         problem={problem}
-        onSignIn={() => setSignInOpen(true)}
+        onSignIn={openGameSignIn}
         onRetry={() => setGameProblem(null)}
         onBrowse={() => navigate("/play")}
       >
         {signInDialog}
       </GameStatusScreen>
+    );
+  }
+  if (active && guestPromptOpen && !user.loggedIn) {
+    return (
+      <div
+        className="game"
+        style={{ overflowY: "auto", alignItems: "center", paddingBottom: 24 }}
+      >
+        <GuestNamePicker
+          defaultName={guestNameSuggestionRef.current}
+          onJoined={() => setGuestPromptOpen(false)}
+          onCancel={cancelGuestPrompt}
+          onSignIn={signInFromGuestPrompt}
+        />
+      </div>
     );
   }
   if (!loaded || stateViewing == null)
@@ -1907,7 +2127,8 @@ export default function Game(props) {
           onAccept={onSportsmanshipAccept}
           onCancel={onSportsmanshipCancel}
         />
-        {!sportsmanshipModal.open && <Loading />}
+        {active && tutorialGate.dialog}
+        {!sportsmanshipModal.open && !tutorialGate.open && <Loading />}
       </div>
     );
   else {
@@ -2076,6 +2297,25 @@ export default function Game(props) {
             socket.send("changeSetup", setupId);
             setChangeSetupDialogOpen(false);
           }}
+        />
+        <Dialog open={active && seatConversion?.kind === "login"} onClose={() => setSeatConversion(null)}>
+          <DialogTitle>Sign in to take a seat</DialogTitle>
+          <DialogContent>{seatConversion?.message}</DialogContent>
+          <DialogActions>
+            <Button onClick={() => setSeatConversion(null)}>Not now</Button>
+            <Button component={Link} to={welcomeUrlFor(`/game/${gameId}`, { login: true })}
+              onClick={() => setSeatConversion(null)} variant="contained">
+              Sign in
+            </Button>
+          </DialogActions>
+        </Dialog>
+        <GuestLimitDialog
+          open={active && (guestLimitPromptOpen || seatConversion?.kind === "signup")}
+          onClose={() => {
+            setGuestLimitPromptOpen(false);
+            setSeatConversion(null);
+          }}
+          redirectTo={`/game/${gameId}`}
         />
         </IsPhoneDeviceContext.Provider>
       </GameContext.Provider>
@@ -3814,6 +4054,7 @@ function ReplyReference(props) {
             id={senderAnonymous ? undefined : sender.userId}
             avatarId={senderAnonymous ? sender.anonId : sender.userId}
             name={sender.name}
+            guest={!senderAnonymous && !!sender.guest}
             avatar={sender.avatar}
             isSquare={!senderAnonymous && sender.avatarShape === "square"}
             color={color}
@@ -4254,6 +4495,7 @@ const MessageRow = React.memo(function MessageRow(props) {
                 id={playerAnonymous ? undefined : player.userId}
                 avatarId={avatarId}
                 name={player.name}
+                guest={!playerAnonymous && !!player.guest}
                 avatar={player.avatar}
                 isSquare={!playerAnonymous && player.avatarShape === "square"}
                 color={resolveDisplayNameColor({

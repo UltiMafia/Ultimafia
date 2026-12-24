@@ -54,7 +54,6 @@ const isDev = import.meta.env.REACT_APP_ENVIRONMENT === "development";
 
 const commonHostOptions = {
   private: false,
-  guests: false,
   spectating: true,
   readyCheck: !isDev,
   configureDuration: false,
@@ -224,7 +223,6 @@ export function sortInitialFormFields(initialFormFields) {
     lobby: 0,
     lobbyName: 1,
     private: 2,
-    guests: 3,
     spectating: 4,
     readyCheck: 5,
     scheduled: 6,

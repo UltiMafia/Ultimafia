@@ -99,6 +99,7 @@ export default function Chat({
   const tokenRequests = useRef(new LatestRequest());
   const registeredSocketRef = useRef(null);
   const user = useContext(UserContext);
+  const publicChatLocked = channel.public && !user.perms?.publicChat;
   const errorAlert = useErrorAlert();
   const theme = useTheme();
 
@@ -507,7 +508,7 @@ export default function Chat({
   }
 
   function sendPanelMessage(text) {
-    if (!text || !text.trim().length || !socket || socket.readyState !== 1) return;
+    if (publicChatLocked || !text || !text.trim().length || !socket || socket.readyState !== 1) return;
     pendingSends.current.push(text);
     if (pendingSends.current.length > 10) pendingSends.current.shift();
     socket.send("sendMessage", text);
@@ -814,6 +815,7 @@ export default function Chat({
                 setTextInput={setTextInput}
                 onSend={sendPanelMessage}
                 sendError={sendError}
+                sendDisabledReason={publicChatLocked ? "You can read public chat, but you can’t send messages right now." : undefined}
                 clearSendError={() => setSendError(null)}
                 messageListRef={messageListRef}
                 onMessagesScroll={onMessagesScroll}
@@ -928,6 +930,7 @@ function ChannelName(props) {
                 small
                 id={m.id}
                 name={m.name}
+                guest={m.guest === true}
                 avatar={m.avatar}
                 vanityUrl={m.vanityUrl}
                 key={m.id}
@@ -944,6 +947,7 @@ function ChannelName(props) {
             noLink
             id={channel.id}
             name={channel.name}
+            guest={channel.guest === true}
             avatar={channel.avatar}
             vanityUrl={channel.vanityUrl}
           />

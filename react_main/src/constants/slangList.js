@@ -74,7 +74,7 @@ export const slangList = {
   },
   isp: {
     definition:
-      "Insufficient Participation: when a player is not participating enough in a town discussion for others to form a read on them.",
+      "Insufficient Participation: when a player does not make substantive, game-relevant contributions that let others read them and move the game forward. ISP is not about line count, gimmicks, alignment, stats, or whether the player won.",
   },
   kick: {
     definition:

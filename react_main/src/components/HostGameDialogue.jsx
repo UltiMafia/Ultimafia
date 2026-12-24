@@ -3,6 +3,7 @@ import { useViewNavigate as useNavigate } from "hooks/useViewActivity";
 import { LatestRequest } from "../lib/latestRequest.js";
 
 import Dialog from "@mui/material/Dialog";
+import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 
 import axios from "axios";
@@ -23,6 +24,10 @@ import { useErrorAlert } from "components/Alerts";
 import Form from "components/Form";
 import { useForm } from "components/Form";
 import Setup from "components/Setup";
+import UsernameField from "components/UsernameField";
+import { ensureGuestSession, guestAtLimit, isGuestLimitError } from "../utils/guest";
+import { welcomeUrlFor } from "../utils/authReturn";
+import { isValidUsername, USERNAME_INVALID_MESSAGE } from "shared/username";
 
 import HostMafia from "./gameTypeHostForms/HostMafia";
 import HostJotto from "./gameTypeHostForms/HostJotto";
@@ -44,17 +49,51 @@ import HostBounce from "./gameTypeHostForms/HostBounce";
 import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
 import { getSetupBackgroundColor } from "pages/Play/LobbyBrowser/gameRowColors";
 
+const AuthDialog = React.lazy(() =>
+  import("components/Auth").then(({ Auth }) => ({ default: Auth }))
+);
+
 export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck, preSelectedMap, defaultLobby }) {
   const user = useContext(UserContext);
   const errorAlert = useErrorAlert();
   const [hostError, setHostError] = useState("");
   const [hosting, setHosting] = useState(false);
+  const [signInOpen, setSignInOpen] = useState(false);
+  const guestNameRef = useRef("Guest" + Math.floor(1000 + Math.random() * 9000));
+  const [guestName, setGuestName] = useState(guestNameRef.current);
+  const [guestNameError, setGuestNameError] = useState("");
+  const [guestError, setGuestError] = useState("");
+  const [guestBusy, setGuestBusy] = useState(false);
   const hostRequest = useRef(new LatestRequest());
 
   useEffect(() => {
     setHostError("");
+    setGuestNameError("");
+    setGuestError("");
+    setGuestName(guestNameRef.current);
     hostRequest.current.invalidate();
   }, [open]);
+
+  async function submitGuest() {
+    if (guestBusy) return;
+    const name = guestName.trim();
+    if (!isValidUsername(name)) {
+      setGuestNameError(USERNAME_INVALID_MESSAGE);
+      return;
+    }
+    setGuestBusy(true);
+    setGuestNameError("");
+    setGuestError("");
+    const result = await ensureGuestSession(user, name);
+    setGuestBusy(false);
+    if (!result.ok) {
+      if (result.nameError) setGuestNameError(result.nameError);
+      else setGuestError(result.message || "Could not start guest play. Please try again.");
+      return;
+    }
+    // The user context now carries the guest session; this dialog re-renders
+    // with the normal host form.
+  }
 
   function hostErrorText(error) {
     const message = error?.response?.data || error?.message || error;
@@ -141,7 +180,12 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
   }
 
   const onHostGameWrapper = () => {
-    if (hosting) return;
+    if (hosting || !user.loggedIn) return;
+    if (guestAtLimit(user)) {
+      setOpen(false);
+      navigate(welcomeUrlFor(window.location.pathname + window.location.search));
+      return;
+    }
     setHostError("");
     if (!supportsGameType) {
       setHostError("This setup cannot be hosted right now. Please refresh and try again.");
@@ -158,9 +202,15 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
         // visible over the game even while the lobby it lives in is frozen.
         if (current) setOpen(false);
         user.refreshGameMembership();
+        user.refreshHearts();
         if (current) navigate(`/game/${res.data}`);
       })
       .catch((error) => {
+        if (isGuestLimitError(error)) {
+          if (request.isCurrent()) setOpen(false);
+          navigate(welcomeUrlFor(window.location.pathname + window.location.search));
+          return;
+        }
         const text = hostErrorText(error);
         // A site alert would cover the Cancel and Host buttons on phones, so it
         // is only for an attempt the dialog can no longer show.
@@ -206,6 +256,98 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
     }
   }, [isRanked, isCompetitive]);
 
+  if (!user.loggedIn) {
+    const guestsEnabled = user.guestSignupsEnabled !== false;
+    const guestNameValue = guestName || "";
+    return (
+      <>
+        <Dialog
+          open={open}
+          onClose={() => setOpen(false)}
+          scroll="body"
+          fullScreen={isPhoneDevice}
+        >
+          <Box
+            component="form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (guestsEnabled) submitGuest();
+            }}
+          >
+            <DialogContent sx={{ px: 2, pt: 2, pb: 1 }}>
+              <Stack direction="column" spacing={1.25}>
+                {guestsEnabled ? (
+                  <>
+                    <Typography variant="h6" sx={{ fontWeight: 700 }}>
+                      Host as a guest
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary">
+                      Pick a name to host this game. You can create an account
+                      later to keep your name, stats and history.
+                    </Typography>
+                    <UsernameField
+                      value={guestNameValue}
+                      autoFocus
+                      disabled={guestBusy}
+                      onChange={(value) => {
+                        setGuestName(value);
+                        setGuestNameError("");
+                        setGuestError("");
+                      }}
+                      onBlur={() => {
+                        if (guestNameValue.trim() && !isValidUsername(guestNameValue))
+                          setGuestNameError(USERNAME_INVALID_MESSAGE);
+                      }}
+                      error={guestNameError}
+                    />
+                    {guestError && <Alert severity="error">{guestError}</Alert>}
+                    <Button
+                      type="button"
+                      variant="text"
+                      size="small"
+                      color="inherit"
+                      disabled={guestBusy}
+                      onClick={() => setSignInOpen(true)}
+                      sx={{ color: "text.secondary", alignSelf: "flex-start" }}
+                    >
+                      Already have an account? Sign in
+                    </Button>
+                  </>
+                ) : (
+                  <Alert severity="info">
+                    Guest play is currently unavailable. Sign in to host games.
+                  </Alert>
+                )}
+              </Stack>
+            </DialogContent>
+            <DialogActions sx={{ px: 2, pb: 2, pt: 0 }}>
+              <Button variant="outlined" onClick={() => setOpen(false)}>
+                Cancel
+              </Button>
+              {guestsEnabled ? (
+                <Button type="submit" disabled={guestBusy}>
+                  {guestBusy ? "Starting…" : "Continue"}
+                </Button>
+              ) : (
+                <Button type="button" onClick={() => setSignInOpen(true)}>
+                  Sign in
+                </Button>
+              )}
+            </DialogActions>
+          </Box>
+        </Dialog>
+        <React.Suspense fallback={null}>
+          <AuthDialog
+            asDialog
+            open={signInOpen}
+            onClose={() => setSignInOpen(false)}
+          />
+        </React.Suspense>
+      </>
+    );
+  }
+
+  const canHost = user.loggedIn;
   var alertText = "";
 
   const fortune = Number(user.points) || 0;
@@ -231,33 +373,8 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
         fullScreen={isPhoneDevice}
         {...(setup.gameType === "Bounce" && { fullWidth: true, maxWidth: "xs" })}
       >
-        <DialogContent
-          sx={{
-            px: 2,
-          }}
-        >
+        <DialogContent sx={{ px: 2, pt: 2, pb: 1 }}>
           <Stack direction="column" spacing={1}>
-            <Stack direction="row">
-              <Button
-                variant="outlined"
-                onClick={() => setOpen(false)}
-                sx={{
-                  flex: "1",
-                }}
-              >
-                Cancel
-              </Button>
-              <div style={{ flex: "1" }} />
-              <Button
-                onClick={onHostGameWrapper}
-                disabled={hosting}
-                sx={{
-                  flex: "1",
-                }}
-              >
-                Host
-              </Button>
-            </Stack>
             <Setup
               setup={setup}
               backgroundColor={getSetupBackgroundColor(
@@ -276,9 +393,17 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
                 No fortune is required to play competitive games.
               </Alert>
             )}
-            <Form compact fields={formFields} onChange={updateFormFields} />
+            {canHost && <Form compact fields={formFields} onChange={updateFormFields} />}
           </Stack>
         </DialogContent>
+        <DialogActions sx={{ px: 2, pb: 2, pt: 0 }}>
+          <Button variant="outlined" onClick={() => setOpen(false)}>
+            Cancel
+          </Button>
+          <Button onClick={onHostGameWrapper} disabled={hosting || !canHost}>
+            Host
+          </Button>
+        </DialogActions>
       </Dialog>
     </>
   );

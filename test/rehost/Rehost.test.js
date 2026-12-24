@@ -452,15 +452,23 @@ describe("Rehost: carry lobby settings over", function () {
       expect(created[0].hostId).to.equal("rehost-p2");
     });
 
-    it("a click refused by a check frees the claim too", async function () {
-      await redis.client.setAsync("user:rehost-host:game", "some-other-game");
-      const refused = await click("rehost-host");
-      await redis.client.delAsync("user:rehost-host:game");
-      expect(refused.statusCode).to.equal(409);
-      expect(created).to.have.lengthOf(0);
-      expect(await redis.getRehost("rehost-old2")).to.equal(null);
+    it("a rehost refused because of an unfinished game frees the claim", async function () {
+      const gameId = "rehost-active";
+      await redis.createGame(gameId, {
+        hostId: host.id, type: "Mafia", status: "Open", settings: {},
+      });
+      try {
+        await redis.joinGame(host.id, gameId);
+        const refused = await click(host.id);
+        expect(refused.statusCode).to.equal(409);
+        expect(await redis.inGame(host.id)).to.equal(gameId);
+        expect(created).to.have.lengthOf(0);
+        expect(await redis.getRehost("rehost-old2")).to.equal(null);
 
-      expect((await click("rehost-p3")).body).to.equal("newGame1");
+        expect((await click("rehost-p3")).body).to.equal("newGame1");
+      } finally {
+        await redis.deleteGame(gameId);
+      }
     });
   });
 

@@ -46,7 +46,7 @@ describe("report workflow fingerprint/IP parity", function () {
       async getUserRank(id) { return id === "mod" ? 10 : 1; },
       async cacheUserPermissions(id) { cachedPermissions.push(id); },
       async cacheUserInfo() {},
-      async getBasicUserInfo(id) { return { id, name: id, avatar: id === "reporter" }; },
+      async getBasicUserInfo(id) { return { id, name: id, avatar: id === "reporter", guest: id.startsWith("guest-") }; },
     });
     replace("../modules/logging", () => ({ error(error) { loggedErrors.push(error); }, warn() {}, info() {} }));
     ["../modules/gameLoadBalancer", "../modules/roleIconCreditUtils", "../modules/fortunePoints", "../modules/skillRating", "../lib/StockMarket", "firebase-admin"].forEach((name) => replace(name, {}));
@@ -178,5 +178,21 @@ describe("report workflow fingerprint/IP parity", function () {
     assert.equal(res.statusCode, 200, String(res.body));
     const report = res.body.reports.find((entry) => entry.id === "case");
     assert.equal(report.reporterAvatar, true);
+  });
+
+  it("marks guest reporters and reported users in moderation report detail", async () => {
+    await fixture();
+    await models.Report.create({
+      id: "guest-case",
+      reporterId: "guest-reporter",
+      reportedUserId: "guest-target",
+      status: "open",
+    });
+    const res = response();
+    await handler(modRouter, "/reports/:id")(request("mod", {}, "guest-case"), res);
+    assert.equal(res.statusCode, 200, String(res.body));
+    assert.equal(res.body.reporterInfo[0].guest, true);
+    assert.equal(res.body.reporterGuest, true);
+    assert.equal(res.body.reportedUserGuest, true);
   });
 });

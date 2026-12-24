@@ -8,7 +8,7 @@ import {
 } from "@mui/material";
 
 import { UserContext } from "../Contexts";
-import { siteLink } from "../lib/siteNavigation";
+import { canSeeSiteLink, siteLink } from "../lib/siteNavigation";
 
 // Primary sections for the phone bottom bar. Play and Host are the everyday
 // actions; Forums and Profile round it out. Fame and Learn are occasional
@@ -21,8 +21,8 @@ function buildTabs(user) {
     { label: forums.label, path: forums.path, match: "/community", icon: forums.icon },
   ];
 
-  if (user.loggedIn) {
-    const host = siteLink("host");
+  const host = siteLink("host");
+  if (canSeeSiteLink(host, user)) {
     tabs.splice(1, 0, {
       label: host.shortLabel || host.label,
       path: host.path,

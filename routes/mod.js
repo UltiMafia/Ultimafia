@@ -18,6 +18,7 @@ const {
   addAccountLink,
   removeAccountLink,
   removeSharedLinkEvidence,
+  recordAccountUnlink,
 } = require("../modules/accountLinkage");
 const redis = require("../modules/redis");
 const roleIconCreditUtils = require("../modules/roleIconCreditUtils");
@@ -31,6 +32,10 @@ const skillRating = require("../modules/skillRating");
 const blocks = require("../modules/blocks");
 const banAppeals = require("../modules/banAppeals");
 const plotArmor = require("../modules/plotArmor");
+const {
+  setSiteSetting,
+  guestSignupsEnabled,
+} = require("../modules/siteSettings");
 const router = express.Router();
 
 router.get("/groups", async function (req, res) {
@@ -2559,9 +2564,10 @@ router.get("/fingerprintDiagnostics", async (req, res) => {
     // Token-authenticated external API callers cannot retrieve device records.
     if (req.devApi) return res.sendStatus(403);
     const includeComponents = components === "true";
-    const rows = await models.FingerprintDiagnostic.find({ userId, expiresAt: { $gt: new Date() } })
+    // Records are kept forever (no expiry filter).
+    const rows = await models.FingerprintDiagnostic.find({ userId })
       .select(`-_id +checks${includeComponents ? " +components" : ""}`)
-      .sort({ at: -1 }).limit(20).lean();
+      .sort({ at: -1 }).lean();
     res.json(rows);
   } catch (_) {
     errors.serverError(res, "Could not read fingerprint diagnostics.");
@@ -2584,8 +2590,41 @@ router.post("/clearAllIPs", async (req, res) => {
   }
 });
 
-// Removes shared stored login IP/device evidence so getAltAccountIds no longer
-// associates them (until they share new evidence on a future login).
+// Admin switch: temporarily stop new guest sessions. Existing guest sessions
+// keep playing. Requires the manageGuestSignups permission (Admin+).
+router.get("/guestSignups", async (req, res) => {
+  res.setHeader("Content-Type", "application/json");
+  try {
+    const userId = await routeUtils.verifyLoggedIn(req, true);
+    if (!userId) return res.sendStatus(401);
+    if (!(await routeUtils.verifyPermission(res, userId, "manageGuestSignups"))) return;
+    res.send({ enabled: await guestSignupsEnabled() });
+  } catch (e) {
+    logger.error(e);
+    errors.serverError(res, "Could not load the guest sign-up setting.");
+  }
+});
+
+router.post("/guestSignups", async (req, res) => {
+  res.setHeader("Content-Type", "application/json");
+  try {
+    const userId = await routeUtils.verifyLoggedIn(req);
+    if (!(await routeUtils.verifyPermission(res, userId, "manageGuestSignups"))) return;
+    const enabled = Boolean(req.body.enabled);
+    await setSiteSetting("guestSignups", enabled, userId);
+    await routeUtils.createModAction(userId, "Set Guest Signups", [
+      enabled ? "enabled" : "disabled",
+    ]);
+    res.send({ enabled });
+  } catch (e) {
+    logger.error(e);
+    errors.serverError(res, "Could not update the guest sign-up setting.");
+  }
+});
+
+// Permanently unlinks two accounts: removes shared stored login IP/device
+// evidence and records a permanent separation so future shared evidence cannot
+// link them again (Link Accounts reverses it).
 router.post("/unlinkAccounts", async (req, res) => {
   res.setHeader("Content-Type", "application/json");
   try {
@@ -2616,7 +2655,7 @@ router.post("/unlinkAccounts", async (req, res) => {
     // Soft deletion must not strand a manual pair. Only clear login
     // evidence when both accounts are still active.
     const evidence = users === 2
-      ? await removeSharedLinkEvidence(userId1, userId2)
+      ? await removeSharedLinkEvidence(userId1, userId2, modId)
       : null;
     const unlinked = await removeAccountLink(userId1, userId2);
     if (!evidence && !unlinked) {
@@ -2624,24 +2663,17 @@ router.post("/unlinkAccounts", async (req, res) => {
       res.send("One or both users do not exist.");
       return;
     }
+    // Even when evidence clearing is skipped (one side soft-deleted), a
+    // successful manual unlink must stay permanent once the account returns.
+    await recordAccountUnlink(userId1, userId2, modId);
     const removed = evidence || { ips: [], fingerprintCount: 0 };
-
-    if (removed.ips.length === 0 && removed.fingerprintCount === 0 && !unlinked) {
-      res.send({
-        removedIpCount: 0,
-        removedFingerprintCount: 0,
-        message:
-          "No shared login evidence to remove; accounts were not directly linked.",
-      });
-      return;
-    }
 
     await routeUtils.createModAction(modId, "Unlink Accounts", [userId1, userId2]);
     res.send({
       removedIpCount: removed.ips.length,
       removedFingerprintCount: removed.fingerprintCount,
       // Cached clients can show the result without receiving login identifiers.
-      message: `Removed ${removed.ips.length} shared IP address(es) and ${removed.fingerprintCount} shared device-link record(s) from both users${unlinked ? ", and the manual account link" : ""}.`,
+      message: `Removed ${removed.ips.length} shared IP address(es) and ${removed.fingerprintCount} shared device-link record(s) from both users${unlinked ? ", and the manual account link" : ""}. These accounts will not be linked again by future shared logins.`,
     });
   } catch (e) {
     logger.error(e);
@@ -3492,6 +3524,7 @@ router.get("/reports", async (req, res) => {
             id: r.userId,
             name: info?.name || r.userId,
             avatar: info?.avatar || false,
+            guest: info?.guest === true,
           });
         }
         // Backwards compat: first reporter as reporterId/reporterName/reporterAvatar
@@ -3499,11 +3532,13 @@ router.get("/reports", async (req, res) => {
           report.reporterId = report.reporterInfo[0].id;
           report.reporterName = report.reporterInfo[0].name;
           report.reporterAvatar = report.reporterInfo[0].avatar;
+          report.reporterGuest = report.reporterInfo[0].guest;
         } else if (report.reporterId) {
           const reporterInfo = await getBasicUserInfo(report.reporterId);
           if (reporterInfo) {
             report.reporterName = reporterInfo.name;
             report.reporterAvatar = reporterInfo.avatar;
+            report.reporterGuest = reporterInfo.guest === true;
           }
         }
 
@@ -3512,6 +3547,7 @@ router.get("/reports", async (req, res) => {
         if (reportedUserInfo) {
           report.reportedUserName = reportedUserInfo.name;
           report.reportedUserAvatar = reportedUserInfo.avatar;
+          report.reportedUserGuest = reportedUserInfo.guest === true;
         }
 
         // Get assignee info
@@ -3524,6 +3560,7 @@ router.get("/reports", async (req, res) => {
                 id: assigneeId,
                 name: assigneeInfo.name,
                 avatar: assigneeInfo.avatar,
+                guest: assigneeInfo.guest === true,
               });
             } else {
               report.assigneeInfo.push({
@@ -3625,6 +3662,7 @@ router.get("/reports/:id", async (req, res) => {
           id: r.userId,
           name: info?.name || r.userId,
           avatar: info?.avatar || false,
+          guest: info?.guest === true,
           rule: r.rule,
           description: r.description,
           submittedAt: r.submittedAt,
@@ -3635,11 +3673,13 @@ router.get("/reports/:id", async (req, res) => {
         report.reporterId = report.reporterInfo[0].id;
         report.reporterName = report.reporterInfo[0].name;
         report.reporterAvatar = report.reporterInfo[0].avatar;
+        report.reporterGuest = report.reporterInfo[0].guest;
       } else if (report.reporterId) {
         const reporterInfo = await getBasicUserInfo(report.reporterId);
         if (reporterInfo) {
           report.reporterName = reporterInfo.name;
           report.reporterAvatar = reporterInfo.avatar;
+          report.reporterGuest = reporterInfo.guest === true;
         }
       }
 
@@ -3648,6 +3688,7 @@ router.get("/reports/:id", async (req, res) => {
       if (reportedUserInfo) {
         report.reportedUserName = reportedUserInfo.name;
         report.reportedUserAvatar = reportedUserInfo.avatar;
+        report.reportedUserGuest = reportedUserInfo.guest === true;
       }
 
       // Get assignee info
@@ -3660,6 +3701,7 @@ router.get("/reports/:id", async (req, res) => {
               id: assigneeId,
               name: assigneeInfo.name,
               avatar: assigneeInfo.avatar,
+              guest: assigneeInfo.guest === true,
             });
           } else {
             report.assigneeInfo.push({

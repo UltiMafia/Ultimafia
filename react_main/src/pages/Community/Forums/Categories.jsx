@@ -54,6 +54,7 @@ export default function Categories(props) {
             name={thread.author.name}
             avatar={thread.author.avatar}
             vanityUrl={thread.author.vanityUrl}
+            guest={thread.author.guest === true}
           />
           <div className="thread-counts">
             <ViewsAndReplies
@@ -79,6 +80,7 @@ export default function Categories(props) {
             name={reply.author.name}
             avatar={reply.author.avatar}
             vanityUrl={reply.author.vanityUrl}
+            guest={reply.author.guest === true}
           />
           <div className="reply-age">
             <Time millisec={Date.now() - reply.postDate} />

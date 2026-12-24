@@ -137,6 +137,21 @@ describe("moderation fingerprint parity endpoints", function () {
     ["ban", "unban", "viewAlts", "clearAllIPs"].forEach((permission) => allowed.add(`mod:${permission}`));
   });
 
+  it("returns all diagnostics without a 20-row limit", async function () {
+    await models.FingerprintDiagnostic.create(
+      Array.from({ length: 25 }, (_, i) => ({
+        userId: "target",
+        source: "login",
+        at: new Date(Date.now() - i * 1000),
+        components: { i },
+      }))
+    );
+    const res = response();
+    await handlers.diagnostics(request({ query: { userId: "target" } }), res);
+    res.statusCode.should.equal(200);
+    res.body.should.have.length(25);
+  });
+
   it("returns diagnostics with or without components without logging a mod action", async function () {
     const components = { language: "en" };
     await models.FingerprintDiagnostic.create({
