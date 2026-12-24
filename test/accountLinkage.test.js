@@ -44,8 +44,8 @@ describe("modules/accountLinkage", function () {
     await check(false);
   });
 
-  it("removes shared evidence and diagnostics and suppresses the pair when evidence returns", async function () {
-    const { removeSharedLinkEvidence, addAccountLink, removeAccountLink } = loaded.loaded;
+  it("preserves shared evidence and diagnostics while suppressing only the separated pair", async function () {
+    const { separateAccounts, addAccountLink, removeAccountLink } = loaded.loaded;
     const members = ["unlink-a", "unlink-b"];
     const _id = JSON.stringify(members);
     const ip = ["198.51.100.20"];
@@ -59,16 +59,16 @@ describe("modules/accountLinkage", function () {
     ]);
 
     (await getDirectLinkedAccountIds(members[0])).sort().should.deep.equal([...members, "unlink-other"]);
-    (await removeSharedLinkEvidence(members[1], members[0], "mod")).should.deep.equal({ ips: ip, fingerprintCount: 1 });
+    (await separateAccounts(members[1], members[0], "mod")).should.equal(true);
     const users = await models.User.find({ id: { $in: members } }).lean();
     users.length.should.equal(2);
     for (const user of users) {
-      user.ip.should.deep.equal([]);
-      user.fingerprints.should.deep.equal([]);
+      user.ip.should.deep.equal(ip);
+      user.fingerprints.should.deep.equal([fp]);
     }
     const diagnostics = await models.FingerprintDiagnostic.find({}).select("+fingerprint").sort("userId").lean();
     diagnostics.map(({ userId, fingerprint }) => [userId, fingerprint]).should.deep.equal([
-      [members[0], otherFp], ["unlink-other", fp],
+      [members[0], fp], [members[0], otherFp], [members[1], fp], ["unlink-other", fp],
     ]);
 
     await models.User.updateMany({ id: { $in: members } }, { $set: { ip, fingerprints: [fp] } });
@@ -87,10 +87,10 @@ describe("modules/accountLinkage", function () {
   });
 
   it("records a sorted suppression for active accounts without shared evidence", async function () {
-    const { removeSharedLinkEvidence } = loaded.loaded;
+    const { separateAccounts } = loaded.loaded;
     const members = ["no-evidence-a", "no-evidence-b"];
     await models.User.create(members.map((id) => ({ id, name: id })));
-    (await removeSharedLinkEvidence(members[1], members[0], "mod")).should.deep.equal({ ips: [], fingerprintCount: 0 });
+    (await separateAccounts(members[1], members[0], "mod")).should.equal(true);
     const record = await models.AccountUnlink.findById(JSON.stringify(members)).lean();
     should.exist(record);
     record.members.should.deep.equal(members);
@@ -99,13 +99,13 @@ describe("modules/accountLinkage", function () {
   });
 
   it("does not suppress a missing or soft-deleted account", async function () {
-    const { removeSharedLinkEvidence } = loaded.loaded;
+    const { separateAccounts } = loaded.loaded;
     await models.User.create([
       { id: "active", name: "active" },
       { id: "deleted", name: "deleted", deleted: true },
     ]);
-    should.equal(await removeSharedLinkEvidence("active", "missing", "mod"), null);
-    should.equal(await removeSharedLinkEvidence("active", "deleted", "mod"), null);
+    should.equal(await separateAccounts("active", "missing", "mod"), null);
+    should.equal(await separateAccounts("active", "deleted", "mod"), null);
     (await models.AccountUnlink.countDocuments({ members: "active" })).should.equal(0);
   });
 

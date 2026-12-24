@@ -14,6 +14,7 @@ const {
 } = require("../modules/userEligibility");
 const { sendFlaggedUserDiscordAlert } = require("./report");
 const { normalizeFingerprint, checkFingerprintBan } = require("../modules/fingerprintBan");
+const { getUnlinkedAccountIds } = require("../modules/accountUnlink");
 const { prepareFingerprint, recordFromPrepared, storeFingerprintRecord } = require("../modules/fingerprintRecords");
 const { recordLoginFingerprint } = require("../modules/fingerprintLogin");
 const { recordUserEvidence } = require("../modules/userEvidence");
@@ -939,6 +940,12 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
 
     if (!user && !bannedUser && !deletedUser) {
       //Create new account (5) (6)
+      // An authenticated guest upgrading in place keeps its pair exceptions.
+      // Anonymous signups have no account identity and therefore no exemption.
+      const unlinkedAccountIds = await getUnlinkedAccountIds(sessionGuest?.id);
+      const evidenceAccountFilter = unlinkedAccountIds.length
+        ? { id: { $nin: unlinkedAccountIds } }
+        : {};
       // Recheck each hop separately so an armored network cannot exempt a
       // banned address used at the other step.
       const signupSharesArmor = (address) => sharesSignupEvidenceWithArmor({
@@ -950,7 +957,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
         diagnostic: pending?.diagnostic, ip,
       });
       for (const address of ips) {
-        if (!(await models.User.exists({ ip: address, banned: true }))) continue;
+        if (!(await models.User.exists({ ip: address, banned: true, ...evidenceAccountFilter }))) continue;
         if (!(await signupSharesArmor(address))) {
           checks.ip = "match";
           await recordSignup("blocked-ip", fingerprintMatch);
@@ -966,7 +973,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
         throw { emailAliasInUse: true };
       }
 
-      var fingerprintBan = fingerprintMatch ? await checkFingerprintBan(fingerprintMatch, restrictDigest) : null;
+      var fingerprintBan = fingerprintMatch ? await checkFingerprintBan(fingerprintMatch, restrictDigest, sessionGuest?.id) : null;
       checks.fingerprint = fingerprintBan || (fingerprintMatch ? "no-match" : "not-run");
       if (fingerprintBan && (await signupSharesArmor(ip))) {
         checks.fingerprintExempt = true;
@@ -1112,6 +1119,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       var flaggedSameIP = await models.User.find({
         ip: { $in: ips },
         flagged: true,
+        ...evidenceAccountFilter,
       }).select("_id");
       if (!suspicious) {
         suspicious = flaggedSameIP.length > 0;

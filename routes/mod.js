@@ -17,7 +17,7 @@ const {
   clearAllLinkEvidence,
   addAccountLink,
   removeAccountLink,
-  removeSharedLinkEvidence,
+  separateAccounts,
   recordAccountUnlink,
 } = require("../modules/accountLinkage");
 const redis = require("../modules/redis");
@@ -2622,9 +2622,8 @@ router.post("/guestSignups", async (req, res) => {
   }
 });
 
-// Permanently unlinks two accounts: removes shared stored login IP/device
-// evidence and records a permanent separation so future shared evidence cannot
-// link them again (Link Accounts reverses it).
+// Permanently separates a pair without deleting IP/device evidence or diagnostic
+// history. Future shared evidence cannot link them again (Link Accounts reverses it).
 router.post("/unlinkAccounts", async (req, res) => {
   res.setHeader("Content-Type", "application/json");
   try {
@@ -2652,28 +2651,27 @@ router.post("/unlinkAccounts", async (req, res) => {
       id: { $in: [userId1, userId2] },
       deleted: false,
     });
-    // Soft deletion must not strand a manual pair. Only clear login
-    // evidence when both accounts are still active.
-    const evidence = users === 2
-      ? await removeSharedLinkEvidence(userId1, userId2, modId)
+    // Soft deletion must not strand a manual pair.
+    const separated = users === 2
+      ? await separateAccounts(userId1, userId2, modId)
       : null;
     const unlinked = await removeAccountLink(userId1, userId2);
-    if (!evidence && !unlinked) {
+    if (!separated && !unlinked) {
       res.status(404);
       res.send("One or both users do not exist.");
       return;
     }
-    // Even when evidence clearing is skipped (one side soft-deleted), a
+    // Even when one side is soft-deleted, a
     // successful manual unlink must stay permanent once the account returns.
     await recordAccountUnlink(userId1, userId2, modId);
-    const removed = evidence || { ips: [], fingerprintCount: 0 };
 
     await routeUtils.createModAction(modId, "Unlink Accounts", [userId1, userId2]);
     res.send({
-      removedIpCount: removed.ips.length,
-      removedFingerprintCount: removed.fingerprintCount,
-      // Cached clients can show the result without receiving login identifiers.
-      message: `Removed ${removed.ips.length} shared IP address(es) and ${removed.fingerprintCount} shared device-link record(s) from both users${unlinked ? ", and the manual account link" : ""}. These accounts will not be linked again by future shared logins.`,
+      // Retain zero counts for cached clients; unlinking never removes evidence.
+      removedIpCount: 0,
+      removedFingerprintCount: 0,
+      evidencePreserved: true,
+      message: "Accounts separated. IP addresses, device fingerprints, and diagnostic history were preserved. These accounts will not be treated as each other's alts unless staff link them again.",
     });
   } catch (e) {
     logger.error(e);

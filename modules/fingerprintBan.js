@@ -1,4 +1,5 @@
 const models = require("../db/models");
+const { getUnlinkedAccountIds } = require("./accountUnlink");
 
 function normalizeFingerprint(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
@@ -28,11 +29,15 @@ function classifyFingerprintMatch(records, fp, restrictDigest) {
   return restrictMatch ? "restrict" : null;
 }
 
-async function checkFingerprintBan(fp, restrictDigest) {
+async function checkFingerprintBan(fp, restrictDigest, userId) {
   const digest = validRestrictDigest(restrictDigest) ? restrictDigest : null;
   const clauses = [{ fingerprints: { $elemMatch: { platform: fp.platform, stable: fp.stable } } }];
   if (digest) clauses.push({ fingerprints: { $elemMatch: { platform: fp.platform, restrictDigest: digest } } });
-  const users = await models.User.find({ $or: clauses })
+  const excludedIds = await getUnlinkedAccountIds(userId);
+  const users = await models.User.find({
+    $or: clauses,
+    ...(excludedIds.length ? { id: { $nin: excludedIds } } : {}),
+  })
     .select("id banned fingerprints").lean();
 
   const siteRecords = users.filter((user) => user.banned).flatMap((user) => user.fingerprints);

@@ -39,6 +39,7 @@ const { KudosVote, isWinLossResult, pickBotVote } = require("./Kudos");
 const dbStats = require("../../db/stats");
 const { isTestBotPlayer } = require("./botPlayers");
 const { isArmored = () => false } = require("../../modules/plotArmor");
+const { getUnlinkedAccountIds } = require("../../modules/accountUnlink");
 const kicksReminder = require("./kicksReminder");
 const devControls = require("./devControls");
 const gameEventLog = require("../../modules/gameEventLog");
@@ -848,12 +849,14 @@ module.exports = class Game {
   // as the tester's own account on one network.
   async hasConflictingSeat(user) {
     if (!user) return false;
+    const unlinkedIds = new Set(await getUnlinkedAccountIds(user.id));
     const seated = this.players.filter(
       (p) =>
         p &&
         !p.left &&
         !p.isBot &&
-        !isArmored(p.userId || (p.user && p.user.id))
+        !isArmored(p.userId || (p.user && p.user.id)) &&
+        !unlinkedIds.has(this.seatAccountId(p))
     );
     if (!seated.length) return false;
     const stored = await this.loadStoredEvidence([
@@ -886,8 +889,10 @@ module.exports = class Game {
       return { allowed: true };
     }
     if (!user || !user.id) return { allowed: true };
+    const unlinkedIds = new Set(await getUnlinkedAccountIds(user.id));
     const seated = this.players.filter(
-      (p) => p && !p.left && !p.isBot && p !== excludePlayer
+      (p) => p && !p.left && !p.isBot && p !== excludePlayer &&
+        !unlinkedIds.has(this.seatAccountId(p))
     );
     if (!user.guest) {
       // Plot-Armored dev/QA accounts may join beside test guests on the same

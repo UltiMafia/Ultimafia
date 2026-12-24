@@ -18,6 +18,7 @@ function loadGame(overrides = {}) {
     {
       "../../modules/logging": () => ({ error() {}, warn() {}, info() {} }),
       "../../modules/redis": { async joinGame() {}, async leaveGame() {} },
+      "../../modules/accountUnlink": { async getUnlinkedAccountIds() { return []; } },
       "./Player": function () { return { init() {}, send() {} }; },
       "../../modules/heartRefund": require("../modules/heartRefund"),
       "./botPlayers": { isTestBotPlayer: () => false },
@@ -53,7 +54,7 @@ function loadGame(overrides = {}) {
   return loadModule("Games/core/Game.js", deps);
 }
 
-function loadGameWithHistory(history) {
+function loadGameWithHistory(history, overrides = {}) {
   return loadGame({
     "../../db/models": {
       User: {
@@ -86,6 +87,7 @@ function loadGameWithHistory(history) {
       },
       LeavePenalty: { findOne() { return { select: async () => null }; } },
     },
+    ...overrides,
   });
 }
 
@@ -496,6 +498,35 @@ describe("Guest seat priority", function () {
     const result = await game.guestSeatPriority(joining, false);
     expect(result.allowed).to.equal(true);
     expect(game.demoted).to.deep.equal([guestSeat]);
+  });
+
+  it("honors a separated pair for guest seats without exempting third accounts", async function () {
+    const HistoryGame = loadGameWithHistory({
+      guest: { id: "guest", ip: ["9.9.9.9"], fingerprints: [] },
+      account: { id: "account", ip: ["9.9.9.9"], fingerprints: [] },
+      third: { id: "third", ip: ["9.9.9.9"], fingerprints: [] },
+    }, {
+      "../../modules/accountUnlink": {
+        async getUnlinkedAccountIds(id) {
+          return id === "guest" ? ["account"] : id === "account" ? ["guest"] : [];
+        },
+      },
+    });
+    const account = player({ id: "a", connectionAccountId: "account", connectionIp: "9.9.9.9" });
+    const game = makeGame(HistoryGame, { players: [account] });
+    const guest = { id: "guest", guest: true, ip: "8.8.8.8" };
+    expect((await game.guestSeatPriority(guest, false)).allowed).to.equal(true);
+    expect(await game.hasConflictingSeat(guest)).to.equal(false);
+    game.players.push(player({ id: "c", connectionAccountId: "third", connectionIp: "7.7.7.7" }));
+    expect((await game.guestSeatPriority(guest, false)).allowed).to.equal(false);
+    expect(await game.hasConflictingSeat(guest)).to.equal(true);
+
+    const guestSeat = player({ id: "g", connectionAccountId: "guest", isGuestAccount: true, connectionIp: "9.9.9.9" });
+    const reverse = makeGame(HistoryGame, { players: [guestSeat] });
+    expect((await reverse.guestSeatPriority({ id: "account", ip: "9.9.9.9" }, false)).allowed).to.equal(true);
+    expect(reverse.demoted).to.deep.equal([]);
+    expect((await reverse.guestSeatPriority({ id: "third", ip: "9.9.9.9" }, false)).allowed).to.equal(true);
+    expect(reverse.demoted).to.deep.equal([guestSeat]);
   });
 
   it("still ignores real-vs-real matches from stored evidence", async function () {
