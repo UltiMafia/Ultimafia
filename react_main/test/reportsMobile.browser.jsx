@@ -25,6 +25,11 @@ const reports = [
     rule: "Harassment and personal attacks", assignees: ["staff1", "staff2"],
     assigneeInfo: [{ id: "staff1", name: "LongStaffMemberName", avatar: false }, { id: "staff2", name: "OtherStaff", avatar: false }],
     createdAt: Date.now() - 3600000,
+    history: [
+      { status: "open", changedBy: "reporter1", timestamp: Date.now() - 3600000 * 1008, action: "created", note: "Report created" },
+      { status: "in-progress", changedBy: "staff1", timestamp: Date.now() - 3600000 * 1000, action: "assignment" },
+      { status: "in-progress", changedBy: "staff1", changedByName: "LongStaffMemberName", timestamp: Date.now() - 3600000 * 999, action: "status_change", note: "Investigating game logs" },
+    ],
   },
   {
     id: "report-2", status: "open", reportedUserId: "reported2",

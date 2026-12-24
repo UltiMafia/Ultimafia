@@ -3712,6 +3712,28 @@ router.get("/reports/:id", async (req, res) => {
           }
         }
       }
+      // Populate display names for history actors using already-fetched info first
+      if (Array.isArray(report.history) && report.history.length > 0) {
+        const userNameById = new Map();
+        if (report.reportedUserId && report.reportedUserName) {
+          userNameById.set(report.reportedUserId, report.reportedUserName);
+        }
+        for (const r of report.reporterInfo || []) {
+          if (r?.id && r?.name) userNameById.set(r.id, r.name);
+        }
+        for (const a of report.assigneeInfo || []) {
+          if (a?.id && a?.name) userNameById.set(a.id, a.name);
+        }
+        for (const entry of report.history) {
+          const actorId = entry?.changedBy;
+          if (!actorId) continue;
+          if (!userNameById.has(actorId)) {
+            const actorInfo = await getBasicUserInfo(actorId);
+            userNameById.set(actorId, actorInfo?.name || actorId);
+          }
+          entry.changedByName = userNameById.get(actorId);
+        }
+      }
     } catch (e) {
       logger.warn(`Error populating user info for report ${report.id}:`, e);
     }

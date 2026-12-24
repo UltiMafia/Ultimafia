@@ -84,6 +84,25 @@ const baseline = process.env.BASELINE === "1";
           await page.waitForURL("**/policy/moderation/reports/report-1234567890");
           assert.ok((await page.evaluate(() => window.__reportsFixture.requests)).includes("/api/mod/reports/report-1234567890"));
           await page.getByText("Report #report-1234567890", { exact: true }).waitFor();
+          const historyCard = page.locator('[data-testid="report-history"]');
+          await historyCard.waitFor();
+          for (const label of ["Status changed", "Assigned", "Created", "Investigating game logs", "Report created"]) {
+            assert.equal(await historyCard.getByText(label, { exact: true }).isVisible(), true, label);
+          }
+          assert.equal(await historyCard.getByText("status_change", { exact: false }).count(), 0);
+          assert.equal(await historyCard.getByRole("link", { name: "LongStaffMemberName" }).first().getAttribute("href"), "/user/staff1");
+          const historyOverflow = await historyCard.evaluate((el) => {
+            const frame = el.getBoundingClientRect();
+            return [...el.querySelectorAll("a,span,p,div")].filter((node) => {
+              const rect = node.getBoundingClientRect();
+              return rect.width && rect.right > frame.right + 1;
+            }).map((node) => node.textContent);
+          });
+          assert.deepEqual(historyOverflow, []);
+          if (screenshots) {
+            await historyCard.scrollIntoViewIfNeeded();
+            await historyCard.screenshot({ path: path.join(screenshots, `history-${palette}-${width}.png`) });
+          }
           await page.locator(".verdict-item").first().waitFor();
           await page.locator(".verdict-item").first().click();
           const dialog = page.getByRole("dialog");
