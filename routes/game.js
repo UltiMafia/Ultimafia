@@ -785,10 +785,23 @@ async function connectGameRoute(req, res) {
     // Record the game-join IP and device fingerprint for alt detection, and
     // attach them to the auth token so the game worker can apply the
     // guest-vs-account seat priority rule.
-    const joinFingerprintRaw = parseFingerprintParam(
-      req.body?.fingerprint ?? req.query.fingerprint
-    );
+    const rawJoinFingerprint =
+      req.body?.fingerprint ?? req.query.fingerprint;
+    const joinFingerprintRaw = parseFingerprintParam(rawJoinFingerprint);
     const joinPrepared = prepareFingerprint(joinFingerprintRaw);
+    if (isGuest && !joinPrepared) {
+      const missing =
+        rawJoinFingerprint == null || rawJoinFingerprint === "";
+      await recordUserEvidence(userId, {
+        source: "game",
+        ip,
+        outcome: "blocked-fingerprint",
+        checks: { fingerprint: missing ? "absent" : "invalid" },
+      }).catch(() => null);
+      res.status(400);
+      res.send("Could not verify this device. Refresh the page and try again.");
+      return;
+    }
     const joinFingerprint = joinPrepared?.fingerprint || normalizeFingerprint(joinFingerprintRaw);
     const joinRestrictDigest = joinPrepared?.restrictDigest || null;
     await recordUserEvidence(userId, {

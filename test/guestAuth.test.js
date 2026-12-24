@@ -240,6 +240,27 @@ describe("Guest sessions and conversion", function () {
     assert.equal(diagnostic.ip, "198.51.100.40");
   });
 
+  it("rejects guest creation without a valid fingerprint", async function () {
+    for (const body of [{}, { fingerprint: null }, { fingerprint: {} }]) {
+      const req = makeReq({ body, ip: "198.51.100.41" });
+      const res = makeRes();
+      await guestHandler(req, res);
+      assert.equal(res.statusCode, 400);
+      assert.match(res.body, /Could not verify this device/);
+      assert.equal(req.session.user, undefined);
+    }
+    assert.equal(await models.User.countDocuments({}), 0);
+    const rows = await models.FingerprintDiagnostic.find({
+      source: "guest",
+      outcome: "blocked-fingerprint",
+    }).select("+checks").lean();
+    assert.equal(rows.length, 3);
+    assert.deepEqual(
+      rows.map((row) => row.checks.fingerprint).sort(),
+      ["absent", "absent", "invalid"]
+    );
+  });
+
   it("stores the restrict digest when a guest supplies a verified component snapshot", async function () {
     const raw = componentFingerprint();
     const { res } = await createGuest({ fingerprint: raw });

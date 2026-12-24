@@ -316,6 +316,16 @@ router.post("/guest", async function (req, res) {
         return;
       }
 
+      if (!preparedFingerprint) {
+        const missing = rawFingerprint == null || rawFingerprint === "";
+        await recordGuest("blocked-fingerprint", {
+          fingerprint: missing ? "absent" : "invalid",
+        });
+        res.status(400);
+        res.send("Could not verify this device. Refresh the page and try again.");
+        return;
+      }
+
       if (isBlockedIP(ip)) {
         await recordGuest("blocked-ip", { blockedRange: "match" });
         res.status(403);
@@ -378,7 +388,7 @@ router.post("/guest", async function (req, res) {
             lastActive: Date.now(),
             tutorialCompleted: false,
             ip: ip ? [ip] : [],
-            fingerprints: preparedFingerprint ? [preparedFingerprint.record] : [],
+            fingerprints: [preparedFingerprint.record],
           });
           await candidate.save();
           user = candidate;

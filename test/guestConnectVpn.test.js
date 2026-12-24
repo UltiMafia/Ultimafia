@@ -2,7 +2,16 @@ const { expect } = require("chai");
 const constants = require("../data/constants");
 const { loadModule } = require("./helpers/vmModuleLoader");
 
-function loadConnectHandler(policy, { account, game, currentGameId = null }) {
+function loadConnectHandler(
+  policy,
+  {
+    account,
+    game,
+    currentGameId = null,
+    blockedWithAnyone = true,
+    preparedFingerprint = null,
+  } = {}
+) {
   const handlers = {};
   const router = {
     get(path, ...stack) {
@@ -15,25 +24,10 @@ function loadConnectHandler(policy, { account, game, currentGameId = null }) {
       handlers[`DELETE ${path}`] = stack[stack.length - 1];
     },
   };
-  const state = { reachedBlocks: false };
+  const state = { reachedBlocks: false, evidence: [] };
   const deps = {
     express: { Router: () => router },
     "../data/constants": constants,
-    "../db/models": {
-      User: {
-        findOne() {
-          return {
-            select() {
-              return {
-                async lean() {
-                  return account;
-                },
-              };
-            },
-          };
-        },
-      },
-    },
     "./utils": {
       async verifyLoggedIn() {
         return account.id;
@@ -57,14 +51,40 @@ function loadConnectHandler(policy, { account, game, currentGameId = null }) {
     "../modules/blocks": {
       async gameBlockedWithAny() {
         state.reachedBlocks = true;
-        return true;
+        return blockedWithAnyone;
       },
     },
     "../modules/guestPolicy": policy,
     "../modules/blockedIpRange": { isBlockedIP: () => false },
     "../modules/fingerprintBan": { normalizeFingerprint: (v) => v },
-    "../modules/fingerprintRecords": { prepareFingerprint: () => null },
-    "../modules/userEvidence": { async recordUserEvidence() {} },
+    "../modules/fingerprintRecords": {
+      prepareFingerprint: () => preparedFingerprint,
+    },
+    "../modules/userEvidence": {
+      async recordUserEvidence(userId, options) {
+        state.evidence.push({ userId, options });
+      },
+    },
+    "../db/models": {
+      User: {
+        findOne() {
+          return {
+            select() {
+              return {
+                async lean() {
+                  return account;
+                },
+              };
+            },
+          };
+        },
+      },
+      LeavePenalty: {
+        findOne() {
+          return { select: async () => null };
+        },
+      },
+    },
     "../lib/errors": {
       notFound(res, msg) {
         res.status(404).send(msg);
@@ -240,6 +260,37 @@ describe("Guest connect VPN gate", function () {
     await vpnSpectator.handler(vpnReq, vpnRes);
     expect(vpnRes.statusCode).to.equal(403);
     expect(vpnRes.body).to.match(/VPN or proxy/);
+  });
+
+  it("refuses guests when the join supplies no valid fingerprint", async function () {
+    const policy = makePolicy(async () => ({
+      source: "local",
+      isVpnOrHosting: false,
+    }));
+    const missing = loadConnectHandler(policy, {
+      account: guestAccount,
+      game: openGame,
+      blockedWithAnyone: false,
+    });
+    const missingRes = makeRes();
+    await missing.handler(makeReq("209.6.96.65"), missingRes);
+    expect(missingRes.statusCode).to.equal(400);
+    expect(missingRes.body).to.match(/Could not verify this device/);
+    expect(missing.state.evidence).to.have.length(1);
+    expect(missing.state.evidence[0].options.outcome).to.equal("blocked-fingerprint");
+    expect(missing.state.evidence[0].options.checks.fingerprint).to.equal("absent");
+
+    const invalid = loadConnectHandler(policy, {
+      account: guestAccount,
+      game: openGame,
+      blockedWithAnyone: false,
+    });
+    const invalidReq = makeReq("209.6.96.65");
+    invalidReq.query = { fingerprint: "not-json" };
+    const invalidRes = makeRes();
+    await invalid.handler(invalidReq, invalidRes);
+    expect(invalidRes.statusCode).to.equal(400);
+    expect(invalid.state.evidence[0].options.checks.fingerprint).to.equal("invalid");
   });
 
   it("does not apply the guest gate to real accounts", async function () {
