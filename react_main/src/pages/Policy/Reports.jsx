@@ -6,8 +6,6 @@ import {
   Autocomplete,
   Box,
   Button,
-  Card,
-  CardContent,
   Chip,
   FormControl,
   InputLabel,
@@ -160,6 +158,11 @@ export default function Reports({ basePath = "/policy" }) {
     setShowDetail(true);
   };
 
+  const handleMobileRowClick = (e, report) => {
+    if (e.target.closest("a, button")) return;
+    handleReportClick(report);
+  };
+
   const handleBackToList = () => {
     navigate(`${basePath}/reports`);
     setShowDetail(false);
@@ -245,49 +248,96 @@ export default function Reports({ basePath = "/policy" }) {
       </Box>
 
       {isMobile ? (
-        <Stack spacing={1}>
+        <Box sx={{ borderTop: 1, borderColor: "divider" }}>
           {reports.length === 0 ? (
             <Typography sx={{ py: 2, textAlign: "center" }}>No reports found</Typography>
           ) : reports.map((report) => (
-            <Card key={report.id} variant="outlined" data-report-id={report.id}>
-              <CardContent sx={{
-                "&:last-child": { pb: 2 },
-                "& .name-with-avatar": { minWidth: 0, maxWidth: "100%", whiteSpace: "normal", overflowWrap: "anywhere" },
+            <Box
+              key={report.id}
+              data-report-id={report.id}
+              onClick={(e) => handleMobileRowClick(e, report)}
+              sx={{
+                py: 1.25,
+                borderBottom: 1,
+                borderColor: "divider",
+                cursor: "pointer",
+                "@media (hover: hover)": { "&:hover": { bgcolor: "action.hover" } },
+                "& .name-with-avatar": {
+                  minWidth: 0,
+                  maxWidth: "100%",
+                  whiteSpace: "normal",
+                  overflowWrap: "anywhere",
+                },
                 "& .name-with-avatar .user-name": { minWidth: 0, overflowWrap: "anywhere" },
-              }}>
-                <Stack spacing={1.5}>
-                  <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between">
-                    <Typography variant="body2" sx={{ fontFamily: "monospace", minWidth: 0, overflowWrap: "anywhere" }}>
-                      {report.id}
-                    </Typography>
-                    <Chip label={report.status} color={getStatusColor(report.status)} size="small" />
-                  </Stack>
-                  <ReportField label="Reported user">
-                    <NameWithAvatar small id={report.reportedUserId} name={report.reportedUserName || report.reportedUserId} avatar={report.reportedUserAvatar} guest={report.reportedUserGuest === true} />
-                  </ReportField>
-                  <ReportField label={report.reporterInfo?.length > 1 ? "Reporters" : "Reporter"}>
-                    <Reporters report={report} small />
-                  </ReportField>
-                  <ReportField label="Rule">
-                    <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>{report.rule}</Typography>
-                  </ReportField>
-                  <ReportField label="Assignees">
-                    <ReportAssignees report={report} small />
-                  </ReportField>
+              }}
+            >
+              <Box
+                sx={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 1,
+                  mb: 0.75,
+                }}
+              >
+                <Box
+                  sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    columnGap: 0.75,
+                    rowGap: 0.25,
+                    minWidth: 0,
+                  }}
+                >
+                  <Chip label={report.status} color={getStatusColor(report.status)} size="small" />
+                  <Typography variant="body2" sx={{ fontFamily: "monospace", minWidth: 0, overflowWrap: "anywhere" }}>
+                    {report.id}
+                  </Typography>
                   {report.createdAt && (
-                    <ReportField label="Created">
-                      <Typography variant="body2"><Time millisec={Date.now() - report.createdAt} suffix=" ago" /></Typography>
-                    </ReportField>
+                    <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
+                      <Time millisec={Date.now() - report.createdAt} abbreviate suffix=" ago" />
+                    </Typography>
                   )}
-                  <Button variant="text" size="small" sx={{ alignSelf: "flex-start" }}
-                    aria-label={`View report ${report.id}`} onClick={() => handleReportClick(report)}>
-                    View report
-                  </Button>
-                </Stack>
-              </CardContent>
-            </Card>
+                </Box>
+                <Button
+                  variant="text"
+                  size="small"
+                  sx={{ flexShrink: 0, minWidth: 0, px: 0.75, py: 0.25 }}
+                  aria-label={`View report ${report.id}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleReportClick(report);
+                  }}
+                >
+                  View
+                </Button>
+              </Box>
+              <Box
+                sx={{
+                  display: "grid",
+                  gridTemplateColumns: "max-content minmax(0, 1fr)",
+                  columnGap: 1,
+                  rowGap: 0.5,
+                  alignItems: "start",
+                }}
+              >
+                <ReportField label="Reported" avatar>
+                  <NameWithAvatar small id={report.reportedUserId} name={report.reportedUserName || report.reportedUserId} avatar={report.reportedUserAvatar} guest={report.reportedUserGuest === true} />
+                </ReportField>
+                <ReportField label={report.reporterInfo?.length > 1 ? "Reporters" : "Reporter"} avatar>
+                  <Reporters report={report} small />
+                </ReportField>
+                <ReportField label="Rule">
+                  <Typography variant="body2" sx={{ overflowWrap: "anywhere", lineHeight: "20px" }}>{report.rule}</Typography>
+                </ReportField>
+                <ReportField label="Assignees" avatar={!!report.assignees?.length}>
+                  <ReportAssignees report={report} small />
+                </ReportField>
+              </Box>
+            </Box>
           ))}
-        </Stack>
+        </Box>
       ) : (
       <TableContainer component={Paper}>
         <Table>
@@ -376,19 +426,28 @@ export default function Reports({ basePath = "/policy" }) {
   );
 }
 
-function ReportField({ label, children }) {
+function ReportField({ label, avatar = false, children }) {
   return (
-    <Box sx={{ minWidth: 0 }}>
-      <Typography variant="caption" color="text.secondary" component="div">{label}</Typography>
-      {children}
-    </Box>
+    <>
+      <Typography variant="caption" color="text.secondary" sx={{ lineHeight: "20px", pt: avatar ? "2px" : 0 }}>
+        {label}
+      </Typography>
+      <Box sx={{ minWidth: 0 }}>{children}</Box>
+    </>
   );
 }
 
 function Reporters({ report, small = false }) {
   if (report.reporterInfo?.length > 1) {
     return (
-      <Stack direction={small ? "column" : "row"} spacing={0.5} flexWrap="wrap" alignItems={small ? "flex-start" : "center"}>
+      <Stack
+        direction="row"
+        useFlexGap
+        flexWrap="wrap"
+        columnGap={small ? 1.25 : 0.5}
+        rowGap={0.5}
+        alignItems="center"
+      >
         {report.reporterInfo.slice(0, 2).map((r) => (
           <NameWithAvatar key={r.id} id={r.id} name={r.name || r.id} avatar={r.avatar} guest={r.guest === true} small={small} />
         ))}
@@ -403,9 +462,16 @@ function Reporters({ report, small = false }) {
 
 function ReportAssignees({ report, small = false }) {
   if (!report.assignees?.length)
-    return <Typography variant="body2" color="textSecondary">Unassigned</Typography>;
+    return <Typography variant="body2" color="textSecondary" sx={{ lineHeight: "20px" }}>Unassigned</Typography>;
   return (
-    <Stack direction={small ? "column" : "row"} spacing={0.5} flexWrap="wrap">
+    <Stack
+      direction="row"
+      useFlexGap
+      flexWrap="wrap"
+      columnGap={small ? 1.25 : 0.5}
+      rowGap={0.5}
+      alignItems="center"
+    >
       {(report.assigneeInfo || report.assignees).slice(0, 3).map((assignee) => {
         const id = typeof assignee === "string" ? assignee : assignee.id;
         return <NameWithAvatar key={id} id={id} name={typeof assignee === "string" ? assignee : assignee.name || id}
