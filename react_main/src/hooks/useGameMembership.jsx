@@ -29,7 +29,10 @@ export function useGameMembership(socket, gameId, enabled = true) {
           refreshHearts();
         }
       };
-      scoped.on("winners", clearMatching);
+      scoped.on("winners", () => {
+        clearMatching();
+        if (enabledRef.current) refreshGameMembership();
+      });
       scoped.on("finished", clearMatching);
       scoped.on("left", clearMatching);
     });

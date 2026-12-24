@@ -121,6 +121,7 @@ function fixture({ points, goldHearts = 4, openPhaseEndedAt = null } = {}) {
     "../modules/gameLoadBalancer": {
       leaveGame: async (userId, gameId) => {
         state.left.push({ userId, gameId });
+        if (state.leaveError) throw state.leaveError;
         if (state.gameId === gameId) state.gameId = null;
         state.onLeave?.();
         await state.finishLeaving;
@@ -220,17 +221,12 @@ describe("Competitive fortune gate over HTTP", function () {
     });
   }
 
-  it("joining another game releases postgame and waits for cleanup before issuing a token", async function () {
+  it("issuing a player token preserves postgame until the worker accepts a seat", async function () {
     const fixtureState = fixture({ points: 800 });
     const { state, redis } = fixtureState;
     state.games.set("old", { gameState: "Postgame" });
     state.games.set("next", { type: "Mafia", port: 3010, settings: {} });
     state.gameId = "old";
-    let leaveStarted;
-    const started = new Promise(resolve => { leaveStarted = resolve; });
-    let finishLeaving;
-    state.finishLeaving = new Promise(resolve => { finishLeaving = resolve; });
-    state.onLeave = leaveStarted;
     let tokens = 0;
     redis.createAuthToken = async (userId, evidence) => {
       assert.equal(evidence.gameId, "next");
@@ -239,27 +235,57 @@ describe("Competitive fortune gate over HTTP", function () {
       return "token";
     };
     const url = await listen(fixtureState);
-    const first = fetch(`${url}/next/connect`, { method: "POST", signal: AbortSignal.timeout(5000) });
-    await started;
-    const second = fetch(`${url}/next/connect`, { method: "POST", signal: AbortSignal.timeout(5000) });
-    const manual = fetch(`${url}/leave`, {
+    const response = await fetch(`${url}/next/connect`, { method: "POST", signal: AbortSignal.timeout(5000) });
+    assert.equal(response.status, 200);
+    assert.equal(tokens, 1);
+    assert.equal(state.gameId, "old");
+    assert.deepEqual(state.left, []);
+  });
+
+  it("keeps a live seat if the worker does not acknowledge a leave", async function () {
+    const request = fixture({});
+    request.state.gameId = "playing";
+    request.state.games.set("playing", { gameState: "Day" });
+    request.state.leaveError = new Error("Timeout leaving game on game server");
+    const url = await listen(request);
+    const result = await fetch(`${url}/leave`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ gameId: "playing" }),
+    });
+    assert.equal(result.status, 500);
+    assert.equal(request.state.gameId, "playing");
+  });
+
+  it("two manual leaves share cleanup and do not release another seat", async function () {
+    const fixtureState = fixture({});
+    const { state } = fixtureState;
+    state.gameId = "old";
+    const started = new Promise(resolve => { state.onLeave = resolve; });
+    let finishLeaving;
+    state.finishLeaving = new Promise(resolve => { finishLeaving = resolve; });
+    const url = await listen(fixtureState);
+    const leave = () => fetch(`${url}/leave`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ gameId: "old" }),
       signal: AbortSignal.timeout(5000),
     });
+    const first = leave();
+    await started;
+    const second = leave();
     try {
-      while (state.authCalls < 3) await new Promise(setImmediate);
+      while (state.authCalls < 2) await new Promise(setImmediate);
       await new Promise(setImmediate);
-      assert.equal(tokens, 0);
       assert.deepEqual(state.left, [{ userId: "host", gameId: "old" }]);
+      state.gameId = "new";
     } finally {
       finishLeaving();
     }
-    const responses = await Promise.all([first, second, manual]);
-    assert.deepEqual(responses.map(response => response.status), [200, 200, 200]);
+    const responses = await Promise.all([first, second]);
+    assert.deepEqual(responses.map(response => response.status), [200, 200]);
     assert.equal(state.left.length, 1);
-    assert.equal(tokens, 2);
+    assert.equal(state.gameId, "new");
   });
 
   it("reconnecting to postgame or looking up another game as a spectator does not leave it", async function () {
@@ -292,7 +318,7 @@ describe("Competitive fortune gate over HTTP", function () {
     assert.deepEqual(state.left, []);
   });
 
-  it("hosting still refuses an unfinished match but releases a finished one", async function () {
+  it("hosting refuses an unfinished match and leaves postgame transfer to the worker", async function () {
     const fixtureState = fixture({ points: 1000 });
     const { state } = fixtureState;
     state.gameId = "old";
@@ -304,7 +330,7 @@ describe("Competitive fortune gate over HTTP", function () {
     oldGame.gameState = "Postgame";
     const hosted = await host(url, body);
     assert.equal(hosted.status, 200, hosted.text);
-    assert.deepEqual(state.left, [{ userId: "host", gameId: "old" }]);
+    assert.deepEqual(state.left, []);
     assert.equal(state.created.length, 1);
   });
 

@@ -185,6 +185,7 @@ describe("Games/SecretDictator engine", function () {
 
     game.finished.should.be.true;
     dictator.alive.should.be.false;
+    await waitFor(() => game.history.states[-2]?.winners);
     game.history.states[-2].winners.groups.should.include("Liberals");
   });
 
@@ -197,6 +198,7 @@ describe("Games/SecretDictator engine", function () {
         steps += 1;
       }
       game.finished.should.be.true;
+      await waitFor(() => game.history.states[-2]?.winners);
       const winners = game.history.states[-2].winners.groups;
       winners.length.should.equal(1);
       ["Liberals", "Fascists"].should.include(winners[0]);

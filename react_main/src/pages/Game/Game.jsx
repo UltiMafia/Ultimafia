@@ -689,8 +689,8 @@ export default function Game(props) {
     (options.spectating === true || options.spectating === "true") &&
     !tutorialGameRef.current;
 
-  // "Rehost?": leave this postgame lobby, then ask for a new lobby with the
-  // same settings. The server lets only the first click create it; anyone
+  // Keep postgame until the worker accepts the new seat. Only the first
+  // click creates the new lobby; anyone
   // whose click lands after that gets the existing lobby back and joins it.
   function onRehostClick() {
     if (rehostPending || review) return;
@@ -724,50 +724,41 @@ export default function Game(props) {
     }
 
     noLeaveRef.current = true;
-    if (socket.on) socket.send("leave");
+    const stateLengths = {};
+    for (const stateName in options.stateLengths)
+      stateLengths[stateName] = options.stateLengths[stateName] / 60000;
 
-    setTimeout(() => {
-      var stateLengths = {};
-
-      for (let stateName in options.stateLengths)
-        stateLengths[stateName] = options.stateLengths[stateName] / 60000;
-
-      axios
-        .post("/api/game/host", {
-          rehost: gameId,
-          gameType: gameType,
-          setup: setup.id,
-          lobby: options.lobby,
-          // A default "<host>'s lobby" name becomes the rehoster's default.
-          lobbyName:
-            options.lobbyNameCustom === false ? undefined : options.lobbyName,
-          private: options.private,
-          spectating: options.spectating,
-          // As the host set them, not as a leaver left them.
-          ranked: options.originalRanked ?? options.ranked,
-          competitive: options.originalCompetitive ?? options.competitive,
-          readyCheck: options.readyCheck,
-          noVeg: options.noVeg,
-          anonymousGame: options.anonymousGame,
-          anonymousDeckId: (options.anonymousDeck || [])
-            .map((deck) => deck.id)
-            .join(","),
-          stateLengths: stateLengths,
-          ...options.gameTypeOptions,
-        })
-        .then((res) => {
-          window.location.href = window.location.origin + `/game/${res.data}`;
-        })
-        .catch((e) => {
-          noLeaveRef.current = false;
-          setRehostPending(false);
-          if (isGuestLimitError(e)) {
-            setSignupRedirect(`/game/${gameId}`);
-          } else {
-            errorAlert(e);
-          }
-        });
-    }, 500);
+    axios
+      .post("/api/game/host", {
+        rehost: gameId,
+        gameType,
+        setup: setup.id,
+        lobby: options.lobby,
+        // A default "<host>'s lobby" name becomes the rehoster's default.
+        lobbyName: options.lobbyNameCustom === false ? undefined : options.lobbyName,
+        private: options.private,
+        spectating: options.spectating,
+        ranked: options.originalRanked ?? options.ranked,
+        competitive: options.originalCompetitive ?? options.competitive,
+        readyCheck: options.readyCheck,
+        noVeg: options.noVeg,
+        anonymousGame: options.anonymousGame,
+        anonymousDeckId: (options.anonymousDeck || []).map((deck) => deck.id).join(","),
+        stateLengths,
+        ...options.gameTypeOptions,
+      })
+      .then((res) => {
+        window.location.href = window.location.origin + `/game/${res.data}`;
+      })
+      .catch((e) => {
+        noLeaveRef.current = false;
+        setRehostPending(false);
+        if (isGuestLimitError(e)) {
+          setSignupRedirect(`/game/${gameId}`);
+        } else {
+          errorAlert(e);
+        }
+      });
   }
 
   function onJoinRehostClick() {
@@ -777,15 +768,7 @@ export default function Game(props) {
       return;
     }
 
-    // Same leave-then-navigate dance as the Rehost button: leave this
-    // postgame lobby first so the new game accepts the join.
-    noLeaveRef.current = true;
-    if (socket.on) socket.send("leave");
-
-    setTimeout(() => {
-      window.location.href =
-        window.location.origin + `/game/${rehostInvite.gameId}`;
-    }, 500);
+    window.location.href = window.location.origin + `/game/${rehostInvite.gameId}`;
   }
 
   function onLeaveGameClick() {

@@ -27,8 +27,32 @@ var games = {};
 var deprecated = false;
 var retiring = false;
 
+const postgameChannel = `postgameLeave:${process.env.REDIS_DB || 0}`;
+
+async function leavePreviousPostgame(gameId, userId) {
+  const game = games[gameId];
+  if (!game) {
+    await publisher.publishAsync(postgameChannel, JSON.stringify({ gameId, userId }));
+    return;
+  }
+  const player = game.findJoinedPlayer({ id: userId });
+  if (!game.finished || game.postgameOver || !player || player.left) return;
+  player.transferredSeat = true;
+  await game.userLeave(userId);
+}
+
 (async function () {
   try {
+    const subscriber = redis.client.duplicate();
+    subscriber.on("message", async (_, message) => {
+      try {
+        const { gameId, userId } = JSON.parse(message);
+        if (games[gameId]) await leavePreviousPostgame(gameId, userId);
+      } catch (error) {
+        logger.error(error);
+      }
+    });
+    subscriber.subscribe(postgameChannel);
     await redis.registerGameServer(port);
     await publisher.publish("gamePorts", port);
     await db.promise;
@@ -525,4 +549,4 @@ async function deprecationCheck() {
   }
 }
 
-module.exports = { games, deprecationCheck };
+module.exports = { games, deprecationCheck, leavePreviousPostgame };

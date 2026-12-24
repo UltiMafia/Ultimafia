@@ -128,22 +128,25 @@ test("pregame expiry awaits each removal while the player collection changes", a
 
 test("Redis leave removes membership and game restrictions with mocked MongoDB", async () => {
   const calls = [];
-  const leave = loadFunction("modules/redis.js", "leaveGame", "reserveGame", {
+  const globals = {
     client: {
       getAsync: async () => "gone",
-      delAsync: async (key) => calls.push(["del", key]),
-      sremAsync: async (key, id) => calls.push(["srem", key, id]),
+      evalAsync: async (_, count, pointer, roster, gameId, userId) => {
+        calls.push(["remove", pointer, roster, gameId, userId]);
+        return 1;
+      },
     },
     models: { Ban: { deleteMany: (query) => ({
-      exec: async () => calls.push(["unban", query.userId, query.type]),
+      exec: async () => calls.push(["unban", query.userId, query.type, ...query.gameId.$in]),
     }) } },
     cacheUserPermissions: async (id) => calls.push(["permissions", id]),
-  });
+  };
+  globals.removeGameBans = loadFunction("modules/redis.js", "removeGameBans", "joinGame", globals);
+  const leave = loadFunction("modules/redis.js", "leaveGame", "reserveGame", globals);
   await leave("stuck");
   assert.deepEqual(calls, [
-    ["del", "user:stuck:game"],
-    ["srem", "game:gone:players", "stuck"],
-    ["unban", "stuck", "gameAuto"],
+    ["remove", "user:stuck:game", "game:gone:players", "gone", "stuck"],
+    ["unban", "stuck", "gameAuto", "gone", null],
     ["permissions", "stuck"],
   ]);
 });

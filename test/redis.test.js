@@ -190,6 +190,21 @@ describe("Redis", function () {
   });
 
   describe("Game joining", function () {
+    it("allows only one concurrent claim and keeps the winner on its roster", async function () {
+      await db.promise;
+      await redis.client.flushdbAsync();
+      const ids = ["first", "second"];
+      for (const id of ids) await redis.createGame(id, { status: "Open", settings: {} });
+      const results = await Promise.all(ids.map(id => redis.joinGame("racing", id)));
+      results.filter(result => result === false).should.have.lengthOf(1);
+      const winner = await redis.inGame("racing");
+      winner.should.equal(ids[results.findIndex(result => result !== false)]);
+      for (const id of ids) {
+        const { players } = await redis.getGameInfo(id, true);
+        players.should.deep.equal(id === winner ? ["racing"] : []);
+      }
+    });
+
     it("should store and retrieve the players of a game", async function () {
       await db.promise;
       await redis.client.flushdbAsync();

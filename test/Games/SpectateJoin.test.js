@@ -6,6 +6,7 @@ const db = require("../../db/db");
 const redis = require("../../modules/redis");
 const shortid = require("shortid");
 const Game = require("../../Games/core/Game");
+const { games } = require("../../Games/games");
 const User = require("../../Games/core/User");
 const Socket = require("../../lib/sockets").TestSocket;
 const models = require("../../db/models");
@@ -94,6 +95,163 @@ describe("Games/SpectateJoin", function () {
     this.currentGame = game;
     return game;
   }
+
+  it("ignores a permission read that finishes after postgame cleared the ban", async function () {
+    const game = await openGame.call(this, { competitive: true });
+    const user = makeUser(null, "lateRead");
+    await seedUser(user);
+    await game.userJoin(user);
+    const find = models.Ban.find;
+    let resume;
+    const paused = new Promise(resolve => { resume = resolve; });
+    let captured;
+    const ready = new Promise(resolve => { captured = resolve; });
+    models.Ban.find = function (...args) {
+      const query = find.apply(this, args);
+      return { async select(fields) {
+        const result = await query.select(fields);
+        captured();
+        await paused;
+        return result;
+      } };
+    };
+    const pending = redis.cacheUserPermissions(user.id);
+    try {
+      await ready;
+      await redis.setGameState(game.id, "Postgame");
+    } finally {
+      models.Ban.find = find;
+      resume();
+    }
+    expect((await pending).perms.publicChat).not.to.be.ok;
+    expect((await redis.getUserPermissions(user.id)).perms.publicChat).to.equal(true);
+  });
+
+  it("blocks a retained spectator from taking a second seat or removing ranked restrictions", async function () {
+    const watching = await openGame.call(this);
+    const user = makeUser(null, "twoTabs");
+    await seedUser(user);
+    await watching.userJoin(user, { spectate: true });
+    const playing = await makeGame({ ranked: true });
+    try {
+      await playing.userJoin(makeUser(user.id, user.name));
+      await redis.setGameStatus(playing.id, "In Progress");
+      await redis.setGameState(playing.id, "Day");
+      await watching.takeSeat(watching.findSpectator(user));
+      expect(events(user.socket, "takeSeatFailed")[0].data).to.match(/leave your current game/);
+      expect(watching.findSpectator(user)).to.exist;
+      expect(watching.findJoinedPlayer(user)).to.equal(null);
+      expect(await redis.inGame(user.id)).to.equal(playing.id);
+      expect((await redis.getUserPermissions(user.id)).perms.publicChat).not.to.be.ok;
+    } finally {
+      playing.clearTimers();
+      await playing.cancel();
+    }
+  });
+
+  for (const viaSpectator of [false, true]) {
+    it(`transfers postgame membership only on a successful ${viaSpectator ? "takeSeat" : "player join"}`, async function () {
+      const next = await openGame.call(this, { ranked: true });
+      const old = await makeGame({ ranked: true });
+      games[old.id] = old;
+      try {
+        const user = makeUser(null, "returning");
+        await seedUser(user);
+        await models.Ban.create({
+          id: shortid.generate(), userId: user.id, permissions: ["editPost"], expires: 0, type: "manual",
+        });
+        await old.userJoin(makeUser(old.hostId, "other"));
+        await old.userJoin(user);
+        const player = old.findJoinedPlayer(user);
+        old.started = old.finished = true;
+        old.currentState = -2;
+        old.addStateToHistories("Postgame");
+        old.openPostgameMeeting();
+        await redis.setGameState(old.id, "Postgame");
+        const { perms } = await redis.getUserPermissions(user.id);
+        expect(perms.publicChat).to.equal(true);
+        expect(perms.postReply).to.equal(true);
+        expect(perms.editPost).not.to.be.ok;
+        expect(await redis.inGame(user.id)).to.equal(old.id);
+        const arriving = makeUser(user.id, user.name);
+        if (viaSpectator) {
+          await next.userJoin(arriving, { spectate: true });
+          expect(old.postgame.members[player.id]).to.exist;
+          await next.takeSeat(next.findSpectator(arriving));
+        } else {
+          await next.userJoin(arriving);
+        }
+        expect(next.findJoinedPlayer(arriving)).to.exist;
+        expect(await redis.inGame(user.id)).to.equal(next.id);
+        expect(old.postgame.members[player.id]).not.to.exist;
+        expect(player.left).to.equal(true);
+        expect(events(user.socket, "left")).to.have.lengthOf(1);
+        await redis.leaveGame(user.id, old.id);
+        expect((await redis.getUserPermissions(user.id)).perms.publicChat).not.to.be.ok;
+      } finally {
+        old.clearTimers();
+        await old.cancel();
+      }
+    });
+  }
+
+  it("keeps postgame when the destination is full and cannot accept spectators", async function () {
+    const next = await openGame.call(this, { total: 1, spectating: false });
+    await next.userJoin(makeUser(next.hostId, "host"));
+    const old = await makeGame();
+    try {
+      await redis.setGameState(old.id, "Postgame");
+      const user = makeUser(old.hostId, "returning");
+      await next.userJoin(user);
+      expect(events(user.socket, "error")[0].data).to.match(/Spectating is not enabled/);
+      expect(await redis.inGame(user.id)).to.equal(old.id);
+      expect((await redis.getGameInfo(old.id, true)).players).to.include(user.id);
+    } finally {
+      old.clearTimers();
+      await old.cancel();
+    }
+  });
+
+  it("restores postgame if a spectator disconnects during the seat write", async function () {
+    const next = await openGame.call(this, { ranked: true });
+    const old = await makeGame();
+    const user = makeUser(old.hostId, "watcher");
+    const join = redis.joinGame;
+    try {
+      await seedUser(user);
+      await redis.setGameState(old.id, "Postgame");
+      await next.userJoin(user, { spectate: true });
+      const watcher = next.findSpectator(user);
+      redis.joinGame = async (...args) => {
+        const result = await join(...args);
+        next.removeSpectator(watcher);
+        return result;
+      };
+      await next.takeSeat(watcher);
+      expect(next.findJoinedPlayer(user)).to.equal(null);
+      expect(await redis.inGame(user.id)).to.equal(old.id);
+      expect((await redis.getGameInfo(old.id, true)).players).to.include(user.id);
+      expect((await redis.getUserPermissions(user.id)).perms.publicChat).to.equal(true);
+    } finally {
+      redis.joinGame = join;
+      old.clearTimers();
+      await old.cancel();
+    }
+  });
+
+  it("does not leave an empty lobby when hosting loses a seat race", async function () {
+    const playing = await openGame.call(this);
+    const id = nextId("losingHost");
+    let error;
+    try {
+      await makeGame({ id, hostId: playing.hostId });
+    } catch (e) {
+      error = e;
+    }
+    expect(error?.message).to.match(/leave your current game/);
+    expect(await redis.gameExists(id)).to.equal(false);
+    expect(await redis.inGame(playing.hostId)).to.equal(playing.id);
+  });
 
   it("allows spectating from postgame without releasing the old seat", async function () {
     const game = await openGame.call(this);

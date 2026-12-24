@@ -29,7 +29,7 @@ describe("Game worker guest admission", function () {
         "../lib/Utils": { remapCustomEmotes() {}, remapCustomStickers() {} },
         "../db/db": { promise: Promise.resolve() },
         "../modules/redis": {
-          client: { duplicate: () => ({ async publish() {} }) }, async registerGameServer() {},
+          client: { duplicate: () => ({ async publish() {}, on() {}, subscribe() {} }) }, async registerGameServer() {},
           async getAllGames() { return []; }, async inGame() { return false; },
           async gameExists() { return true; }, async authenticateToken() { return "guest"; },
           async getAuthTokenEvidence() { return { gameId: "game", joinMode: "play" }; },
