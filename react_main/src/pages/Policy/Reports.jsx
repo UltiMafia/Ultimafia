@@ -280,26 +280,11 @@ export default function Reports({ basePath = "/policy" }) {
               >
                 <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between" sx={{ mb: 1 }}>
                   <Box sx={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", columnGap: 0.75, minWidth: 0 }}>
-                    <Typography
-                      component={Link}
-                      to={`${basePath}/reports/${report.id}`}
-                      variant="body2"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        handleReportClick(report);
-                      }}
-                      aria-label={`Open report ${report.id}: ${report.rule}`}
-                      sx={{
-                        fontFamily: "monospace",
-                        color: "text.primary",
-                        textDecoration: "none",
-                        minWidth: 0,
-                        overflowWrap: "anywhere",
-                      }}
-                    >
-                      {report.id}
-                    </Typography>
+                    <ReportIdLink
+                      report={report}
+                      basePath={basePath}
+                      onOpen={handleReportClick}
+                    />
                     {report.createdAt && (
                       <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
                         <Time millisec={Date.now() - report.createdAt} abbreviate suffix=" ago" />
@@ -373,16 +358,15 @@ export default function Reports({ basePath = "/policy" }) {
                 <TableRow
                   key={report.id}
                   hover
-                  onClick={() => handleReportClick(report)}
+                  onClick={(e) => handleMobileRowClick(e, report)}
                   sx={{ cursor: "pointer" }}
                 >
-                  <TableCell>
-                    <Typography
-                      variant="body2"
-                      sx={{ fontFamily: "monospace" }}
-                    >
-                      {report.id}
-                    </Typography>
+                  <TableCell sx={{ whiteSpace: "nowrap" }}>
+                    <ReportIdLink
+                      report={report}
+                      basePath={basePath}
+                      onOpen={handleReportClick}
+                    />
                   </TableCell>
                   <TableCell>
                     <Chip
@@ -432,6 +416,36 @@ export default function Reports({ basePath = "/policy" }) {
         </Box>
       )}
     </Box>
+  );
+}
+
+function ReportIdLink({ report, basePath, onOpen }) {
+  return (
+    <Typography
+      component={Link}
+      to={`${basePath}/reports/${report.id}`}
+      variant="body2"
+      onClick={(e) => {
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+          e.stopPropagation();
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        onOpen(report);
+      }}
+      aria-label={`Open report ${report.id}: ${report.rule}`}
+      sx={{
+        fontFamily: "monospace",
+        color: "primary.main",
+        textDecoration: "underline",
+        textUnderlineOffset: "2px",
+        minWidth: 0,
+        overflowWrap: "anywhere",
+      }}
+    >
+      {report.id}
+    </Typography>
   );
 }
 
