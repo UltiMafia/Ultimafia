@@ -1,11 +1,10 @@
 import React, { useState, useEffect, useContext } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { useViewNavigate as useNavigate } from "hooks/useViewActivity";
 import axios from "axios";
 import {
   Autocomplete,
   Box,
-  Button,
   Chip,
   FormControl,
   InputLabel,
@@ -262,6 +261,7 @@ export default function Reports({ basePath = "/policy" }) {
                 borderColor: "divider",
                 cursor: "pointer",
                 "@media (hover: hover)": { "&:hover": { bgcolor: "action.hover" } },
+                "&:active": { bgcolor: "action.selected" },
                 "& .name-with-avatar": {
                   minWidth: 0,
                   maxWidth: "100%",
@@ -274,10 +274,10 @@ export default function Reports({ basePath = "/policy" }) {
               <Box
                 sx={{
                   display: "flex",
-                  alignItems: "center",
+                  alignItems: "flex-start",
                   justifyContent: "space-between",
                   gap: 1,
-                  mb: 0.75,
+                  mb: 1,
                 }}
               >
                 <Box
@@ -291,49 +291,122 @@ export default function Reports({ basePath = "/policy" }) {
                   }}
                 >
                   <Chip label={report.status} color={getStatusColor(report.status)} size="small" />
-                  <Typography variant="body2" sx={{ fontFamily: "monospace", minWidth: 0, overflowWrap: "anywhere" }}>
-                    {report.id}
+                  <Typography
+                    component={Link}
+                    to={`${basePath}/reports/${report.id}`}
+                    variant="body2"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      handleReportClick(report);
+                    }}
+                    aria-label={`Open report ${report.id}: ${report.rule}`}
+                    sx={{
+                      color: "text.primary",
+                      fontWeight: 600,
+                      textDecoration: "none",
+                      lineHeight: 1.3,
+                      overflowWrap: "anywhere",
+                    }}
+                  >
+                    {report.rule}
                   </Typography>
-                  {report.createdAt && (
-                    <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
-                      <Time millisec={Date.now() - report.createdAt} abbreviate suffix=" ago" />
-                    </Typography>
-                  )}
                 </Box>
-                <Button
-                  variant="text"
-                  size="small"
-                  sx={{ flexShrink: 0, minWidth: 0, px: 0.75, py: 0.25 }}
-                  aria-label={`View report ${report.id}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleReportClick(report);
-                  }}
-                >
-                  View
-                </Button>
+                {report.createdAt && (
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
+                    sx={{ whiteSpace: "nowrap", flexShrink: 0, lineHeight: "24px" }}
+                  >
+                    <Time millisec={Date.now() - report.createdAt} abbreviate suffix=" ago" />
+                  </Typography>
+                )}
               </Box>
               <Box
                 sx={{
-                  display: "grid",
-                  gridTemplateColumns: "max-content minmax(0, 1fr)",
+                  display: "flex",
+                  alignItems: "center",
+                  flexWrap: "wrap",
                   columnGap: 1,
-                  rowGap: 0.5,
-                  alignItems: "start",
+                  rowGap: 0.75,
+                  mb: 0.75,
                 }}
               >
-                <ReportField label="Reported" avatar>
-                  <NameWithAvatar small id={report.reportedUserId} name={report.reportedUserName || report.reportedUserId} avatar={report.reportedUserAvatar} guest={report.reportedUserGuest === true} />
-                </ReportField>
-                <ReportField label={report.reporterInfo?.length > 1 ? "Reporters" : "Reporter"} avatar>
-                  <Reporters report={report} small />
-                </ReportField>
-                <ReportField label="Rule">
-                  <Typography variant="body2" sx={{ overflowWrap: "anywhere", lineHeight: "20px" }}>{report.rule}</Typography>
-                </ReportField>
-                <ReportField label="Assignees" avatar={!!report.assignees?.length}>
-                  <ReportAssignees report={report} small />
-                </ReportField>
+                <NameWithAvatar
+                  small
+                  id={report.reportedUserId}
+                  name={report.reportedUserName || report.reportedUserId}
+                  avatar={report.reportedUserAvatar}
+                  guest={report.reportedUserGuest === true}
+                />
+                <Box
+                  sx={{
+                    display: "inline-flex",
+                    alignItems: "flex-start",
+                    gap: 0.75,
+                    minWidth: 0,
+                    maxWidth: "100%",
+                  }}
+                >
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
+                    sx={{ lineHeight: "24px", flexShrink: 0 }}
+                  >
+                    by
+                  </Typography>
+                  <Box sx={{ minWidth: 0 }}>
+                    <Reporters report={report} small />
+                  </Box>
+                </Box>
+              </Box>
+              <Box
+                sx={{
+                  display: "flex",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  columnGap: 1,
+                  rowGap: 0.5,
+                }}
+              >
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  sx={{ fontFamily: "monospace", overflowWrap: "anywhere", lineHeight: "20px" }}
+                >
+                  {report.id}
+                </Typography>
+                {report.assignees?.length ? (
+                  <Box
+                    sx={{
+                      display: "inline-flex",
+                      alignItems: "flex-start",
+                      gap: 0.75,
+                      minWidth: 0,
+                      maxWidth: "100%",
+                    }}
+                  >
+                    <Typography
+                      variant="caption"
+                      color="text.secondary"
+                      sx={{ lineHeight: "24px", flexShrink: 0 }}
+                    >
+                      assigned
+                    </Typography>
+                    <Box sx={{ minWidth: 0 }}>
+                      <ReportAssignees report={report} small />
+                    </Box>
+                  </Box>
+                ) : (
+                  <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.75 }}>
+                    <Typography variant="caption" color="text.secondary" aria-hidden="true" sx={{ lineHeight: "20px" }}>
+                      ·
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" sx={{ lineHeight: "20px" }}>
+                      Unassigned
+                    </Typography>
+                  </Box>
+                )}
               </Box>
             </Box>
           ))}
@@ -423,17 +496,6 @@ export default function Reports({ basePath = "/policy" }) {
         </Box>
       )}
     </Box>
-  );
-}
-
-function ReportField({ label, avatar = false, children }) {
-  return (
-    <>
-      <Typography variant="caption" color="text.secondary" sx={{ lineHeight: "20px", pt: avatar ? "2px" : 0 }}>
-        {label}
-      </Typography>
-      <Box sx={{ minWidth: 0 }}>{children}</Box>
-    </>
   );
 }
 

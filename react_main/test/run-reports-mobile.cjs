@@ -79,7 +79,8 @@ const baseline = process.env.BASELINE === "1";
             }).map((node) => node.textContent);
           });
           assert.deepEqual(bounds, []);
-          await card.getByRole("button", { name: /view report/i }).click();
+          assert.equal(await card.getByRole("button").count(), 0);
+          await card.getByRole("link", { name: /Open report report-1234567890/i }).click();
           await page.waitForURL("**/policy/moderation/reports/report-1234567890");
           assert.ok((await page.evaluate(() => window.__reportsFixture.requests)).includes("/api/mod/reports/report-1234567890"));
           await page.getByText("Report #report-1234567890", { exact: true }).waitFor();
@@ -100,7 +101,7 @@ const baseline = process.env.BASELINE === "1";
           }
           await dialog.getByRole("button", { name: "Close" }).click();
           await page.getByRole("button", { name: /Back to Reports/ }).click();
-          await page.getByRole("button", { name: /view report report-1234567890/i }).waitFor();
+          await page.getByRole("link", { name: /Open report report-1234567890/i }).waitFor();
           await page.getByRole("combobox", { name: "Status" }).click();
           await page.getByRole("option", { name: "Complete", exact: true }).click();
           await page.getByText("No reports found", { exact: true }).waitFor();
