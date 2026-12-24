@@ -61,6 +61,8 @@ export default function Reports({ basePath = "/policy" }) {
     if (reportId) {
       loadReport(reportId);
     } else {
+      setShowDetail(false);
+      setSelectedReport(null);
       loadReports();
     }
   }, [page, statusFilter, assigneeFilter, reportedUserFilter, reportId]);
@@ -165,17 +167,16 @@ export default function Reports({ basePath = "/policy" }) {
   };
 
   const handleBackToList = () => {
-    navigate(`${basePath}/reports`);
     setShowDetail(false);
     setSelectedReport(null);
-    loadReports();
+    navigate(`${basePath}/reports`);
   };
 
   if (loading && !selectedReport) {
     return <PageSkeleton />;
   }
 
-  if (showDetail && selectedReport) {
+  if (reportId && showDetail && selectedReport) {
     return (
       <ReportDetail
         report={selectedReport}

@@ -100,6 +100,13 @@ const baseline = process.env.BASELINE === "1";
             await dialog.screenshot({ path: path.join(screenshots, `report-modal-${palette}-${width}.png`) });
           }
           await dialog.getByRole("button", { name: "Close" }).click();
+          await page.goBack();
+          await page.waitForURL((url) => url.pathname === "/policy/moderation/reports");
+          assert.equal(await page.getByText("Report #report-1234567890", { exact: true }).count(), 0);
+          await page.getByRole("link", { name: /Open report report-1234567890/i }).waitFor();
+          await page.goForward();
+          await page.waitForURL("**/policy/moderation/reports/report-1234567890");
+          await page.getByText("Report #report-1234567890", { exact: true }).waitFor();
           await page.getByRole("button", { name: /Back to Reports/ }).click();
           await page.getByRole("link", { name: /Open report report-1234567890/i }).waitFor();
           await page.getByRole("combobox", { name: "Status" }).click();
