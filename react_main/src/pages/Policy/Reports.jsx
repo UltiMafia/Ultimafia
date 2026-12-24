@@ -256,54 +256,21 @@ export default function Reports({ basePath = "/policy" }) {
               data-report-id={report.id}
               onClick={(e) => handleMobileRowClick(e, report)}
               sx={{
-                pt: 1.5,
-                pb: 1.25,
+                py: 1.25,
                 borderBottom: 1,
                 borderColor: "divider",
                 cursor: "pointer",
                 "@media (hover: hover)": { "&:hover": { bgcolor: "action.hover" } },
                 "&:active": { bgcolor: "action.selected" },
-                "& .name-with-avatar": {
-                  minWidth: 0,
-                  maxWidth: "100%",
-                  whiteSpace: "normal",
-                  overflowWrap: "anywhere",
-                },
-                "& .name-with-avatar .user-name": { minWidth: 0, overflowWrap: "anywhere" },
               }}
             >
               <Box
                 sx={{
                   display: "flex",
-                  alignItems: "center",
+                  alignItems: "flex-start",
                   justifyContent: "space-between",
                   gap: 1,
-                  mb: 0.375,
-                }}
-              >
-                <Box sx={{ minWidth: 0 }}>
-                  <NameWithAvatar
-                    small
-                    id={report.reportedUserId}
-                    name={report.reportedUserName || report.reportedUserId}
-                    avatar={report.reportedUserAvatar}
-                    guest={report.reportedUserGuest === true}
-                  />
-                </Box>
-                <Chip
-                  label={report.status}
-                  color={getStatusColor(report.status)}
-                  size="small"
-                  sx={{ flexShrink: 0 }}
-                />
-              </Box>
-              <Box
-                sx={{
-                  display: "flex",
-                  alignItems: "baseline",
-                  justifyContent: "space-between",
-                  gap: 1,
-                  mb: 0.375,
+                  mb: 0.75,
                 }}
               >
                 <Typography
@@ -318,49 +285,79 @@ export default function Reports({ basePath = "/policy" }) {
                   aria-label={`Open report ${report.id}: ${report.rule}`}
                   sx={{
                     color: "text.primary",
-                    fontWeight: 500,
+                    fontWeight: 600,
                     textDecoration: "none",
-                    lineHeight: 1.35,
+                    lineHeight: "24px",
                     minWidth: 0,
                     overflowWrap: "anywhere",
                   }}
                 >
                   {report.rule}
                 </Typography>
-                {report.createdAt && (
-                  <Typography
-                    variant="caption"
-                    color="text.secondary"
-                    sx={{ whiteSpace: "nowrap", flexShrink: 0 }}
-                  >
-                    <Time millisec={Date.now() - report.createdAt} abbreviate suffix=" ago" />
-                  </Typography>
-                )}
+                <Chip
+                  label={report.status}
+                  color={getStatusColor(report.status)}
+                  size="small"
+                  sx={{ flexShrink: 0 }}
+                />
+              </Box>
+              <Box sx={{ display: "flex", flexDirection: "column", gap: 0.25 }}>
+                <Typography
+                  variant="body2"
+                  component="div"
+                  sx={{ fontSize: "0.8125rem", lineHeight: 1.4, overflowWrap: "anywhere" }}
+                >
+                  <Box component="span" sx={{ color: "text.secondary" }}>
+                    Reported:{" "}
+                  </Box>
+                  <InlineUserLink
+                    id={report.reportedUserId}
+                    name={report.reportedUserName || report.reportedUserId}
+                    guest={report.reportedUserGuest === true}
+                    weight={500}
+                  />
+                </Typography>
+                <Typography
+                  variant="body2"
+                  component="div"
+                  sx={{ fontSize: "0.8125rem", lineHeight: 1.4, overflowWrap: "anywhere" }}
+                >
+                  <Box component="span" sx={{ color: "text.secondary" }}>
+                    {report.reporterInfo?.length > 1 ? "Reporters: " : "Reporter: "}
+                  </Box>
+                  <Reporters report={report} compact />
+                </Typography>
+                <Typography
+                  variant="body2"
+                  component="div"
+                  sx={{ fontSize: "0.8125rem", lineHeight: 1.4, overflowWrap: "anywhere" }}
+                >
+                  <Box component="span" sx={{ color: "text.secondary" }}>
+                    Assigned:{" "}
+                  </Box>
+                  {report.assignees?.length ? (
+                    <ReportAssignees report={report} compact />
+                  ) : (
+                    <Box component="span" sx={{ color: "text.secondary" }}>
+                      Unassigned
+                    </Box>
+                  )}
+                </Typography>
               </Box>
               <Typography
                 variant="caption"
                 color="text.secondary"
                 component="div"
-                sx={{ lineHeight: 1.45, overflowWrap: "anywhere" }}
-              >
-                By <Reporters report={report} compact />
-              </Typography>
-              <Typography
-                variant="caption"
-                color="text.secondary"
-                component="div"
-                sx={{ lineHeight: 1.45, mt: 0.125, overflowWrap: "anywhere" }}
+                sx={{ mt: 0.5, lineHeight: 1.3, overflowWrap: "anywhere" }}
               >
                 <Box component="span" sx={{ fontFamily: "monospace" }}>
                   {report.id}
                 </Box>
-                {" · "}
-                {report.assignees?.length ? (
+                {report.createdAt && (
                   <>
-                    Assigned: <ReportAssignees report={report} compact />
+                    {" · "}
+                    <Time millisec={Date.now() - report.createdAt} abbreviate suffix=" ago" />
                   </>
-                ) : (
-                  <span>Unassigned</span>
                 )}
               </Typography>
             </Box>
@@ -454,7 +451,7 @@ export default function Reports({ basePath = "/policy" }) {
   );
 }
 
-function InlineUserLink({ id, name, guest = false }) {
+function InlineUserLink({ id, name, guest = false, weight = 400 }) {
   const label = name || id || "[deleted]";
   const inner = (
     <>
@@ -462,14 +459,14 @@ function InlineUserLink({ id, name, guest = false }) {
       {guest && <GuestLeaf small />}
     </>
   );
-  if (!id || !name) return <span>{inner}</span>;
+  if (!id || !name) return <Box component="span" sx={{ fontWeight: weight }}>{inner}</Box>;
   return (
     <Box
       component={Link}
       to={`/user/${id}`}
       sx={{
-        color: "inherit",
-        fontWeight: 500,
+        color: "text.primary",
+        fontWeight: weight,
         textDecoration: "none",
         "@media (hover: hover)": { "&:hover": { textDecoration: "underline" } },
       }}
