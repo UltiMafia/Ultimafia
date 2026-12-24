@@ -234,9 +234,10 @@ describe("Guest sessions and conversion", function () {
     const diagnostic = await models.FingerprintDiagnostic.findOne({
       userId: user.id,
       source: "guest",
-    }).lean();
+    }).select("+ip").lean();
     assert.ok(diagnostic);
     assert.equal(diagnostic.expiresAt, undefined);
+    assert.equal(diagnostic.ip, "198.51.100.40");
   });
 
   it("stores the restrict digest when a guest supplies a verified component snapshot", async function () {

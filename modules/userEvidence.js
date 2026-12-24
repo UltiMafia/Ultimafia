@@ -27,7 +27,15 @@ async function recordUserEvidence(userId, options = {}) {
   }
 
   if (source) {
-    await recordFingerprintDiagnostic({ userId, source, raw, fp: normalized, checks, outcome });
+    await recordFingerprintDiagnostic({
+      userId,
+      source,
+      raw,
+      fp: normalized,
+      checks,
+      outcome,
+      ip: cleanIp,
+    });
   }
 
   return { ip: cleanIp, fingerprint: normalized };

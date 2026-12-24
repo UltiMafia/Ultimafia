@@ -2566,7 +2566,7 @@ router.get("/fingerprintDiagnostics", async (req, res) => {
     const includeComponents = components === "true";
     // Records are kept forever (no expiry filter).
     const rows = await models.FingerprintDiagnostic.find({ userId })
-      .select(`-_id +checks${includeComponents ? " +components" : ""}`)
+      .select(`-_id +checks +ip${includeComponents ? " +components" : ""}`)
       .sort({ at: -1 }).lean();
     res.json(rows);
   } catch (_) {

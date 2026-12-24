@@ -282,6 +282,7 @@ router.post("/guest", async function (req, res) {
       fp: fingerprint,
       checks,
       outcome,
+      ip,
     }).catch(() => null);
 
     const sessionId = routeUtils.getUserId(req);
@@ -900,7 +901,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
           { id: banAccount.id },
           { $addToSet: { ip: ip } }
         );
-        await recordLoginFingerprint(banAccount.id, fingerprint, pending?.diagnostic);
+        await recordLoginFingerprint(banAccount.id, fingerprint, pending?.diagnostic, ip);
         // A restricted session that only the ban page endpoints read
         // (routes/banPage.js, gated in app.js by modules/banSessionGate.js);
         // the user is still signed out everywhere else.
@@ -946,7 +947,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       const checks = { ip: "no-match", fingerprint: "not-run", blockedRange: ipBlocked ? "match" : "no-match" };
       const recordSignup = (outcome, fp, userId) => recordFingerprintDiagnostic({
         userId, source: "signup", raw: fingerprint, fp, checks, outcome,
-        diagnostic: pending?.diagnostic,
+        diagnostic: pending?.diagnostic, ip,
       });
       for (const address of ips) {
         if (!(await models.User.exists({ ip: address, banned: true }))) continue;
@@ -1188,7 +1189,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
         }
       );
 
-      await recordLoginFingerprint(bannedUser.id, fingerprint, pending?.diagnostic);
+      await recordLoginFingerprint(bannedUser.id, fingerprint, pending?.diagnostic, ip);
 
       return;
     } else if (id && bannedUser) {
@@ -1237,7 +1238,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       }
 
       await models.User.updateOne({ id: id }, { $addToSet: { ip: ip } });
-      await recordLoginFingerprint(id, fingerprint, pending?.diagnostic);
+      await recordLoginFingerprint(id, fingerprint, pending?.diagnostic, ip);
       if (ipBlocked) await restrictAccountForBlockedIP(id);
 
       // Link Discord profile if logging in with Discord.

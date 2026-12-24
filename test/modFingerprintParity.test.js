@@ -155,7 +155,7 @@ describe("moderation fingerprint parity endpoints", function () {
   it("returns diagnostics with or without components without logging a mod action", async function () {
     const components = { language: "en" };
     await models.FingerprintDiagnostic.create({
-      userId: "target", expiresAt: new Date(Date.now() + 60000), components,
+      userId: "target", ip: "198.51.100.9", expiresAt: new Date(Date.now() + 60000), components,
     });
     const routeUtils = require("../routes/utils");
     const original = routeUtils.createModAction;
@@ -171,6 +171,7 @@ describe("moderation fingerprint parity endpoints", function () {
         res.headers["Cache-Control"].should.equal("no-store");
         res.body.should.have.length(1);
         res.body[0].userId.should.equal("target");
+        res.body[0].ip.should.equal("198.51.100.9");
         if (include) res.body[0].components.should.deep.equal(components);
         else res.body[0].should.not.have.property("components");
         calls.should.be.empty;
