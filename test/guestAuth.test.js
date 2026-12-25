@@ -234,9 +234,31 @@ describe("Guest sessions and conversion", function () {
     const diagnostic = await models.FingerprintDiagnostic.findOne({
       userId: user.id,
       source: "guest",
-    }).lean();
+    }).select("+ip").lean();
     assert.ok(diagnostic);
     assert.equal(diagnostic.expiresAt, undefined);
+    assert.equal(diagnostic.ip, "198.51.100.40");
+  });
+
+  it("rejects guest creation without a valid fingerprint", async function () {
+    for (const body of [{}, { fingerprint: null }, { fingerprint: {} }]) {
+      const req = makeReq({ body, ip: "198.51.100.41" });
+      const res = makeRes();
+      await guestHandler(req, res);
+      assert.equal(res.statusCode, 400);
+      assert.match(res.body, /Could not verify this device/);
+      assert.equal(req.session.user, undefined);
+    }
+    assert.equal(await models.User.countDocuments({}), 0);
+    const rows = await models.FingerprintDiagnostic.find({
+      source: "guest",
+      outcome: "blocked-fingerprint",
+    }).select("+checks").lean();
+    assert.equal(rows.length, 3);
+    assert.deepEqual(
+      rows.map((row) => row.checks.fingerprint).sort(),
+      ["absent", "absent", "invalid"]
+    );
   });
 
   it("stores the restrict digest when a guest supplies a verified component snapshot", async function () {
@@ -504,6 +526,74 @@ describe("Guest sessions and conversion", function () {
       "guest upgrade must refresh the Redis user info cache"
     );
   });
+
+  for (const match of ["ip", "fingerprint", "flagged-ip"]) {
+    it(`honors a guest's account separation during upgrade for ${match} evidence`, async function () {
+      const ip = "198.51.100.40";
+      await models.User.create([
+        { id: "separated-guest", name: "SeparatedGuest", guest: true, ip: [ip], fingerprints: [FP] },
+        {
+          id: "counterpart", name: "Counterpart",
+          banned: match !== "flagged-ip", flagged: match === "flagged-ip",
+          ...(match === "fingerprint" ? { fingerprints: [FP] } : { ip: [ip] }),
+        },
+      ]);
+      await models.AccountUnlink.create({
+        _id: JSON.stringify(["counterpart", "separated-guest"]),
+        members: ["counterpart", "separated-guest"], modId: "mod", at: Date.now(),
+      });
+      const session = { user: { id: "separated-guest", csrf: 123 } };
+      const first = makeReq({ body: { idToken: "valid", fingerprint: FP }, session });
+      const firstRes = makeRes();
+      await authHandler(first, firstRes);
+      assert.ok(firstRes.body?.signupToken);
+      const second = makeReq({ body: { signupToken: firstRes.body.signupToken, name: "RegisteredGuest" }, session });
+      const secondRes = makeRes();
+      await authHandler(second, secondRes);
+      assert.equal(secondRes.statusCode, 200);
+      assert.equal(typeof secondRes.body?.csrf, "number");
+      const user = await models.User.findOne({ id: "separated-guest" }).lean();
+      assert.equal(user.guest, false);
+      assert.notEqual(user.flagged, true);
+      assert.equal(await models.Ban.countDocuments({ userId: user.id }), 0);
+      const counterpart = await models.User.findOne({ id: "counterpart" }).lean();
+      assert.deepEqual(match === "fingerprint" ? counterpart.fingerprints : counterpart.ip, match === "fingerprint" ? [FP] : [ip]);
+    });
+  }
+
+  it("does not accept a client-supplied separation identity for anonymous signups", async function () {
+    await models.User.create({ id: "banned", name: "Banned", banned: true, ip: ["198.51.100.40"], fingerprints: [FP] });
+    await models.AccountUnlink.create({ _id: '["banned","exempt"]', members: ["banned", "exempt"] });
+    const req = makeReq({ body: { idToken: "valid", fingerprint: FP, userId: "exempt", id: "exempt" } });
+    const res = makeRes();
+    await authHandler(req, res);
+    assert.equal(req.session.user, undefined);
+    assert.equal(res.body?.signupToken, undefined);
+    assert.equal(await models.User.countDocuments({ guest: false, id: { $ne: "banned" } }), 0);
+  });
+
+  for (const match of ["ip", "fingerprint"]) {
+    it(`rechecks non-separated ${match} matches when completing a guest upgrade`, async function () {
+      const shared = match === "ip" ? { ip: ["198.51.100.40"] } : { fingerprints: [FP] };
+      await models.User.create([
+        { id: "upgrade-guest", name: "UpgradeGuest", guest: true },
+        { id: "separated", name: "Separated", banned: true, ...shared },
+      ]);
+      await models.AccountUnlink.create({ _id: '["separated","upgrade-guest"]', members: ["separated", "upgrade-guest"] });
+      const session = { user: { id: "upgrade-guest", csrf: 123 } };
+      const first = makeReq({ body: { idToken: "valid", fingerprint: FP }, session });
+      const firstRes = makeRes();
+      await authHandler(first, firstRes);
+      assert.ok(firstRes.body?.signupToken);
+      await models.User.create({ id: "third", name: "Third", banned: true, ...shared });
+      const second = makeReq({ body: { signupToken: firstRes.body.signupToken, name: "NewGuestName" }, session });
+      const secondRes = makeRes();
+      await authHandler(second, secondRes);
+      assert.equal(typeof secondRes.body?.csrf, "undefined");
+      assert.equal((await models.User.findOne({ id: "upgrade-guest" }).lean()).guest, true);
+      assert.equal(session.user.id, "upgrade-guest");
+    });
+  }
 
   it("lets a guest keep the name they picked when they register", async function () {
     await models.User.create({

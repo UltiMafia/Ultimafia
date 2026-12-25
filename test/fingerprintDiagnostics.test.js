@@ -87,12 +87,13 @@ describe("fingerprint diagnostics", function () {
   it("stores timestamped login/signup decisions and components without the raw canvas image", async function () {
     const raw = fixture(), fp = matcher.loaded.normalizeFingerprint(raw);
     const { recordFingerprintDiagnostic } = diagnostics.loaded;
-    await recordFingerprintDiagnostic({ userId: "new", source: "signup", outcome: "allowed", raw, fp, checks: { fingerprint: "no-match" } });
+    await recordFingerprintDiagnostic({ userId: "new", source: "signup", outcome: "allowed", raw, fp, ip: "203.0.113.7", checks: { fingerprint: "no-match" } });
     await recordFingerprintDiagnostic({ userId: "new", source: "login", raw, fp });
     await recordFingerprintDiagnostic({ source: "signup", outcome: "blocked-fingerprint", raw, fp });
-    const rows = await db.models.FingerprintDiagnostic.find({}).select("+checks +components +fingerprint").lean();
+    const rows = await db.models.FingerprintDiagnostic.find({}).select("+checks +components +fingerprint +ip").lean();
     assert.equal(rows.length, 3);
     const allowed = rows.find((row) => row.outcome === "allowed");
+    assert.equal(allowed.ip, "203.0.113.7");
     assert.equal(allowed.checks.fingerprint, "no-match");
     assert.equal(allowed.components.stable.platform, "test Ω");
     assert.equal(allowed.components.stable.canvas, undefined);

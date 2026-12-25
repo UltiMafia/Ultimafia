@@ -75,7 +75,8 @@ function Timeline({ rows, showComponents }) {
         </Box>
         {row.outcome && <Chip size="small" variant="outlined" label={display(row.outcome)} color={row.outcome === "allowed" ? "success" : "warning"} />}
       </Stack>
-      <Details values={{ ...row, ...row.checks }} rows={[
+      <Details values={{ ...row, ...row.checks, ip: row.checks?.ip, ipAddress: row.ip }} rows={[
+        ["ipAddress", "IP address"],
         ["signal", "Fingerprint received"], ["componentStatus", "Components"],
         ...(row.checks ? [["fingerprint", "Fingerprint check"], ["ip", "IP check"], ...(row.checks.fingerprintExempt ? [["exemption", "Fingerprint exemption"]] : []), ...(row.outcome === "restricted" ? [["restriction", "Restriction reason"]] : [])] : []),
       ].map(([key, label]) => key === "exemption" ? ["fingerprintExempt", label] : [key, label])} />

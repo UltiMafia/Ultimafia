@@ -14,6 +14,7 @@ const {
 } = require("../modules/userEligibility");
 const { sendFlaggedUserDiscordAlert } = require("./report");
 const { normalizeFingerprint, checkFingerprintBan } = require("../modules/fingerprintBan");
+const { getUnlinkedAccountIds } = require("../modules/accountUnlink");
 const { prepareFingerprint, recordFromPrepared, storeFingerprintRecord } = require("../modules/fingerprintRecords");
 const { recordLoginFingerprint } = require("../modules/fingerprintLogin");
 const { recordUserEvidence } = require("../modules/userEvidence");
@@ -282,6 +283,7 @@ router.post("/guest", async function (req, res) {
       fp: fingerprint,
       checks,
       outcome,
+      ip,
     }).catch(() => null);
 
     const sessionId = routeUtils.getUserId(req);
@@ -311,6 +313,16 @@ router.post("/guest", async function (req, res) {
         await recordGuest("blocked-guest-signups", { guestSignups: false });
         res.status(403);
         res.send(JSON.stringify({ guestSignupsDisabled: true }));
+        return;
+      }
+
+      if (!preparedFingerprint) {
+        const missing = rawFingerprint == null || rawFingerprint === "";
+        await recordGuest("blocked-fingerprint", {
+          fingerprint: missing ? "absent" : "invalid",
+        });
+        res.status(400);
+        res.send("Could not verify this device. Refresh the page and try again.");
         return;
       }
 
@@ -376,7 +388,7 @@ router.post("/guest", async function (req, res) {
             lastActive: Date.now(),
             tutorialCompleted: false,
             ip: ip ? [ip] : [],
-            fingerprints: preparedFingerprint ? [preparedFingerprint.record] : [],
+            fingerprints: [preparedFingerprint.record],
           });
           await candidate.save();
           user = candidate;
@@ -900,7 +912,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
           { id: banAccount.id },
           { $addToSet: { ip: ip } }
         );
-        await recordLoginFingerprint(banAccount.id, fingerprint, pending?.diagnostic);
+        await recordLoginFingerprint(banAccount.id, fingerprint, pending?.diagnostic, ip);
         // A restricted session that only the ban page endpoints read
         // (routes/banPage.js, gated in app.js by modules/banSessionGate.js);
         // the user is still signed out everywhere else.
@@ -938,6 +950,12 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
 
     if (!user && !bannedUser && !deletedUser) {
       //Create new account (5) (6)
+      // An authenticated guest upgrading in place keeps its pair exceptions.
+      // Anonymous signups have no account identity and therefore no exemption.
+      const unlinkedAccountIds = await getUnlinkedAccountIds(sessionGuest?.id);
+      const evidenceAccountFilter = unlinkedAccountIds.length
+        ? { id: { $nin: unlinkedAccountIds } }
+        : {};
       // Recheck each hop separately so an armored network cannot exempt a
       // banned address used at the other step.
       const signupSharesArmor = (address) => sharesSignupEvidenceWithArmor({
@@ -946,10 +964,10 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       const checks = { ip: "no-match", fingerprint: "not-run", blockedRange: ipBlocked ? "match" : "no-match" };
       const recordSignup = (outcome, fp, userId) => recordFingerprintDiagnostic({
         userId, source: "signup", raw: fingerprint, fp, checks, outcome,
-        diagnostic: pending?.diagnostic,
+        diagnostic: pending?.diagnostic, ip,
       });
       for (const address of ips) {
-        if (!(await models.User.exists({ ip: address, banned: true }))) continue;
+        if (!(await models.User.exists({ ip: address, banned: true, ...evidenceAccountFilter }))) continue;
         if (!(await signupSharesArmor(address))) {
           checks.ip = "match";
           await recordSignup("blocked-ip", fingerprintMatch);
@@ -965,7 +983,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
         throw { emailAliasInUse: true };
       }
 
-      var fingerprintBan = fingerprintMatch ? await checkFingerprintBan(fingerprintMatch, restrictDigest) : null;
+      var fingerprintBan = fingerprintMatch ? await checkFingerprintBan(fingerprintMatch, restrictDigest, sessionGuest?.id) : null;
       checks.fingerprint = fingerprintBan || (fingerprintMatch ? "no-match" : "not-run");
       if (fingerprintBan && (await signupSharesArmor(ip))) {
         checks.fingerprintExempt = true;
@@ -1111,6 +1129,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       var flaggedSameIP = await models.User.find({
         ip: { $in: ips },
         flagged: true,
+        ...evidenceAccountFilter,
       }).select("_id");
       if (!suspicious) {
         suspicious = flaggedSameIP.length > 0;
@@ -1188,7 +1207,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
         }
       );
 
-      await recordLoginFingerprint(bannedUser.id, fingerprint, pending?.diagnostic);
+      await recordLoginFingerprint(bannedUser.id, fingerprint, pending?.diagnostic, ip);
 
       return;
     } else if (id && bannedUser) {
@@ -1237,7 +1256,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       }
 
       await models.User.updateOne({ id: id }, { $addToSet: { ip: ip } });
-      await recordLoginFingerprint(id, fingerprint, pending?.diagnostic);
+      await recordLoginFingerprint(id, fingerprint, pending?.diagnostic, ip);
       if (ipBlocked) await restrictAccountForBlockedIP(id);
 
       // Link Discord profile if logging in with Discord.
