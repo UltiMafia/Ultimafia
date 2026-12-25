@@ -29,6 +29,7 @@ import { NameWithAvatar } from "pages/User/UserWidgets";
 import { UserContext, SiteInfoContext } from "../Contexts";
 import ReportTypology from "./ReportTypology";
 import { useViolations } from "../hooks/useViolations";
+import { splitMessageLinks } from "../utils/messageReport";
 import RapSheet, { getViolationBaseName } from "./RapSheet";
 
 const MAX_OFFENSE_NUMBER = 10;
@@ -45,6 +46,18 @@ function nextOffenseNumberForRule(reports, ruleName) {
     return getViolationBaseName(ticketName) === ruleName;
   }).length;
   return Math.min(activeCount + 1, MAX_OFFENSE_NUMBER);
+}
+
+function ReportDescription({ text }) {
+  return splitMessageLinks(text).map((part, i) =>
+    part.to ? (
+      <Link key={i} to={part.to}>
+        Go to the reported message
+      </Link>
+    ) : (
+      part
+    )
+  );
 }
 
 export default function ReportDetail({
@@ -310,7 +323,7 @@ export default function ReportDetail({
                                 variant="body2"
                                 sx={{ whiteSpace: "pre-wrap", mt: 0.5 }}
                               >
-                                {r.description}
+                                <ReportDescription text={r.description} />
                               </Typography>
                             )}
                             {r.submittedAt && (
@@ -379,7 +392,7 @@ export default function ReportDetail({
                         Description
                       </Typography>
                       <Typography sx={{ whiteSpace: "pre-wrap" }}>
-                        {report.description}
+                        <ReportDescription text={report.description} />
                       </Typography>
                     </Box>
                   )}
