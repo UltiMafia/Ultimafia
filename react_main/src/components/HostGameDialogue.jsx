@@ -59,8 +59,7 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
   const [hostError, setHostError] = useState("");
   const [hosting, setHosting] = useState(false);
   const [signInOpen, setSignInOpen] = useState(false);
-  const guestNameRef = useRef("Guest" + Math.floor(1000 + Math.random() * 9000));
-  const [guestName, setGuestName] = useState(guestNameRef.current);
+  const [guestName, setGuestName] = useState("");
   const [guestNameError, setGuestNameError] = useState("");
   const [guestError, setGuestError] = useState("");
   const [guestBusy, setGuestBusy] = useState(false);
@@ -70,7 +69,7 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
     setHostError("");
     setGuestNameError("");
     setGuestError("");
-    setGuestName(guestNameRef.current);
+    setGuestName("");
     hostRequest.current.invalidate();
   }, [open]);
 
