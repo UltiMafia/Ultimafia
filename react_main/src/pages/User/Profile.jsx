@@ -2,13 +2,15 @@
 import { unstable_batchedUpdates } from "react-dom";
 import React, { useState, useEffect, useContext, useRef, useMemo, Suspense, lazy } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ViewNavigate as Navigate, useViewNavigate as useNavigate } from "hooks/useViewActivity";
+import { ViewNavigate as Navigate } from "hooks/useViewActivity";
 import axios from "axios";
 import update from "immutability-helper";
 import colorContrast from "color-contrast";
 import CoinIcon from "components/CoinIcon";
 
 import { UserContext, SiteInfoContext } from "Contexts";
+import StatusPage from "components/StatusPage";
+import SignInRequired from "components/SignInRequired";
 import {
   Avatar,
   Badge,
@@ -18,6 +20,7 @@ import {
   getLoveTitle,
   NameWithAvatar,
   OnlineStatus,
+  GuestLeaf,
 } from "./UserWidgets";
 import { FamilyAvatarImage } from "utils/avatarUrl";
 import { HiddenUpload, TextEditor } from "components/Form";
@@ -50,7 +53,10 @@ import PendingTradeConfirmations from "components/PendingTradeConfirmations";
 import CasePanel from "components/CasePanel";
 import { RoleCount } from "components/Roles";
 import AdminVisuals from "./AdminVisuals";
+import ProfileTrophies from "./ProfileTrophies";
 import { ProfileSkeleton } from "components/Skeletons";
+import ProfileModerationDrawer from "components/ProfileModerationDrawer";
+import { hasProfileModCommands } from "lib/profileModCommands";
 import { TIER_ICONS, getConservativeRank } from "utils/skillRating";
 import { GameRow } from "pages/Play/LobbyBrowser/GameRow";
 import {
@@ -100,11 +106,8 @@ export {
 
 
 
-// Each of these renders only behind a flag, but importing them statically put
-// their whole dependency tree in the chunk every profile view downloads:
-// ModerationSideDrawer drags in the Moderation page (commands.js alone is 40KB)
-// and RapSheet, and PieChart drags in d3.
-const ModerationSideDrawer = lazy(() => import("components/ModerationSideDrawer"));
+// Load the report dialog and chart only when rendered; their dependencies
+// include RapSheet and D3.
 const ReportDialog = lazy(() => import("../../components/ReportDialog"));
 const PieChart = lazy(() =>
   import("./PieChart").then((m) => ({ default: m.PieChart }))
@@ -181,7 +184,9 @@ export default function Profile() {
   const goldColor = theme.palette.mode === "light" ? "#b8860b" : "gold";
 
   const [profileLoaded, setProfileLoaded] = useState(false);
+  const [profileProblemState, setProfileProblemState] = useState(null);
   const [name, setName] = useState();
+  const [profileGuest, setProfileGuest] = useState(false);
   const [avatar, setAvatar] = useState();
   const [banner, setBanner] = useState();
   const [bannerExt, setBannerExt] = useState("webp");
@@ -240,7 +245,6 @@ export default function Profile() {
   const [autoplay, setAutoplay] = useState(false);
   const [collapseMedia, setCollapseMedia] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [moderationDrawerOpen, setModerationDrawerOpen] = useState(false);
   const [reportDialogOpen, setReportDialogOpen] = useState(false);
   const [currentUserLove, setCurrentUserLove] = useState({});
   const [status, setStatus] = useState("offline");
@@ -263,7 +267,6 @@ export default function Profile() {
 
   const user = useContext(UserContext);
   const siteInfo = useContext(SiteInfoContext);
-  const navigate = useNavigate();
   const errorAlert = useErrorAlert();
   const { userId } = useParams();
   const isPhoneDevice = useIsPhoneDevice();
@@ -272,6 +275,7 @@ export default function Profile() {
   const isSelf = profileUserId === user.id;
   const isBlocked = !isSelf && user.blockedUsers.indexOf(profileUserId) !== -1;
   const canViewNameHistory = user.perms.seeModPanel;
+  const canUseProfileModCommands = hasProfileModCommands(user.perms);
 
 
 
@@ -320,6 +324,7 @@ export default function Profile() {
 
     if (userId) {
       setProfileLoaded(false);
+      setProfileProblemState(null);
       setCanonicalUserId(null);
       setProfileTotalGames(0);
       setStockInfo(null);
@@ -329,6 +334,7 @@ export default function Profile() {
       axios
         .get(`/api/user/${userId}/profile`, { signal: controller.signal })
         .then((res) => {
+          setProfileProblemState(null);
           // React 17 only batches state updates inside its own event handlers,
           // not inside promise callbacks. This one runs 59 setState calls, so
           // without batching the whole profile re-renders 59 times before it
@@ -341,6 +347,7 @@ export default function Profile() {
           setProfileLoaded(true);
           setProfileTotalGames(res.data.totalGames ?? 0);
           setName(res.data.name);
+          setProfileGuest(res.data.guest === true);
           setAvatar(res.data.avatar);
           setBanner(res.data.banner);
           setBannerExt(res.data.bannerExt || "webp");
@@ -430,13 +437,18 @@ export default function Profile() {
           ) {
             return;
           }
-          errorAlert(e);
-          navigate("/play");
+          const kind = e?.response?.status === 404 ? "not-found" : "retry";
+          setProfileLoaded(false);
+          setProfileProblemState({ userId, kind });
+          document.title =
+            kind === "not-found"
+              ? "User not found | UltiMafia"
+              : "Couldn't load profile | UltiMafia";
         });
 
       return () => controller.abort();
     }
-  }, [userId, profileRefetchKey]);
+  }, [userId, profileRefetchKey, user.id, user.loggedIn]);
 
   const refetchProfile = () => setProfileRefetchKey((k) => k + 1);
 
@@ -1154,6 +1166,7 @@ export default function Profile() {
       <NameWithAvatar
         id={user.id}
         name={user.name}
+        guest={user.guest === true}
         avatar={user.avatar}
         vanityUrl={user.vanityUrl}
       />
@@ -1170,6 +1183,7 @@ export default function Profile() {
         <NameWithAvatar
           id={friend.id}
           name={friend.name}
+          guest={friend.guest === true}
           avatar={friend.avatar}
           vanityUrl={friend.vanityUrl}
         />
@@ -1185,7 +1199,19 @@ export default function Profile() {
     </div>
   ));
 
-  if (user.loaded && !user.loggedIn && !userId) return <Navigate to="/play" />;
+  const profileProblem =
+    profileProblemState && profileProblemState.userId === userId
+      ? profileProblemState.kind
+      : null;
+
+  if (user.loaded && !user.loggedIn && !userId) {
+    return (
+      <SignInRequired
+        title="Log in to view your profile"
+        message="Your profile shows your games, stats, friends, and settings. Log in to open yours."
+      />
+    );
+  }
 
   if (user.loaded && user.loggedIn && !userId) {
     // Use vanity URL if available, otherwise use user ID
@@ -1193,6 +1219,39 @@ export default function Profile() {
       ? `/user/${user.vanityUrl}`
       : `/user/${user.id}`;
     return <Navigate to={profilePath} replace />;
+  }
+
+  if (profileProblem === "not-found") {
+    return (
+      <StatusPage
+        icon="user"
+        title="User not found"
+        message={`We couldn't find a user named “${userId}”. The account may have been deleted, or the link may be wrong.`}
+        actions={
+          <Button component={Link} to="/play">
+            Browse lobbies
+          </Button>
+        }
+      />
+    );
+  }
+
+  if (profileProblem === "retry") {
+    return (
+      <StatusPage
+        icon="exclamation-triangle"
+        title="Couldn't load this profile"
+        message="Something went wrong while loading this profile. Check your connection and try again."
+        actions={
+          <>
+            <Button onClick={refetchProfile}>Retry</Button>
+            <Button component={Link} to="/play" variant="outlined">
+              Browse lobbies
+            </Button>
+          </>
+        }
+      />
+    );
   }
 
   if (!profileLoaded || !user.loaded) return <ProfileSkeleton />;
@@ -1215,10 +1274,9 @@ export default function Profile() {
         <Stack direction="row" className="options">
           {!isSelf && user.loggedIn && (
             <>
-              <IconButton aria-label="friend user">
+              <IconButton aria-label="friend user" onClick={onFriendUserClick}>
                 <i
                   className={`fas fa-user-plus ${isFriend || isFriendRequested ? "sel" : ""}`}
-                  onClick={onFriendUserClick}
                 />
               </IconButton>
               {userFamily &&
@@ -1227,11 +1285,9 @@ export default function Profile() {
                   <IconButton
                     aria-label="request to join family"
                     title={`Invite to ${userFamily.name}`}
+                    onClick={onFamilyJoinRequestClick}
                   >
-                    <i
-                      className="fas fa-users"
-                      onClick={onFamilyJoinRequestClick}
-                    />
+                    <i className="fas fa-users" />
                   </IconButton>
                 )}
               <LoveIcon
@@ -1424,6 +1480,7 @@ export default function Profile() {
               }}
             >
               {name}
+              {profileGuest && <GuestLeaf />}
             </Typography>
             {pronouns && (
               <Typography
@@ -1614,14 +1671,8 @@ export default function Profile() {
           setShow={setShowStatsModal}
         />
       )}
-      {moderationDrawerOpen && (
-        <Suspense fallback={null}>
-          <ModerationSideDrawer
-            open={moderationDrawerOpen}
-            setOpen={setModerationDrawerOpen}
-            prefilledArgs={{ userId: profileUserId }}
-          />
-        </Suspense>
+      {canUseProfileModCommands && (
+        <ProfileModerationDrawer userId={profileUserId} />
       )}
       <Grid
         container
@@ -1692,17 +1743,14 @@ export default function Profile() {
                 {editingBio && (
                   <>
                     <TextEditor value={bio} onChange={setBio} />
-                    <div className="buttons">
-                      <div className="btn btn-theme" onClick={onEditBio}>
+                    <Stack direction="row" spacing={1} sx={{ mt: 1.25 }}>
+                      <Button variant="contained" onClick={onEditBio}>
                         Submit
-                      </div>
-                      <div
-                        className="btn btn-theme-sec"
-                        onClick={onCancelEditBio}
-                      >
+                      </Button>
+                      <Button variant="text" onClick={onCancelEditBio}>
                         Cancel
-                      </div>
-                    </div>
+                      </Button>
+                    </Stack>
                   </>
                 )}
               </div>
@@ -1725,7 +1773,7 @@ export default function Profile() {
                   px: 2,
                 }}
               >
-                <Comments fullWidth location={profileUserId} />
+                <Comments fullWidth location={profileUserId} guestCannotPost />
               </Box>
             )}
           </Stack>
@@ -1754,96 +1802,13 @@ export default function Profile() {
                     />
                   </div>
                 )}
-                <div className="trophies-grid">
-                  <Tooltip
-                    title="Earned from outstanding performance in ranked and competitive games."
-                    arrow
-                  >
-                    <div className="trophy-tile">
-                      <img
-                        src={KUDOS_ICON}
-                        alt="Kudos"
-                        className="trophy-icon"
-                      />
-                      <div className="trophy-meta">
-                        <div className="trophy-value">{kudos}</div>
-                        <div className="trophy-label">Kudos</div>
-                      </div>
-                    </div>
-                  </Tooltip>
-                  {karmaInfo && (
-                    <Tooltip
-                      title="Upvotes from other players on your profile."
-                      arrow
-                    >
-                      <div className="trophy-tile">
-                        <img
-                          src={KARMA_ICON}
-                          alt="Karma"
-                          className="trophy-icon"
-                        />
-                        <div className="trophy-meta">
-                          <div className="trophy-value">
-                            {karmaInfo.voteCount}
-                          </div>
-                          <div className="trophy-label">Karma</div>
-                        </div>
-                      </div>
-                    </Tooltip>
-                  )}
-                  <Tooltip
-                    title="Earned by winning ranked and competitive games. Accumulates toward prestige at the end of a competitive round."
-                    arrow
-                  >
-                    <div className="trophy-tile">
-                      <img
-                        src={POINTS_ICON}
-                        alt="Fortune"
-                        className="trophy-icon"
-                      />
-                      <div className="trophy-meta">
-                        <div className="trophy-value">{points}</div>
-                        <div className="trophy-label">Fortune</div>
-                      </div>
-                    </div>
-                  </Tooltip>
-                  {pointsNegative !== undefined && (
-                    <Tooltip
-                      title="Accumulated from losing ranked and competitive games."
-                      arrow
-                    >
-                      <div className="trophy-tile">
-                        <img
-                          src={POINTS_NEGATIVE_ICON}
-                          alt="Misfortune"
-                          className="trophy-icon"
-                        />
-                        <div className="trophy-meta">
-                          <div className="trophy-value">{pointsNegative}</div>
-                          <div className="trophy-label">Misfortune</div>
-                        </div>
-                      </div>
-                    </Tooltip>
-                  )}
-                  <Tooltip
-                    title="Awarded to the top 10 fortune earners at the end of each competitive round."
-                    arrow
-                  >
-                    <div className="trophy-tile trophy-tile-prestige">
-                      <img
-                        src={PRESTIGE_ICON}
-                        alt="Prestige"
-                        className="trophy-icon"
-                      />
-                      <div className="trophy-meta">
-                        <div className="trophy-value">
-                          {championshipPoints || 0}
-                        </div>
-                        <div className="trophy-label">Prestige</div>
-                      </div>
-                    </div>
-                  </Tooltip>
-                </div>
+                <ProfileTrophies
+                  kudos={kudos}
+                  karmaInfo={karmaInfo}
+                  points={points}
+                  pointsNegative={pointsNegative}
+                  championshipPoints={championshipPoints}
+                />
               </div>
             </div>
             {(isSelf || user.perms.seeModPanel) && (
@@ -2298,7 +2263,7 @@ export default function Profile() {
         </Grid>
         {isPhoneDevice && (
           <Grid item xs={12} sx={{ mt: 1 }}>
-            <Comments fullWidth location={profileUserId} />
+            <Comments fullWidth location={profileUserId} guestCannotPost />
           </Grid>
         )}
       </Grid>
@@ -2407,6 +2372,13 @@ export function KarmaVoteWidget(props) {
       .catch(errorAlert);
   }
 
+  const canVote = Boolean(user.perms && user.perms.vote);
+  const voteTitle = !user.loggedIn
+    ? "Log in to vote on profiles."
+    : canVote
+      ? undefined
+      : "You don't have permission to vote.";
+
   return (
     <Stack direction="column" spacing={1}>
       <IconButton
@@ -2416,6 +2388,9 @@ export function KarmaVoteWidget(props) {
           ...(item.vote === 1 ? { color: theme.palette.info.main } : {}),
         }}
         onClick={() => onVote(1)}
+        disabled={!canVote}
+        title={voteTitle}
+        aria-label="Vote up"
       />
       <IconButton
         className={`fas fa-arrow-down`}
@@ -2424,6 +2399,9 @@ export function KarmaVoteWidget(props) {
           ...(item.vote === -1 ? { color: theme.palette.info.main } : {}),
         }}
         onClick={() => onVote(-1)}
+        disabled={!canVote}
+        title={voteTitle}
+        aria-label="Vote down"
       />
     </Stack>
   );
@@ -2547,9 +2525,13 @@ function StatsModal(props) {
 
   const footer = (
     <div className="control">
-      <div className="post btn btn-theme" onClick={() => props.setShow(false)}>
+      <Button
+        className="post"
+        variant="contained"
+        onClick={() => props.setShow(false)}
+      >
         Close
-      </div>
+      </Button>
     </div>
   );
 

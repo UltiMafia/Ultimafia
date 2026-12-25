@@ -2,6 +2,7 @@ import React, { useState, useEffect, useContext } from "react";
 import { useParams, Link } from "react-router-dom";
 import { ViewNavigate as Navigate } from "hooks/useViewActivity";
 import axios from "axios";
+import { Button } from "@mui/material";
 
 import { useErrorAlert } from "../../../components/Alerts";
 import { getPageNavFilterArg, PageNav } from "../../../components/Nav";
@@ -98,6 +99,7 @@ export default function Board(props) {
           name={reply.author.name}
           avatar={reply.author.avatar}
           vanityUrl={reply.author.vanityUrl}
+          guest={reply.author.guest === true}
         />
         <Link
           className="reply-age"
@@ -138,6 +140,7 @@ export default function Board(props) {
             name={thread.author.name}
             groups={thread.author.groups}
             vanityUrl={thread.author.vanityUrl}
+            guest={thread.author.guest === true}
           />
           <div className="counts">
             <ViewsAndReplies
@@ -183,6 +186,7 @@ export default function Board(props) {
     <div className="board-wrapper">
       <CreateThreadModal
         boardId={boardId}
+        canCreateThread={user.perms.createThread}
         show={showCreateModal}
         setShow={setShowCreateModal}
         threadTitle={newThreadTitle}
@@ -196,14 +200,15 @@ export default function Board(props) {
           <i className={`fas fa-fw fa-${boardInfo.icon || "comments"} board-icon`} />
           <div className="board-title">{boardInfo.name}</div>
         </div>
-        <div
-          className="create-thread btn btn-theme"
+        <Button
+          className="create-thread"
+          variant="contained"
           onClick={onCreateThreadClick}
-          disabled={!user.perms.createThread}
+          disabled={!user.perms.createThread || user.guest}
         >
           <i className="fas fa-plus" />
           Create Thread
-        </div>
+        </Button>
       </div>
       {pinnedThreads.length > 0 && (
         <div className="threads pinned-threads span-panel">{pinnedThreads}</div>
@@ -348,12 +353,12 @@ function CreateThreadModal(props) {
 
   const footer = (
     <div className="control">
-      <div className="post btn btn-theme" onClick={onPostThread}>
+      <Button className="post" variant="contained" onClick={onPostThread} disabled={!props.canCreateThread}>
         Post
-      </div>
-      <div className="cancel btn btn-theme-sec" onClick={onCancel}>
+      </Button>
+      <Button className="cancel" variant="text" onClick={onCancel}>
         Cancel
-      </div>
+      </Button>
     </div>
   );
 
@@ -374,6 +379,7 @@ function CreateThreadModal(props) {
   }
 
   function onPostThread() {
+    if (!props.canCreateThread) return;
     const threadData = {
       board: props.boardId,
       title: props.threadTitle,

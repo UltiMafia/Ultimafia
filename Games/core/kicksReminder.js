@@ -58,9 +58,11 @@ function meetingNeedsAction(meeting, player) {
 function needsAction(player, game) {
   if (!player || !player.alive || player.left) return false;
   if (player.isBot) return false;
-  // Guests have no account to notify and no stats to damage.
-  // Anonymous seats retain the real account only in originalProfile; resolve
-  // that server-side identity without restoring it on the public user object.
+  // Persistent guests have a user id and can receive pushes just like full
+  // accounts. Legacy anonymous guest seats (guestId only) have no account to
+  // notify. Anonymous games retain the real account only in originalProfile;
+  // resolve that server-side identity without restoring it on the public user
+  // object.
   if (!player.user || player.user.guestId || !accountIdOf(player)) return false;
   // noVeg games never veg anyone, so kicks there are cosmetic.
   if (game.isNoVeg && game.isNoVeg()) return false;

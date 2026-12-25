@@ -2,7 +2,15 @@
 // definitions and exposes the Ban and Unban forms and the appeal tally text.
 import React from "react";
 import ReactDOM from "react-dom";
-import { SiteInfoContext } from "../src/Contexts";
+import { BrowserRouter } from "react-router-dom";
+import { Box, CssBaseline, ThemeProvider } from "@mui/material";
+import { SiteInfoContext, UserContext } from "../src/Contexts";
+import ProfileModerationDrawer from "../src/components/ProfileModerationDrawer";
+import ViewOverlayBoundary from "../src/components/ViewOverlayBoundary";
+import { AppShell, Header } from "../src/Main";
+import { useIsPhoneDevice } from "../src/hooks/useIsPhoneDevice";
+import { getSiteTheme } from "../src/constants/themes";
+import CreateSetup from "../src/pages/Play/CreateSetup/CreateSetup";
 import {
   formatAppealTally,
   useModCommands,
@@ -33,10 +41,42 @@ function Probe() {
   return <div>ready</div>;
 }
 
+function FixturePage() {
+  const isPhoneDevice = useIsPhoneDevice();
+  const isSetup = location.pathname === "/play/create";
+  return (
+    <ViewOverlayBoundary active>
+      <AppShell isPhoneDevice={isPhoneDevice}>
+        <Header />
+        <Box sx={{ width: "1080px", maxWidth: "100%", mx: "auto", px: { xs: 1, md: 3 }, py: 1 }}>
+          {isSetup ? <CreateSetup /> : <ProfileModerationDrawer userId="fixture" />}
+        </Box>
+      </AppShell>
+    </ViewOverlayBoundary>
+  );
+}
+
+const palette = new URLSearchParams(location.search).get("palette") === "light" ? "light" : "dark";
+document.documentElement.classList.add(`${palette}-mode`);
+const siteInfo = {
+  showAlert() {},
+  gamesettings: { Chess: [], Battleship: [] },
+  rolesRaw: { Chess: {}, Battleship: {} },
+  modifiers: { Chess: [], Battleship: [] },
+};
+
 ReactDOM.render(
-  <SiteInfoContext.Provider value={{ showAlert() {} }}>
-    <Probe />
-  </SiteInfoContext.Provider>,
+  <BrowserRouter>
+    <ThemeProvider theme={getSiteTheme(null, palette)} noSsr defaultMode={palette}>
+      <CssBaseline />
+      <SiteInfoContext.Provider value={siteInfo}>
+        <UserContext.Provider value={{ perms: { ban: true }, settings: {} }}>
+          <Probe />
+          <FixturePage />
+        </UserContext.Provider>
+      </SiteInfoContext.Provider>
+    </ThemeProvider>
+  </BrowserRouter>,
   document.getElementById("root"),
 );
 window.__modCommandsReady = true;

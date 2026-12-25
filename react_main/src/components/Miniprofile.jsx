@@ -7,7 +7,7 @@ import { Link } from "react-router-dom";
 
 import { KUDOS_ICON, KARMA_ICON, ACHIEVEMENTS_ICON } from "pages/User/profileIcons";
 import { PieChart } from "pages/User/PieChart";
-import { Avatar } from "pages/User/UserWidgets";
+import { Avatar, GuestLeaf } from "pages/User/UserWidgets";
 
 import { TIER_ICONS, getConservativeRank } from "utils/skillRating";
 import { UserContext, SiteInfoContext } from "Contexts";
@@ -38,6 +38,7 @@ function Miniprofile(props) {
   const avatarId = inheritedProps.avatarId;
   const hasDefaultPronouns = pronouns === "";
   const vanityUrl = user.vanityUrl;
+  const guest = user.guest === true || inheritedProps.guest === true;
 
   const [showAlignmentStats, setShowAlignmentStats] = useState(false);
   const mafiaStats = !user.settings?.hideStatistics && user.stats?.Mafia?.all;
@@ -155,6 +156,7 @@ function Miniprofile(props) {
                 }}
               >
                 {name}
+                {guest && <GuestLeaf small />}
               </div>
             </Stack>
           </Link>
@@ -195,6 +197,7 @@ function Miniprofile(props) {
         <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mt: 1, mb: 1, justifyContent: "center" }}>
           {TIER_ICONS[user.skillRating.tier] && (
             <img
+              className="pixel-art"
               src={TIER_ICONS[user.skillRating.tier]}
               alt={user.skillRating.tier}
               style={{ width: 18, height: 18, objectFit: "contain" }}
@@ -288,19 +291,19 @@ function Miniprofile(props) {
       <div className="score-info">
         <div className="score-info-column">
           <div className="score-info-row score-info-smallicon">
-            <img src={KUDOS_ICON} />
+            <img className="pixel-art" src={KUDOS_ICON} />
           </div>
           <div className="score-info-row">{user.kudos}</div>
         </div>
         <div className="score-info-column">
           <div className="score-info-row score-info-smallicon">
-            <img src={KARMA_ICON} />
+            <img className="pixel-art" src={KARMA_ICON} />
           </div>
           <div className="score-info-row">{user.karma}</div>
         </div>
         <div className="score-info-column">
           <div className="score-info-row score-info-smallicon">
-            <img src={ACHIEVEMENTS_ICON} />
+            <img className="pixel-art" src={ACHIEVEMENTS_ICON} />
           </div>
           <div className="score-info-row">{user.achievements.length}/{totalAchievements}</div>
         </div>

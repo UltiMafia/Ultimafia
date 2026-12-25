@@ -1,9 +1,9 @@
 // Client-side device fingerprint collector used for ban-evasion detection.
 //
-// Two prints are produced. `stable` holds the durable, high-entropy device signals, which is what makes a
-// stable-only match against a banned account meaningful instead of matching a large slice of ordinary users.
-// `unstable` holds the browser/environment signals that can move without the device changing. Both are sha256
-// hashes of a JSON snapshot, versioned with a "v2:" prefix.
+// Two prints are produced. `stable` holds the durable device signals and `unstable` holds the
+// browser/environment signals that can move without the device changing; both are sha256 hashes
+// of a JSON snapshot, versioned with a "v2:" prefix. The verified component snapshot is always
+// included so the server can derive finer matching tiers and retain evidence forever.
 //
 // The payload is client-supplied and therefore spoofable: treat it as a deterrent, not as proof of identity.
 
@@ -282,14 +282,10 @@ async function collectFingerprint() {
           platform: "web",
           stable: "v2:" + (await sha256(stableJson)),
           unstable: "v2:" + (await sha256(unstableJson)),
-          ...(import.meta.env.REACT_APP_FINGERPRINT_DIAGNOSTICS === "true"
-            ? {
-                components:
-                  stableBytes <= 200 * 1024 && unstableBytes <= 4096
-                    ? { version: "web-v2", stable: stableJson, unstable: unstableJson }
-                    : { version: "web-v2", tooLarge: true },
-              }
-            : {}),
+          components:
+            stableBytes <= 200 * 1024 && unstableBytes <= 4096
+              ? { version: "web-v2", stable: stableJson, unstable: unstableJson }
+              : { version: "web-v2", tooLarge: true },
         };
       })(),
       new Promise((resolve) => {
@@ -303,4 +299,40 @@ async function collectFingerprint() {
   }
 }
 
-export { collectFingerprint };
+const CACHE_KEY = "deviceFingerprintV2";
+let fingerprintPromise;
+
+function getFingerprint() {
+  if (!fingerprintPromise) {
+    fingerprintPromise = (async () => {
+      try {
+        const cached = JSON.parse(window.sessionStorage.getItem(CACHE_KEY));
+        if (
+          cached &&
+          [cached.platform, cached.stable, cached.unstable].every(
+            (part) => typeof part === "string" && part.length > 0
+          ) &&
+          cached.components?.version === "web-v2"
+        ) {
+          return cached;
+        }
+      } catch (_) {
+        // Storage can be unavailable. Keep using the in-memory cache.
+      }
+
+      const fingerprint = await collectFingerprint();
+      if (!fingerprint) return null;
+      try {
+        // Include the diagnostic snapshot in the cache: game joins, logout and
+        // guest creation use getFingerprint() and must send components too.
+        window.sessionStorage.setItem(CACHE_KEY, JSON.stringify(fingerprint));
+      } catch (_) {
+        // Storage is optional.
+      }
+      return fingerprint;
+    })().catch(() => null);
+  }
+  return fingerprintPromise;
+}
+
+export { collectFingerprint, getFingerprint };

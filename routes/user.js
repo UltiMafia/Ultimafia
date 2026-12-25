@@ -21,6 +21,8 @@ const { colorHasGoodContrastForBothThemes } = require("../shared/colors");
 const logger = require("../modules/logging")(".");
 const errors = require("../lib/errors");
 const { emailTakenByOther, planEmailSync } = require("../modules/accountEmail");
+const { recordUserEvidence } = require("../modules/userEvidence");
+const { guestSignupsEnabled } = require("../modules/siteSettings");
 const stockMarket = require("../lib/StockMarket");
 const skillRatingModule = require("../modules/skillRating");
 const blocks = require("../modules/blocks");
@@ -65,6 +67,15 @@ async function resolveUserId(identifier) {
 
   return null;
 }
+// Guest profile game lists only include games that are safe to show without
+// an account: not private, anonymous, broken, or from the Testing lobby.
+const publicProfileGameFilter = {
+  private: { $ne: true },
+  anonymousGame: { $ne: true },
+  broken: { $ne: true },
+  lobby: { $ne: "Testing" },
+};
+
 function pokePairIds(id1, id2) {
   return id1 < id2 ? { userA: id1, userB: id2 } : { userA: id2, userB: id1 };
 }
@@ -98,7 +109,11 @@ router.get("/info", async function (req, res) {
 
     if (!userId) {
       // A site-banned user's restricted session: the client shows the ban page.
-      res.send(req.session.siteBan ? { siteBanned: true } : {});
+      if (req.session.siteBan) {
+        res.send({ siteBanned: true });
+        return;
+      }
+      res.send({ guestSignupsEnabled: await guestSignupsEnabled() });
       return;
     }
 
@@ -113,23 +128,30 @@ router.get("/info", async function (req, res) {
     // than as four sequential round trips — this endpoint gates the client's
     // first render, so its latency lands directly on page load time.
     const [inGame, userPerms, isDonor, userDb] = await Promise.all([
-      redis.inGame(user.id),
+      redis.getActiveGameId(user.id),
       redis.getUserPermissions(userId),
       redis.userInDonorGroup(userId),
       // Coin balance comes straight from the database to guarantee consistency
       // with the shop.
-      models.User.findOne({ id: userId }).select("coins tutorialCompleted joined").lean(),
+      models.User.findOne({ id: userId })
+        .select("coins tutorialCompleted joined guest guestGamesPlayed")
+        .lean(),
     ]);
 
     const perms = userPerms || {};
     user.csrf = req.session.user.csrf;
-    user.inGame = inGame;
+    user.inGame = inGame || false;
     user.rank = String(perms.rank || 0);
     user.perms = perms.perms || {};
     user.isDonor = isDonor;
     user.coins = userDb ? userDb.coins : 0;
     user.tutorialCompleted = !!(userDb && userDb.tutorialCompleted);
-    // Soft tutorial prompt: only accounts created since the tutorial shipped.
+    user.guest = !!(userDb && userDb.guest);
+    user.guestGamesPlayed = (userDb && userDb.guestGamesPlayed) || 0;
+    user.guestLimit = constants.guestGameLimit;
+    user.guestSignupsEnabled = await guestSignupsEnabled();
+    // Soft tutorial prompt: accounts created since the tutorial shipped,
+    // including guests, who can play the same skippable tutorial.
     user.tutorialPrompt =
       !user.tutorialCompleted &&
       !!userDb &&
@@ -231,7 +253,7 @@ router.get("/leaderboard", async function (req, res) {
 router.get("/searchName", async function (req, res) {
   res.setHeader("Content-Type", "application/json");
   try {
-    var query = routeUtils.strParseAlphaNum(req.query.query);
+    var query = routeUtils.escapeRegExp(req.query.query || "");
     var candidates = await models.User.aggregate([
       {
         $match: {
@@ -328,6 +350,39 @@ router.get("/newest", async function (req, res) {
   }
 });
 
+router.get("/guest-flags", async function (req, res) {
+  res.setHeader("Content-Type", "application/json");
+  try {
+    const raw = typeof req.query.ids === "string" ? req.query.ids : "";
+    const ids = [
+      ...new Set(
+        raw
+          .split(",")
+          .map((id) => id.trim())
+          .filter((id) => id.length > 0 && id.length <= 64)
+      ),
+    ].slice(0, 200);
+
+    if (ids.length === 0) {
+      res.send({ guests: [] });
+      return;
+    }
+
+    const guests = await models.User.find({
+      id: { $in: ids },
+      guest: true,
+      deleted: false,
+    })
+      .select("id -_id")
+      .lean();
+
+    res.send({ guests: guests.map((user) => user.id) });
+  } catch (e) {
+    logger.error(e);
+    res.send({ guests: [] });
+  }
+});
+
 router.get("/flagged", async function (req, res) {
   res.setHeader("Content-Type", "application/json");
   try {
@@ -418,7 +473,7 @@ router.get("/:id/profile", async function (req, res) {
     var isSelf = reqUserId == userId;
     var user = await models.User.findOne({ id: userId, deleted: false })
       .select(
-        "id name avatar profileBackground settings accounts wins losses kudos karma points pointsNegative championshipPoints achievements bio pronouns banner bannerExt setups games numFriends stats lastActive joined favoriteRoles roleIconCredits skillRating _id"
+        "id name avatar guest profileBackground settings wins losses kudos karma points pointsNegative championshipPoints achievements bio pronouns banner bannerExt setups games numFriends stats lastActive joined favoriteRoles roleIconCredits skillRating _id"
       )
       .populate({
         path: "setups",
@@ -432,6 +487,7 @@ router.get("/:id/profile", async function (req, res) {
         path: "games",
         select:
           "id setup lobby endTime private broken ranked competitive spectating anonymousGame users players winners -_id",
+        ...(reqUserId ? {} : { match: publicProfileGameFilter }),
         populate: {
           path: "setup",
           select:
@@ -547,6 +603,7 @@ router.get("/:id/profile", async function (req, res) {
 
     const totalGames = await models.Game.countDocuments({
       users: userMongoId,
+      ...(reqUserId ? {} : publicProfileGameFilter),
     });
     user.maxGamesPage =
       Math.max(Math.ceil(totalGames / (constants.userGamesPerPage || 1)), 1) ||
@@ -563,6 +620,7 @@ router.get("/:id/profile", async function (req, res) {
         path: "game",
         select:
           "id setup lobby endTime private broken ranked competitive spectating anonymousGame users players winners -_id",
+        ...(reqUserId ? {} : { match: publicProfileGameFilter }),
         populate: {
           path: "setup",
           select:
@@ -573,25 +631,27 @@ router.get("/:id/profile", async function (req, res) {
           limit: constants.maxArchivedGamesMax,
         },
       });
-    user.archivedGames = archivedGames.map((item) => {
-      const game = item.game._doc;
-      let won = null;
-      if (!game.broken && game.winners && game.winners.length > 0) {
-        const userIdx = (game.users || []).findIndex(
-          (u) => u && u.toString() === userMongoId.toString()
-        );
-        if (userIdx !== -1 && game.players && game.players[userIdx]) {
-          won = game.winners.includes(game.players[userIdx]);
+    user.archivedGames = archivedGames
+      .filter((item) => item.game)
+      .map((item) => {
+        const game = item.game._doc;
+        let won = null;
+        if (!game.broken && game.winners && game.winners.length > 0) {
+          const userIdx = (game.users || []).findIndex(
+            (u) => u && u.toString() === userMongoId.toString()
+          );
+          if (userIdx !== -1 && game.players && game.players[userIdx]) {
+            won = game.winners.includes(game.players[userIdx]);
+          }
         }
-      }
-      const { users, players, winners, ...rest } = game;
-      return {
-        ...rest,
-        won,
-        description: item.description,
-        status: "Finished",
-      };
-    });
+        const { users, players, winners, ...rest } = game;
+        return {
+          ...rest,
+          won,
+          description: item.description,
+          status: "Finished",
+        };
+      });
 
     // Fetch stamps sorted by creation time to preserve acquisition order
     var stampQuery = isSelf ? { userId } : { userId, hidden: { $ne: true } };
@@ -734,10 +794,12 @@ router.get("/:id/profile", async function (req, res) {
     }
 
     var karmaInfo = { voteCount: user.karma, vote: 0 };
-    var karmaVote = await models.KarmaVote.findOne({
-      voterId: reqUserId,
-      targetId: userId,
-    });
+    var karmaVote = reqUserId
+      ? await models.KarmaVote.findOne({
+          voterId: reqUserId,
+          targetId: userId,
+        })
+      : null;
     if (karmaVote) {
       karmaInfo.vote = karmaVote.direction;
     }
@@ -769,7 +831,7 @@ router.get("/:id/profile", async function (req, res) {
     if (isSelf) {
       var friendRequests = await models.FriendRequest.find({ targetId: userId })
         .select("userId user")
-        .populate("user", "id name avatar");
+        .populate("user", "id name avatar guest");
 
       // Add vanity URLs to friend requests — one indexed $in lookup rather than
       // one query per request.
@@ -842,7 +904,7 @@ router.get("/:id/profile", async function (req, res) {
       user.love.love.type = user.love.type;
       user.love = user.love.love;
 
-      if (!isSelf && user.love.type === "Lover") {
+      if (reqUserId && !isSelf && user.love.type === "Lover") {
         var docSave = await models.DocSave.find({
           $or: [
             { $and: [{ userId: userId }, { saverId: reqUserId }] },
@@ -857,9 +919,11 @@ router.get("/:id/profile", async function (req, res) {
       user.love = {};
     }
 
-    user.currentLove = await models.Love.findOne({ userId: reqUserId }).select(
-      "userId loveId type -_id"
-    );
+    user.currentLove = reqUserId
+      ? await models.Love.findOne({ userId: reqUserId }).select(
+          "userId loveId type -_id"
+        )
+      : null;
 
     if (!user.settings) user.settings = {};
 
@@ -874,26 +938,32 @@ router.get("/:id/profile", async function (req, res) {
       delete user.pointsNegative;
     }
     // Hide join date if user has setting enabled, unless viewer is the profile owner or has seeModPanel permission
-    if (user.settings.hideJoinDate && reqUserId && !isSelf) {
-      const hasPermission = await redis.hasPermission(reqUserId, "seeModPanel");
+    if (user.settings.hideJoinDate && !isSelf) {
+      const hasPermission = reqUserId
+        ? await redis.hasPermission(reqUserId, "seeModPanel")
+        : false;
       if (!hasPermission) {
         delete user.joined;
       }
     }
 
-    if (userId) {
+    user.isFriendRequested = false;
+    user.isFriend = false;
+    if (reqUserId && !isSelf) {
       user.isFriendRequested =
+        reqUserId &&
         (await models.FriendRequest.findOne({
           userId: reqUserId,
           targetId: userId,
         })) != null;
 
       user.isFriend =
+        reqUserId &&
         (await models.Friend.findOne({
           userId: reqUserId,
           friendId: userId,
         })) != null;
-    } else user.isFriend = false;
+    }
 
     user.pokeStatus = { status: "none" };
     if (reqUserId && !isSelf && user.isFriend) {
@@ -913,29 +983,30 @@ router.get("/:id/profile", async function (req, res) {
 
     user.isLove = false;
     user.isMarried = false;
-    if (userId) {
-      if (Object.keys(user.love).length !== 0) {
-        if (user.love.type === "Married") {
-          user.isMarried = true;
-        } else if (user.love.type === "Lover") {
+    if (Object.keys(user.love).length !== 0) {
+      if (user.love.type === "Married") {
+        user.isMarried = true;
+      } else if (user.love.type === "Lover") {
+        if (reqUserId) {
           user.isMarried =
+            reqUserId &&
             (await models.LoveRequest.findOne({
               userId: reqUserId,
               targetId: userId,
               type: "Married",
             })) != null;
-          if (!user.isMarried) {
-            user.isLove = true;
-          }
         }
-      } else {
-        user.isLove =
-          (await models.LoveRequest.findOne({
-            userId: reqUserId,
-            targetId: userId,
-            type: "Lover",
-          })) != null;
+        if (!user.isMarried) {
+          user.isLove = true;
+        }
       }
+    } else if (reqUserId) {
+      user.isLove =
+        (await models.LoveRequest.findOne({
+          userId: reqUserId,
+          targetId: userId,
+          type: "Lover",
+        })) != null;
     }
 
     // Add online status, last active time, and inGame status
@@ -1159,12 +1230,6 @@ router.get("/:id/love", async function (req, res) {
 router.get("/:id/friends", async function (req, res) {
   res.setHeader("Content-Type", "application/json");
   try {
-    const reqUserId = await routeUtils.verifyLoggedIn(req, true);
-    if (!reqUserId) {
-      res.status(401).send("You must be logged in to view this.");
-      return;
-    }
-
     const identifier = String(req.params.id);
     const userId = await resolveUserId(identifier);
 
@@ -1185,7 +1250,7 @@ router.get("/:id/friends", async function (req, res) {
       first,
       "friendId friend lastActive -_id",
       constants.friendsPerPage,
-      ["friend", "id name avatar -_id"]
+      ["friend", "id name avatar guest -_id"]
     );
 
     friends = friends.map((friend) => friend.toJSON());
@@ -1288,11 +1353,6 @@ router.get("/:id/games", async function (req, res) {
   res.setHeader("Content-Type", "application/json");
   try {
     const reqUserId = await routeUtils.verifyLoggedIn(req, true);
-    if (!reqUserId) {
-      res.status(401).send("You must be logged in to view this.");
-      return;
-    }
-
     const identifier = String(req.params.id);
     const userId = await resolveUserId(identifier);
 
@@ -1317,10 +1377,12 @@ router.get("/:id/games", async function (req, res) {
     }
 
     const userMongoId = userDoc._id;
-
-    const total = await models.Game.countDocuments({
+    const gameFilter = {
       users: userMongoId,
-    });
+      ...(reqUserId ? {} : publicProfileGameFilter),
+    };
+
+    const total = await models.Game.countDocuments(gameFilter);
 
     const maxPage = Math.max(Math.ceil(total / pageSize), 1);
     const sanitizedPage = Math.min(Math.max(requestedPage, 1), maxPage);
@@ -1329,9 +1391,7 @@ router.get("/:id/games", async function (req, res) {
     let games = [];
 
     if (total > 0) {
-      games = await models.Game.find({
-        users: userMongoId,
-      })
+      games = await models.Game.find(gameFilter)
         .sort("-endTime")
         .skip(skip)
         .limit(pageSize)
@@ -1448,11 +1508,14 @@ router.get("/:id/reports", async function (req, res) {
         if (reportedUserInfo) {
           report.reportedUserName = reportedUserInfo.name;
           report.reportedUserAvatar = reportedUserInfo.avatar;
+          report.reportedUserGuest = reportedUserInfo.guest === true;
         }
 
         const reporterInfo = await getBasicUserInfo(report.reporterId);
         if (reporterInfo) {
           report.reporterName = reporterInfo.name;
+          report.reporterAvatar = reporterInfo.avatar;
+          report.reporterGuest = reporterInfo.guest === true;
         }
 
         // Add violation ticket info if linked
@@ -2591,6 +2654,7 @@ router.post("/settings/update", async function (req, res) {
       "hideRankedModal",
       "hideTutorialButton",
       "hideCompetitiveModal",
+      "hideExternalLinkWarning",
       "ignoreTextColor",
       "accessibleNameColors",
       "ignoreNameFonts",
@@ -2892,26 +2956,6 @@ router.post("/settings/update", async function (req, res) {
       { $set: { [`settings.${prop}`]: value }, ...unsetOperator }
     );
     await redis.cacheUserInfo(userId, true);
-
-    // Record only consequential/user-visible settings. Cosmetic toggles
-    // (colors, filters) aren't interesting for moderation intelligence.
-    const AUDITED_SETTINGS = new Set([
-      "deathMessage",
-      "youtube",
-      "bio",
-      "showDeleted",
-      "showOnlineStatus",
-      "disableProfanityFilter",
-    ]);
-    if (AUDITED_SETTINGS.has(prop)) {
-      models.SiteActivity.create({
-        id: shortid.generate(),
-        type: "settingsChange",
-        actorId: userId,
-        meta: { prop, newValue: String(value).slice(0, 200) },
-        date: Date.now(),
-      }).catch(() => {});
-    }
 
     res.sendStatus(200);
   } catch (e) {
@@ -3488,13 +3532,6 @@ router.post("/avatar", async function (req, res) {
       await models.User.updateOne({ id: userId }, { $set: { avatar: true } });
       await redis.cacheUserInfo(userId, true);
 
-      models.SiteActivity.create({
-        id: shortid.generate(),
-        type: "avatarChange",
-        actorId: userId,
-        date: Date.now(),
-      }).catch(() => {});
-
       res.sendStatus(200);
     } finally {
       if (tempPath) {
@@ -3533,14 +3570,6 @@ router.post("/avatar/delete", async function (req, res) {
     } catch (fileErr) {
       logger.warn(fileErr);
     }
-
-    models.SiteActivity.create({
-      id: shortid.generate(),
-      type: "avatarChange",
-      actorId: userId,
-      meta: { removed: true },
-      date: Date.now(),
-    }).catch(() => {});
 
     res.sendStatus(200);
   } catch (e) {
@@ -3798,14 +3827,6 @@ router.post("/name", async function (req, res) {
     await models.User.updateOne({ id: userId }, updateQuery).exec();
 
     await redis.cacheUserInfo(userId, true);
-
-    models.SiteActivity.create({
-      id: shortid.generate(),
-      type: "nameChange",
-      actorId: userId,
-      meta: { oldName, newName: name },
-      date: Date.now(),
-    }).catch(() => {});
 
     res.sendStatus(200);
   } catch (e) {
@@ -4263,6 +4284,17 @@ router.post("/referred", async function (req, res) {
 router.post("/logout", async function (req, res) {
   try {
     var userId = await routeUtils.verifyLoggedIn(req);
+    // Record the logout IP/fingerprint too; alt links must survive a user
+    // logging out from a shared device.
+    try {
+      await recordUserEvidence(userId, {
+        source: "logout",
+        ip: routeUtils.getIP(req),
+        rawFingerprint: req.body && req.body.fingerprint,
+      });
+    } catch (e) {
+      logger.error(e);
+    }
     await models.Session.deleteMany({ "session.user.id": userId }).exec();
     res.sendStatus(200);
   } catch (e) {

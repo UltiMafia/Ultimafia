@@ -20,6 +20,8 @@ export default function SiteLogo({
   large = false,
   newTab = false,
   flexible = false,
+  width: widthOverride,
+  height: heightOverride,
 }) {
   const user = useContext(UserContext);
 
@@ -42,6 +44,8 @@ export default function SiteLogo({
     width = 350;
     height = 75;
   }
+  if (widthOverride != null) width = widthOverride;
+  if (heightOverride != null) height = heightOverride;
 
   let linkProps = {};
   if (newTab === true) {

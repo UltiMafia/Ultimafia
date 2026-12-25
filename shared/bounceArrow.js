@@ -1,0 +1,31 @@
+// bonk.io native Arrow mode geometry and timing. Physics uses half extents in
+// world units (1 unit = playerRadius); rendering uses the matching full sizes.
+const ARROW_SPEED_BASE = 15;
+const ARROW_SPAWN_OFFSET = 1;
+const ARROW_MIN_ANGLE_SPEED = 4;
+const ARROW_LIFETIME = 150;
+const ARROW_HALF_WIDTH = 0.5;
+const ARROW_HALF_HEIGHT = 0.25;
+const ARROW_FULL_WIDTH = ARROW_HALF_WIDTH * 2;
+const ARROW_FULL_HEIGHT = ARROW_HALF_HEIGHT * 2;
+const ARROW_DENSITY = 2.5;
+const ARROW_FRICTION = 0.5;
+const ARROW_RESTITUTION = 1;
+const ARROW_FIRE_ENERGY = 500;
+const ARROW_ENERGY_RECHARGE = 8;
+
+module.exports = {
+  ARROW_SPEED_BASE,
+  ARROW_SPAWN_OFFSET,
+  ARROW_MIN_ANGLE_SPEED,
+  ARROW_LIFETIME,
+  ARROW_HALF_WIDTH,
+  ARROW_HALF_HEIGHT,
+  ARROW_FULL_WIDTH,
+  ARROW_FULL_HEIGHT,
+  ARROW_DENSITY,
+  ARROW_FRICTION,
+  ARROW_RESTITUTION,
+  ARROW_FIRE_ENERGY,
+  ARROW_ENERGY_RECHARGE,
+};

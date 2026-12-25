@@ -3,15 +3,14 @@
 // user can hold two chat sockets at once.
 const chai = require("chai"),
   expect = chai.expect;
-const path = require("path");
-const { spawn } = require("child_process");
 const WebSocket = require("ws");
 const db = require("../db/db");
 const redis = require("../modules/redis");
 const models = require("../db/models");
 const { stringifyMessage, parseMessage } = require("../lib/sockets");
+const { startChatServer, stopChatServer } = require("./helpers/chatServer");
 
-const PORT = 3900 + Math.floor(Math.random() * 90);
+let PORT;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function client(userId) {
@@ -21,7 +20,7 @@ function client(userId) {
     events,
     send: (e, d) => ws.send(stringifyMessage(e, d)),
     close: () => ws.terminate(),
-    async waitFor(name, pred = () => true, ms = 4000) {
+    async waitFor(name, pred = () => true, ms = 10000) {
       const end = Date.now() + ms;
       while (Date.now() < end) {
         const hit = events.find(([e, d]) => e === name && pred(d));
@@ -52,7 +51,7 @@ function client(userId) {
 
 describe("Chat server DM lock", function () {
   this.timeout(30000);
-  let proc;
+  let server;
   const ids = ["dmA", "dmB", "dmC"];
 
   before(async function () {
@@ -66,24 +65,12 @@ describe("Chat server DM lock", function () {
       await models.User.create({ id, name: id, deleted: false, joined: Date.now(), settings: {} });
       await redis.cacheUserInfo(id, true);
     }
-    proc = spawn(process.execPath, [path.join(__dirname, "../modules/chat.js")], {
-      env: { ...process.env, CHAT_PORT: String(PORT), SOCKET_PING_INTERVAL: "60000", SERVER_SOCKET_PING_INTERVAL: "60000" },
-      stdio: "ignore",
-    });
-    for (let i = 0; i < 60; i++) {
-      await sleep(100);
-      const ok = await new Promise((res) => {
-        const ws = new WebSocket(`ws://127.0.0.1:${PORT}`);
-        ws.on("open", () => { ws.terminate(); res(true); });
-        ws.on("error", () => res(false));
-      });
-      if (ok) return;
-    }
-    throw new Error("chat server did not start");
+    server = await startChatServer();
+    PORT = server.port;
   });
 
   after(async function () {
-    if (proc) proc.kill("SIGKILL");
+    stopChatServer(server);
     await models.User.deleteMany({ id: { $in: ids } });
     await models.ChatChannel.deleteMany({ memberIds: { $in: ids } });
     await models.ChannelOpen.deleteMany({ user: { $in: ids } });

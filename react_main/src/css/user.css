@@ -656,7 +656,7 @@ iframe {
 
 .profile .trophy-tile-prestige {
   position: relative;
-  clip-path: inset(0 round 8px);
+  overflow: hidden;
   background: linear-gradient(
     135deg,
     #fff7d4 0%,
@@ -685,7 +685,7 @@ iframe {
   content: "";
   position: absolute;
   top: 0;
-  left: -75%;
+  left: 0;
   width: 50%;
   height: 100%;
   background: linear-gradient(
@@ -696,15 +696,9 @@ iframe {
     rgba(255, 255, 255, 0) 70%,
     transparent 100%
   );
-  transform: skewX(-20deg);
+  transform: translateX(-150%) skewX(-20deg);
   animation: prestige-sheen 3.5s ease-in-out infinite;
   pointer-events: none;
-}
-
-@media (max-width: 768px) {
-  .profile .trophy-tile-prestige::before {
-    display: none;
-  }
 }
 
 .profile .trophy-tile-prestige:hover {
@@ -714,11 +708,11 @@ iframe {
 
 @keyframes prestige-sheen {
   0% {
-    left: -75%;
+    transform: translateX(-150%) skewX(-20deg);
   }
   60%,
   100% {
-    left: 150%;
+    transform: translateX(300%) skewX(-20deg);
   }
 }
 
@@ -820,11 +814,6 @@ iframe {
   margin-bottom: 0px;
 }
 
-.profile .game-row .btn {
-  width: auto;
-  margin: 0px;
-}
-
 .profile .recent-games .setup {
   overflow-x: auto;
 }
@@ -912,19 +901,6 @@ iframe {
 
 .profile .bio.edit:hover {
   box-shadow: 0px 0px 5px #62a0db;
-}
-
-.profile .bio .buttons {
-  display: flex;
-  flex-flow: row nowrap;
-
-  margin-top: 10px;
-}
-
-.profile .bio .btn {
-  align-self: flex-start;
-
-  margin-right: 10px;
 }
 
 .MuiPopover-root .miniprofile {
@@ -1264,7 +1240,6 @@ iframe {
   height: 30px;
   max-width: 30px;
   object-fit: contain;
-  image-rendering: auto;
 }
 
 .poke-item {

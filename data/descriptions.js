@@ -420,6 +420,81 @@ const learnGameDescriptions = [
       },
     ],
   },
+  {
+    gameType: "Bounce",
+    description: [
+      {
+        type: "paragraph",
+        parts: [
+          { type: "text", content: "Bounce is a real-time 2D physics brawler inspired by " },
+          { type: "link", href: "https://bonk.io", label: "bonk.io" },
+          {
+            type: "text",
+            content:
+              " by Chaz. Up to eight balls bounce around a shared arena, trying to knock each other off the map or into hazards. Last ball standing wins the round. First to the round goal wins the match.",
+          },
+        ],
+      },
+      { type: "subheading", content: "Controls" },
+      {
+        type: "list",
+        items: [
+          {
+            strong: "Move",
+            text: ": arrow keys or WASD.",
+          },
+          {
+            strong: "Heavy",
+            text: ": hold X, Shift or Space. Heavier balls hit harder but accelerate slower.",
+          },
+          {
+            strong: "Special",
+            text: ": hold Z or Y. In Arrows and Death Arrows, rotate with Left/Right or A/D and release to fire. In Grapple, latch onto a nearby surface and release to let go.",
+          },
+        ],
+      },
+      { type: "subheading", content: "Modes" },
+      {
+        type: "list",
+        items: [
+          {
+            strong: "Classic",
+            text: ": last ball standing wins the round.",
+          },
+          {
+            strong: "Arrows",
+            text: ": charge and fire arrows to knock opponents back. You cannot move while drawing.",
+          },
+          {
+            strong: "Death Arrows",
+            text: ": arrows eliminate on hit.",
+          },
+          {
+            strong: "Grapple",
+            text: ": latch onto surfaces and swing. Touching an opponent knocks you off.",
+          },
+        ],
+      },
+      { type: "subheading", content: "Teams" },
+      {
+        type: "paragraph",
+        content:
+          "Bounce supports 2 to 4 teams: Red, Blue, Green and Yellow. Teams use matching spawn points on the map. Teammates pass through each other and arrows do not hit teammates. The last team with a living ball wins the round, and the first team to the round goal wins the match.",
+      },
+      { type: "subheading", content: "Map editor" },
+      {
+        type: "paragraph",
+        content:
+          "Create, test, save and share maps from Bounce Maps. The lobby has the same editor. Add platforms, hazards, spawns and capture zones, then save to your account or browser, copy a map code, or apply the map as lobby host.",
+      },
+      { type: "subheading", content: "Credits" },
+      {
+        type: "paragraph",
+        content:
+          "Inspired by bonk.io by Chaz. Physics uses bonk.io's modified Box2DWeb solver (bonk1-box2d, a port of Box2DFlash) at 30 Hz. Bundled maps are decoded from original bonk.io map records by Crabiki, JonesReal, Fantao, GudStrat, billioninjoe, not pro, kklkkj, jin0412, Grapple 1v1 Pr0 and Chaz.",
+      },
+    ],
+  },
 ];
 
 const learnGameDescriptionByType = learnGameDescriptions.reduce(

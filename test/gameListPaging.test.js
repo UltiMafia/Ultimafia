@@ -30,7 +30,7 @@ const router = require("../routes/game");
 
 const PAGE = constants.lobbyPageSize;
 
-function liveGame(id, status) {
+function liveGame(id, status, settings = {}) {
   return {
     id,
     type: "Mafia",
@@ -39,7 +39,7 @@ function liveGame(id, status) {
     hostId: "h",
     players: [],
     startTime: 1,
-    settings: { setup: "s1", lobbyName: id },
+    settings: { setup: "s1", lobbyName: id, total: 4, ...settings },
   };
 }
 
@@ -192,5 +192,20 @@ describe("GET /api/game/list paging", function () {
 
     ids[0].should.equal("f6");
     should.equal(calls[0]._skip, 0);
+  });
+
+  it("drops stale live games without a setup and sorts open games by total", async function () {
+    liveGames = [
+      { ...liveGame("small", "Open", { total: 2 }), players: ["a", "b"] },
+      { ...liveGame("ghost", "Open"), settings: { total: 4 } },
+      { ...liveGame("large", "Open", { total: 10 }), players: ["a", "b"] },
+      { ...liveGame("ghost-progress", "In Progress"), settings: { total: 4 } },
+    ];
+    const ids = await getPage({ page: "1" });
+
+    ids.slice(0, 2).should.deep.equal(["small", "large"]);
+    ids.should.not.include("ghost");
+    ids.should.not.include("ghost-progress");
+    ids.length.should.equal(PAGE);
   });
 });

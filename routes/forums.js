@@ -571,6 +571,17 @@ router.post("/thread", async function (req, res) {
     var boardId = String(req.body.board);
     var perm = "createThread";
 
+    const forumUser = await models.User.findOne({ id: userId, deleted: false })
+      .select("guest")
+      .lean();
+    if (forumUser && forumUser.guest) {
+      errors.forbidden(
+        res,
+        "Guests cannot post on the forums. Create an account to join the discussion."
+      );
+      return;
+    }
+
     var board = await models.ForumBoard.findOne({ id: boardId }).select(
       "rank name id"
     );
@@ -1424,6 +1435,16 @@ router.get("/reply/:id/image", async function (req, res) {
 router.post("/reply", async function (req, res) {
   try {
     var userId = await routeUtils.verifyLoggedIn(req);
+    const forumUser = await models.User.findOne({ id: userId, deleted: false })
+      .select("guest")
+      .lean();
+    if (forumUser && forumUser.guest) {
+      errors.forbidden(
+        res,
+        "Guests cannot post on the forums. Create an account to join the discussion."
+      );
+      return;
+    }
     var userName = await redis.getUserName(userId);
     const multipart = req.is("multipart/form-data");
     if (multipart) {

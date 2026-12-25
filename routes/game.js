@@ -19,9 +19,35 @@ const router = express.Router();
 
 // Extra finished rows fetched per page so a repeated id can be dropped.
 const FINISHED_DEDUPE_SLACK = 5;
+const pendingLeaves = new Map();
 const axios = require("axios");
 const { devApiEnabled } = require("../modules/devApi/policy");
 const errors = require("../lib/errors");
+const { normalizeFingerprint } = require("../modules/fingerprintBan");
+const { prepareFingerprint } = require("../modules/fingerprintRecords");
+const { recordUserEvidence } = require("../modules/userEvidence");
+const { isBlockedIP } = require("../modules/blockedIpRange");
+const {
+  guestsAllowedInGame,
+  guestLimitMessage,
+  checkGuestNetwork,
+  guestNetworkBlockMessage,
+} = require("../modules/guestPolicy");
+const { normalizeMode, normalizeTeams } = require("../shared/bounceMaps");
+const { resolveSelection } = require("../modules/bounceMap");
+
+function parseFingerprintParam(value) {
+  if (!value) return null;
+  let raw = value;
+  if (typeof raw === "string") {
+    try {
+      raw = JSON.parse(raw);
+    } catch (e) {
+      return null;
+    }
+  }
+  return raw && typeof raw === "object" ? raw : null;
+}
 
 const isTestingLobby = (lobby) => lobby == constants.testingLobby;
 const canUseTesting = (userId) =>
@@ -77,18 +103,67 @@ async function userCanPlayCompetitive(userId) {
   return competitiveFortune.checkFortune(user.points);
 }
 
+// The Redis seat disappears before the account's permissions are restored.
+// Serialize manual and automatic leaves through the end of that cleanup.
+async function leaveCurrentGame(userId, gameId, postgameOnly) {
+  while (pendingLeaves.has(userId)) {
+    await pendingLeaves.get(userId);
+    const current = await redis.inGame(userId);
+    if (current !== gameId) return current;
+  }
+  if (!gameId) return redis.inGame(userId);
+
+  const leaving = (async () => {
+    if (postgameOnly) {
+      if (!(await redis.gameExists(gameId))) return redis.leaveGame(userId, gameId);
+      if ((await redis.getGameState(gameId)) !== "Postgame") return;
+    }
+    try {
+      await gameLoadBalancer.leaveGame(userId, gameId);
+    } catch (error) {
+      if (postgameOnly) throw error;
+      await redis.leaveGame(userId, gameId);
+    }
+  })();
+  pendingLeaves.set(userId, leaving);
+  try {
+    await leaving;
+  } finally {
+    pendingLeaves.delete(userId);
+  }
+  return redis.inGame(userId);
+}
+
+router.get("/membership", async function (req, res) {
+  res.set("Cache-Control", "no-store");
+  try {
+    const userId = await routeUtils.verifyLoggedIn(req, true);
+    if (!userId) return res.send({ userId: null, gameId: null, perms: {} });
+
+    const [gameId, permissions] = await Promise.all([
+      redis.getActiveGameId(userId),
+      redis.getUserPermissions(userId),
+    ]);
+    res.send({ userId, gameId, perms: permissions?.perms || {} });
+  } catch (e) {
+    logger.error(e);
+    errors.serverError(res, "Could not check game membership.");
+  }
+});
+
 router.post("/leave", async function (req, res) {
   try {
     var userId;
 
-    if (req.body.key == process.env.BOT_KEY) userId = req.body.userId;
+    if (process.env.BOT_KEY && req.body.key === process.env.BOT_KEY) userId = req.body.userId;
     else userId = await routeUtils.verifyLoggedIn(req);
 
-    try {
-      await gameLoadBalancer.leaveGame(userId);
-    } catch (e) {
-      await redis.leaveGame(userId);
+    const expectedGameId = req.body.gameId;
+    if (expectedGameId != null && typeof expectedGameId !== "string") {
+      return errors.badRequest(res, "Invalid game ID.");
     }
+    const gameId = expectedGameId ?? (await redis.inGame(userId));
+    await leaveCurrentGame(userId, gameId, false);
 
     res.sendStatus(200);
   } catch (e) {
@@ -240,6 +315,9 @@ router.get("/list", async function (req, res) {
       var openGames = canSeePrivate
         ? await redis.getOpenGames()
         : await redis.getOpenPublicGames();
+      // Old or interrupted lobbies can outlive their setup record. They have
+      // nothing to render, so keep them out of the list and its sort.
+      openGames = openGames.filter((game) => Boolean(game.settings && game.settings.setup));
       openGames.sort((a, b) => {
         return routeUtils.scoreGame(b) - routeUtils.scoreGame(a);
       });
@@ -250,6 +328,7 @@ router.get("/list", async function (req, res) {
       var inProgressGames = canSeePrivate
         ? await redis.getInProgressGames()
         : await redis.getInProgressPublicGames();
+      inProgressGames = inProgressGames.filter((game) => Boolean(game.settings && game.settings.setup));
       inProgressGames.sort((a, b) => b.startTime - a.startTime);
       games = games.concat(inProgressGames);
     }
@@ -298,6 +377,10 @@ router.get("/list", async function (req, res) {
       newGame.lobbyName = game.settings.lobbyName;
       newGame.ranked = game.settings.ranked;
       newGame.competitive = game.settings.competitive;
+      newGame.guests = guestsAllowedInGame({
+        settings: game.settings,
+        lobby: game.lobby,
+      });
       newGame.spectating = game.settings.spectating;
       newGame.scheduled = game.settings.scheduled;
       newGame.readyCheck = game.settings.readyCheck;
@@ -354,10 +437,13 @@ router.get("/list", async function (req, res) {
 
       finishedGames = gameListPaging
         .dedupeById(
-          finishedGames.map((game) => ({
-            ...game.toJSON(),
-            status: "Finished",
-          })),
+          finishedGames.map((game) => {
+            const row = game.toJSON();
+            // Map snapshots belong to the game and its authorized review.
+            // The public lobby list also contains private games.
+            if (row.type === "Bounce") delete row.gameTypeOptions;
+            return { ...row, status: "Finished" };
+          }),
           games.map((game) => game.id)
         )
         .slice(0, finishedNeeded);
@@ -439,7 +525,7 @@ async function hostTutorial(res, userId, storyline) {
       lobby: "Main",
       lobbyName: `Tutorial: ${story.title}`,
       private: true,
-      guests: false,
+      guests: true,
       ranked: false,
       competitive: false,
       spectating: false,
@@ -525,7 +611,7 @@ router.post("/tutorial/host", async function (req, res) {
   }
 });
 
-router.get("/:id/connect", async function (req, res) {
+async function connectGameRoute(req, res) {
   res.setHeader("Content-Type", "application/json");
   try {
     var gameId = String(req.params.id);
@@ -536,14 +622,15 @@ router.get("/:id/connect", async function (req, res) {
     ]);
 
     const now = Date.now();
-    const isSpectating = req.query.spectate === "true";
+    const isSpectating =
+      req.query.spectate === "true" || req.body?.spectate === true;
 
     if (!game) {
       errors.notFound(res, "Game not found.");
       return;
     }
 
-    if (!userId && !game.settings.guests) {
+    if (!userId) {
       errors.unauthorized(res, "You must be logged in to join or spectate games.");
       return;
     }
@@ -551,6 +638,73 @@ router.get("/:id/connect", async function (req, res) {
     if (isTestingLobby(game.lobby) && !(await canUseTesting(userId))) {
       errors.notFound(res, "Game not found.");
       return;
+    }
+
+    const account = await models.User.findOne({ id: userId, deleted: false })
+      .select("id guest guestGamesPlayed")
+      .lean();
+    if (!account) {
+      errors.unauthorized(res, "You must be logged in to join or spectate games.");
+      return;
+    }
+
+    const isGuest = !!account.guest;
+    const ip = routeUtils.getIP(req);
+    const wantsBot =
+      req.body?.bot === true ||
+      req.body?.bot === "true" ||
+      req.query.bot === "true" ||
+      req.query.bot === true;
+    let botMode = false;
+    if (wantsBot) {
+      if (!(devApiEnabled() && (await routeUtils.verifyPermission(userId, "devApi")))) {
+        errors.forbidden(res, "You are unable to use test bots.");
+        return;
+      }
+      botMode = true;
+    }
+
+    // Guests are mandatory in every ranked and unranked game, account-only in
+    // competitive, and blocked from VPN/proxy/hosting networks, banned address
+    // ranges and the guest game limit. Seat checks are skipped for a guest who
+    // is already in this game so an IP change mid-game cannot lock them out,
+    // but the VPN/hosting gate always applies: guests never play over a VPN,
+    // not even when reconnecting to a game they already hold a seat in.
+    if (isGuest) {
+      const network = await checkGuestNetwork(ip);
+      if (network.blocked) {
+        res.status(403);
+        res.send(guestNetworkBlockMessage(network));
+        return;
+      }
+
+      if (currentGameId !== gameId) {
+        if (!isSpectating && !guestsAllowedInGame(game)) {
+          res.status(403);
+          res.send(
+            game.settings.competitive
+              ? "Competitive games require an account. Sign in to play."
+              : "You cannot join this game as a guest."
+          );
+          return;
+        }
+
+        if (
+          !isSpectating &&
+          !game.settings.tutorial &&
+          Number(account.guestGamesPlayed || 0) >= constants.guestGameLimit
+        ) {
+          res.status(403);
+          res.send(guestLimitMessage());
+          return;
+        }
+
+        if (isBlockedIP(ip)) {
+          res.status(403);
+          res.send("Guest play is not available from this network. Please sign in.");
+          return;
+        }
+      }
     }
 
     // Approved game blocks against the host and seated players, either way
@@ -628,20 +782,66 @@ router.get("/:id/connect", async function (req, res) {
       }
     }
 
+    // Record the game-join IP and device fingerprint for alt detection, and
+    // attach them to the auth token so the game worker can apply the
+    // guest-vs-account seat priority rule.
+    const rawJoinFingerprint =
+      req.body?.fingerprint ?? req.query.fingerprint;
+    const joinFingerprintRaw = parseFingerprintParam(rawJoinFingerprint);
+    const joinPrepared = prepareFingerprint(joinFingerprintRaw);
+    if (isGuest && !joinPrepared) {
+      const missing =
+        rawJoinFingerprint == null || rawJoinFingerprint === "";
+      await recordUserEvidence(userId, {
+        source: "game",
+        ip,
+        outcome: "blocked-fingerprint",
+        checks: { fingerprint: missing ? "absent" : "invalid" },
+      }).catch(() => null);
+      res.status(400);
+      res.send("Could not verify this device. Refresh the page and try again.");
+      return;
+    }
+    const joinFingerprint = joinPrepared?.fingerprint || normalizeFingerprint(joinFingerprintRaw);
+    const joinRestrictDigest = joinPrepared?.restrictDigest || null;
+    await recordUserEvidence(userId, {
+      source: "game",
+      ip,
+      rawFingerprint: joinFingerprintRaw || joinFingerprint || undefined,
+      fingerprint: joinFingerprint || undefined,
+    }).catch(() => null);
+
     var type = game.type;
     var port = game.port;
-    var token = userId && (await redis.createAuthToken(userId));
-
-    if (type && !isNaN(port))
-      res.send({ port, type, token, hostId: game.hostId });
-    else {
-      errors.serverError(res, "Could not load game. Please refresh and try again.");
+    if (!type || isNaN(port)) {
+      return errors.serverError(res, "Could not load game. Please refresh and try again.");
     }
+    if (req.method === "POST" && !botMode && !isSpectating && !userInThisGame) {
+      await leaveCurrentGame(userId, currentGameId, true);
+    }
+    const token = await redis.createAuthToken(userId, {
+      ip,
+      fingerprint: joinFingerprint,
+      restrictDigest: joinRestrictDigest,
+      guest: isGuest,
+      gameId,
+      joinMode: botMode
+        ? "bot"
+        : userInThisGame
+          ? "reconnect"
+          : isSpectating
+            ? "spectate"
+            : "play",
+    });
+    res.send({ port, type, token, hostId: game.hostId });
   } catch (e) {
     logger.error(e);
     errors.serverError(res, "Could not load game. Please refresh and try again.");
   }
-});
+}
+
+router.get("/:id/connect", connectGameRoute);
+router.post("/:id/connect", connectGameRoute);
 
 router.get("/:id/review/data", async function (req, res) {
   res.setHeader("Content-Type", "application/json");
@@ -655,7 +855,7 @@ router.get("/:id/review/data", async function (req, res) {
       .populate("setup", "-_id")
       .populate([{
         path: "users",
-        select: "id avatar tag settings customEmotes -_id",
+        select: "id avatar tag guest settings customEmotes -_id",
         populate: [
           {
             path: "customEmotes",
@@ -666,7 +866,7 @@ router.get("/:id/review/data", async function (req, res) {
       },
     {
         path: "spectatorsUsers",
-        select: "id avatar tag settings customEmotes -_id",
+        select: "id avatar tag guest settings customEmotes -_id",
         populate: [
           {
             path: "customEmotes",
@@ -684,11 +884,8 @@ router.get("/:id/review/data", async function (req, res) {
       return;
     }
 
-    if (!userId && !game.guests) {
-      errors.unauthorized(res, "You must be logged in to review this game.");
-      return;
-    }
-
+    // Finished public games are reviewable without an account, matching the
+    // Review links in the lobby. Private and Testing games remain gated below.
     if (game !== null) {
       game = game.toJSON();
 
@@ -769,7 +966,7 @@ router.get("/:id/info", async function (req, res) {
         .select(
           "type users spectatorsUsers players spectators left stateLengths lobbyName ranked competitive anonymousGame anonymousDeck spectating guests readyCheck noVeg startTime endTime gameTypeOptions winners winnersInfo kudosReceiver kudosReceivers playerIdMap playerAlignmentMap pastPregamePlayers skillRatingChanges -_id"
         )
-        .populate("users", "id name avatar -_id");
+        .populate("users", "id name avatar guest -_id");
 
       if (!game) {
         errors.notFound(res, "Game not found");
@@ -808,6 +1005,7 @@ router.get("/:id/info", async function (req, res) {
       delete game.port;
     }
 
+    if (game.type === "Bounce") delete game.settings?.gameTypeOptions?.mapCode;
     res.send(game);
   } catch (e) {
     logger.error(e);
@@ -823,13 +1021,16 @@ router.post("/host", async function (req, res) {
   try {
     var userId;
 
-    if (req.body.key == process.env.BOT_KEY) userId = req.body.userId;
+    if (process.env.BOT_KEY && req.body.key == process.env.BOT_KEY) userId = req.body.userId;
     else userId = await routeUtils.verifyLoggedIn(req);
 
     if (!(await routeUtils.verifyPermission(userId, "playGame"))) {
       errors.forbidden(res, "You are unable to play games.");
       return;
     }
+
+    // Guests may host games they can play; setup creation/editing stays
+    // account-only in routes/setup.js.
 
     // Tutorial setups only run through hostTutorial. Rehost on a finished
     // tutorial acts like Play again: a fresh tutorial of the same storyline.
@@ -859,11 +1060,63 @@ router.post("/host", async function (req, res) {
 
       if (rehostSource && rehostSource.gameType === String(req.body.gameType)) {
         Object.assign(req.body, rehostSource.body);
+        // Carry the exact arena played, even after a library edit or deletion.
+        if (rehostSource.gameType === "Bounce" && rehostSource.body.mapCode) {
+          req.body.mapId = "custom";
+        }
+        if (rehostSource.gameType === "Bounce") delete req.body.mapRevision;
         delete req.body.scheduled;
       } else rehostSource = null;
+    }
 
+    // Guests may host, but only games/settings they can actually join and
+    // while under the guest game limit / network gates. This runs after a
+    // rehost copies its old settings and before any lobby or membership is
+    // claimed.
+    const hostAccount = await models.User.findOne({ id: userId, deleted: false })
+      .select("guest guestGamesPlayed")
+      .lean();
+    if (hostAccount && hostAccount.guest) {
+      const guestHostIp = routeUtils.getIP(req);
+      const guestCompetitive = Boolean(req.body.competitive);
+      if (
+        !guestsAllowedInGame({
+          settings: { competitive: guestCompetitive },
+          lobby: String(req.body.lobby),
+        })
+      ) {
+        errors.forbidden(
+          res,
+          guestCompetitive
+            ? "Competitive games require an account. Sign in to play."
+            : "You cannot host this game as a guest."
+        );
+        return;
+      }
+      if (Number(hostAccount.guestGamesPlayed || 0) >= constants.guestGameLimit) {
+        errors.forbidden(res, guestLimitMessage());
+        return;
+      }
+      const network = await checkGuestNetwork(guestHostIp);
+      // In production an unavailable reputation index fails closed; in
+      // development/test fixtures without the data file an ordinary guest can
+      // still exercise hosting (the join path always enforces the gate).
+      if (
+        network.blocked &&
+        (!network.unavailable || process.env.NODE_ENV === "production")
+      ) {
+        errors.forbidden(res, guestNetworkBlockMessage(network));
+        return;
+      }
+      if (isBlockedIP(guestHostIp)) {
+        errors.forbidden(res, "Guest play is not available from this network. Please sign in.");
+        return;
+      }
+    }
+
+    if (rehostId) {
       // One new lobby per finished game: the first participant to click
-      // claims it, everyone after that is sent to the lobby it made.
+      // claims it, everyone after that are sent to the lobby it made.
       const claim = await rehost.claimRehost(rehostId, {
         canCreate: Boolean(rehostSource),
       });
@@ -1042,18 +1295,8 @@ router.post("/host", async function (req, res) {
       return;
     }
 
-    if (req.body.ranked && req.body.guests) {
-      errors.badRequest(res, "Ranked games cannot contain guests.");
-      return;
-    }
-
     if (req.body.competitive && req.body.private) {
       errors.badRequest(res, "Competitive games cannot be private.");
-      return;
-    }
-
-    if (req.body.competitive && req.body.guests) {
-      errors.badRequest(res, "Competitive games cannot contain guests.");
       return;
     }
 
@@ -1112,14 +1355,14 @@ router.post("/host", async function (req, res) {
     // hidden, not cleared.
     const noVeg = Boolean(req.body.noVeg) && !req.body.ranked && !isCompetitive;
 
-    var settings = settingsChecks[gameType](req.body, setup);
-    settings.anonymousGame = Boolean(req.body.anonymousGame);
-    settings.anonymousDeckId = String(req.body.anonymousDeckId);
+    var settings = await settingsChecks[gameType](req.body, setup, userId);
 
     if (typeof settings == "string") {
       errors.badRequest(res, settings);
       return;
     }
+    settings.anonymousGame = Boolean(req.body.anonymousGame);
+    settings.anonymousDeckId = String(req.body.anonymousDeckId);
 
     if (restrictedDurations && gameType === "Mafia") {
       settings.extendLength = constants.competitiveDefaults.Mafia.extendLength;
@@ -1183,12 +1426,6 @@ router.post("/host", async function (req, res) {
       return;
     }
 
-    if (!scheduled && (await redis.inGame(userId))) {
-      errors.conflict(res, "You must leave your current game before creating a new one.");
-      redis.unsetCreatingGame(userId);
-      return;
-    }
-
     if (scheduled && (await redis.hostingScheduled(userId))) {
       errors.conflict(res, "You already have a game scheduled.");
       redis.unsetCreatingGame(userId);
@@ -1219,13 +1456,20 @@ router.post("/host", async function (req, res) {
     lobbyName = lobbyName.substring(0, 50);
 
     try {
+      if (!scheduled && (await leaveCurrentGame(userId, await redis.inGame(userId), true))) {
+        errors.conflict(res, "You must leave your current game before creating a new one.");
+        redis.unsetCreatingGame(userId);
+        return;
+      }
+
       var gameId = await gameLoadBalancer.createGame(userId, gameType, {
         setup: setup,
         lobby: lobby,
         lobbyName: lobbyName,
         lobbyNameCustom: lobbyNameCustom,
         private: Boolean(req.body.private),
-        guests: Boolean(req.body.guests),
+        // Guests are mandatory in every non-competitive game.
+        guests: !isCompetitive,
         ranked: Boolean(req.body.ranked),
         competitive: Boolean(req.body.competitive),
         spectating:
@@ -1695,6 +1939,29 @@ const settingsChecks = {
   },
   Chess: (settings, setup) => {
     return {};
+  },
+  Bounce: async (settings, setup, userId) => {
+    const mode = normalizeMode(settings.mode || setup.mode);
+    const teams = normalizeTeams(settings.teams ?? setup.teams);
+    if (teams >= 2 && setup && Number(setup.total) < teams) {
+      return `Bounce with ${teams} teams needs a setup with at least ${teams} players.`;
+    }
+    const roundsRaw = Number(settings.roundsToWin ?? setup.roundsToWin ?? 3);
+    const roundsToWin = Number.isFinite(roundsRaw)
+      ? Math.max(1, Math.min(20, Math.floor(roundsRaw)))
+      : 3;
+    const timeRaw = Number(settings.roundTime ?? setup.roundTime ?? 0);
+    const roundTime = Number.isFinite(timeRaw)
+      ? Math.max(0, Math.min(900, Math.floor(timeRaw)))
+      : 0;
+
+    const selection = await resolveSelection({
+      mapId: settings.mapId || setup.mapId || "classic-chaz",
+      mapCode: settings.mapCode || setup.mapCode,
+      revision: settings.mapRevision,
+    }, userId);
+    if (!selection.ok) return selection.error;
+    return { mode, teams, roundsToWin, roundTime, mapId: selection.mapId, mapCode: selection.mapCode };
   },
 };
 

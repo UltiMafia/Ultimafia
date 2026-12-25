@@ -1,0 +1,6 @@
+/* Opt in for hard-edged artwork. Emotes use normal sampling because
+   fractional scaling with hard edges distorts small faces. */
+.pixel-art {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}

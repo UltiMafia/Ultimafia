@@ -8,6 +8,11 @@ import { UserContext, SiteInfoContext } from "../src/Contexts";
 import Thread from "../src/pages/Community/Forums/Thread";
 import "react-mde/lib/styles/css/react-mde-all.css";
 import "../src/css/forums.css";
+import "../src/css/main.css";
+import "../src/css/markdown.css";
+import "../src/css/user.css";
+
+document.documentElement.classList.add("dark-mode");
 
 const theme = createTheme({ palette: { mode: "dark" } });
 const author = { id: "other", name: "Other", groups: [], avatar: false };
@@ -25,7 +30,8 @@ window.__forumReply = { requests: [], alerts: [], getDelays: [] };
 function threadData(id, page = 1) {
   return {
     id, title: "Forum inline reply fixture " + id, content: "Original post. Reply below the selected post.",
-    author, board: { id: "board1", name: "Fixture board", rank: 0 }, postDate: Date.now() - 60000,
+    author: id === "edit-fixture" ? { ...author, id: user.id, name: user.name } : author,
+    board: { id: "board1", name: "Fixture board", rank: 0 }, postDate: Date.now() - 60000,
     page, pageCount: 2, replyCount: 3, voteCount: 0, vote: 0, viewCount: 1,
     locked, restricted, isMuted: muted, isAllowedPoster: false, deleted: false,
     rosterUsers: [{ user: { id: "mention", name: "MentionCandidate" } }], tagPresets: [], mutedTags: [], subscribers: [], subscriberUsers: [],
@@ -69,6 +75,7 @@ axios.post = async (url, body) => {
 function Fixture() {
   const navigate = useNavigate();
   const [visible, setVisible] = useState(true);
+  const [canEdit, setCanEdit] = useState(true);
   const [alerts, setAlerts] = useState([]);
   const [generation, setGeneration] = useState(0);
   const siteInfo = { roles: {}, emojis: {}, emotes: {}, stickers: {}, showAlert(message) {
@@ -76,10 +83,11 @@ function Fixture() {
   } };
   function remount() { setGeneration((value) => value + 1); }
   return (
-    <SiteInfoContext.Provider value={siteInfo}><UserContext.Provider value={user}>
-      <div style={{ padding: 20 }}>
+    <SiteInfoContext.Provider value={siteInfo}>
+      <UserContext.Provider value={{ ...user, perms: { ...user.perms, editPost: canEdit } }}>
+      <div style={{ padding: 20, textAlign: "justify" }}>
         <h1>Forum reply fixture — no live posts</h1>
-        <div style={{ position: "sticky", top: 0, background: "#222", zIndex: 10 }}>
+        <div style={{ background: "#222" }}>
           <Button onClick={async () => {
             const canvas = document.createElement("canvas"); canvas.width = 64; canvas.height = 32;
             const context = canvas.getContext("2d"); context.fillStyle = "#458fdd"; context.fillRect(0, 0, 64, 32);
@@ -93,6 +101,7 @@ function Fixture() {
           <Button onClick={() => { locked = !locked; remount(); }}>Toggle locked</Button>
           <Button onClick={() => { muted = !muted; remount(); }}>Toggle muted</Button>
           <Button onClick={() => { restricted = !restricted; remount(); }}>Toggle restricted</Button>
+          <Button onClick={() => setCanEdit((value) => !value)}>Toggle edit permission</Button>
         </div>
         {alerts.map((message, index) => <div role="alert" key={index}>{message}</div>)}
         {visible && <div className="forums"><Routes><Route path="/community/forums/thread/:threadId"

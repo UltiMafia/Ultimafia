@@ -1,0 +1,83 @@
+import React from "react";
+import ReactDOM from "react-dom";
+import axios from "axios";
+import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { CssBaseline, ThemeProvider } from "@mui/material";
+import { getSiteTheme } from "../src/constants/themes";
+import { SiteInfoContext, UserContext } from "../src/Contexts";
+import Moderation from "../src/pages/Policy/Moderation";
+import Reports from "../src/pages/Policy/Reports";
+import "../src/css/main.css";
+import "../src/css/user.css";
+
+const palette = new URLSearchParams(location.search).get("palette") === "light" ? "light" : "dark";
+document.documentElement.classList.add(`${palette}-mode`);
+const reports = [
+  {
+    id: "report-1234567890", status: "in-progress", reportedUserId: "reported1",
+    reportedUserName: "ReportedPlayerLongName", reportedUserAvatar: false,
+    reporterId: "reporter1", reporterName: "FirstReporterLongName", reporterAvatar: false,
+    reporterInfo: [
+      { id: "reporter1", name: "FirstReporterLongName", avatar: false },
+      { id: "reporter2", name: "SecondReporterLongName", avatar: false },
+      { id: "reporter3", name: "ThirdReporter", avatar: false },
+    ],
+    rule: "Harassment and personal attacks", assignees: ["staff1", "staff2"],
+    assigneeInfo: [{ id: "staff1", name: "LongStaffMemberName", avatar: false }, { id: "staff2", name: "OtherStaff", avatar: false }],
+    createdAt: Date.now() - 3600000,
+  },
+  {
+    id: "report-2", status: "open", reportedUserId: "reported2",
+    reportedUserName: "Player Two", reporterId: "reporter4", reporterName: "Reporter Four",
+    rule: "Cheating", assignees: [], createdAt: Date.now() - 7200000,
+  },
+];
+const completedReport = {
+  id: "report-complete-1",
+  status: "complete",
+  completedAt: Date.now() - 86400000,
+  reportedUserId: "reported1",
+  reportedUserName: "ReportedPlayerLongName",
+  reportedUserAvatar: true,
+  reporterId: "reporter1",
+  reporterName: "FirstReporterLongName",
+  rule: "Insufficient Participation (ISP)",
+  finalRuling: {
+    violationName: "Insufficient Participation (ISP) (2nd Offense)",
+    violationCategory: "Game",
+    banType: "Game",
+    notes: "Confirmed.",
+  },
+  violationTicket: { status: "active", activeUntil: 0 },
+  linkedViolationTicketId: "ticket-1",
+  createdAt: Date.now() - 86400000,
+};
+window.__reportsFixture = { requests: [], alerts: [] };
+axios.get = async (url) => {
+  window.__reportsFixture.requests.push(url);
+  if (url.startsWith("/api/mod/reports?")) {
+    const params = new URLSearchParams(url.split("?")[1]);
+    return { data: { reports: params.get("status") === "complete" ? [] : reports, totalPages: 1 } };
+  }
+  if (url.startsWith("/api/mod/reports/")) return { data: reports.find((report) => url.endsWith(report.id)) };
+  if (url.startsWith("/api/user/") && url.endsWith("/reports")) {
+    return { data: { reports: url.includes("/reported1/reports") ? [completedReport] : [] } };
+  }
+  if (url.startsWith("/api/user/searchName")) return { data: [] };
+  throw new Error(`Unexpected GET ${url}`);
+};
+const user = { id: "staff", name: "Staff", loaded: true, loggedIn: true, settings: {}, perms: { viewModActions: true }, autoContrastColor: (color) => color };
+const site = { roles: {}, emojis: {}, emotes: {}, stickers: {}, showAlert: (message) => window.__reportsFixture.alerts.push(message) };
+ReactDOM.render(
+  <ThemeProvider theme={getSiteTheme(null, palette)} defaultMode={palette}>
+    <CssBaseline />
+    <SiteInfoContext.Provider value={site}><UserContext.Provider value={user}>
+      <BrowserRouter><main style={{ padding: 16 }}><Routes>
+        <Route path="/policy/moderation" element={<Moderation />}>
+          <Route path="reports" element={<Reports basePath="/policy/moderation" />} />
+          <Route path="reports/:reportId" element={<Reports basePath="/policy/moderation" />} />
+        </Route>
+      </Routes></main></BrowserRouter>
+    </UserContext.Provider></SiteInfoContext.Provider>
+  </ThemeProvider>, document.getElementById("root")
+);

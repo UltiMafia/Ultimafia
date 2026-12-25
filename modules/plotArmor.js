@@ -36,25 +36,32 @@ function splitArmored(userIds, targetId, armor = PLOT_ARMOR) {
   return { kept, skipped };
 }
 
-// Whether a new sign-up's IP, or its device (same platform and stable
-// fingerprint), is also used by an armored account. routes/auth.js uses it to
-// let sign-ups from the armored accounts' own network or devices skip the
-// ban-evasion checks (banned-user IP, exact and partial banned fingerprint).
-// A sign-up that matches a banned user but no armored account is still
-// blocked or flagged as before. Always false when armor is off.
+// Whether a new sign-up's IP, or its device (the locale-bound restrict
+// fingerprint tier: stable fields excluding canvas, plus language/timezone),
+// is also used by an armored account. routes/auth.js uses it to let sign-ups
+// from the armored accounts' own network or devices skip the ban-evasion
+// checks (banned-user IP, exact and partial banned fingerprint). A sign-up
+// that matches a banned user but no armored account is still blocked or
+// flagged as before. Always false when armor is off.
+const RESTRICT_DIGEST_PATTERN = /^v1:[0-9a-f]{64}$/;
+
 async function sharesSignupEvidenceWithArmor(
-  { ip, fingerprint } = {},
+  { ip, fingerprint, restrictDigest } = {},
   armor = PLOT_ARMOR
 ) {
   if (!armor) return false;
   const clauses = [];
   if (typeof ip === "string" && ip) clauses.push({ ip });
-  if (fingerprint && fingerprint.platform && fingerprint.stable)
+  const digest =
+    typeof restrictDigest === "string" && RESTRICT_DIGEST_PATTERN.test(restrictDigest)
+      ? restrictDigest
+      : null;
+  if (fingerprint && fingerprint.platform && digest)
     clauses.push({
       fingerprints: {
         $elemMatch: {
           platform: fingerprint.platform,
-          stable: fingerprint.stable,
+          restrictDigest: digest,
         },
       },
     });

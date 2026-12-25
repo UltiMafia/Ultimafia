@@ -50,6 +50,13 @@ class Socket {
       // Application state retains full chat/history. This is only a bounded
       // catch-up buffer for subscribers mounted after an initial delivery.
       if (!this.disposed && eventName !== "p") {
+        // Bounce sends complete frames at 30 Hz. A late subscriber needs
+        // just the latest layout and frame. Replaying a thousand old frames
+        // would also evict the layout needed to interpret them.
+        if (eventName === "bounceState" || eventName === "bounceInit") {
+          const previous = this.received.findIndex((message) => message.eventName === eventName);
+          if (previous !== -1) this.received.splice(previous, 1);
+        }
         this.received.push({ eventName, data });
         if (this.received.length > MAX_REPLAY_MESSAGES) this.received.shift();
       }

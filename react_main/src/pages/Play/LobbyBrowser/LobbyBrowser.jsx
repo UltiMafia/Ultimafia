@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useContext, useCallback, useRef } from "react";
+import { unstable_batchedUpdates } from "react-dom";
 import { TutorialLobbyBanner } from "components/TutorialPrompt";
 import { useLocation, Link } from "react-router-dom";
 import { useViewNavigate as useNavigate } from "hooks/useViewActivity";
@@ -15,10 +16,7 @@ import { ListSkeleton, PageSkeleton } from "components/Skeletons";
 import {
   Box,
   Button,
-  Divider,
-  Grid,
   Grid2,
-  List,
   ListItem,
   Paper,
   Stack,
@@ -28,7 +26,6 @@ import {
   useTheme,
 } from "@mui/material";
 import { GameRow } from "./GameRow";
-import { useIsPhoneDevice } from "../../../hooks/useIsPhoneDevice";
 import { RecentlyPlayedSetups } from "./RecentlyPlayedSetups";
 import { RecentForumReplies } from "components/RecentForumReplies";
 import { Poll } from "components/Poll";
@@ -47,9 +44,20 @@ import { LatestRequest } from "../../../lib/latestRequest.js";
 // How often the lobby refreshes its open-game list on its own. A tick is
 // skipped while the tab is hidden or a game has the screen.
 const LOBBY_POLL_MS = 10000;
+// Give the MUI tab indicator its full slide before committing the next
+// lobby's rows, comments and sidebar. The move is cheap; the rest is not.
+const LOBBY_SWITCH_SETTLE_MS = 320;
 
 // Count, loading and sidebar updates don't change the game snapshot.
 const LobbyGameRow = React.memo(GameRow);
+const LobbyFeaturedSetup = React.memo(FeaturedSetup);
+const LobbyRounds = React.memo(CompetitiveRounds);
+const LobbyChallenges = React.memo(DailyChallenges);
+const LobbyReplies = React.memo(RecentForumReplies);
+const LobbyChat = React.memo(Chat);
+const LobbyTrades = React.memo(RecentTradesFeed);
+const LobbySetups = React.memo(RecentlyPlayedSetups);
+const LobbyPoll = React.memo(Poll);
 
 // The list endpoint can return two documents for one game id -- a finished game
 // recorded twice, which was live on dev.ultimafia.gg (7Ufg1CxTF appeared twice
@@ -66,20 +74,156 @@ function oneRowPerGame(games) {
   });
 }
 
+function pageUrl(lobby, listType, filter, page) {
+  return `/api/game/list?list=${camelCase(listType)}&lobby=${encodeURIComponent(lobby)}&${filter}&page=${page}`;
+}
+
+function matchesLanding(entry, url, userId) {
+  return entry?.url === url && entry.userId === userId && performance.now() - entry.started < 5000;
+}
+
+const LobbyTabs = React.memo(function LobbyTabs({
+  value,
+  lobbies,
+  counts,
+  badgeColor,
+  onSelect,
+}) {
+  const [selected, setSelected] = useState(value);
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  useEffect(() => setSelected(value), [value]);
+
+  function handleChange(_, next) {
+    if (next === selected) return;
+    setSelected(next);
+    Promise.resolve(onSelect(next)).then((ok) => {
+      if (!ok) {
+        setSelected((current) =>
+          current === next ? valueRef.current : current
+        );
+      }
+    });
+  }
+
+  return (
+    <Tabs value={selected} onChange={handleChange}>
+      {lobbies
+        .filter((lobby) => !lobby.hidden)
+        .map((lobby) => (
+          <Tab
+            key={`lobby-tab-${lobby.name}`}
+            label={
+              <div>
+                {lobby.displayName}
+                {counts[lobby.name] && (
+                  <span
+                    style={{
+                      marginLeft: "5px",
+                      borderRadius: "50%",
+                      backgroundColor: badgeColor,
+                      color: "white",
+                      padding: "0 5px",
+                    }}
+                  >
+                    {counts[lobby.name]}
+                  </span>
+                )}
+              </div>
+            }
+            value={lobby.name}
+            disabled={lobby?.disabled}
+          />
+        ))}
+    </Tabs>
+  );
+});
+
+const LobbyComments = React.memo(Comments);
+
+// The comment wall sits below the game list. Mount and refresh it only when
+// it is near the viewport so switching lobbies does not rebuild its Markdown
+// off-screen; once visible it follows lobby changes as usual.
+function LazyComments({ fullWidth, location, postLocation, guestCannotPost }) {
+  const ref = useRef(null);
+  const [near, setNear] = useState(false);
+  const [mounted, setMounted] = useState(false);
+  const [shownLocation, setShownLocation] = useState(location);
+
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return undefined;
+    if (typeof IntersectionObserver === "undefined") {
+      setNear(true);
+      setMounted(true);
+      setShownLocation(location);
+      return undefined;
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        setNear(entry.isIntersecting);
+        if (entry.isIntersecting) setMounted(true);
+      },
+      { rootMargin: "100px 0px" }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (near) setShownLocation(location);
+  }, [near, location]);
+
+  return (
+    <div ref={ref}>
+      {mounted && (
+        <LobbyComments
+          fullWidth={fullWidth}
+          location={shownLocation}
+          postLocation={postLocation}
+          guestCannotPost={guestCannotPost}
+        />
+      )}
+    </div>
+  );
+}
+
 export default function LobbyBrowser({ firstPage }) {
-  const isPhoneDevice = useIsPhoneDevice();
   const theme = useTheme();
   const defaultLobbyName = "All";
-  const [openGamesCounts, setOpenGamesCounts] = useState({});
+  const [openGames, setOpenGames] = useState({});
   const [refreshButtonIsSpinning, setRefreshButtonIsSpinning] = useState(false);
   const refreshTimeoutRef = useRef(null);
-  const [hasOneOpenGame, setHasOneOpenGame] = useState(false);
+  const openGamesCounts = openGames.counts || {};
   const [listType, setListType] = useState("All");
   const [page, setPage] = useState(1);
-  const [games, setGames] = useState([]);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const isMountedRef = useRef(true);
+
+  const user = useContext(UserContext);
+  const lobbies = lobbiesFor(user);
+  const inGame = useContext(InGameContext);
+  const errorAlert = useErrorAlert();
+  const params = new URLSearchParams(location.search);
+  const [lobbyName, setLobbyName] = useState(() => {
+    const saved = params.get("lobby") || localStorage.getItem("lobby");
+    return lobbies.some((l) => l.name === saved) ? saved : defaultLobbyName;
+  });
+  // A fast landing response can already be ready before Play mounts. Don't
+  // build a skeleton and then replace it in a second synchronous commit.
+  const [snapshot, setGames] = useState(() => {
+    const entry = firstPage?.current;
+    const url = pageUrl(lobbyName, listType, "last=Infinity", 1);
+    return matchesLanding(entry, url, user.id) && Array.isArray(entry.games)
+      ? oneRowPerGame(entry.games)
+      : null;
+  });
+  const games = snapshot || [];
   const listRequests = useRef(new LatestRequest());
+  const pendingSwitchRef = useRef(null);
   const countRequests = useRef(new LatestRequest());
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(snapshot === null);
   const active = useViewActive();
   const [showExtras, setShowExtras] = useState(false);
   // Let the first page of games paint before mounting the feeds. Once shown,
@@ -94,18 +238,6 @@ export default function LobbyBrowser({ firstPage }) {
     });
     return () => cancelAnimationFrame(frame);
   }, [active, loading, showExtras, games.length]);
-  const location = useLocation();
-  const navigate = useNavigate();
-  const isMountedRef = useRef(true);
-
-  const user = useContext(UserContext);
-  const lobbies = lobbiesFor(user);
-  const inGame = useContext(InGameContext);
-  const errorAlert = useErrorAlert();
-  const params = new URLSearchParams(location.search);
-  const [lobbyName, setLobbyName] = useState(
-    params.get("lobby") || localStorage.getItem("lobby") || defaultLobbyName
-  );
   const currentViewRef = useRef(null);
   currentViewRef.current = { active, lobbyName };
 
@@ -115,9 +247,10 @@ export default function LobbyBrowser({ firstPage }) {
       listRequests.current.invalidate();
       countRequests.current.invalidate();
     };
-  }, [lobbyName, active]);
+  }, [active]);
 
-  const glowingHostButton = !hasOneOpenGame;
+  const glowingHostButton = !openGames.hasOpen;
+  const featuredCategory = lobbyName === "Games" ? "minigames" : "main";
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -129,28 +262,44 @@ export default function LobbyBrowser({ firstPage }) {
     };
   }, []);
 
-  useEffect(() => {
-    if (!active) return;
-    localStorage.setItem("lobby", lobbyName);
-
-    if (params.get("lobby") !== lobbyName) {
-      navigate(location.pathname + `?lobby=${lobbyName}`, { replace: true });
+  // Start the request in the click itself. LobbyTabs moves immediately, but
+  // this component keeps the current lobby's tree until the response is ready
+  // so the click doesn't rebuild the whole page under the indicator animation.
+  function selectLobby(name) {
+    if (!active) return Promise.resolve(false);
+    if (name !== lobbyName) {
+      pendingSwitchRef.current = name;
+      return getGameList(listType, 1, null, {
+        requestedLobby: name,
+        settleUntil: performance.now() + LOBBY_SWITCH_SETTLE_MS,
+      });
     }
-
-    document.title = `🔪 Ultimafia Lobby`;
-    // A newly picked lobby starts at page 1. Without resetting it the page
-    // number stayed on the previous lobby's page, and the second request the
-    // other effect fired for that page raced this one -- two different lists,
-    // whichever response landed last.
     setPage(1);
-    getGameList(listType, 1);
-  }, [location.pathname, lobbyName]);
+    setRefreshButtonIsSpinning(false);
+    syncLobby(name);
+    return getGameList(listType, 1, null, { requestedLobby: name });
+  }
+
+  function syncLobby(name) {
+    setLobbyName(name);
+    localStorage.setItem("lobby", name);
+    if (new URLSearchParams(window.location.search).get("lobby") !== name) {
+      navigate(location.pathname + `?lobby=${encodeURIComponent(name)}`, { replace: true });
+    }
+  }
 
   useEffect(() => {
     if (!active) return;
-    setHasOneOpenGame(false);
+    document.title = `🔪 Ultimafia Lobby`;
+    if (snapshot !== null && firstPage) {
+      firstPage.current = null;
+      syncLobby(lobbyName);
+    } else {
+      selectLobby(lobbyName);
+    }
+    // Counts cover every lobby. Refresh and polling keep them current.
     getOpenGameCounts();
-  }, [lobbyName]);
+  }, [location.pathname]);
 
   const getOpenGameCounts = useCallback(async () => {
     if (!currentViewRef.current.active) return;
@@ -158,8 +307,7 @@ export default function LobbyBrowser({ firstPage }) {
     return axios.get(`/api/game/openCounts`, { signal: request.signal }).then(({ data }) => {
       if (!isMountedRef.current || !request.isCurrent() || !currentViewRef.current.active) return;
 
-      setOpenGamesCounts(data?.counts || {});
-      setHasOneOpenGame(Boolean(data?.hasOpen));
+      setOpenGames(data || {});
     }).catch(() => {});
   }, []);
 
@@ -168,19 +316,23 @@ export default function LobbyBrowser({ firstPage }) {
   // on screen is not the one that produced this page -- reusing the real one is
   // what makes a refresh, a poll, and a return to a lobby show the same list
   // instead of a different slice each time.
-  const pageCursorRef = useRef(null);
+  const pageCursorRef = useRef(snapshot === null ? null : {
+    lobby: lobbyName, listType, page: 1, value: "last=Infinity",
+  });
 
   const getGameList = async (
     _listType,
     _page,
     finallyCallback = null,
-    { background = false, reload = false } = {}
+    { background = false, reload = false, requestedLobby = lobbyName, settleUntil = 0 } = {}
   ) => {
     if (!currentViewRef.current.active || currentViewRef.current.lobbyName !== lobbyName ||
-        (background && loading)) return;
+        (background && (loading || pendingSwitchRef.current))) return false;
+    const switchingLobby = requestedLobby !== lobbyName;
     // A background refresh (the poll) must not flash the loading skeleton on an
-    // empty list, so it leaves the loading state alone entirely.
-    if (!background) setLoading(true);
+    // empty list, so it leaves the loading state alone entirely. A lobby switch
+    // also keeps the old list visible until its response can replace it.
+    if (!background && !switchingLobby) setLoading(true);
 
     // A reload re-fetches the page already on screen. Paging computes a cursor
     // from the items on screen; a reload reuses the cursor that worked.
@@ -191,49 +343,83 @@ export default function LobbyBrowser({ firstPage }) {
       : getPageNavFilterArg(_page, page, games, "endTime");
 
     if (filterArg == null) {
+      if (pendingSwitchRef.current === requestedLobby) pendingSwitchRef.current = null;
       if (isMountedRef.current && !background) {
         setLoading(false);
       }
-      return;
+      return false;
     }
 
-    const requestedLobby = lobbyName;
     const request = listRequests.current.begin();
-    const query = `${filterArg}&page=${_page}`;
+    let succeeded = false;
     try {
-      const url = `/api/game/list?list=${camelCase(_listType)}&lobby=${encodeURIComponent(requestedLobby)}&${query}`;
+      const url = pageUrl(requestedLobby, _listType, filterArg, _page);
       // Consume the landing request once, never on a later poll or account.
       const pending = firstPage?.current;
       if (firstPage) firstPage.current = null;
-      let res;
-      if (pending?.url === url && pending.userId === user.id &&
-          performance.now() - pending.started < 5000) {
-        res = await pending.response;
+      let data;
+      if (matchesLanding(pending, url, user.id)) {
+        data = await pending.response;
       }
-      if (!res && request.isCurrent()) res = await axios.get(url, { signal: request.signal });
+      if (!data && request.isCurrent()) {
+        ({ data } = await axios.get(url, { signal: request.signal }));
+      }
       if (!isMountedRef.current || !request.isCurrent() ||
-          !currentViewRef.current.active || currentViewRef.current.lobbyName !== requestedLobby) return;
+          !currentViewRef.current.active ||
+          (!switchingLobby && currentViewRef.current.lobbyName !== requestedLobby)) {
+        if (pendingSwitchRef.current === requestedLobby) pendingSwitchRef.current = null;
+        return false;
+      }
+      if (settleUntil) {
+        const remaining = settleUntil - performance.now();
+        if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
+        if (!isMountedRef.current || !request.isCurrent() || !currentViewRef.current.active) {
+          if (pendingSwitchRef.current === requestedLobby) pendingSwitchRef.current = null;
+          return false;
+        }
+      }
+      if (pendingSwitchRef.current === requestedLobby) pendingSwitchRef.current = null;
 
-      if (res.data.length > 0 || _page === 1) {
+      if (data.length > 0 || _page === 1) {
         // A failed/obsolete page request must not change the reload cursor.
         pageCursorRef.current = { lobby: requestedLobby, listType: _listType, page: _page, value: filterArg };
-        setListType(_listType);
-        setPage(_page);
-        setGames(oneRowPerGame(res.data));
+        // Axios callbacks aren't batched automatically in React 17.
+        unstable_batchedUpdates(() => {
+          if (switchingLobby) {
+            syncLobby(requestedLobby);
+            setRefreshButtonIsSpinning(false);
+          }
+          setListType(_listType);
+          setPage(_page);
+          setGames(oneRowPerGame(data));
+          if (!background) setLoading(false);
+        });
+        succeeded = true;
+      } else if (!background) {
+        setLoading(false);
       }
     } catch (err) {
+      if (pendingSwitchRef.current === requestedLobby) pendingSwitchRef.current = null;
       // A failed background refresh must not raise an alert every tick; the
       // list it already has stays on screen and the next tick tries again.
       if (isMountedRef.current && request.isCurrent() && !background) {
-        errorAlert();
+        // If the switch failed, don't leave another lobby's rows under
+        // the new tab or use its endTime as the new paging cursor.
+        const previous = pageCursorRef.current;
+        unstable_batchedUpdates(() => {
+          if (!switchingLobby && previous && previous.lobby !== requestedLobby) {
+            syncLobby(previous.lobby);
+            setPage(previous.page);
+          }
+          setLoading(false);
+          errorAlert();
+        });
       }
-    }
-    if (isMountedRef.current && request.isCurrent() && !background) {
-      setLoading(false);
     }
     if (isMountedRef.current && request.isCurrent() && finallyCallback) {
       finallyCallback();
     }
+    return succeeded;
   };
 
   // What the poll loop should call next: the newest functions and the page and
@@ -253,7 +439,7 @@ export default function LobbyBrowser({ firstPage }) {
 
     async function poll() {
       const current = pollRef.current;
-      if (inFlight || current.inGame || !current.active || current.loading) return;
+      if (inFlight || current.inGame || !current.active || current.loading || pendingSwitchRef.current) return;
       if (document.visibilityState !== "visible") return;
 
       inFlight = true;
@@ -297,7 +483,8 @@ export default function LobbyBrowser({ firstPage }) {
     // This is a nice trick to allow spam-clicking the Refresh button
     setRefreshButtonIsSpinning(false);
     await new Promise((res) => setTimeout(res));
-    if (!isMountedRef.current) return;
+    if (!isMountedRef.current || !currentViewRef.current.active ||
+        currentViewRef.current.lobbyName !== lobbyName) return;
     setRefreshButtonIsSpinning(true);
 
     if (refreshTimeoutRef.current) {
@@ -319,47 +506,27 @@ export default function LobbyBrowser({ firstPage }) {
     getOpenGameCounts();
   };
 
-  if (lobbyName !== "All" && !lobbies.some((l) => l.name === lobbyName))
-    setLobbyName(defaultLobbyName);
+  const allowed = lobbies.some((l) => l.name === lobbyName);
+  useEffect(() => {
+    if (active && !allowed) {
+      pageCursorRef.current = null;
+      setGames([]);
+      selectLobby(defaultLobbyName);
+    }
+  }, [active, allowed]);
 
   if (!user.loaded) return <PageSkeleton />;
   // Allow logged-out users to access LobbyBrowser
 
   const lobbyTabs = (
-    <Tabs
+    <LobbyTabs
       value={lobbyName}
-      onChange={(_, newValue) => setLobbyName(newValue)}
-    >
-      {lobbies
-        .filter((lobby) => !lobby.hidden)
-        .map((lobby) => (
-          <Tab
-            key={`lobby-tab-${lobby.name}`}
-            label={
-              <div>
-                {lobby.displayName}
-                {openGamesCounts[lobby.name] && (
-                  <span
-                    style={{
-                      marginLeft: "5px",
-                      borderRadius: "50%",
-                      backgroundColor: theme.palette.secondary.main,
-                      color: "white",
-                      padding: "0 5px",
-                    }}
-                  >
-                    {openGamesCounts[lobby.name]}
-                  </span>
-                )}
-              </div>
-            }
-            value={lobby.name}
-            disabled={lobby?.disabled}
-          />
-        ))}
-    </Tabs>
+      lobbies={lobbies}
+      counts={openGamesCounts}
+      badgeColor={theme.palette.secondary.main}
+      onSelect={selectLobby}
+    />
   );
-
   // Keep the current list visible while the next one loads, so switching
   // lobbies does not blank the page or flash a spinner. The spinner is only
   // for the very first load, when there is nothing to show yet.
@@ -383,7 +550,6 @@ export default function LobbyBrowser({ firstPage }) {
             />
             <LobbyGameRow
               game={game}
-              lobby={lobbyName}
               key={game.id}
               showLobbyName
               showGameTypeIcon
@@ -409,7 +575,9 @@ export default function LobbyBrowser({ firstPage }) {
           justifyContent: "space-between",
         }}
       >
-        <PageNav page={page} onNav={(nextPage) => getGameList(listType, nextPage, null, { reload: nextPage === page })} />
+        <PageNav page={page} onNav={(nextPage) => {
+          if (!loading) getGameList(listType, nextPage, null, { reload: nextPage === page });
+        }} />
         <Typography variant="h3" color="primary">
           Games
         </Typography>
@@ -438,7 +606,7 @@ export default function LobbyBrowser({ firstPage }) {
               {buttons}
               {gameList}
             </Stack>
-            {showExtras && <Comments
+            {showExtras && <LazyComments
               fullWidth
               location={
                 lobbyName === "All"
@@ -452,24 +620,26 @@ export default function LobbyBrowser({ firstPage }) {
                   : `lobby-${lobbyName}`
               }
               postLocation={lobbyName === "All" ? "lobby" : undefined}
+              guestCannotPost
             />}
           </Stack>
         </Grid2>
         <Grid2 size={{ xs: 12, md: 4 }}>
           <Stack spacing={1}>
-            <FeaturedSetup
-              lobby={lobbyName}
+            <LobbyFeaturedSetup
+              featuredCategory={featuredCategory}
+              key={featuredCategory}
               glowingHostButton={glowingHostButton}
             />
             {showExtras && (
               <>
-                <CompetitiveRounds />
-                <DailyChallenges />
-                <RecentlyPlayedSetups lobby={lobbyName} />
-                <RecentForumReplies />
-                <Chat />
-                <Poll lobby={lobbyName} />
-                <RecentTradesFeed />
+                <LobbyRounds />
+                <LobbyChallenges />
+                <LobbySetups lobby={lobbyName} />
+                <LobbyReplies />
+                <LobbyChat />
+                <LobbyPoll lobby={lobbyName} />
+                <LobbyTrades />
               </>
             )}
           </Stack>

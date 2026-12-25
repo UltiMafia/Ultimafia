@@ -229,6 +229,31 @@ router.post("/", async function (req, res) {
       return;
     }
 
+    // Guests can read every wall and may post on setup/family/role walls, but
+    // not on profiles or the Play-page lobby wall.
+    const commentUser = await models.User.findOne({ id: userId, deleted: false })
+      .select("guest")
+      .lean();
+    if (commentUser && commentUser.guest) {
+      if (isLobbyCommentLocation(location)) {
+        errors.forbidden(
+          res,
+          "Guests cannot post on the lobby wall. Create an account to join the discussion."
+        );
+        return;
+      }
+      if (
+        location === userId ||
+        (await models.User.exists({ id: location, deleted: false }))
+      ) {
+        errors.forbidden(
+          res,
+          "Guests cannot post on profiles. Create an account to join the discussion."
+        );
+        return;
+      }
+    }
+
     // A profile wall's location is the owner's user id. Blocking works both
     // ways: neither can comment on the other's profile.
     if (location != userId) {

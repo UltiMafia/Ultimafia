@@ -15,7 +15,10 @@ const models = require("../db/models");
 const routeUtils = require("./utils");
 const {
   clearAllLinkEvidence,
-  removeSharedLinkEvidence,
+  addAccountLink,
+  removeAccountLink,
+  separateAccounts,
+  recordAccountUnlink,
 } = require("../modules/accountLinkage");
 const redis = require("../modules/redis");
 const roleIconCreditUtils = require("../modules/roleIconCreditUtils");
@@ -29,6 +32,10 @@ const skillRating = require("../modules/skillRating");
 const blocks = require("../modules/blocks");
 const banAppeals = require("../modules/banAppeals");
 const plotArmor = require("../modules/plotArmor");
+const {
+  setSiteSetting,
+  guestSignupsEnabled,
+} = require("../modules/siteSettings");
 const router = express.Router();
 
 router.get("/groups", async function (req, res) {
@@ -2557,9 +2564,10 @@ router.get("/fingerprintDiagnostics", async (req, res) => {
     // Token-authenticated external API callers cannot retrieve device records.
     if (req.devApi) return res.sendStatus(403);
     const includeComponents = components === "true";
-    const rows = await models.FingerprintDiagnostic.find({ userId, expiresAt: { $gt: new Date() } })
-      .select(`-_id +checks${includeComponents ? " +components" : ""}`)
-      .sort({ at: -1 }).limit(20).lean();
+    // Records are kept forever (no expiry filter).
+    const rows = await models.FingerprintDiagnostic.find({ userId })
+      .select(`-_id +checks +ip${includeComponents ? " +components" : ""}`)
+      .sort({ at: -1 }).lean();
     res.json(rows);
   } catch (_) {
     errors.serverError(res, "Could not read fingerprint diagnostics.");
@@ -2582,9 +2590,96 @@ router.post("/clearAllIPs", async (req, res) => {
   }
 });
 
-// Removes shared stored login IP/device evidence so getAltAccountIds no longer
-// associates them (until they share new evidence on a future login).
+// Admin switch: temporarily stop new guest sessions. Existing guest sessions
+// keep playing. Requires the manageGuestSignups permission (Admin+).
+router.get("/guestSignups", async (req, res) => {
+  res.setHeader("Content-Type", "application/json");
+  try {
+    const userId = await routeUtils.verifyLoggedIn(req, true);
+    if (!userId) return res.sendStatus(401);
+    if (!(await routeUtils.verifyPermission(res, userId, "manageGuestSignups"))) return;
+    res.send({ enabled: await guestSignupsEnabled() });
+  } catch (e) {
+    logger.error(e);
+    errors.serverError(res, "Could not load the guest sign-up setting.");
+  }
+});
+
+router.post("/guestSignups", async (req, res) => {
+  res.setHeader("Content-Type", "application/json");
+  try {
+    const userId = await routeUtils.verifyLoggedIn(req);
+    if (!(await routeUtils.verifyPermission(res, userId, "manageGuestSignups"))) return;
+    const enabled = Boolean(req.body.enabled);
+    await setSiteSetting("guestSignups", enabled, userId);
+    await routeUtils.createModAction(userId, "Set Guest Signups", [
+      enabled ? "enabled" : "disabled",
+    ]);
+    res.send({ enabled });
+  } catch (e) {
+    logger.error(e);
+    errors.serverError(res, "Could not update the guest sign-up setting.");
+  }
+});
+
+// Permanently separates a pair without deleting IP/device evidence or diagnostic
+// history. Future shared evidence cannot link them again (Link Accounts reverses it).
 router.post("/unlinkAccounts", async (req, res) => {
+  res.setHeader("Content-Type", "application/json");
+  try {
+    var modId = await routeUtils.verifyLoggedIn(req);
+    var perm = "viewAlts";
+
+    if (!(await routeUtils.verifyPermission(res, modId, perm))) return;
+
+    var userId1 = String(req.body.userId1 || "").trim();
+    var userId2 = String(req.body.userId2 || "").trim();
+
+    if (!userId1 || !userId2) {
+      res.status(400);
+      res.send("Both users are required.");
+      return;
+    }
+
+    if (userId1 === userId2) {
+      res.status(400);
+      res.send("Users must be different.");
+      return;
+    }
+
+    const users = await models.User.countDocuments({
+      id: { $in: [userId1, userId2] },
+      deleted: false,
+    });
+    // Soft deletion must not strand a manual pair.
+    const separated = users === 2
+      ? await separateAccounts(userId1, userId2, modId)
+      : null;
+    const unlinked = await removeAccountLink(userId1, userId2);
+    if (!separated && !unlinked) {
+      res.status(404);
+      res.send("One or both users do not exist.");
+      return;
+    }
+    // Even when one side is soft-deleted, a
+    // successful manual unlink must stay permanent once the account returns.
+    await recordAccountUnlink(userId1, userId2, modId);
+
+    await routeUtils.createModAction(modId, "Unlink Accounts", [userId1, userId2]);
+    res.send({
+      // Retain zero counts for cached clients; unlinking never removes evidence.
+      removedIpCount: 0,
+      removedFingerprintCount: 0,
+      evidencePreserved: true,
+      message: "Accounts separated. IP addresses, device fingerprints, and diagnostic history were preserved. These accounts will not be treated as each other's alts unless staff link them again.",
+    });
+  } catch (e) {
+    logger.error(e);
+    errors.serverError(res, "Could not unlink accounts. Please try again.");
+  }
+});
+
+router.post("/linkAccounts", async (req, res) => {
   res.setHeader("Content-Type", "application/json");
   try {
     var modId = await routeUtils.verifyLoggedIn(req);
@@ -2617,36 +2712,12 @@ router.post("/unlinkAccounts", async (req, res) => {
       return;
     }
 
-    const removed = await removeSharedLinkEvidence(userId1, userId2);
-
-    // A user may have been deleted after the existence check. Do not report a
-    // partial unlink as a successful moderation action.
-    if (!removed) {
-      res.status(404);
-      res.send("One or both users no longer exist.");
-      return;
-    }
-
-    if (removed.ips.length === 0 && removed.fingerprintCount === 0) {
-      res.send({
-        removedIpCount: 0,
-        removedFingerprintCount: 0,
-        message:
-          "No shared login evidence to remove; accounts were not directly linked.",
-      });
-      return;
-    }
-
-    routeUtils.createModAction(modId, "Unlink Accounts", [userId1, userId2]);
-    res.send({
-      removedIpCount: removed.ips.length,
-      removedFingerprintCount: removed.fingerprintCount,
-      // Cached clients can show the result without receiving login identifiers.
-      message: `Removed ${removed.ips.length} shared IP address(es) and ${removed.fingerprintCount} shared device-link record(s) from both users.`,
-    });
+    await addAccountLink(userId1, userId2);
+    await routeUtils.createModAction(modId, "Link Accounts", [userId1, userId2]);
+    res.send({ message: "Linked the accounts." });
   } catch (e) {
     logger.error(e);
-    errors.serverError(res, "Could not unlink accounts. Please try again.");
+    errors.serverError(res, "Could not link accounts. Please try again.");
   }
 });
 
@@ -3451,6 +3522,7 @@ router.get("/reports", async (req, res) => {
             id: r.userId,
             name: info?.name || r.userId,
             avatar: info?.avatar || false,
+            guest: info?.guest === true,
           });
         }
         // Backwards compat: first reporter as reporterId/reporterName/reporterAvatar
@@ -3458,11 +3530,13 @@ router.get("/reports", async (req, res) => {
           report.reporterId = report.reporterInfo[0].id;
           report.reporterName = report.reporterInfo[0].name;
           report.reporterAvatar = report.reporterInfo[0].avatar;
+          report.reporterGuest = report.reporterInfo[0].guest;
         } else if (report.reporterId) {
           const reporterInfo = await getBasicUserInfo(report.reporterId);
           if (reporterInfo) {
             report.reporterName = reporterInfo.name;
             report.reporterAvatar = reporterInfo.avatar;
+            report.reporterGuest = reporterInfo.guest === true;
           }
         }
 
@@ -3471,6 +3545,7 @@ router.get("/reports", async (req, res) => {
         if (reportedUserInfo) {
           report.reportedUserName = reportedUserInfo.name;
           report.reportedUserAvatar = reportedUserInfo.avatar;
+          report.reportedUserGuest = reportedUserInfo.guest === true;
         }
 
         // Get assignee info
@@ -3483,6 +3558,7 @@ router.get("/reports", async (req, res) => {
                 id: assigneeId,
                 name: assigneeInfo.name,
                 avatar: assigneeInfo.avatar,
+                guest: assigneeInfo.guest === true,
               });
             } else {
               report.assigneeInfo.push({
@@ -3584,6 +3660,7 @@ router.get("/reports/:id", async (req, res) => {
           id: r.userId,
           name: info?.name || r.userId,
           avatar: info?.avatar || false,
+          guest: info?.guest === true,
           rule: r.rule,
           description: r.description,
           submittedAt: r.submittedAt,
@@ -3594,11 +3671,13 @@ router.get("/reports/:id", async (req, res) => {
         report.reporterId = report.reporterInfo[0].id;
         report.reporterName = report.reporterInfo[0].name;
         report.reporterAvatar = report.reporterInfo[0].avatar;
+        report.reporterGuest = report.reporterInfo[0].guest;
       } else if (report.reporterId) {
         const reporterInfo = await getBasicUserInfo(report.reporterId);
         if (reporterInfo) {
           report.reporterName = reporterInfo.name;
           report.reporterAvatar = reporterInfo.avatar;
+          report.reporterGuest = reporterInfo.guest === true;
         }
       }
 
@@ -3607,6 +3686,7 @@ router.get("/reports/:id", async (req, res) => {
       if (reportedUserInfo) {
         report.reportedUserName = reportedUserInfo.name;
         report.reportedUserAvatar = reportedUserInfo.avatar;
+        report.reportedUserGuest = reportedUserInfo.guest === true;
       }
 
       // Get assignee info
@@ -3619,6 +3699,7 @@ router.get("/reports/:id", async (req, res) => {
               id: assigneeId,
               name: assigneeInfo.name,
               avatar: assigneeInfo.avatar,
+              guest: assigneeInfo.guest === true,
             });
           } else {
             report.assigneeInfo.push({
@@ -3916,6 +3997,8 @@ router.post("/reports/:id/complete", async (req, res) => {
         report.reportedUserId
       );
       const altAccountIds = rulingArmor.kept;
+      // Promise.all preserves account order, which need not start with the target.
+      const reportedIndex = altAccountIds.indexOf(report.reportedUserId);
 
       const offenseNumber = finalRuling.offenseNumber;
 
@@ -4045,7 +4128,7 @@ router.post("/reports/:id/complete", async (req, res) => {
           )
         );
         bans = await Promise.all(banPromises);
-        ban = bans[0]; // Use the first ban as the primary ban for linking
+        ban = bans[reportedIndex];
 
         // Create mod action for the ban (same as ban command)
         const modActionNames = {
@@ -4107,7 +4190,7 @@ router.post("/reports/:id/complete", async (req, res) => {
         });
       });
       const violationTickets = await Promise.all(violationTicketPromises);
-      violationTicket = violationTickets[0]; // Use the first violation ticket as the primary one
+      violationTicket = violationTickets[reportedIndex];
 
       // Send notification to all alt accounts
       if (banLengthMs >= 0) {

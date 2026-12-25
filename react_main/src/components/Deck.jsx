@@ -1,75 +1,142 @@
-import React, { useContext, useEffect, useRef } from "react";
+import React, { useContext, useEffect, useState } from "react";
+import { Box, Stack, Typography } from "@mui/material";
 import { filterProfanity } from "./Basic";
 import { UserContext } from "../Contexts";
-import "css/deck.css";
 import { usePopover, InfoPopover } from "components/Popover";
-import { Typography } from "@mui/material";
+import DeckCover from "./DeckCover";
 
-export default function AnonymousDeck(props) {
+function ProfilePreview({ profile, name }) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [profile.avatar]);
+
+  const hasAvatar = Boolean(profile.avatar) && !failed;
+
+  return (
+    <Box
+      data-deck-preview={profile.id}
+      title={name}
+      sx={{
+        width: 28,
+        height: 28,
+        flexShrink: 0,
+        borderRadius: "50%",
+        border: "2px solid",
+        borderColor: profile.color || "divider",
+        bgcolor: "var(--scheme-color-sec)",
+        overflow: "hidden",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        color: "text.primary",
+        fontSize: 11,
+        fontWeight: 700,
+        lineHeight: 1,
+      }}
+    >
+      {hasAvatar ? (
+        <Box
+          component="img"
+          src={`/uploads${profile.avatar}`}
+          alt=""
+          draggable={false}
+          onError={() => setFailed(true)}
+          sx={{ width: "100%", height: "100%", display: "block", objectFit: "cover" }}
+        />
+      ) : (
+        String(name || profile.name || "?")
+          .trim()
+          .charAt(0)
+          .toUpperCase()
+      )}
+    </Box>
+  );
+}
+
+export default function AnonymousDeck({ deck }) {
   const user = useContext(UserContext);
   const popoverProps = usePopover({
-    path: `/api/deck/${props.deck.id}`,
+    path: `/api/deck/${deck.id}`,
     type: "deck",
   });
-  const { handleClick } = popoverProps;
-
-  const deck = props.deck;
   const previews = deck.profilePreviews || [];
   const profileCount =
     deck.profileCount != null
       ? deck.profileCount
       : (deck.profiles && deck.profiles.length) || 0;
+  const displayName = filterProfanity(deck.name || "", user.settings);
 
-  let displayName = deck.name;
   return (
-    <div className="deck deck-listing">
+    <Stack
+      direction="row"
+      spacing={1.5}
+      sx={{ alignItems: "center", minWidth: 0, flex: 1 }}
+    >
       <InfoPopover
         {...popoverProps}
-        title={filterProfanity(deck.name, user.settings)}
+        title={displayName}
+        anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
+        transformOrigin={{ vertical: "top", horizontal: "left" }}
       />
-      <div
-        className={`deck-cover ${deck.coverPhoto ? "" : "no-cover"}`}
-        onClick={handleClick}
-        style={
-          deck.coverPhoto
-            ? { backgroundImage: `url(/uploads${deck.coverPhoto})` }
-            : undefined
-        }
-      />
-      <div className="deck-listing-info">
-        <Typography
-          className="deck-name"
-          onClick={handleClick}
-          style={{ cursor: "pointer" }}
-        >
-          {displayName}
-        </Typography>
-        <div
-          className="deck-preview-row"
-          onClick={handleClick}
-          style={{ cursor: "pointer" }}
-        >
-          {previews.map((profile) => (
-            <div
-              key={profile.id}
-              className="deck-preview-avatar"
-              title={filterProfanity(profile.name || "", user.settings)}
-              style={
-                profile.avatar
-                  ? {
-                      backgroundImage: `url(/uploads${profile.avatar})`,
-                      borderColor: profile.color || "transparent",
-                    }
-                  : { borderColor: profile.color || "transparent" }
-              }
-            />
-          ))}
-          <span className="deck-profile-count">
-            {profileCount} {profileCount === 1 ? "profile" : "profiles"}
-          </span>
-        </div>
-      </div>
-    </div>
+      <Stack
+        direction="row"
+        spacing={1.5}
+        sx={{ alignItems: "center", minWidth: 0, flex: 1 }}
+      >
+        <DeckCover coverPhoto={deck.coverPhoto} previews={previews} />
+        <Box sx={{ minWidth: 0, flex: 1 }}>
+          <Box
+            component="button"
+            type="button"
+            {...popoverProps.interactiveProps}
+            aria-label={`View deck ${displayName}`}
+            sx={{
+              display: "inline",
+              m: 0,
+              p: 0,
+              border: 0,
+              bgcolor: "transparent",
+              color: "inherit",
+              font: "inherit",
+              textAlign: "left",
+              overflowWrap: "anywhere",
+              cursor: "pointer",
+              "&:hover": { textDecoration: "underline" },
+            }}
+          >
+            <Typography
+              component="span"
+              variant="subtitle1"
+              sx={{
+                fontWeight: 700,
+                lineHeight: 1.35,
+                overflowWrap: "anywhere",
+              }}
+            >
+              {displayName}
+            </Typography>
+          </Box>
+          <Stack
+            direction="row"
+            spacing={0.75}
+            sx={{ alignItems: "center", mt: 0.75, flexWrap: "wrap" }}
+          >
+            {previews.map((profile) => (
+              <ProfilePreview
+                key={profile.id}
+                profile={profile}
+                name={filterProfanity(profile.name || "", user.settings)}
+              />
+            ))}
+            <Typography variant="caption" color="text.secondary">
+              {profileCount} {profileCount === 1 ? "profile" : "profiles"}
+            </Typography>
+          </Stack>
+        </Box>
+      </Stack>
+    </Stack>
   );
 }
 

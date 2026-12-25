@@ -15,9 +15,10 @@ import {
 
 import { UserContext } from "../../../Contexts";
 import { useErrorAlert } from "../../../components/Alerts";
-import { Loading } from "../../../components/Loading";
+import { PageSkeleton } from "../../../components/Skeletons";
 import { useNavigate } from "react-router-dom";
 import { RoleCount } from "../../../components/Roles";
+import { ensureGuestSession } from "../../../utils/guest";
 
 // Frontier Justice, as played in the tutorial.
 const FJ_ROLES = [
@@ -45,18 +46,31 @@ export default function TutorialPicker() {
       .catch(errorAlert);
   }, []);
 
-  function start(id) {
+  async function start(id) {
+    if (starting) return;
     setStarting(id);
-    axios
-      .post("/api/game/tutorial/host", { storyline: id })
-      .then((res) => navigate(`/game/${res.data}`))
-      .catch((e) => {
-        setStarting(null);
-        errorAlert(e);
-      });
+    try {
+      if (!user.loggedIn) {
+        const created = await ensureGuestSession(user);
+        if (!created.ok) {
+          errorAlert(
+            created.nameError ||
+              created.message ||
+              "Could not start the tutorial. Please try again."
+          );
+          setStarting(null);
+          return;
+        }
+      }
+      const res = await axios.post("/api/game/tutorial/host", { storyline: id });
+      navigate(`/game/${res.data}`);
+    } catch (e) {
+      setStarting(null);
+      errorAlert(e);
+    }
   }
 
-  if (!storylines) return <Loading small />;
+  if (!storylines) return <PageSkeleton />;
 
   return (
     <Stack spacing={2} sx={{ maxWidth: 900, mx: "auto", p: { xs: 1, sm: 2 } }}>
@@ -120,7 +134,7 @@ export default function TutorialPicker() {
                 <Button
                   variant="contained"
                   fullWidth
-                  disabled={!user.loggedIn || !s.available || Boolean(starting)}
+                  disabled={!s.available || Boolean(starting)}
                   onClick={() => start(s.id)}
                   sx={{ minHeight: 44, textTransform: "none", fontSize: "1rem", whiteSpace: "normal" }}
                 >
@@ -132,7 +146,9 @@ export default function TutorialPicker() {
         ))}
       </Grid2>
       {!user.loggedIn && (
-        <Typography variant="body2">Log in to play the tutorial.</Typography>
+        <Typography variant="body2">
+          No account needed to start — pick a role to play.
+        </Typography>
       )}
     </Stack>
   );

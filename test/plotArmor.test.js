@@ -1,10 +1,26 @@
 const assert = require("node:assert/strict");
+const { createHash } = require("node:crypto");
 const Module = require("node:module");
 const schemas = require("../db/schemas");
 const { createFingerprintMongo } = require("./helpers/fingerprintMongo");
 const { violationDefinitions } = require("../data/violations");
 
 const ENV = "PLOT_ARMOR_USER_IDS";
+
+function armorComponentFingerprint(
+  canvas = "data:image/png;base64,AA==",
+  userAgent = "armor-agent"
+) {
+  const stable = JSON.stringify({ platform: "Win32", hardwareConcurrency: 8, fonts: ["Arial"], canvas, webgl: null, screenSize: [1920, 1080], navigatorKeyCount: 72 });
+  const unstable = JSON.stringify({ userAgent, timeZone: "UTC", timezoneOffset: 0, language: "en", languages: ["en"] });
+  const hash = (value) => "v2:" + createHash("sha256").update(value).digest("hex");
+  return { platform: "web", stable: hash(stable), unstable: hash(unstable), components: { version: "web-v2", stable, unstable } };
+}
+
+function armorRestrictDigest(reference) {
+  const { inspectComponents } = require("../modules/fingerprintDiagnostics");
+  return inspectComponents(reference.components, reference).restrictDigest;
+}
 
 describe("PLOT_ARMOR_USER_IDS (Plot Armor)", function () {
   const armorPath = require.resolve("../modules/plotArmor");
@@ -80,7 +96,7 @@ describe("PLOT_ARMOR_USER_IDS (Plot Armor)", function () {
     let database, models, modRouter, authRouter, identity;
     const previous = new Map();
     const environment = new Map();
-    const fp = { platform: "web", stable: "armor-device", unstable: "exact" };
+    const fp = armorComponentFingerprint();
 
     function replace(relative, exports) {
       const filename = require.resolve(relative);
@@ -112,6 +128,8 @@ describe("PLOT_ARMOR_USER_IDS (Plot Armor)", function () {
       reload("../modules/plotArmor");
       reload("../modules/accountLinkage");
       reload("../modules/fingerprintBan");
+      reload("../modules/fingerprintDiagnostics");
+      reload("../modules/fingerprintRecords");
       reload("../modules/fingerprintLogin");
       reload("../routes/utils");
       reload("../modules/banAppeals");
@@ -131,7 +149,6 @@ describe("PLOT_ARMOR_USER_IDS (Plot Armor)", function () {
     before(async function () {
       database = await createFingerprintMongo();
       models = database.models;
-      models.SiteActivity = models.User.db.model("SiteActivity", schemas.SiteActivity);
       for (const [name, value] of Object.entries({ NODE_ENV: "test", EMAIL_DOMAINS: '["example.test"]', FIREBASE_JSON_FILE: "parity-firebase-fixture.json", IP_API_IGNORE: "true" })) {
         environment.set(name, process.env[name]);
         process.env[name] = value;
@@ -230,8 +247,8 @@ describe("PLOT_ARMOR_USER_IDS (Plot Armor)", function () {
       assert.deepEqual(await ids(models.Ban), ["fp-alt", "ip-alt", "target"]);
     });
 
-    async function signInAs(sessionUserId, headers = {}) {
-      const req = { body: { idToken: "valid", fingerprint: fp }, session: sessionUserId ? { user: { id: sessionUserId } } : {}, headers: { "x-forwarded-for": "198.51.100.20", ...headers }, connection: {} };
+    async function signInAs(sessionUserId, headers = {}, fingerprint = fp) {
+      const req = { body: { idToken: "valid", fingerprint }, session: sessionUserId ? { user: { id: sessionUserId } } : {}, headers: { "x-forwarded-for": "198.51.100.20", ...headers }, connection: {} };
       const res = response();
       await handler(authRouter, "/")(req, res);
       if (res.body?.signupToken) {
@@ -273,28 +290,48 @@ describe("PLOT_ARMOR_USER_IDS (Plot Armor)", function () {
     describe("sign-up ban-evasion checks", function () {
       const signupEmail = "new@example.test";
       const requestIp = "198.51.100.20";
-      // The banned user each check matches: same IP, exact device, or the same
-      // device with a different unstable part (partial match).
+      function componentFingerprint({ canvas, userAgent }) {
+        const stable = JSON.stringify({ platform: "Win32", hardwareConcurrency: 8, fonts: ["Arial"], canvas, webgl: null, screenSize: [1920, 1080], navigatorKeyCount: 72 });
+        const unstable = JSON.stringify({ userAgent, timeZone: "UTC", timezoneOffset: 0, language: "en", languages: ["en"] });
+        const hash = (value) => "v2:" + createHash("sha256").update(value).digest("hex");
+        return { platform: "web", stable: hash(stable), unstable: hash(unstable), components: { version: "web-v2", stable, unstable } };
+      }
+      const partialCandidate = componentFingerprint({ canvas: "data:image/png;base64,AA==", userAgent: "candidate" });
+      const partialReference = componentFingerprint({ canvas: "data:image/png;base64,BB==", userAgent: "reference" });
+      function partialReferenceRecord() {
+        const { inspectComponents } = require("../modules/fingerprintDiagnostics");
+        const info = inspectComponents(partialReference.components, partialReference);
+        return {
+          platform: partialReference.platform,
+          stable: partialReference.stable,
+          unstable: partialReference.unstable,
+          restrictDigest: info.restrictDigest,
+        };
+      }
+      // The banned user each check matches: same IP, exact device, or a locale-bound
+      // core match with a different canvas/useragent (restrict tier).
       const bannedFor = {
         ip: { ip: [requestIp] },
         exact: { ip: ["192.0.2.1"], fingerprints: [fp] },
-        partial: { ip: ["192.0.2.1"], fingerprints: [{ ...fp, unstable: "other" }] },
+        partial: { ip: ["192.0.2.1"], fingerprints: [] },
       };
 
       async function setup(kind, armoredFields) {
         identity = { uid: "uid-new", email: signupEmail };
+        if (kind === "partial") bannedFor.partial.fingerprints = [partialReferenceRecord()];
         await models.User.create({ id: "bannedZ", name: "bannedZ", email: ["z@example.test"], banned: true, deleted: false, ...bannedFor[kind] });
         await models.User.create({ id: "armored", name: "armored", email: ["armored@example.test"], deleted: false, ...armoredFields });
       }
 
-      async function signUp() {
-        const { req, res } = await signInAs(null);
+      async function signUp(kind = "ip") {
+        const fingerprint = kind === "partial" ? partialCandidate : fp;
+        const { req, res } = await signInAs(null, {}, fingerprint);
         const user = await models.User.findOne({ email: signupEmail }).lean();
         return { req, res, user };
       }
 
       async function expectToday(kind) {
-        const { req, res, user } = await signUp();
+        const { req, res, user } = await signUp(kind);
         if (kind === "ip") {
           assert.equal(res.statusCode, 403);
           assert.equal(res.body, "Authentication failed.");
@@ -311,8 +348,8 @@ describe("PLOT_ARMOR_USER_IDS (Plot Armor)", function () {
         }
       }
 
-      async function expectAllowed() {
-        const { req, res, user } = await signUp();
+      async function expectAllowed(kind = "ip") {
+        const { req, res, user } = await signUp(kind);
         assert.equal(res.statusCode, 200, String(res.body));
         assert.ok(user, "account created");
         assert.equal(req.session.user.id, user.id);
@@ -321,7 +358,23 @@ describe("PLOT_ARMOR_USER_IDS (Plot Armor)", function () {
       }
 
       const sharesIp = { ip: [requestIp] };
-      const sharesDevice = { ip: ["203.0.113.50"], fingerprints: [{ ...fp, unstable: "another-browser" }] };
+      const sharesDevice = {
+        ip: ["203.0.113.50"],
+        fingerprints: [
+          {
+            platform: fp.platform,
+            stable: fp.stable,
+            unstable: "another-browser",
+            restrictDigest: armorRestrictDigest(fp),
+          },
+          {
+            platform: partialCandidate.platform,
+            stable: partialCandidate.stable,
+            unstable: partialCandidate.unstable,
+            restrictDigest: armorRestrictDigest(partialCandidate),
+          },
+        ],
+      };
       const sharesNothing = { ip: ["203.0.113.50"], fingerprints: [{ ...fp, stable: "other-device" }] };
 
       for (const kind of ["ip", "exact", "partial"]) {
@@ -334,13 +387,13 @@ describe("PLOT_ARMOR_USER_IDS (Plot Armor)", function () {
         it(`${kind} match, armor set and the sign-up shares an IP with an armored account: allowed and unflagged`, async function () {
           loadRouters("armored");
           await setup(kind, sharesIp);
-          await expectAllowed();
+          await expectAllowed(kind);
         });
 
         it(`${kind} match, armor set and the sign-up shares a device with an armored account: allowed and unflagged`, async function () {
           loadRouters("armored");
           await setup(kind, sharesDevice);
-          await expectAllowed();
+          await expectAllowed(kind);
         });
 
         it(`${kind} match, armor set but nothing shared with an armored account: still blocked or flagged`, async function () {

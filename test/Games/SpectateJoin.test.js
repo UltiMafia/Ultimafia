@@ -95,6 +95,38 @@ describe("Games/SpectateJoin", function () {
     return game;
   }
 
+  it("allows spectating from postgame without releasing the old seat", async function () {
+    const game = await openGame.call(this);
+    const old = await makeGame();
+    try {
+      const user = makeUser(old.hostId, "watcher");
+      await redis.setGameState(old.id, "Postgame");
+      await game.userJoin(user, { spectate: true });
+      expect(game.spectators).to.have.lengthOf(1);
+      expect(events(user.socket, "loaded")).to.have.lengthOf(1);
+      expect(await redis.inGame(user.id)).to.equal(old.id);
+      expect(game.players).to.have.lengthOf(0);
+    } finally {
+      old.clearTimers();
+      await old.cancel();
+    }
+  });
+
+  it("still refuses spectating from an unfinished game", async function () {
+    const game = await openGame.call(this);
+    const old = await makeGame();
+    try {
+      const user = makeUser(old.hostId, "watcher");
+      await game.userJoin(user, { spectate: true });
+      expect(game.spectators).to.have.lengthOf(0);
+      expect(events(user.socket, "error")[0].data).to.match(/leave your current game/);
+      expect(await redis.inGame(user.id)).to.equal(old.id);
+    } finally {
+      old.clearTimers();
+      await old.cancel();
+    }
+  });
+
   it("spectate intent does not take a seat and can speak in pregame", async function () {
     const game = await openGame.call(this, { total: 3 });
     const player = makeUser(game.hostId, "host");
@@ -502,6 +534,88 @@ describe("Games/SpectateJoin", function () {
       .map((message) => message.data)
       .should.include("No open seats.");
     expect(await redis.inGame(watcher.id)).to.equal(false);
+  });
+
+  for (const blocked of [false, true]) {
+    it(`handles ${blocked ? "a blocked" : "an eligible"} account taking a matching guest's seat during a full ready check`, async function () {
+      const game = await openGame.call(this, { total: 2 });
+      const host = makeUser(game.hostId, "host");
+      const guest = makeUser(null, "guest");
+      const watcher = makeUser(null, "watcher");
+      guest.guest = true;
+      guest.ip = watcher.ip = "192.0.2.1";
+      if (blocked) {
+        await seedUser(watcher);
+        await models.LeavePenalty.create({ userId: watcher.id, canPlayAfter: Date.now() + 600000, level: 1 });
+      }
+      await game.userJoin(host);
+      await game.userJoin(guest);
+      await game.userJoin(watcher, { spectate: true });
+      const spectator = game.findSpectator(watcher);
+      game.isReadyCheckActive = true;
+
+      await game.takeSeat(spectator);
+
+      expect(game.players.length).to.equal(2);
+      if (blocked) {
+        expect(game.findSpectator(watcher)).to.equal(spectator);
+        expect(game.findJoinedPlayer(guest)).to.exist;
+        expect(game.isReadyCheckActive).to.equal(true);
+        expect(events(watcher.socket, "takeSeatFailed")[0].data).to.match(/leaving game/);
+      } else {
+        expect(game.findSpectator(watcher)).to.equal(null);
+        expect(game.findJoinedPlayer(watcher)).to.exist;
+        expect(game.findSpectator(guest)).to.exist;
+        expect(game.isReadyCheckActive).to.equal(false);
+      }
+    });
+  }
+
+  it("serializes a seated account reconnect with a guest spectator taking a seat", async function () {
+    const game = await openGame.call(this, { total: 3 });
+    const host = makeUser(game.hostId, "host");
+    host.ip = "192.0.2.1";
+    const guest = makeUser(null, "guest");
+    guest.guest = true;
+    guest.ip = "192.0.2.2";
+    await game.userJoin(host);
+    await game.userJoin(guest, { spectate: true });
+    const reconnect = makeUser(host.id, host.name);
+    reconnect.ip = guest.ip;
+
+    let entered, release, reconnectEntered;
+    const atWrite = new Promise((resolve) => { entered = resolve; });
+    const writeBarrier = new Promise((resolve) => { release = resolve; });
+    const atReconnect = new Promise((resolve) => { reconnectEntered = resolve; });
+    const joinGame = redis.joinGame;
+    const findJoined = game.findJoinedPlayer;
+    game.findJoinedPlayer = function (user, ...args) {
+      if (user === reconnect) reconnectEntered();
+      return findJoined.call(this, user, ...args);
+    };
+    redis.joinGame = async (id, ...args) => {
+      if (id === guest.id) {
+        entered();
+        await writeBarrier;
+      }
+      return joinGame(id, ...args);
+    };
+    try {
+      const taking = game.takeSeat(game.findSpectator(guest));
+      await atWrite;
+      const reconnecting = game.userJoin(reconnect);
+      await atReconnect;
+      // Flush continuations without unlocking the suspended Redis write.
+      await new Promise(setImmediate);
+      release();
+      await Promise.all([taking, reconnecting]);
+      expect(game.findJoinedPlayer(host).connectionIp).to.equal(guest.ip);
+      expect(game.findJoinedPlayer(guest)).to.equal(null);
+      expect(game.findSpectator(guest)).to.exist;
+    } finally {
+      release();
+      redis.joinGame = joinGame;
+    }
   });
 
   it("moves unready players to spectators without charging hearts", async function () {

@@ -103,6 +103,7 @@ export function KudosIcon({ size = 16, title = "Received kudos", sx }) {
     <Tooltip title={title} arrow>
       <Box
         component="img"
+        className="pixel-art"
         src={KUDOS_ICON}
         alt="Kudos"
         sx={{ width: size, height: size, flexShrink: 0, ...sx }}
@@ -694,7 +695,7 @@ export function KudosDock({ onResize }) {
           cursor: collapsed ? "pointer" : "default",
         }}
       >
-        <Box component="img" src={KUDOS_ICON} alt="" sx={{ width: 20 }} />
+        <Box component="img" className="pixel-art" src={KUDOS_ICON} alt="" sx={{ width: 20 }} />
         <Typography sx={{ fontWeight: 700, fontSize: 15 }}>
           Give Kudos
         </Typography>

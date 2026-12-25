@@ -9,13 +9,16 @@ export function useGameMembership(socket, gameId, enabled = true) {
   useEffect(() => {
     if (!enabled) return;
     return subscribeSocketListeners(socket, scoped => {
-      scoped.on("loaded", () => {
-        if (enabledRef.current) refreshGameMembership();
-      });
+      const refreshMembership = () => {
+        if (!enabledRef.current) return;
+        refreshGameMembership();
+        refreshHearts();
+      };
+      scoped.on("loaded", refreshMembership);
+      scoped.on("start", refreshMembership);
       const refreshBalance = () => {
         if (enabledRef.current) refreshHearts();
       };
-      scoped.on("start", refreshBalance);
       scoped.on("takeSeatFailed", refreshBalance);
       // Options change when integrity is lost; the balance-only reconciliation
       // also runs periodically if the refund finishes after this event.
@@ -26,7 +29,7 @@ export function useGameMembership(socket, gameId, enabled = true) {
           refreshHearts();
         }
       };
-      // finished precedes Redis cleanup. Refresh balances, never membership here.
+      scoped.on("winners", clearMatching);
       scoped.on("finished", clearMatching);
       scoped.on("left", clearMatching);
     });

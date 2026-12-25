@@ -43,6 +43,11 @@ module.exports = class Player {
     // identity (which can be anonymous or controlled by another player).
     this.connectionAccountId = user.id;
     this.connectionGuestId = user.guestId;
+    // Connection evidence for the guest-priority seat rule.
+    this.connectionIp = user.ip || null;
+    this.connectionFingerprint = user.fingerprint || null;
+    this.connectionRestrictDigest = user.restrictDigest || null;
+    this.isGuestAccount = !!(user.guest || user.guestId);
     this.name = user.name || nameGen();
     this.game = game;
     this.isBot = isBot;
@@ -108,6 +113,17 @@ module.exports = class Player {
       hasAvatar: this.user.avatar,
       customEmotes: this.user.customEmotes,
       customStickers: this.user.customStickers,
+      nameFont: this.user.nameFont,
+      animatedNameColor: this.user.animatedNameColor,
+      nameGradientColorA: this.user.nameGradientColorA,
+      nameGradientColorB: this.user.nameGradientColorB,
+      nameGradientColorC: this.user.nameGradientColorC,
+      diceColor: this.user.diceColor,
+      vanityUrl: this.user.vanityUrl,
+      birthday: this.user.birthday,
+      deathSound: this.user.deathSound,
+      deathSoundExt: this.user.deathSoundExt,
+      deathMessage: this.user.settings && this.user.settings.deathMessage,
     };
 
     this.id = shortid.generate();
@@ -120,6 +136,16 @@ module.exports = class Player {
     delete this.user.nameColor;
     delete this.user.customEmotes;
     delete this.user.customStickers;
+    delete this.user.nameFont;
+    delete this.user.animatedNameColor;
+    delete this.user.nameGradientColorA;
+    delete this.user.nameGradientColorB;
+    delete this.user.nameGradientColorC;
+    delete this.user.diceColor;
+    delete this.user.vanityUrl;
+    delete this.user.birthday;
+    delete this.user.deathSound;
+    delete this.user.deathSoundExt;
   }
 
   makeNotAnonymous() {
@@ -139,6 +165,20 @@ module.exports = class Player {
     this.user.nameColor = p.nameColor;
     this.user.customEmotes = p.customEmotes;
     this.user.customStickers = p.customStickers;
+    this.user.nameFont = p.nameFont;
+    this.user.animatedNameColor = p.animatedNameColor;
+    this.user.nameGradientColorA = p.nameGradientColorA;
+    this.user.nameGradientColorB = p.nameGradientColorB;
+    this.user.nameGradientColorC = p.nameGradientColorC;
+    this.user.diceColor = p.diceColor;
+    this.user.vanityUrl = p.vanityUrl;
+    this.user.birthday = p.birthday;
+    this.user.deathSound = p.deathSound;
+    this.user.deathSoundExt = p.deathSoundExt;
+    if (this.user.settings) {
+      if (p.deathMessage === undefined) delete this.user.settings.deathMessage;
+      else this.user.settings.deathMessage = p.deathMessage;
+    }
     delete this.anonId;
   }
 
@@ -1216,16 +1256,30 @@ module.exports = class Player {
   }
 
   setUser(user) {
+    if (this.user) {
+      this.user.socket = user.socket;
+      this.user.guest = !!user.guest;
+      this.user.guestId = user.guestId;
+      this.user.ip = user.ip || null;
+      this.user.fingerprint = user.fingerprint || null;
+      this.user.restrictDigest = user.restrictDigest || null;
+      this.user.dev = user.dev;
+    } else {
+      this.user = user;
+    }
+    this.connectionAccountId = user.id;
+    this.connectionGuestId = user.guestId;
+    this.connectionIp = user.ip || null;
+    this.connectionFingerprint = user.fingerprint || null;
+    this.connectionRestrictDigest = user.restrictDigest || null;
+    this.isGuestAccount = !!(user.guest || user.guestId);
     if (this.socket !== user.socket) {
       this.stopTyping();
-      this.socket.send("left");
-      this.socket.terminate();
-
-      if (this.user) this.user.socket = user.socket;
-      else this.user = user;
-
+      if (this.socket) {
+        this.socket.send("left");
+        this.socket.terminate();
+      }
       this.socket = user.socket;
-
       this.socketListeners();
     }
     return this;
@@ -1250,30 +1304,34 @@ module.exports = class Player {
 
   getPlayerInfo(recipient) {
     if (recipient && recipient.id == null) recipient = null;
+    const anonymous = this.anonId !== undefined;
 
     var info = {
       id: this.id,
       anonId: this.anonId,
       name: this.name,
-      userId: this.user.id,
+      // Guests are marked for the green leaf badge; never reveal it in an
+      // anonymous game or on a bot.
+      guest: anonymous || this.isBot ? undefined : this.user.guest ? true : undefined,
+      userId: anonymous ? undefined : this.user.id,
       avatar: this.user.avatar,
       textColor: this.user.textColor,
-      nameColor: this.user.nameColor,
-      nameFont: this.user.nameFont,
+      nameColor: anonymous ? undefined : this.user.nameColor,
+      nameFont: anonymous ? undefined : this.user.nameFont,
       // Cosmetic Liar's Dice face color; visible to everyone in the game.
-      diceColor: this.user.diceColor,
-      animatedNameColor: this.user.animatedNameColor,
-      nameGradientColorA: this.user.nameGradientColorA,
-      nameGradientColorB: this.user.nameGradientColorB,
-      nameGradientColorC: this.user.nameGradientColorC,
-      customEmotes: this.user.customEmotes,
-      customStickers: this.user.customStickers,
+      diceColor: anonymous ? undefined : this.user.diceColor,
+      animatedNameColor: anonymous ? undefined : this.user.animatedNameColor,
+      nameGradientColorA: anonymous ? undefined : this.user.nameGradientColorA,
+      nameGradientColorB: anonymous ? undefined : this.user.nameGradientColorB,
+      nameGradientColorC: anonymous ? undefined : this.user.nameGradientColorC,
+      customEmotes: anonymous ? undefined : this.user.customEmotes,
+      customStickers: anonymous ? undefined : this.user.customStickers,
       // Never send the birthday date to other players; only whether it is today.
-      isBirthday: dateOnly.isBirthdayOn(this.user.birthday),
-      vanityUrl: this.user.vanityUrl,
+      isBirthday: anonymous ? false : dateOnly.isBirthdayOn(this.user.birthday),
+      vanityUrl: anonymous ? undefined : this.user.vanityUrl,
       // Anonymous players show their deck avatar, never their own shape.
       avatarShape:
-        this.game?.anonymousGame || this.anonId !== undefined
+        this.game?.anonymousGame || anonymous
           ? "circle"
           : this.user.avatarShape || "circle",
       playerListPosition: this.game?.players?.indexOf(this),

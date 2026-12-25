@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useContext } from "react";
 
 import { emotify } from "./Emotes";
+import PostedExternalLink from "./PostedExternalLink";
 import { filterProfanitySegment } from "../lib/profanity";
 import { MediaEmbed } from "../pages/User/UserWidgets";
 import { slangList } from "../constants/slangList";
@@ -164,7 +165,7 @@ function roleifySegments(text, siteInfo) {
       parts.push(
         <InlineRoleMention
           roleName={canonical}
-          key={`${match.index}-${canonical}`}
+          key={`role-${i}-${match.index}-${canonical}`}
         />
       );
       lastIndex = regex.lastIndex;
@@ -280,15 +281,6 @@ export function linkify(text) {
 
   const linkRegex = /http(s{0,1}):\/\/([\w.]+)\.(\w+)([^\s]*)/g;
 
-  function onLinkCLick(e) {
-    if (window.confirm("Visit external link?")) {
-      return true;
-    } else {
-      e.stopPropagation();
-      e.preventDefault();
-    }
-  }
-
   for (let i in text) {
     let _segment = text[i];
     let segment = [];
@@ -298,15 +290,9 @@ export function linkify(text) {
     while (regexRes) {
       segment.push(_segment.slice(lastIndex, regexRes.index));
       segment.push(
-        <a
-          href={regexRes[0]}
-          target="_blank"
-          rel="noopener noreferrer nofollow"
-          key={lastIndex}
-          onClick={onLinkCLick}
-        >
+        <PostedExternalLink href={regexRes[0]} key={`link-${i}-${lastIndex}`}>
           {regexRes[0]}
-        </a>
+        </PostedExternalLink>
       );
 
       lastIndex = linkRegex.lastIndex;
@@ -346,7 +332,7 @@ export const slangify = ({ chatMessage, slangifySeed, displayEmoji }) => {
       const trailingSpace = word[word.length - 1] === " " ? "\u00A0" : ""; // "words" seem to have a MAXIMUM of 1 trailing space
 
       return (
-        <>
+        <React.Fragment key={`slang-${wordIndex}`}>
           <Slang
             slang={slang}
             original={wordTrimmed}
@@ -354,7 +340,7 @@ export const slangify = ({ chatMessage, slangifySeed, displayEmoji }) => {
             displayEmoji={displayEmoji}
           />
           {trailingSpace}
-        </>
+        </React.Fragment>
       );
     }
 
@@ -418,7 +404,7 @@ export function iconUsername(text, players, options) {
       if (!person) continue;
 
       words[j] = (
-        <React.Fragment key={j}>
+        <React.Fragment key={`avatar-${i}-${j}`}>
           <InlineAvatar
             userId={person.avatar && person.anonId == null ? person.userId : undefined}
             avatar={person.avatar}

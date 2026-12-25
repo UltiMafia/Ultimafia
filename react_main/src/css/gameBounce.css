@@ -1,0 +1,584 @@
+/* The retained phone panel has to yield height to the game's bottom bar. */
+.game > [data-tutorial-pad]:has(> .bounce-stage) {
+  min-height: 0;
+}
+
+.bounce-stage {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+
+.bounce-stage > * {
+  flex-shrink: 0;
+}
+
+.bounce-header {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bounce-header-top,
+.bounce-editor-header,
+.bounce-map-filter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.bounce-title-line {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  min-width: 0;
+}
+
+.bounce-scoreboard {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 14px;
+  row-gap: 3px;
+}
+
+.bounce-team-scoreboard {
+  gap: 8px;
+}
+
+.bounce-team-chip {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 2px 8px;
+  border: 1px solid;
+  border-radius: 4px;
+  font-size: 0.85rem;
+  min-width: 0;
+}
+
+.bounce-team-score {
+  font-weight: 700;
+}
+
+.bounce-team-members {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 0.78rem;
+}
+
+.bounce-score-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.85rem;
+  min-width: 0;
+}
+
+.bounce-score-chip-out {
+  opacity: 0.65;
+}
+
+.bounce-score-dot {
+  flex: 0 0 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+}
+
+.bounce-roster-dot {
+  margin-right: 6px;
+}
+
+/* Keep Bounce side panels compact so the arena gets most of the width. */
+.game .bounce-layout .left-panel {
+  width: clamp(15rem, 20vw, 18rem);
+  max-width: 20%;
+  min-width: 0;
+}
+
+.game .bounce-layout .right-panel {
+  width: clamp(14rem, 18vw, 17.5rem);
+  max-width: 25%;
+}
+
+.game .bounce-layout.bounce-layout-expanded .left-panel,
+.game .bounce-layout.bounce-layout-expanded .right-panel {
+  display: none;
+}
+
+.game .bounce-layout .player .name-with-avatar {
+  min-width: 0;
+}
+
+.game .bounce-layout .player .name-with-avatar .MuiStack-root {
+  min-width: 0;
+}
+
+.game .bounce-layout .player .user-name-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.bounce-playfield {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.bounce-canvas-wrap {
+  display: flex;
+  flex: 1 1 auto;
+  justify-content: center;
+  align-items: center;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  margin-inline: auto;
+}
+
+.bounce-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  object-fit: contain;
+  user-select: none;
+  outline: none;
+  border: none;
+}
+
+.bounce-canvas:focus,
+.bounce-canvas:focus-visible {
+  outline: none;
+}
+
+.bounce-controls-hint,
+.bounce-credits {
+  display: block;
+  flex-shrink: 0;
+  text-align: center;
+}
+
+.bounce-touch-controls {
+  display: flex;
+  flex-shrink: 0;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 4px;
+  padding-block: 4px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.bounce-stage > .bounce-playfield:has(.bounce-touch-controls) {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.bounce-stage .bounce-touch-controls {
+  margin-top: auto;
+}
+
+.bounce-touch-dpad {
+  display: grid;
+  grid-template-columns: repeat(3, clamp(42px, 12vw, 58px));
+  gap: 3px;
+}
+
+.bounce-touch-up {
+  grid-column: 2;
+}
+
+.bounce-touch-left,
+.bounce-touch-down,
+.bounce-touch-right {
+  grid-row: 2;
+}
+
+.bounce-touch-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.bounce-touch-controls .bounce-touch-btn {
+  min-width: 0;
+  min-height: clamp(44px, 12vw, 58px);
+  padding: 4px;
+  touch-action: none;
+}
+
+.bounce-touch-actions .bounce-touch-btn {
+  min-width: clamp(54px, 16vw, 84px);
+}
+
+/* Map directory and the smaller library shared by the host form and lobby. */
+.bounce-map-page {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+}
+
+.bounce-map-browser {
+  container-type: inline-size;
+  min-width: 0;
+}
+
+.bounce-map-filter .MuiTabs-root {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.bounce-map-row {
+  display: grid;
+  grid-template-columns: 148px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding-block: 12px;
+  overflow-wrap: anywhere;
+}
+
+.bounce-map-row.bounce-map-compact {
+  grid-template-columns: 88px minmax(0, 1fr) auto;
+  padding-block: 8px;
+}
+
+.bounce-map-row.bounce-map-row-votable {
+  grid-template-columns: auto 148px minmax(0, 1fr) auto;
+}
+
+.bounce-map-row.bounce-map-compact.bounce-map-row-votable {
+  grid-template-columns: auto 88px minmax(0, 1fr) auto;
+}
+
+.bounce-map-vote {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  min-width: 30px;
+}
+
+.bounce-map-preview {
+  display: block;
+  width: 100%;
+  max-height: 110px;
+  object-fit: contain;
+}
+
+.bounce-map-compact .bounce-map-preview {
+  max-height: 72px;
+}
+
+.bounce-map-actions {
+  max-width: 280px;
+  justify-content: flex-end;
+}
+
+.bounce-map-actions:empty {
+  display: none;
+}
+
+@container (max-width: 640px) {
+  .bounce-map-filter .MuiTextField-root {
+    width: 100%;
+  }
+  .bounce-map-row:not(.bounce-map-compact) {
+    grid-template-columns: 100px minmax(0, 1fr);
+  }
+  .bounce-map-row:not(.bounce-map-compact).bounce-map-row-votable {
+    grid-template-columns: auto 100px minmax(0, 1fr);
+  }
+  .bounce-map-row:not(.bounce-map-compact) .bounce-map-actions {
+    grid-column: 1 / -1;
+    max-width: none;
+    justify-content: flex-start;
+  }
+}
+
+@container (max-width: 380px) {
+  .bounce-map-row.bounce-map-compact {
+    grid-template-columns: 90px minmax(0, 1fr);
+  }
+  .bounce-map-row.bounce-map-compact.bounce-map-row-votable {
+    grid-template-columns: auto 90px minmax(0, 1fr);
+  }
+  .bounce-map-compact .bounce-map-actions {
+    grid-column: 1 / -1;
+  }
+}
+
+/* The editor can sit in a full site page or the narrower game center panel. */
+.bounce-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  container-type: inline-size;
+}
+
+.bounce-editor-header {
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(128, 128, 128, 0.22);
+}
+
+.bounce-editor-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 16px;
+  align-items: start;
+}
+
+.bounce-editor-canvas-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.bounce-editor-toolbar,
+.bounce-editor-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.bounce-editor-status {
+  white-space: nowrap;
+}
+
+.bounce-editor-hint {
+  line-height: 1.35;
+}
+
+.bounce-editor-viewport {
+  overflow: auto;
+  max-height: 68vh;
+  border: 1px solid rgba(128, 128, 128, 0.3);
+  border-radius: 3px;
+  background-color: rgba(17, 17, 17, 0.14);
+}
+
+.bounce-editor-canvas {
+  display: block;
+  height: auto;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.bounce-editor-side {
+  min-width: 0;
+  max-height: 76vh;
+  overflow-y: auto;
+  padding: 10px 6px 12px 14px;
+  border-left: 1px solid rgba(128, 128, 128, 0.22);
+}
+
+.bounce-editor-section-label {
+  line-height: 1.2;
+  letter-spacing: 0.08em;
+  font-weight: 700;
+}
+
+.bounce-object-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.bounce-object-dot {
+  flex: 0 0 10px;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  border: 1px solid rgba(17, 17, 17, 0.45);
+}
+
+.bounce-storage-tabs .MuiTab-root {
+  min-width: 0;
+  padding-inline: 5px;
+}
+
+.bounce-editor-side .bounce-object-tools {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.bounce-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 8px;
+}
+
+.bounce-color-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bounce-color-swatch {
+  flex: 0 0 38px;
+  width: 38px;
+  height: 38px;
+  padding: 2px;
+  border: 1px solid rgba(128, 128, 128, 0.45);
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.bounce-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.bounce-swatch-btn {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 3px;
+  border: 1px solid rgba(17, 17, 17, 0.35);
+  cursor: pointer;
+}
+
+.bounce-swatch-btn.is-selected {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}
+
+@container (max-width: 756px) {
+  .bounce-editor-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bounce-editor-side {
+    max-height: none;
+    overflow: visible;
+    padding: 8px 0 16px;
+    border-left: none;
+    border-top: 1px solid rgba(128, 128, 128, 0.22);
+  }
+}
+
+@container (max-width: 440px) {
+  .bounce-editor-canvas-wrap .bounce-edit-tools {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    row-gap: 12px;
+  }
+  .bounce-edit-tools .MuiButton-root {
+    grid-column: span 2;
+  }
+  .bounce-edit-tools .MuiTextField-root {
+    grid-column: span 3;
+  }
+  .bounce-editor-canvas-wrap .bounce-add-tools,
+  .bounce-editor-header .bounce-file-actions:has(> :nth-child(4)) {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 899px) {
+  .bounce-stage {
+    padding: 8px;
+  }
+  .bounce-canvas {
+    height: auto;
+    max-height: 54vh;
+  }
+  .bounce-map-row,
+  .bounce-map-row.bounce-map-compact {
+    grid-template-columns: 88px minmax(0, 1fr);
+    gap: 8px;
+  }
+  .bounce-map-actions {
+    grid-column: 1 / -1;
+    max-width: none;
+    justify-content: flex-start;
+  }
+  .bounce-map-filter .MuiTab-root {
+    min-width: 0;
+    padding-inline: 10px;
+  }
+}
+
+/* Short phones can't fit the controls below the arena. Give each thumb its
+   own column, leaving the entire map and its edges clear of the buttons. */
+@media (max-width: 899px) and (orientation: landscape) {
+  .bounce-header-top > div:first-child {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 8px;
+    align-items: baseline;
+  }
+  .bounce-playfield:has(.bounce-touch-controls) {
+    --bounce-button-size: clamp(44px, 7vw, 58px);
+    --bounce-pad-width: calc(3 * var(--bounce-button-size) + 6px);
+    display: grid;
+    grid-template-columns: var(--bounce-pad-width) minmax(0, 1fr) var(--bounce-pad-width);
+    grid-template-rows: minmax(100px, 1fr) auto;
+    gap: 4px;
+  }
+  .bounce-playtest .bounce-playfield:has(.bounce-touch-controls) {
+    height: clamp(152px, 48dvh, 270px);
+  }
+  .bounce-playfield:has(.bounce-touch-controls) .bounce-canvas-wrap {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .bounce-playfield:has(.bounce-touch-controls) .bounce-canvas {
+    height: 100%;
+    max-height: none;
+  }
+  .bounce-touch-controls {
+    display: contents;
+  }
+  .bounce-touch-dpad,
+  .bounce-touch-actions {
+    grid-row: 1;
+    align-self: end;
+    touch-action: none;
+  }
+  .bounce-touch-dpad {
+    grid-column: 1;
+    grid-template-columns: repeat(3, var(--bounce-button-size));
+  }
+  .bounce-touch-actions {
+    grid-column: 3;
+    justify-content: flex-end;
+  }
+  .bounce-touch-controls .bounce-touch-btn {
+    min-height: var(--bounce-button-size);
+  }
+  .bounce-touch-actions .bounce-touch-btn {
+    min-width: calc((var(--bounce-pad-width) - 4px) / 2);
+  }
+  .bounce-playfield .bounce-controls-hint {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}

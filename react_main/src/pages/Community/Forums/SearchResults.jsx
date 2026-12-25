@@ -16,7 +16,7 @@ import { useErrorAlert } from "../../../components/Alerts";
 import { Time } from "../../../components/Basic";
 import { NameWithAvatar } from "../../User/UserWidgets";
 import { UserContext } from "../../../Contexts";
-import { Loading } from "../../../components/Loading";
+import { ListSkeleton } from "../../../components/Skeletons";
 import CustomMarkdown from "../../../components/CustomMarkdown";
 
 export default function SearchResults(props) {
@@ -120,7 +120,7 @@ export default function SearchResults(props) {
   };
 
   if (loading) {
-    return <Loading />;
+    return <ListSkeleton />;
   }
 
   if (!query && !username) {
@@ -286,6 +286,7 @@ export default function SearchResults(props) {
                         name={result.author.name}
                         vanityUrl={result.author.vanityUrl}
                         avatar={result.author.avatar}
+                        guest={result.author.guest === true}
                       />
 
                       <Typography variant="caption" color="text.secondary">

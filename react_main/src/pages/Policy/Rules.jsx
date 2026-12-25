@@ -16,6 +16,7 @@ import {
   ListItemText,
 } from "@mui/material";
 import { useViolations } from "../../hooks/useViolations";
+import { PageSkeleton } from "../../components/Skeletons";
 
 const OFFENSE_LABELS = ["1st", "2nd", "3rd", "4th", "5th", "6th"];
 
@@ -29,8 +30,7 @@ const headerCellSx = {
 };
 
 /**
- * Rules text from docs/SPORTSMANSHIP.txt (Rules section only).
- * Content must stay AS-IS — do not rewrite wording.
+ * Rules text for the policy page.
  * violationId maps to data/violations.js for offense length tables.
  */
 const RULES_SECTIONS = [
@@ -209,16 +209,19 @@ const RULES_SECTIONS = [
     title: "Stay engaged",
     paragraphs: [
       "Read and participate meaningfully in ranked or competitive games, and do not AFK or “tab out”. If a user must step away, they are expected to notify other users and review the progress of the game upon returning to ensure vital information is not missed.",
+      "Insufficient Participation (ISP) is the failure to make substantive, game-relevant contributions that let others read you and move the game forward. It is not measured by line count or message volume: sending many lines, repeating a bit, or using a gimmick in place of participation is still ISP. Gimmicks such as singing or roleplaying do not substitute for meaningful participation, even if they produce plenty of lines.",
+      "ISP applies regardless of your alignment, role, win condition, or whether you win or lose. Winning does not excuse ISP or make the conduct acceptable; winning by avoiding substantive participation is evidence that the disallowed strategy benefited you, not a defense. Prior accomplishments, stats, and trophies do not change this.",
     ],
     bulletsIntro: "Included but not limited to:",
     bullets: [
       "Diverting attention to unrelated activities.",
       "Pretending to be or faking AFK.",
-      "Exclusively using gimmicks in place of participation.",
+      "Exclusively using gimmicks in place of participation, such as singing, roleplaying, or repeating the same bit or phrase all game.",
+      "Sending many lines that are repetitive, non-substantive, or unrelated to the game instead of contributing meaningfully.",
       "Exclusively discussing unrelated topics.",
     ],
     closing: [
-      "Breaking this rule will result in an Insufficient Participation (ISP) violation.",
+      "Breaking this rule will result in an Insufficient Participation (ISP) violation, regardless of whether you won or lost the game.",
     ],
     violationId: "insufficient-participation",
   },
@@ -500,7 +503,7 @@ export default function Rules() {
   };
 
   if (loading) {
-    return null;
+    return <PageSkeleton />;
   }
 
   const violationMap = violationDefinitions.reduce((acc, violation) => {
