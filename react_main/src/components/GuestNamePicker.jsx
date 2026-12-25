@@ -11,7 +11,6 @@ import { isValidUsername, USERNAME_INVALID_MESSAGE } from "shared/username";
 // (banner, username field, optional profile picture) with guest-specific copy
 // and a one-tap join that creates the guest session and enters the game.
 export default function GuestNamePicker({
-  defaultName,
   onJoined,
   onCancel,
   onSignIn,
@@ -21,7 +20,7 @@ export default function GuestNamePicker({
 }) {
   const user = useContext(UserContext);
   const errorAlert = useErrorAlert();
-  const [name, setName] = useState(defaultName || "");
+  const [name, setName] = useState("");
   const [nameError, setNameError] = useState("");
   const [error, setError] = useState("");
   const [picture, setPicture] = useState(null);

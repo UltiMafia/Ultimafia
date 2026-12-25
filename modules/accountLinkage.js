@@ -81,52 +81,19 @@ async function getDirectLinkedAccountIds(userId) {
   return [...ids];
 }
 
-async function removeSharedLinkEvidence(userId1, userId2, modId) {
+async function separateAccounts(userId1, userId2, modId) {
   // Legacy records may omit deleted; only soft-deleted users are excluded.
   const activeUser = (id) => ({ id, deleted: { $ne: true } });
   const [user1, user2] = await Promise.all([
-    models.User.findOne(activeUser(userId1)).select("ip fingerprints").lean(),
-    models.User.findOne(activeUser(userId2)).select("ip fingerprints").lean(),
+    models.User.exists(activeUser(userId1)),
+    models.User.exists(activeUser(userId2)),
   ]);
   if (!user1 || !user2) return null;
 
-  const ips2 = new Set(Array.isArray(user2.ip) ? user2.ip : []);
-  const ips = [...new Set((Array.isArray(user1.ip) ? user1.ip : []).filter((ip) => ips2.has(ip)))];
-  const fingerprints2 = new Map(
-    normalizedFingerprints(user2.fingerprints).map((fingerprint) => [
-      fingerprintKey(fingerprint),
-      fingerprint,
-    ])
-  );
-  const fingerprints = normalizedFingerprints(user1.fingerprints).filter((fingerprint) =>
-    fingerprints2.has(fingerprintKey(fingerprint))
-  );
-
-  const update = {};
-  if (ips.length > 0) update.ip = { $in: ips };
-  if (fingerprints.length > 0) {
-    update.fingerprints = {
-      $or: fingerprints.map((fingerprint) => fingerprintClause(fingerprint).fingerprints.$elemMatch),
-    };
-  }
-  if (Object.keys(update).length > 0) {
-    const results = await Promise.all([
-      models.User.updateOne(activeUser(userId1), { $pull: update }),
-      models.User.updateOne(activeUser(userId2), { $pull: update }),
-    ]);
-    if (fingerprints.length && models.FingerprintDiagnostic) {
-      await models.FingerprintDiagnostic.deleteMany({
-        userId: { $in: [userId1, userId2] },
-        $or: fingerprints.map((fp) => ({
-          "fingerprint.platform": fp.platform, "fingerprint.stable": fp.stable,
-          "fingerprint.unstable": fp.unstable,
-        })),
-      }).exec();
-    }
-    if (results.some((result) => result.matchedCount !== 1)) return null;
-  }
+  // Change the interpretation of this pair, never the observations themselves.
+  // Removing shared evidence would also destroy valid links to third accounts.
   await recordAccountUnlink(userId1, userId2, modId);
-  return { ips, fingerprintCount: fingerprints.length };
+  return true;
 }
 
 async function recordAccountUnlink(userId1, userId2, modId) {
@@ -170,7 +137,7 @@ module.exports = {
   normalizedFingerprints,
   addAccountLink,
   removeAccountLink,
-  removeSharedLinkEvidence,
+  separateAccounts,
   recordAccountUnlink,
   clearAllLinkEvidence,
 };

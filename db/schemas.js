@@ -1000,6 +1000,8 @@ var schemas = {
   ),
   FingerprintDiagnostic: new mongoose.Schema({
     userId: String,
+    // IP address observed on the connection that produced this event.
+    ip: { type: String, select: false },
     source: { type: String, enum: ["signup", "login", "logout", "game", "guest"] },
     at: Date,
     // Kept permanently: device evidence is needed for ban evasion years later.

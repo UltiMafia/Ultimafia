@@ -390,9 +390,6 @@ export default function Game(props) {
   finishedRef.current = finished;
   const guestPromptShownRef = useRef(false);
   const [guestPromptOpen, setGuestPromptOpen] = useState(false);
-  const guestNameSuggestionRef = useRef(
-    "Guest" + Math.floor(1000 + Math.random() * 9000)
-  );
   const [port, setPort] = useState();
   const [gameType, setGameType] = useState();
   const [startTime, setStartTime] = useState(Date.now());
@@ -2110,7 +2107,6 @@ export default function Game(props) {
         style={{ overflowY: "auto", alignItems: "center", paddingBottom: 24 }}
       >
         <GuestNamePicker
-          defaultName={guestNameSuggestionRef.current}
           onJoined={() => setGuestPromptOpen(false)}
           onCancel={cancelGuestPrompt}
           onSignIn={signInFromGuestPrompt}

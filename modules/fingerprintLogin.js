@@ -6,7 +6,7 @@ const {
 } = require("./fingerprintRecords");
 const { recordFingerprintDiagnostic } = require("./fingerprintDiagnostics");
 
-async function recordLoginFingerprint(userId, rawFingerprint, diagnostic) {
+async function recordLoginFingerprint(userId, rawFingerprint, diagnostic, ip) {
   const prepared = prepareFingerprint(rawFingerprint);
   const fingerprint = prepared?.fingerprint || normalizeFingerprint(rawFingerprint);
   if (!fingerprint) {
@@ -16,6 +16,7 @@ async function recordLoginFingerprint(userId, rawFingerprint, diagnostic) {
       raw: rawFingerprint,
       fp: null,
       diagnostic,
+      ip,
     });
     return null;
   }
@@ -27,6 +28,7 @@ async function recordLoginFingerprint(userId, rawFingerprint, diagnostic) {
     raw: rawFingerprint,
     fp: fingerprint,
     diagnostic,
+    ip,
   });
   return fingerprint;
 }

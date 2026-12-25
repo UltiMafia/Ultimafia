@@ -107,15 +107,20 @@ function prepareFingerprintDiagnostic(raw, fp) {
   };
 }
 
-async function recordFingerprintDiagnostic({ userId, source, raw, fp, checks, outcome, diagnostic }) {
+async function recordFingerprintDiagnostic({ userId, source, raw, fp, checks, outcome, diagnostic, ip }) {
   if (!models.FingerprintDiagnostic) return;
   try {
     const at = new Date();
     const inspected = diagnostic ?? prepareFingerprintDiagnostic(raw, fp);
+    const connectionIp =
+      typeof ip === "string" && text(ip, 128) && ip.trim().length
+        ? ip.trim()
+        : null;
     await models.FingerprintDiagnostic.create({
       userId, source, at, checks, outcome,
       signal: inspected.signal,
       componentStatus: inspected.componentStatus,
+      ...(connectionIp ? { ip: connectionIp } : {}),
       ...(fp ? { fingerprint: fp } : {}),
       ...(inspected.components ? { components: inspected.components } : {}),
     });

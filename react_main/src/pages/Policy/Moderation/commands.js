@@ -1148,27 +1148,11 @@ export function useModCommands(argValues, commandRan, setResults) {
         axios
           .post("/api/mod/unlinkAccounts", argValues)
           .then((res) => {
-            const count = res.data && res.data.removedIpCount;
-            const n = Number.isSafeInteger(count) && count >= 0
-              ? count
-              : Array.isArray(res.data && res.data.removed)
-                ? res.data.removed.length
-                : 0;
-            const fingerprints = Number(res.data && res.data.removedFingerprintCount) || 0;
-            if (n === 0) {
-              siteInfo.showAlert(
-                (res.data && res.data.message) ||
-                  (fingerprints > 0
-                    ? `Removed ${fingerprints} shared device-link record(s) from both users.`
-                    : "No shared login evidence removed."),
-                "success"
-              );
-            } else {
-              siteInfo.showAlert(
-                `Removed ${n} shared IP address(es) and ${fingerprints} shared device-link record(s) from both users.`,
-                "success"
-              );
-            }
+            siteInfo.showAlert(
+              (res.data && res.data.message) ||
+                "Accounts separated. Login evidence and diagnostic history were preserved.",
+              "success"
+            );
             commandRan();
           })
           .catch(errorAlert);
