@@ -1,15 +1,19 @@
 import React, { useState, useEffect, useContext } from "react";
 import {
+  Link,
   Outlet,
   useLocation,
   useOutletContext,
 } from "react-router-dom";
 import { useViewNavigate as useNavigate } from "hooks/useViewActivity";
-import { Box, Grid, Stack, Tab, Tabs, Typography } from "@mui/material";
+import { Box, Button, Grid, Stack, Tab, Tabs, Typography } from "@mui/material";
 
 import axios from "axios";
 
 import { UserContext } from "Contexts";
+import { PageSkeleton } from "components/Skeletons";
+import SignInRequired from "components/SignInRequired";
+import StatusPage from "components/StatusPage";
 
 import { ModCommands } from "./Moderation/ModCommands";
 import { ModActions } from "./Moderation/ModActions";
@@ -59,6 +63,85 @@ export function ModerationLog() {
   );
 }
 
+const RESTRICTED_PAGES = [
+  {
+    match: "/reports",
+    permission: "viewModActions",
+    guestTitle: "Log in to view reports",
+    guestMessage:
+      "The moderation reports queue is only available to signed-in moderators.",
+    deniedTitle: "Moderator access required",
+    deniedMessage: "You don't have permission to view the reports queue.",
+  },
+  {
+    match: "/competitive",
+    permission: "manageCompetitive",
+    guestTitle: "Log in to manage competitive play",
+    guestMessage:
+      "Competitive management is only available to signed-in staff.",
+    deniedTitle: "Competitive management access required",
+    deniedMessage:
+      "You don't have permission to manage competitive seasons and rounds.",
+  },
+  {
+    match: "/flagged-intake",
+    permission: "whitelist",
+    guestTitle: "Log in to review flagged accounts",
+    guestMessage:
+      "Flagged account review is only available to signed-in staff.",
+    deniedTitle: "Flagged intake access required",
+    deniedMessage:
+      "You don't have permission to review flagged accounts.",
+  },
+  {
+    match: "/github-links",
+    permission: "approveGithubLinks",
+    guestTitle: "Log in to review GitHub links",
+    guestMessage:
+      "GitHub link review is only available to signed-in staff.",
+    deniedTitle: "GitHub links access required",
+    deniedMessage:
+      "You don't have permission to review GitHub links.",
+  },
+  {
+    match: "/guest-play",
+    permission: "manageGuestSignups",
+    guestTitle: "Log in to manage guest play",
+    guestMessage: "Guest play settings are only available to signed-in staff.",
+    deniedTitle: "Guest play access required",
+    deniedMessage: "You don't have permission to manage guest play.",
+  },
+  {
+    match: "/ban-appeals",
+    permission: "unban",
+    guestTitle: "Log in to view ban appeals",
+    guestMessage: "Ban appeals are only available to signed-in appeal admins.",
+    deniedTitle: "Ban appeals access required",
+    deniedMessage: "You don't have permission to view ban appeals.",
+  },
+];
+
+function ModerationAccessDenied({ page, user }) {
+  if (!user.loggedIn) {
+    return (
+      <SignInRequired title={page.guestTitle} message={page.guestMessage} />
+    );
+  }
+
+  return (
+    <StatusPage
+      icon="lock"
+      title={page.deniedTitle}
+      message={page.deniedMessage}
+      actions={
+        <Button component={Link} to="/policy/moderation" variant="outlined">
+          Open moderation log
+        </Button>
+      }
+    />
+  );
+}
+
 function getTabValue(pathname) {
   if (pathname.includes("/reports")) return "reports";
   if (pathname.includes("/competitive")) return "competitive";
@@ -66,6 +149,7 @@ function getTabValue(pathname) {
   if (pathname.includes("/flagged-intake")) return "flagged-intake";
   if (pathname.includes("/github-links")) return "github-links";
   if (pathname.includes("/volunteer")) return "volunteer";
+  if (pathname.includes("/guest-play")) return "guest-play";
   if (pathname.includes("/ban-appeals")) return "ban-appeals";
   return "log";
 }
@@ -98,47 +182,32 @@ export default function Moderation() {
   }, [user.loaded, user?.perms?.unban]);
 
   useEffect(() => {
-    if (banAppealsAccess === false && location.pathname.includes("/ban-appeals"))
-      navigate("/policy/moderation", { replace: true });
-  }, [banAppealsAccess, location.pathname, navigate]);
-
-  useEffect(() => {
     document.title = "Moderation | UltiMafia";
   }, []);
 
-  useEffect(() => {
-    if (!user.loaded) return;
+  const restrictedPage = RESTRICTED_PAGES.find((page) =>
+    location.pathname.includes(page.match)
+  );
 
-    if (
-      location.pathname.includes("/reports") &&
-      !user?.perms?.viewModActions
-    ) {
-      navigate("/policy/moderation", { replace: true });
-    } else if (
-      location.pathname.includes("/competitive") &&
-      !user?.perms?.manageCompetitive
-    ) {
-      navigate("/policy/moderation", { replace: true });
-    } else if (
-      location.pathname.includes("/flagged-intake") &&
-      !user?.perms?.whitelist
-    ) {
-      navigate("/policy/moderation", { replace: true });
-    } else if (
-      location.pathname.includes("/github-links") &&
-      !user?.perms?.approveGithubLinks
-    ) {
-      navigate("/policy/moderation", { replace: true });
+  if (restrictedPage && !user.loaded) return <PageSkeleton />;
+  if (restrictedPage && !user.loggedIn) {
+    return <ModerationAccessDenied page={restrictedPage} user={user} />;
+  }
+  if (
+    restrictedPage &&
+    (!restrictedPage.permission || !user?.perms?.[restrictedPage.permission])
+  ) {
+    return <ModerationAccessDenied page={restrictedPage} user={user} />;
+  }
+  if (restrictedPage?.match === "/ban-appeals") {
+    if (!user?.perms?.unban) {
+      return <ModerationAccessDenied page={restrictedPage} user={user} />;
     }
-  }, [
-    location.pathname,
-    user.loaded,
-    user?.perms?.viewModActions,
-    user?.perms?.manageCompetitive,
-    user?.perms?.whitelist,
-    user?.perms?.approveGithubLinks,
-    navigate,
-  ]);
+    if (banAppealsAccess === null) return <PageSkeleton />;
+    if (!banAppealsAccess) {
+      return <ModerationAccessDenied page={restrictedPage} user={user} />;
+    }
+  }
 
   const sections = moderationSections(user?.perms, banAppealsAccess);
 
@@ -150,7 +219,7 @@ export default function Moderation() {
   return (
     <Box>
       <Tabs
-        value={tabValue}
+        value={sections.some((section) => section.value === tabValue) ? tabValue : false}
         onChange={handleTabChange}
         variant="scrollable"
         scrollButtons="auto"

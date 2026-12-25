@@ -2016,6 +2016,38 @@ describe("Games/SpectateCommands", function () {
       chatTexts(host.socket).should.include("other is now spectating.");
     });
 
+    it("keeps the host seated when the other player leaves during the view lookup", async function () {
+      const game = await openGame.call(this, { total: 3 });
+      const host = makeUser(game.hostId, "host");
+      const other = makeUser(null, "other");
+      await game.userJoin(host);
+      await game.userJoin(other);
+
+      // The preflight checks the existing user. Hold only the new
+      // connection's view lookup, after that preflight has passed.
+      const again = makeUser(game.hostId, "host");
+      let release;
+      const pending = new Promise((resolve) => { release = resolve; });
+      const lookup = new Promise((resolve) => {
+        game.canSpectateOmnisciently = async (user) => {
+          if (user !== again) return false;
+          resolve();
+          return pending;
+        };
+      });
+      const joining = game.userJoin(again, { spectate: true });
+      await lookup;
+      await game.playerLeave(playerFor(game, other));
+      release(false);
+      await joining;
+
+      game.players.should.have.lengthOf(1);
+      game.spectators.should.have.lengthOf(0);
+      playerFor(game, host).socket.should.equal(again.socket);
+      events(again.socket, "loaded").should.have.lengthOf(1);
+      events(again.socket, "spectateFailed")[0].data.should.include("only player");
+    });
+
     it("refuses the only seated player, who keeps the seat on the new connection", async function () {
       const game = await openGame.call(this, { total: 3 });
       const host = makeUser(game.hostId, "host");

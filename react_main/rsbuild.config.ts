@@ -67,6 +67,10 @@ if (remoteBackend) {
 
 export default defineConfig({
   plugins: [pluginReact()],
+  dev: {
+    // Compile routes at startup so first visits don't send hot updates to other tabs.
+    lazyCompilation: false,
+  },
   html: {
     template: "./public/index.html",
   },

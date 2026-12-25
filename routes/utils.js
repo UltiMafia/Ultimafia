@@ -65,8 +65,12 @@ async function verifyPermission(...args) {
 }
 
 function scoreGame(game) {
-  var playerAmt = game.players.length;
-  var total = game.setup.total;
+  var playerAmt = game.players?.length || 0;
+  var total = Number(
+    (typeof game.setup === "object" && game.setup?.total) ||
+    game.settings?.total
+  );
+  if (!Number.isFinite(total) || total <= 0) return 0;
   return playerAmt * (playerAmt / total);
 }
 
@@ -87,6 +91,10 @@ function capitalizeWords(string) {
 
 function strParseAlphaNum(string) {
   return String(string).replace(nonAlphaNumRegex, "");
+}
+
+function escapeRegExp(string) {
+  return String(string).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function timeDisplay(value, minSec, suffix) {
@@ -435,6 +443,7 @@ module.exports = {
   capitalize,
   capitalizeWords,
   strParseAlphaNum,
+  escapeRegExp,
   timeDisplay,
   parseTime,
   verifyGameType,

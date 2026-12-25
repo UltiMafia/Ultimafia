@@ -186,7 +186,7 @@ async function cacheUserInfo(userId, reset) {
 
     var user = await models.User.findOne({ id: userId, deleted: false })
       .select(
-        "_id id name avatar deathSound deathSoundExt banner forumBanner profileBackground blockedUsers settings customEmotes customStickers itemsOwned nameChanged bdayChanged birthday pronouns achievements goldHearts points dailyChallengesCompleted dailyChallenges joined lastActive"
+        "_id id name avatar deathSound deathSoundExt banner forumBanner profileBackground blockedUsers settings customEmotes customStickers itemsOwned nameChanged bdayChanged birthday pronouns achievements goldHearts points dailyChallengesCompleted dailyChallenges joined lastActive guest"
       )
       .populate([
         {
@@ -281,6 +281,7 @@ async function cacheUserInfo(userId, reset) {
       groups = groups.filter((group) => group.name !== "Donor");
     }
     await client.setAsync(`user:${userId}:info:groups`, JSON.stringify(groups));
+    await client.setAsync(`user:${userId}:info:guest`, user.guest ? "true" : "false");
   }
 
   client.expire(`user:${userId}:info:id`, 3600);
@@ -305,6 +306,7 @@ async function cacheUserInfo(userId, reset) {
   client.expire(`user:${userId}:info:settings`, 3600);
   client.expire(`user:${userId}:info:itemsOwned`, 3600);
   client.expire(`user:${userId}:info:groups`, 3600);
+  client.expire(`user:${userId}:info:guest`, 3600);
 
   return true;
 }
@@ -333,6 +335,7 @@ async function deleteUserInfo(userId) {
   await client.delAsync(`user:${userId}:info:settings`);
   await client.delAsync(`user:${userId}:info:itemsOwned`);
   await client.delAsync(`user:${userId}:info:groups`);
+  await client.delAsync(`user:${userId}:info:guest`);
 }
 
 async function getUserInfo(userId) {
@@ -366,6 +369,7 @@ async function getUserInfo(userId) {
       `user:${userId}:info:groups`,
       `user:${userId}:info:achievements`,
       `user:${userId}:info:vanityUrl`,
+      `user:${userId}:info:guest`,
     ].map((k) => client.getAsync(k))
   );
 
@@ -394,6 +398,7 @@ async function getUserInfo(userId) {
     groups,
     achievements,
     vanityUrl,
+    guest,
   ] = fetchResults;
 
   const info = {};
@@ -430,6 +435,7 @@ async function getUserInfo(userId) {
   info.itemsOwned = JSON.parse(itemsOwned || "{}");
   info.groups = JSON.parse(groups || "[]");
   info.achievements = achievements;
+  if (guest === "true") info.guest = true;
 
   if (vanityUrl) info.vanityUrl = vanityUrl;
 
@@ -479,6 +485,7 @@ async function getBasicUserInfo(userId, delTemplate) {
   );
   info.status = await client.getAsync(`user:${userId}:info:status`);
   info.groups = JSON.parse(await client.getAsync(`user:${userId}:info:groups`));
+  if ((await client.getAsync(`user:${userId}:info:guest`)) === "true") info.guest = true;
 
   const vanityUrl = await client.getAsync(`user:${userId}:info:vanityUrl`);
   if (vanityUrl) {
@@ -555,12 +562,18 @@ async function getUserItemsOwned(userId) {
   return JSON.parse(settings || "{}");
 }
 
-async function createAuthToken(userId) {
+async function createAuthToken(userId, evidence) {
   const token = sha1(Random.randFloat());
   const key = `token:${token}`;
 
   await client.setAsync(key, userId);
   client.expire(key, 5);
+
+  if (evidence) {
+    const evidenceKey = `token:${token}:evidence`;
+    await client.setAsync(evidenceKey, JSON.stringify(evidence));
+    client.expire(evidenceKey, 5);
+  }
 
   return token;
 }
@@ -569,6 +582,18 @@ async function authenticateToken(token) {
   const key = `token:${token}`;
   const userId = await client.getAsync(key);
   return userId;
+}
+
+// IP/fingerprint evidence attached to an auth token by /api/game/:id/connect.
+async function getAuthTokenEvidence(token) {
+  const key = `token:${token}:evidence`;
+  const value = await client.getAsync(key);
+  if (!value) return null;
+  try {
+    return JSON.parse(value);
+  } catch (e) {
+    return null;
+  }
 }
 
 async function getLeaderBoardStat(field) {
@@ -939,6 +964,20 @@ async function inGame(userId) {
   return gameId || false;
 }
 
+// The account can keep its seat for postgame chat after play has ended.
+async function getActiveGameId(userId) {
+  const gameId = await inGame(userId);
+  if (!gameId) return null;
+
+  const [status, state] = await client.mgetAsync([
+    `game:${gameId}:status`,
+    `game:${gameId}:gameState`,
+  ]);
+  return (status === "Open" || status === "In Progress") && state !== "Postgame"
+    ? gameId
+    : null;
+}
+
 async function hostingScheduled(userId) {
   const gameId = await client.getAsync(`user:${userId}:scheduled`);
   return gameId || false;
@@ -1149,13 +1188,31 @@ async function setGameHost(gameId, hostId) {
   await client.setAsync(`game:${gameId}:hostId`, hostId);
 }
 
-async function setGameSetup(gameId, setupID) {
-  let info = JSON.parse(
-    (await client.getAsync(`game:${gameId}:settings`)) || "{}"
-  );
-  info.setup = setupID;
-  //JSON.stringify(info);
-  await client.setAsync(`game:${gameId}:settings`, JSON.stringify(info));
+// A game belongs to one worker. Serialize its lobby edits so changing a setup
+// and a map together cannot overwrite either half of the saved settings.
+const pendingSettings = new Map();
+async function updateGameSettings(gameId, patch) {
+  const key = `game:${gameId}:settings`;
+  const previous = pendingSettings.get(gameId) || Promise.resolve();
+  const write = previous.catch(() => {}).then(async () => {
+    const settings = await client.getAsync(key);
+    if (!settings) return;
+    await client.setAsync(key, JSON.stringify({ ...JSON.parse(settings), ...patch }), "XX");
+  });
+  pendingSettings.set(gameId, write);
+  try {
+    await write;
+  } finally {
+    if (pendingSettings.get(gameId) === write) pendingSettings.delete(gameId);
+  }
+}
+
+function setGameSetup(gameId, setup) {
+  return updateGameSettings(gameId, { setup });
+}
+
+function setGameTypeOptions(gameId, gameTypeOptions) {
+  return updateGameSettings(gameId, { gameTypeOptions });
 }
 
 async function getOpenGames(gameType) {
@@ -1258,6 +1315,7 @@ async function getOpenGameCountsByLobby({ canSeePrivate } = {}) {
     const settings = JSON.parse(
       (await client.getAsync(`game:${gameId}:settings`)) || "{}"
     );
+    if (!settings.setup) continue;
     if (!canSeePrivate && settings.private) continue;
 
     const lobby = await client.getAsync(`game:${gameId}:lobby`);
@@ -1305,27 +1363,8 @@ async function joinGame(userId, gameId, ranked, competitive) {
   await client.saddAsync(`game:${gameId}:players`, userId);
   await client.setAsync(`user:${userId}:game`, gameId);
 
-  if (ranked) {
-    var ban = new models.Ban({
-      id: shortid.generate(),
-      userId,
-      modId: null,
-      expires: 0,
-      permissions: [
-        "createThread",
-        "postReply",
-        "editPost",
-        "publicChat",
-        "privateChat",
-      ],
-      type: "gameAuto",
-      auto: true,
-    });
-    await ban.save();
-  }
-
-  if (competitive) {
-    var ban = new models.Ban({
+  if (ranked || competitive) {
+    const ban = new models.Ban({
       id: shortid.generate(),
       userId,
       modId: null,
@@ -1481,6 +1520,10 @@ async function setSpectatorCount(gameId, spectatorCount) {
 
 async function setGameState(gameId, gameState) {
   await client.setAsync(`game:${gameId}:gameState`, gameState);
+}
+
+async function getGameState(gameId) {
+  return await client.getAsync(`game:${gameId}:gameState`);
 }
 
 async function setWinnersInfo(gameId, winnersInfo) {
@@ -1728,6 +1771,7 @@ module.exports = {
   getUserItemsOwned,
   createAuthToken,
   authenticateToken,
+  getAuthTokenEvidence,
   getLeaderBoardStat,
   getFeaturedSetup,
   getCompRoundInfo,
@@ -1737,6 +1781,7 @@ module.exports = {
   hasPendingCompetitiveResults,
   gameExists,
   inGame,
+  getActiveGameId,
   hostingScheduled,
   getCreatingGame,
   getSetCreatingGame,
@@ -1758,6 +1803,7 @@ module.exports = {
   setGameStatus,
   setGameHost,
   setGameSetup,
+  setGameTypeOptions,
   getOpenGames,
   getOpenPublicGames,
   getInProgressGames,
@@ -1773,6 +1819,7 @@ module.exports = {
   breakGame,
   setSpectatorCount,
   setGameState,
+  getGameState,
   setWinnersInfo,
   gameWebhookPublished,
   registerGameServer,

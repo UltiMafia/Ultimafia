@@ -84,6 +84,25 @@ async function main() {
     const loaded = await page.evaluate(() => [...document.querySelectorAll("img")].every((img) => img.complete && img.naturalWidth > 0));
     check(loaded, "the site icon loads");
     if (shots) await page.screenshot({ path: path.join(shots, "LOCAL-dm-window-ban-appeals.png") });
+
+    await page.goto(`${origin}/?view=group`);
+    await page.waitForFunction(() => window.__ready, null, { timeout: 15000 });
+    const groupSummary = page.getByTestId("dm-group-members");
+    await groupSummary.waitFor({ timeout: 8000 });
+    check((await groupSummary.innerText()).includes("3 people"), "the group conversation shows its member count", await groupSummary.innerText());
+    await groupSummary.click();
+    const members = page.getByTestId("dm-group-member");
+    await members.first().waitFor({ timeout: 4000 });
+    check((await members.count()) === 3, "the group member menu lists every member", await members.count());
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !Array.from(document.querySelectorAll('[data-testid="dm-group-member"]')).some((el) => el.offsetParent !== null));
+    check(true, "Escape closes the group member menu");
+    await groupSummary.click();
+    await members.first().waitFor({ timeout: 4000 });
+    await page.mouse.click(4, 4);
+    await page.waitForFunction(() => !Array.from(document.querySelectorAll('[data-testid="dm-group-member"]')).some((el) => el.offsetParent !== null));
+    check(await groupSummary.isVisible(), "clicking outside closes the menu and leaves the conversation open");
+    if (shots) await page.screenshot({ path: path.join(shots, "LOCAL-dm-window-group.png") });
     check(errors.length === 0, "no page errors or external requests", errors);
   } finally {
     await browser.close();

@@ -1469,6 +1469,7 @@ const modifierData = {
   "Secret Hitler": {},
   "Wacky Words": {},
   "Draw It": {},
+  Bounce: {},
   "Liars Dice": {},
   "Texas Hold Em": {},
   Cheat: {},

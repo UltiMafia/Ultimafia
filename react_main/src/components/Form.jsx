@@ -8,6 +8,7 @@ import { useOnOutsideClick } from "./Basic";
 import { useErrorAlert } from "./Alerts";
 import DeckPicker from "./DeckPicker";
 import WordDeckPicker from "./WordDeckPicker";
+import { BounceMapPicker } from "./BounceMapBrowser";
 import DeathSoundUpload from "./DeathSoundUpload";
 
 import "react-mde/lib/styles/css/react-mde.css";
@@ -268,6 +269,17 @@ export default function Form({
                   label={compact ? field.label : undefined}
                 />
               )}
+            </FormField>
+          );
+        case "bounceMapPicker":
+          return (
+            <FormField field={field} deps={deps} compact={compact} key={field.ref}>
+              <BounceMapPicker
+                value={value}
+                disabled={disabled || field.fixed}
+                code={fields.find((item) => item.ref === "mapCode")?.value}
+                onChange={(selection) => onChange({ ref: field.ref, prop: "value", value: selection })}
+              />
             </FormField>
           );
         case "deckPicker":
@@ -563,6 +575,7 @@ export default function Form({
                 onChange={(e) => onFieldChange(e, field)}
                 helperText={field.extraInfo}
                 label={compact ? field.label : undefined}
+                slotProps={{ formHelperText: { component: "div" } }}
                 SelectProps={{
                   // Show selected option with its font / animation preview
                   renderValue: (selected) => {
@@ -626,9 +639,11 @@ export default function Form({
                     onChange={(e, value) =>
                       onFieldChange({ target: { value } }, field)
                     }
-                    helperText={field.extraInfo}
-                    label={compact ? field.label : undefined}
+                    aria-label={field.label}
                   />
+                  {field.extraInfo && (
+                    <FormHelperText component="div">{field.extraInfo}</FormHelperText>
+                  )}
                 </Stack>
               </Paper>
             </FormField>

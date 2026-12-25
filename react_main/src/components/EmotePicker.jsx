@@ -207,6 +207,7 @@ function EmotePicker({ onEmoteSelected, className = "", players }) {
         <Box
           ref={observeContent}
           sx={{
+            "& .EmojiPickerReact img.epr-emoji-img": { objectFit: "contain" },
             bgcolor: "var(--scheme-color)",
             color: "var(--scheme-color-text)",
             border: `1px solid ${theme.palette.divider}`,

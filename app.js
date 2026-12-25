@@ -15,6 +15,7 @@ const gameRouter = require("./routes/game");
 const setupRouter = require("./routes/setup");
 const deckRouter = require("./routes/anonymousDeck");
 const wordDeckRouter = require("./routes/wordDeck");
+const bounceMapRouter = require("./routes/bounceMap");
 const roleRouter = require("./routes/roles");
 const achievementsRouter = require("./routes/achievements");
 const userRouter = require("./routes/user");
@@ -61,6 +62,10 @@ app.use(morgan("combined", { stream: logger.stream }));
 // (the canvas data URL alone is tens of kilobytes). Scope the larger limit to auth so
 // every other endpoint keeps the default 100 kb body cap.
 app.use("/api/auth", express.json({ limit: "256kb" }));
+// Game connect and logout also submit the optional device snapshot (the
+// canvas data URL alone is tens of kilobytes); keep their larger caps scoped.
+app.use("/api/game", express.json({ limit: "256kb" }));
+app.use("/api/user/logout", express.json({ limit: "256kb" }));
 app.use(express.json());
 app.use(cookieParser());
 app.use(bodyParser.urlencoded({ extended: true }));
@@ -107,6 +112,7 @@ apiRouter.use(
 apiRouter.use("/setup", setupRouter);
 apiRouter.use("/deck", deckRouter);
 apiRouter.use("/wordDeck", wordDeckRouter);
+apiRouter.use("/bounceMap", bounceMapRouter);
 apiRouter.use("/roles", roleRouter);
 apiRouter.use("/achievements", achievementsRouter);
 apiRouter.use("/user", userRouter);

@@ -530,7 +530,7 @@ router.get("/:familyId/profile", async function (req, res) {
     }
 
     var user = userId ? await models.User.findOne({ id: userId }) : null;
-    var isLeader = user && family.leader._id.toString() === user._id.toString();
+    var isLeader = Boolean(user && family.leader._id.toString() === user._id.toString());
     var leaderId = family.leader.id;
     var founderId = family.founder.id;
 

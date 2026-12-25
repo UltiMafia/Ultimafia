@@ -6,6 +6,7 @@ import { BrowserRouter } from "react-router-dom";
 import { SiteInfoContext, UserContext } from "Contexts";
 import Miniprofile from "components/Miniprofile";
 import { getSiteTheme } from "constants/themes";
+import "css/pixelArt.css";
 
 axios.defaults.adapter = async (config) => ({ config, data: [], status: 200 });
 

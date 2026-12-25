@@ -2,13 +2,13 @@ import React, {
   useState,
   useContext,
   useEffect,
-  useLayoutEffect,
   Suspense,
 } from "react";
 import { lazyWithRetry } from "./lib/lazyWithRetry";
 import {
   Route,
   Link,
+  matchRoutes,
   Navigate,
   Routes,
   useLocation,
@@ -22,6 +22,7 @@ import {
   UserContext,
   SiteInfoContext,
   SiteInfoProvider,
+  SiteSidebarContext,
   UserProvider,
   InGameContext,
 } from "./Contexts";
@@ -35,6 +36,7 @@ import IosBetaTicker from "./components/IosBetaTicker";
 import LeaveGameDialog from "./components/LeaveGameDialog";
 import NavDropdown from "./components/NavDropdown";
 import { Loading } from "./components/Loading";
+import { RouteSkeleton, userPageRoutes } from "./components/RouteSkeleton";
 import { MobileNav } from "./components/MobileNav";
 import { ProfileSheetProvider } from "./components/ProfileSheet";
 import { SheetProvider } from "./components/Sheet";
@@ -52,6 +54,7 @@ import { gameIdAt, useHostedGameSession } from "./hooks/useHostedGameSession";
 import { StartSpectating, useSpectatorEntry } from "./hooks/useSpectatorEntry";
 import { browserReservesBottomSafeArea } from "./utils/platform";
 import "css/main.css";
+import "css/pixelArt.css";
 import "css/accessibility.css";
 
 import SiteNavigation from "./components/SiteNavigation";
@@ -68,9 +71,13 @@ import {
 
 import { Announcement } from "./components/alerts/Announcement";
 import SiteLogo from "./components/SiteLogo";
+import UiIcon from "./components/ui/UiIcon";
 import { useIsPhoneDevice } from "./hooks/useIsPhoneDevice";
 import { useSnowstorm } from "./hooks/useSnowstorm";
 import { GuestAuthButtons } from "./components/GuestAuthButtons";
+import FirebaseRedirectHandler from "./components/FirebaseRedirectHandler";
+import { lobbiesFor } from "./constants/lobbies";
+import { visibleSiteNavigation } from "./lib/siteNavigation";
 
 // Component to handle snowstorm with user settings
 function SnowstormController() {
@@ -146,35 +153,74 @@ function ErrorFallbackNoMain({ error, resetErrorBoundary }) {
 // and the game page reconnected its socket.
 const loadGame = () => import("pages/Game/Game");
 const loadPlay = () => import("pages/Play/Play");
+const loadCommunity = () => import("pages/Community/Community");
+const loadFame = () => import("pages/Fame/Fame");
+const loadLearn = () => import("pages/Learn/Learn");
+const loadPolicy = () => import("pages/Policy/Policy");
+const loadUser = () => import("pages/User/User");
 const Game = lazyWithRetry(loadGame);
 const Play = lazyWithRetry(loadPlay);
-const Community = lazyWithRetry(() => import("pages/Community/Community"));
-const Fame = lazyWithRetry(() => import("pages/Fame/Fame"));
-const Learn = lazyWithRetry(() => import("pages/Learn/Learn"));
-const Policy = lazyWithRetry(() => import("pages/Policy/Policy"));
-const SiteActivity = lazyWithRetry(() => import("pages/Activity/Activity"));
-const User = lazyWithRetry(() => import("pages/User/User"));
+const Community = lazyWithRetry(loadCommunity);
+const Fame = lazyWithRetry(loadFame);
+const Learn = lazyWithRetry(loadLearn);
+const Policy = lazyWithRetry(loadPolicy);
+const Metrics = lazyWithRetry(() => import("pages/Activity/Metrics"));
+const User = lazyWithRetry(loadUser);
 const Welcome = lazyWithRetry(() => import("pages/Welcome/Welcome"));
 const Banned = lazyWithRetry(() => import("pages/Banned/Banned"));
+const NotFound = lazyWithRetry(() => import("pages/Status/NotFound"));
 
-// Resolve the landing route while site metadata loads, before mounting the
-// shell. Signed-in visitors don't need the Firebase sign-in page or a second
-// navigation to restore their lobby filter.
+// Use the router's segment boundaries and ranking for static and dynamic paths.
+const routePreloaders = [
+  { path: "play/*", load: loadPlay },
+  { path: "community/*", load: loadCommunity },
+  { path: "fame/*", load: loadFame },
+  { path: "learn/*", load: loadLearn },
+  { path: "policy/*", load: loadPolicy },
+  {
+    path: "user",
+    load: loadUser,
+    children: userPageRoutes,
+  },
+];
+
+// Fetch parent and child in parallel. Only navigation should trigger error recovery.
+function preloadRoute(pathname) {
+  for (const { route } of matchRoutes(routePreloaders, pathname) ?? []) {
+    route.load().catch(() => {});
+  }
+}
+
+// Resolve the lobby and start loading its first page while site metadata loads.
 function LandingRedirect({ firstPage }) {
   const user = useContext(UserContext);
-  const lobby = localStorage.getItem("lobby") || "All";
+  const savedLobby = localStorage.getItem("lobby");
+  const lobby = lobbiesFor(user).some(({ name }) => name === savedLobby) ? savedLobby : "All";
   useEffect(() => {
-    if (!user.loggedIn) return;
     const url = `/api/game/list?list=all&lobby=${encodeURIComponent(lobby)}&last=Infinity&page=1`;
-    firstPage.current = {
-      url,
-      userId: user.id,
-      started: performance.now(),
-      response: axios.get(url).catch(() => null),
-    };
-  }, [firstPage, user.loggedIn, user.id, lobby]);
-  if (!user.loggedIn) return <Navigate to="/welcome" replace />;
+    const preload = window.__lobbyLanding;
+    const usePreload = preload?.url === url && preload.lobby === lobby &&
+      performance.now() - preload.started < 5000;
+    if (usePreload) window.__lobbyLanding = null;
+    const entry = usePreload
+      ? { url, userId: user.id, started: preload.started }
+      : { url, userId: user.id, started: performance.now() };
+    entry.response = (usePreload ? preload.promise : axios.get(url).then(({ data }) => data))
+      .then((data) => {
+        if (Array.isArray(data)) entry.games = data;
+        return data;
+      })
+      .catch(() => null);
+    firstPage.current = entry;
+  }, [firstPage, user.id, lobby]);
   return <Navigate to={`/play?lobby=${encodeURIComponent(lobby)}`} replace />;
+}
+
+function EntryRedirects({ firstPage, isUserLoading }) {
+  const { pathname } = useLocation();
+  return pathname === "/" && !isUserLoading
+    ? <LandingRedirect firstPage={firstPage} />
+    : null;
 }
 
 // The game session is rendered outside the route table, so the route table must
@@ -191,27 +237,8 @@ function Main(props) {
   const isPhoneDevice = useIsPhoneDevice();
 
   const location = useLocation();
-
-  const narrowDesktop = useMediaQuery("(max-width: 1199px)");
-  const [collapsed, setCollapsed] = useState(() => {
-    const saved = localStorage.getItem("sidebarCollapsed");
-    return saved === null ? null : saved === "true";
-  });
-  const sidebarCollapsed = collapsed ?? narrowDesktop;
-  const toggleSidebar = () => {
-    setCollapsed(!sidebarCollapsed);
-    localStorage.setItem("sidebarCollapsed", String(!sidebarCollapsed));
-  };
-  // Portaled UI such as Snackbar sits outside .app-shell, so expose the
-  // sidebar width on the root element.
-  useLayoutEffect(() => {
-    const root = document.documentElement;
-    root.style.setProperty(
-      "--sidebar-width",
-      sidebarCollapsed ? "64px" : "240px"
-    );
-    return () => root.style.removeProperty("--sidebar-width");
-  }, [sidebarCollapsed]);
+  const isFamePage =
+    location.pathname === "/fame" || location.pathname.startsWith("/fame/");
   // Size the phone shell and game session to the visual viewport.
   useAppViewport();
 
@@ -256,36 +283,35 @@ function Main(props) {
     }
   }, [inGame, location.pathname]);
 
+  useEffect(() => {
+    function onIntent(event) {
+      const anchor = event.target?.closest?.("a[href]");
+      if (!anchor) return;
+      let url;
+      try {
+        url = new URL(anchor.href, window.location.origin);
+      } catch (_) {
+        return;
+      }
+      if (url.origin !== window.location.origin) return;
+      preloadRoute(url.pathname);
+    }
+    const events = ["pointerover", "focusin", "pointerdown"];
+    for (const name of events) {
+      document.addEventListener(name, onIntent, { passive: true, capture: true });
+    }
+    return () => {
+      for (const name of events) {
+        document.removeEventListener(name, onIntent, { capture: true });
+      }
+    };
+  }, []);
+
   const siteContent = (
-    <Stack
-      className="app-shell"
-      sx={{
-        backgroundColor: "background.paper",
-        // Kept mounted, not unmounted, while a game is displayed.
-        display: inGame && !errorContent ? "none" : undefined,
-        ...(isPhoneDevice
-          ? {
-              // A fixed frame that reaches the screen edge. The site bottom nav
-              // does not move with the on-screen keyboard (the keyboard covers
-              // it); only the game session insets for the keyboard.
-              position: "fixed",
-              top: 0,
-              left: 0,
-              right: 0,
-              bottom: 0,
-              overflow: "hidden",
-            }
-          : {
-              minHeight: "100dvh",
-              paddingLeft: "var(--sidebar-width)",
-            }),
-      }}
-    >
+    <AppShell isPhoneDevice={isPhoneDevice} hidden={inGame && !errorContent}>
       <CookieBanner />
       <IosBetaTicker />
       <Header
-        collapsed={sidebarCollapsed}
-        onToggle={toggleSidebar}
         setShowAnnouncementTemporarily={setShowAnnouncementTemporarily}
       />
       <Stack ref={siteWrapper} direction="row" className="site-wrapper" sx={{
@@ -298,7 +324,7 @@ function Main(props) {
           margin: "0 auto",
           px: isPhoneDevice ? 1 : 3,
           py: 1,
-          width: "1080px",
+          width: isFamePage ? { xs: "100%", lg: "1328px" } : "1080px",
           maxWidth: "100%",
         }}>
           <Announcement
@@ -309,7 +335,7 @@ function Main(props) {
             {errorContent ? (
               errorContent
             ) : (
-              <Suspense fallback={<Loading small />}>
+              <Suspense fallback={<RouteSkeleton />}>
                 <RetainedSiteRoutes active={!inGame}>
                   <Route path="welcome" element={<Welcome />} />
                   <Route path="play/*" element={<Play firstPage={firstPage} />} />
@@ -317,10 +343,11 @@ function Main(props) {
                   <Route path="fame/*" element={<Fame />} />
                   <Route path="learn/*" element={<Learn />} />
                   <Route path="policy/*" element={<Policy />} />
-                  <Route path="activity/*" element={<SiteActivity />} />
+                  <Route path="activity/metrics" element={<Metrics />} />
+                  <Route path="activity/*" element={<ViewNavigate to="/activity/metrics" replace />} />
 
                   <Route path="user/*" element={<User />} />
-                  <Route path="*" element={<ViewNavigate to="play" />} />
+                  <Route path="*" element={<NotFound />} />
                 </RetainedSiteRoutes>
               </Suspense>
             )}
@@ -336,7 +363,7 @@ function Main(props) {
           menu and the pages themselves. */}
       {!isPhoneDevice && <Footer />}
       {isPhoneDevice && <MobileNav />}
-    </Stack>
+    </AppShell>
   );
 
   // The game session is rendered outside the route table so that navigating
@@ -362,7 +389,7 @@ function Main(props) {
 
   const mainContent = (
     <SiteInfoProvider setSiteInfoLoading={setSiteInfoLoading}>
-      {location.pathname === "/" && !isUserLoading && <LandingRedirect firstPage={firstPage} />}
+      <EntryRedirects firstPage={firstPage} inGame={inGame} isUserLoading={isUserLoading} />
       {(loading || location.pathname === "/") && <Loading />}
       {!loading && location.pathname !== "/" && (
         <AppLocationContext.Provider value={location}>
@@ -418,6 +445,7 @@ function Main(props) {
             setSiteTheme={setSiteTheme}
           >
             <SnowstormController />
+            <FirebaseRedirectHandler />
             <Routes>
               {/* Full page, outside the site shell: a site-banned user can
                   see why and appeal, and nothing else. */}
@@ -431,11 +459,53 @@ function Main(props) {
   );
 }
 
-export function Header({ setShowAnnouncementTemporarily, collapsed, onToggle }) {
+// Keep the page children stable on toggle. Share the width with the sidebar
+// and overlays without inheriting it from :root and restyling the page.
+export function AppShell({ isPhoneDevice, hidden, children }) {
+  const narrowDesktop = useMediaQuery("(max-width: 1199px)");
+  const [preference, setPreference] = useState(() => {
+    const saved = localStorage.getItem("sidebarCollapsed");
+    return saved === null ? null : saved === "true";
+  });
+  const collapsed = preference ?? narrowDesktop;
+  const width = collapsed ? "64px" : "240px";
+  const pageOffset = isPhoneDevice ? "0px" : width;
+  const onToggle = () => {
+    setPreference(!collapsed);
+    localStorage.setItem("sidebarCollapsed", String(!collapsed));
+  };
+
+  return (
+    <SiteSidebarContext.Provider value={{ collapsed, width, pageOffset, onToggle }}>
+      <Stack
+        className="app-shell"
+        sx={{
+          backgroundColor: "background.paper",
+          // Kept mounted while a game is displayed.
+          display: hidden ? "none" : undefined,
+          ...(isPhoneDevice
+            ? {
+                // The keyboard covers the site bottom nav; only the game
+                // session insets for the keyboard.
+                position: "fixed",
+                inset: 0,
+                overflow: "hidden",
+              }
+            : { minHeight: "100dvh", paddingLeft: pageOffset }),
+        }}
+      >
+        {children}
+      </Stack>
+    </SiteSidebarContext.Provider>
+  );
+}
+
+export function Header({ setShowAnnouncementTemporarily }) {
+  const { collapsed, width, onToggle } = useContext(SiteSidebarContext);
   const user = useContext(UserContext);
   const isPhoneDevice = useIsPhoneDevice();
   const location = useLocation();
-  const isOnWelcomePage = location.pathname === "/welcome" || location.pathname === "/";
+  const isOnWelcomePage = location.pathname === "/welcome";
 
   const openAnnouncements = () => {
     setShowAnnouncementTemporarily(true);
@@ -443,7 +513,7 @@ export function Header({ setShowAnnouncementTemporarily, collapsed, onToggle }) 
 
   if (!isPhoneDevice) {
     return (
-      <SiteNavigation user={user} collapsed={collapsed} onToggle={onToggle}>
+      <SiteNavigation user={user} collapsed={collapsed} width={width} onToggle={onToggle}>
         {user.loggedIn ? (
           <UserNavSection
             collapsed={collapsed}
@@ -476,76 +546,14 @@ export function Header({ setShowAnnouncementTemporarily, collapsed, onToggle }) 
           {/* Unified mobile menu */}
           <NavDropdown
             isMobileMenu={true}
-            groups={[
-              {
-                label: "Play",
-                items: [
-                  { text: "Play", path: "/play" },
-                  { text: "Tutorial", path: "/play/tutorial" },
-                  {
-                    text: "Host",
-                    path: "/play/host",
-                    hide: !user.loggedIn,
-                  },
-                  {
-                    text: "Create Setup",
-                    path: "/play/create",
-                    hide: !user.loggedIn,
-                  },
-                  {
-                    text: "Character Decks",
-                    path: "/play/decks",
-                    hide: !user.loggedIn,
-                  },
-                  {
-                    text: "Word Decks",
-                    path: "/play/wordDecks",
-                    hide: !user.loggedIn,
-                  },
-                ],
-              },
-              {
-                label: "Community",
-                items: [
-                  { text: "Forums", path: "/community/forums" },
-                  { text: "Users", path: "/community/users" },
-                  { text: "Families", path: "/community/families" },
-                  { text: "Feedback", path: "/community/feedback" },
-                ],
-              },
-              {
-                label: "Fame",
-                items: [
-                  { text: "Hall of Fame", path: "/fame/hall-of-fame" },
-                  { text: "Competitive", path: "/fame/competitive" },
-                  { text: "Stock Market", path: "/fame/stocks" },
-                  { text: "Contributors", path: "/fame/contributors" },
-                  { text: "Donors", path: "/fame/donors" },
-                ],
-              },
-              {
-                label: "Learn",
-                items: [
-                  { text: "Games", path: "/learn/games" },
-                  { text: "Terminology", path: "/learn/terminology" },
-                ],
-              },
-              {
-                label: "Policy",
-                items: [
-                  { text: "Rules", path: "/policy/rules" },
-                  { text: "Moderation", path: "/policy/moderation" },
-                  { text: "Invoices", path: "/policy/invoices", hide: !(user.groups || []).some((g) => g && g.name === "Owner") },
-                ],
-              },
-              {
-                label: "Activity",
-                items: [
-                  { text: "Metrics", path: "/activity/metrics" },
-                  { text: "Live Feed", path: "/activity/livefeed" },
-                ],
-              },
-            ]}
+            groups={visibleSiteNavigation(user).map(({ heading, links }) => ({
+              label: heading,
+              items: links.map(({ label, path, icon }) => ({
+                text: label,
+                path,
+                icon: <UiIcon name={icon} />,
+              })),
+            }))}
           />
           <SiteLogo small flexible />
           {/* User section */}
@@ -567,23 +575,23 @@ export function Header({ setShowAnnouncementTemporarily, collapsed, onToggle }) 
   );
 }
 
-function InGameWarning() {
+export function InGameWarning() {
+  const { width } = useContext(SiteSidebarContext);
   const user = useContext(UserContext);
   const errorAlert = useErrorAlert();
   const isPhoneDevice = useIsPhoneDevice();
-  const [leaveDialogOpen, setLeaveDialogOpen] = useState(false);
+  const [leaveGameId, setLeaveGameId] = useState(null);
 
   useEffect(() => {
-    setLeaveDialogOpen(false);
+    setLeaveGameId(null);
   }, [user.inGame]);
 
   function onGameLeave() {
-    setLeaveDialogOpen(false);
+    if (!leaveGameId || leaveGameId !== user.inGame) return;
+    setLeaveGameId(null);
     axios
-      .post("/api/game/leave")
-      .then(() => {
-        user.setInGame(null);
-      })
+      .post("/api/game/leave", { gameId: leaveGameId })
+      .then(() => user.refreshGameMembership())
       .catch(errorAlert);
   }
 
@@ -617,7 +625,7 @@ function InGameWarning() {
         >
           Return
         </Button>
-        <Button onClick={() => setLeaveDialogOpen(true)} size="small" sx={{ flex: "1" }}>
+        <Button onClick={() => setLeaveGameId(user.inGame)} size="small" sx={{ flex: "1" }}>
           Leave
         </Button>
       </Stack>
@@ -646,16 +654,16 @@ function InGameWarning() {
           open={user.inGame !== null}
           anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
           sx={{
-            ml: "var(--sidebar-width) !important",
-            maxWidth: "calc(100vw - var(--sidebar-width) - 48px)",
+            ml: `${width} !important`,
+            maxWidth: `calc(100vw - ${width} - 48px)`,
           }}
         >
           {warning}
         </Snackbar>
       )}
       <LeaveGameDialog
-        open={leaveDialogOpen && user.inGame !== null}
-        onClose={() => setLeaveDialogOpen(false)}
+        open={leaveGameId !== null && leaveGameId === user.inGame}
+        onClose={() => setLeaveGameId(null)}
         onConfirm={onGameLeave}
         warningMessage="Leaving while your participation is still required may result in a penalty."
       />

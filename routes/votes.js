@@ -4,6 +4,7 @@ const routeUtils = require("./utils");
 const { getBasicUserInfo } = require("../modules/redis");
 const logger = require("../modules/logging")(".");
 const errors = require("../lib/errors");
+const { DEFAULT_MAP_IDS, isSavedMapId } = require("../shared/bounceMaps");
 const router = express.Router();
 
 router.post("/", async function (req, res) {
@@ -36,6 +37,12 @@ router.post("/", async function (req, res) {
       case "deck":
         itemModel = models.AnonymousDeck;
         break;
+      case "wordDeck":
+        itemModel = models.WordDeck;
+        break;
+      case "bounceMap":
+        itemModel = models.BounceMapVote;
+        break;
       default:
         errors.badRequest(res, "Invalid item type.");
         return;
@@ -43,10 +50,28 @@ router.post("/", async function (req, res) {
 
     let itemQuery;
 
+    if (itemType === "bounceMap") {
+      if (!DEFAULT_MAP_IDS.includes(itemId) && !isSavedMapId(itemId)) {
+        errors.notFound(res, "Map does not exist.");
+        return;
+      }
+      if (isSavedMapId(itemId) && !(await models.BounceMap.exists({ id: itemId }))) {
+        errors.notFound(res, "Map does not exist.");
+        return;
+      }
+    }
+
     if (itemType === "role") {
       // Roles are static (defined in code), so RoleVote rows are created
       // lazily on the first vote. Upsert here so the document always exists
       // before the vote-count update below.
+      itemQuery = itemModel
+        .findOneAndUpdate(
+          { id: itemId },
+          { $setOnInsert: { id: itemId } },
+          { upsert: true, new: true, projection: "id" }
+        );
+    } else if (itemType === "bounceMap") {
       itemQuery = itemModel
         .findOneAndUpdate(
           { id: itemId },
@@ -59,9 +84,13 @@ router.post("/", async function (req, res) {
 
     if (itemType === "strategy") {
       itemQuery = itemQuery.select("deleted");
-    } else if (itemType === "setup" || itemType === "deck") {
+    } else if (
+      itemType === "setup" ||
+      itemType === "deck" ||
+      itemType === "wordDeck"
+    ) {
       itemQuery = itemQuery.select("id");
-    } else if (itemType !== "role") {
+    } else if (itemType !== "role" && itemType !== "bounceMap") {
       let populates = [];
       if (itemModel.schema.paths.board) {
         populates.push({
@@ -102,7 +131,9 @@ router.post("/", async function (req, res) {
       itemType !== "strategy" &&
       itemType !== "setup" &&
       itemType !== "role" &&
-      itemType !== "deck"
+      itemType !== "deck" &&
+      itemType !== "wordDeck" &&
+      itemType !== "bounceMap"
     ) {
       requiredRank =
         (item.board && item.board.rank) ||
@@ -125,7 +156,7 @@ router.post("/", async function (req, res) {
     var vote = await models.ForumVote.findOne({ voter: userId, item: itemId });
 
     let incVoteCount, incUp, incDown;
-    if (itemType === "setup" || itemType === "role") {
+    if (itemType === "setup" || itemType === "role" || itemType === "bounceMap") {
       if (!vote) {
         incVoteCount = direction;
         incUp = direction === 1 ? 1 : 0;
@@ -164,7 +195,7 @@ router.post("/", async function (req, res) {
       });
       await vote.save();
 
-      if (itemType === "setup" || itemType === "role") {
+      if (itemType === "setup" || itemType === "role" || itemType === "bounceMap") {
         await itemModel.updateOne({ id: itemId }, aggregateUpdate);
       } else {
         await itemModel
@@ -179,7 +210,7 @@ router.post("/", async function (req, res) {
         { $set: { direction: direction } }
       ).exec();
 
-      if (itemType === "setup" || itemType === "role") {
+      if (itemType === "setup" || itemType === "role" || itemType === "bounceMap") {
         await itemModel.updateOne({ id: itemId }, aggregateUpdate);
       } else {
         await itemModel
@@ -194,7 +225,7 @@ router.post("/", async function (req, res) {
     } else {
       await models.ForumVote.deleteOne({ voter: userId, item: itemId }).exec();
 
-      if (itemType === "setup" || itemType === "role") {
+      if (itemType === "setup" || itemType === "role" || itemType === "bounceMap") {
         await itemModel.updateOne({ id: itemId }, aggregateUpdate);
       } else {
         await itemModel

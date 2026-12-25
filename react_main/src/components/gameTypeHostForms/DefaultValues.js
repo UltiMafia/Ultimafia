@@ -22,6 +22,7 @@ const HOST_OPTIONS_VERSIONS = {
   "Spot It": 1,
   "Dice Wars": 2,
   Chess: 1,
+  Bounce: 3,
 };
 
 // Associate all of the existing saved options per game type into a map
@@ -53,7 +54,6 @@ const isDev = import.meta.env.REACT_APP_ENVIRONMENT === "development";
 
 const commonHostOptions = {
   private: false,
-  guests: false,
   spectating: true,
   readyCheck: !isDev,
   configureDuration: false,
@@ -188,6 +188,16 @@ var defaultOptions = {
     ...commonHostOptions,
     turnLength: 1,
   },
+  Bounce: existingHostOptions["Bounce"] || {
+    ...commonHostOptions,
+    lobby: "Games",
+    mode: "Classic",
+    teams: 0,
+    roundsToWin: 3,
+    roundTime: 0,
+    mapId: "classic-chaz",
+    mapCode: "",
+  },
 };
 
 export function getDefaults(gameType) {
@@ -213,7 +223,6 @@ export function sortInitialFormFields(initialFormFields) {
     lobby: 0,
     lobbyName: 1,
     private: 2,
-    guests: 3,
     spectating: 4,
     readyCheck: 5,
     scheduled: 6,

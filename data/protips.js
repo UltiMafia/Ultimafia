@@ -88,6 +88,12 @@ const protips = {
     "Don't bring your queen out too early in the game.",
     "Castle early to ensure your king's safety.",
   ],
+  Bounce: [
+    "Hold X, Shift or Space to go heavy before a collision. Heavy balls hit harder but move slower.",
+    "Hold Z or Y to draw an arrow, rotate with Left/Right or A/D and release to fire. A full charge knocks opponents farther.",
+    "In Death Arrows, one hit eliminates. Keep moving and use platforms as cover.",
+    "In Grapple, hold Z or Y near a wall to latch on and swing. Touching another ball knocks you off.",
+  ],
 };
 
 module.exports = protips;

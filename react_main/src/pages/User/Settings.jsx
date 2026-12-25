@@ -2,6 +2,7 @@ import React, { useState, useEffect, useContext } from "react";
 import { Link, Route, Routes, useLocation } from "react-router-dom";
 import { ViewNavigate as Navigate, useViewNavigate as useNavigate } from "hooks/useViewActivity";
 import axios from "axios";
+import { getFingerprint } from "../../utils/fingerprint";
 import update from "immutability-helper";
 import { ContrastComparison } from "utilsFolder/autoContrast";
 
@@ -333,6 +334,14 @@ export default function Settings() {
       type: "boolean",
       groupName: "Censors",
       showIf: (deps) => deps.user.perms.disableAllCensors,
+    },
+    {
+      label: "Skip External Link Warnings",
+      ref: "hideExternalLinkWarning",
+      type: "boolean",
+      default: false,
+      extraInfo:
+        "Skip warnings for posted links on this account. Turn this off to show the warning again. Links still open in a new tab.",
     },
     {
       label: "Hide Deleted Posts",
@@ -1294,7 +1303,7 @@ export default function Settings() {
           )}
 
           {/* Create Family Section */}
-          {user.itemsOwned?.createFamily && (
+          {!!user.itemsOwned?.createFamily && (
             <Box>
               <Typography variant="h4" sx={{ mb: 2 }}>
                 Create Family
@@ -1352,7 +1361,6 @@ export default function Settings() {
           {/* Manage Family Section - Leader */}
           {userFamily && userFamily.isLeader && (
             <Box>
-              <Divider sx={{ my: 2 }} />
               <Typography variant="h4" sx={{ mb: 2 }}>
                 Manage Family
               </Typography>
@@ -1648,7 +1656,6 @@ export default function Settings() {
           {/* Manage Family Section - Member */}
           {userFamily && !userFamily.isLeader && (
             <Box>
-              <Divider sx={{ my: 2 }} />
               <Typography variant="h4" sx={{ mb: 2 }}>
                 Manage Family
               </Typography>
@@ -2159,9 +2166,10 @@ export default function Settings() {
       });
   }
 
-  function onLogoutClick() {
+  async function onLogoutClick() {
+    const fingerprint = await getFingerprint();
     axios
-      .post("/api/user/logout")
+      .post("/api/user/logout", { fingerprint })
       .then(() => {
         user.clear();
         setCaptchaVisible(true);

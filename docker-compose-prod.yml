@@ -7,6 +7,8 @@ services:
     restart: unless-stopped
     build:
       context: react_main
+      additional_contexts:
+        bounce_shared: ./shared
       dockerfile: dockerfile
       target: production
     expose:

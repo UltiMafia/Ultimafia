@@ -55,6 +55,17 @@ module.exports = class User {
     this.playedGame = props.playedGame;
     this.referrer = props.referrer;
     this.guestId = props.guestId;
+    // Guest accounts (persistent User docs created by /api/auth/guest) arrive
+    // through the normal auth path; these carry the connection evidence from
+    // the /connect token for the guest-vs-account seat rule.
+    this.guest = !!props.guest;
+    this.ip = props.ip || null;
+    this.fingerprint = props.fingerprint || null;
+    this.restrictDigest = props.restrictDigest || null;
+    // Game-admission claims from the /connect token; the game worker checks
+    // these before accepting a join.
+    this.authGameId = props.authGameId || null;
+    this.joinMode = props.joinMode || null;
     this.settings = props.settings;
     this.isTest = props.isTest;
     this.vanityUrl = props.vanityUrl;

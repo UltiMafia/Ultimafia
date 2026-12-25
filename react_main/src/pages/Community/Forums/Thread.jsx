@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useContext } from "react";
+import React, { useState, useEffect, useRef, useContext, useMemo, useCallback } from "react";
 import axios from "axios";
 import { Link, useParams, useLocation } from "react-router-dom";
 import { ViewNavigate as Navigate } from "hooks/useViewActivity";
@@ -136,7 +136,6 @@ export default function Thread(props) {
   const [threadInfo, setThreadInfo] = useState({});
   const [loaded, setLoaded] = useState(false);
   const [redirect, setRedirect] = useState();
-  const [showReplyForm, setShowReplyForm] = useState(false);
   const [replyContent, setReplyContent] = useState("");
   const [replyTarget, setReplyTarget] = useState(null);
   const [replyFocusRequest, setReplyFocusRequest] = useState(0);
@@ -167,6 +166,49 @@ export default function Thread(props) {
   const errorAlert = useErrorAlert();
 
   const params = new URLSearchParams(location.search);
+
+  const mentionTagMap = useMemo(() => {
+    const map = {};
+    for (const p of (threadInfo.tagPresets || []))
+      map[p.text.toLowerCase()] = { text: p.text, color: p.color };
+    for (const entry of (threadInfo.rosterUsers || []))
+      for (const t of (entry.tags || []))
+        if (!map[t.text.toLowerCase()])
+          map[t.text.toLowerCase()] = { text: t.text, color: t.color };
+    return Object.values(map);
+  }, [threadInfo.tagPresets, threadInfo.rosterUsers]);
+
+  // Stable listener props let memoized Post rows skip parent re-renders, such
+  // as every keystroke in the reply composer.
+  const latestHandlersRef = useRef({});
+  const handleReplyClick = useCallback(
+    (reply) => latestHandlersRef.current.onReplyClick(reply),
+    []
+  );
+  const handlePageRefresh = useCallback(
+    () => latestHandlersRef.current.onThreadPageNav(latestHandlersRef.current.page),
+    []
+  );
+  const handleThreadDeleted = useCallback(
+    () => latestHandlersRef.current.onThreadDeleted(),
+    []
+  );
+  const handleNotifyToggled = useCallback(
+    () => latestHandlersRef.current.onNotifyToggled(),
+    []
+  );
+  const handlePinToggled = useCallback(
+    () => latestHandlersRef.current.onPinToggled(),
+    []
+  );
+  const handleLockToggled = useCallback(
+    () => latestHandlersRef.current.onLockToggled(),
+    []
+  );
+  const handleRestrictToggled = useCallback(
+    () => latestHandlersRef.current.onRestrictToggled(),
+    []
+  );
 
   useEffect(() => {
     document.title = "Forums | UltiMafia";
@@ -241,13 +283,13 @@ export default function Thread(props) {
   }, [loaded, threadInfo]);
 
   useEffect(() => {
-    if (!showReplyForm) return;
+    if (!replyFocusRequest) return;
     const form = replyFormRef.current;
     form?.scrollIntoView({ block: "nearest" });
     const textarea = form?.querySelector("textarea");
     textarea?.focus({ preventScroll: true });
     textarea?.setSelectionRange(textarea.value.length, textarea.value.length);
-  }, [showReplyForm, replyTarget, replyFocusRequest]);
+  }, [replyFocusRequest]);
 
   useEffect(() => {
     if (!replyImage) {
@@ -278,7 +320,6 @@ export default function Thread(props) {
 
   function resetReplyForm() {
     draftGenerationRef.current += 1;
-    setShowReplyForm(false);
     setReplyTarget(null);
     setReplyContent("");
     setReplyImage(null);
@@ -290,7 +331,6 @@ export default function Thread(props) {
 
     setReplyTarget(reply ? `reply:${reply.id}` : placement);
     setReplyContent((content) => appendForumQuote(content, reply, threadId));
-    setShowReplyForm(true);
     setReplyFocusRequest((request) => request + 1);
   }
 
@@ -688,23 +728,11 @@ function onAddTag(targetUserId) {
 
   const isAuthor = user.id === threadInfo.author?.id;
   const isMuted = !!threadInfo.isMuted || false;
-
-  // Build tag color map from all applied tags across roster users + presets
-  const mentionTagMap = (() => {
-    const map = {};
-    for (const p of (threadInfo.tagPresets || []))
-      map[p.text.toLowerCase()] = { text: p.text, color: p.color };
-    for (const entry of (threadInfo.rosterUsers || []))
-      for (const t of (entry.tags || []))
-        if (!map[t.text.toLowerCase()])
-          map[t.text.toLowerCase()] = { text: t.text, color: t.color };
-    return Object.values(map);
-  })();
   const canReply =
     !isMuted &&
     (!threadInfo.restricted || isAuthor || threadInfo.isAllowedPoster);
 
-  const replyForm = showReplyForm && canComposeForumReply(threadInfo, user) && (
+  const replyForm = canComposeForumReply(threadInfo, user) && (
     <div className="reply-form-wrapper" ref={replyFormRef}
       role="group" aria-label="Forum reply composer" data-reply-target={replyTarget}>
       <fieldset className="reply-form span-panel" disabled={postingReply}
@@ -724,19 +752,26 @@ function onAddTag(targetUserId) {
           <div className="reply-image-preview">
             {replyImagePreview && <img src={replyImagePreview} alt="Pasted attachment preview"
               style={{ maxWidth: "100%", maxHeight: 240 }} />}
-            <button type="button" className="btn btn-theme-sec" disabled={postingReply}
-              onClick={() => setReplyImage(null)}>Remove image</button>
+            <Button
+              type="button"
+              variant="text"
+              size="small"
+              disabled={postingReply}
+              onClick={() => setReplyImage(null)}
+            >
+              Remove image
+            </Button>
           </div>
         )}
         <div className="post-btn-wrapper">
-          <button type="button" className="post-reply btn btn-theme"
+          <Button type="button" variant="contained" className="post-reply"
             disabled={postingReply} onClick={onPostReply}>
             {postingReply ? "Posting..." : "Post"}
-          </button>
-          <button type="button" className="btn btn-theme-sec"
+          </Button>
+          <Button type="button" variant="text"
             disabled={postingReply} onClick={onPostCancel}>
             Cancel
-          </button>
+          </Button>
         </div>
       </fieldset>
     </div>
@@ -757,15 +792,25 @@ function onAddTag(targetUserId) {
       locked={threadInfo.locked}
       canReply={canReply}
       permaLink={`/community/forums/thread/${threadId}?reply=${reply.id}`}
-      onReplyClick={() => onReplyClick(reply)}
-      onDelete={() => onThreadPageNav(page)}
-      onRestore={() => onThreadPageNav(page)}
-      onEdit={() => onThreadPageNav(page)}
+      onReplyClick={handleReplyClick}
+      onDelete={handlePageRefresh}
+      onRestore={handlePageRefresh}
+      onEdit={handlePageRefresh}
       mentionTags={mentionTagMap}
     />
-    {replyTarget === `reply:${reply.id}` && replyForm}
     </React.Fragment>
   ));
+
+  latestHandlersRef.current = {
+    onReplyClick,
+    onThreadPageNav,
+    onThreadDeleted,
+    onNotifyToggled,
+    onPinToggled,
+    onLockToggled,
+    onRestrictToggled,
+    page,
+  };
 
   return (
     <div className="thread-wrapper">
@@ -778,18 +823,17 @@ function onAddTag(targetUserId) {
             setVoteItemHolder={setThreadInfo}
             locked={threadInfo.locked}
             canReply={canReply}
-            onReplyClick={() => onReplyClick()}
-            onDelete={onThreadDeleted}
-            onRestore={() => onThreadPageNav(page)}
-            onEdit={() => onThreadPageNav(page)}
-            onNotifyToggled={onNotifyToggled}
-            onPinToggled={onPinToggled}
-            onLockToggled={onLockToggled}
-            onRestrictToggled={onRestrictToggled}
+            onReplyClick={handleReplyClick}
+            onDelete={handleThreadDeleted}
+            onRestore={handlePageRefresh}
+            onEdit={handlePageRefresh}
+            onNotifyToggled={handleNotifyToggled}
+            onPinToggled={handlePinToggled}
+            onLockToggled={handleLockToggled}
+            onRestrictToggled={handleRestrictToggled}
             mentionTags={mentionTagMap}
             hasTitle
           />
-          {replyTarget === "thread" && replyForm}
         </div>
         {(((threadInfo.rosterUsers || []).length > 0 || threadInfo.restricted) ||
           threadInfo.petition) && (
@@ -881,6 +925,7 @@ function onAddTag(targetUserId) {
                       name={entry.user.name}
                       avatar={entry.user.avatar}
                       vanityUrl={entry.user.vanityUrl}
+                      guest={entry.user.guest === true}
                     />
                     <div className="roster-tags">
                       {(entry.tags || []).map((tag) => (
@@ -960,12 +1005,14 @@ function onAddTag(targetUserId) {
                           value={newTagColor}
                           onChange={(e) => setNewTagColor(e.target.value)}
                         />
-                        <div
-                          className="btn btn-theme-sec"
+                        <Button
+                          size="small"
+                          variant="outlined"
                           onClick={() => onAddTag(entry.user.id)}
+                          sx={{ minWidth: 0 }}
                         >
                           Add
-                        </div>
+                        </Button>
                         <div
                           className="preset-save-btn"
                           onClick={onSavePreset}
@@ -989,9 +1036,14 @@ function onAddTag(targetUserId) {
                   onKeyDown={(e) => e.key === "Enter" && onAddRosterEntry()}
                   placeholder="Add username..."
                 />
-                <div className="btn btn-theme-sec" onClick={onAddRosterEntry}>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={onAddRosterEntry}
+                  sx={{ minWidth: 0 }}
+                >
                   Add
-                </div>
+                </Button>
               </div>
             )}
           </div>
@@ -1036,12 +1088,12 @@ function onAddTag(targetUserId) {
                   rows={4}
                 />
                 <div className="petition-edit-buttons">
-                  <div className="btn btn-theme" onClick={onSavePetition}>
+                  <Button size="small" variant="contained" onClick={onSavePetition}>
                     Save
-                  </div>
-                  <div className="btn btn-theme-sec" onClick={onCancelEditPetition}>
+                  </Button>
+                  <Button size="small" variant="text" onClick={onCancelEditPetition}>
                     Cancel
-                  </div>
+                  </Button>
                 </div>
               </div>
             ) : (
@@ -1068,15 +1120,18 @@ function onAddTag(targetUserId) {
                         name=" "
                         avatar={signer.avatar}
                         vanityUrl={signer.vanityUrl}
+                        guest={signer.guest === true}
                       />
                     </div>
                   ))}
                 </div>
                 {user.loggedIn && (
-                  <div
-                    className={`petition-sign-btn btn ${
-                      threadInfo.petition.hasSigned ? "btn-theme-sec" : "btn-theme"
-                    }`}
+                  <Button
+                    className="petition-sign-btn"
+                    size="small"
+                    variant={
+                      threadInfo.petition.hasSigned ? "outlined" : "contained"
+                    }
                     onClick={onSignPetition}
                   >
                     <i
@@ -1085,7 +1140,7 @@ function onAddTag(targetUserId) {
                       }`}
                     />
                     {threadInfo.petition.hasSigned ? "Signed" : "Sign"}
-                  </div>
+                  </Button>
                 )}
               </>
             )}
@@ -1112,21 +1167,7 @@ function onAddTag(targetUserId) {
           maxPage={threadInfo.pageCount}
           onNav={onThreadPageNav}
         />
-        {user.perms.postReply &&
-          (!threadInfo.locked || user.perms.postInLocked) &&
-          canReply && (
-            <div style={{ marginTop: "16px" }}>
-              <Button
-                variant="contained"
-                color="primary"
-                onClick={() => onReplyClick(null, "bottom")}
-                sx={{ minWidth: "120px" }}
-              >
-                Reply
-              </Button>
-            </div>
-          )}
-        {replyTarget === "bottom" && replyForm}
+        {replyForm}
         {isMuted && (
           <div className="restricted-notice muted-notice">
             <i className="fas fa-volume-mute" /> You have been muted in this thread.
@@ -1143,7 +1184,7 @@ function onAddTag(targetUserId) {
   );
 }
 
-function Post(props) {
+const Post = React.memo(function Post(props) {
   const id = props.id;
   const postInfo = props.postInfo;
   const itemType = props.itemType;
@@ -1169,6 +1210,9 @@ function Post(props) {
   const [editContent, setEditContent] = useState(postInfo.content);
   const [anchorEl, setAnchorEl] = useState(null);
   const user = useContext(UserContext);
+  const canEdit = user.perms.editPost &&
+    postInfo.author.id === user.id &&
+    (!locked || user.perms.postInLocked);
   const errorAlert = useErrorAlert();
   const profileJoinDate = formatForumDate(
     getFirstDateValue(postInfo.author, [
@@ -1229,6 +1273,7 @@ function Post(props) {
   }
 
   function onEditSave() {
+    if (!canEdit) return;
     axios
       .post(`/api/forums/${itemType}/edit`, {
         [itemType]: postInfo.id,
@@ -1319,6 +1364,7 @@ function Post(props) {
                   avatar={postInfo.author.avatar}
                   groups={postInfo.author.groups}
                   vanityUrl={postInfo.author.vanityUrl}
+                  guest={postInfo.author.guest === true}
                   includeMiniprofile
                   large
                   subContent={authorSubContent}
@@ -1337,10 +1383,16 @@ function Post(props) {
             {!postInfo.deleted && (
               <>
                 {onReplyClick &&
+                  !user.guest &&
                   user.perms.postReply &&
                   (!locked || user.perms.postInLocked) &&
                   canReply && (
-                    <i className="fas fa-reply" onClick={onReplyClick} />
+                    <i
+                      className="fas fa-reply"
+                      onClick={() =>
+                        onReplyClick(itemType === "thread" ? undefined : postInfo)
+                      }
+                    />
                   )}
                 {itemType === "thread" && user.perms.pinThreads && (
                   <i
@@ -1361,11 +1413,7 @@ function Post(props) {
                     postInfo.author.id === user.id)) && (
                   <i className="fas fa-trash" onClick={onDeleteClick} />
                 )}
-                {user.perms.editPost &&
-                  postInfo.author.id === user.id &&
-                  (!locked || user.perms.postInLocked) && (
-                    <i className="fas fa-pencil-alt" onClick={onEditClick} />
-                  )}
+                {canEdit && <i className="fas fa-pencil-alt" onClick={onEditClick} />}
                 {itemType === "thread" && user.loggedIn && (
                   <>
                     <i
@@ -1482,19 +1530,21 @@ function Post(props) {
           <div className="edit-wrapper">
             <TextEditor value={editContent} onChange={setEditContent} />
             <div className="post-btn-wrapper">
-              <div
-                className="post-reply btn btn-theme-sec"
+              <Button
+                variant="contained"
+                className="post-reply"
                 onClick={onEditSave}
+                disabled={!canEdit}
               >
                 Save
-              </div>
-              <div className="btn btn-theme-sec" onClick={onEditCancel}>
+              </Button>
+              <Button variant="text" onClick={onEditCancel}>
                 Cancel
-              </div>
+              </Button>
             </div>
           </div>
         )}
       </div>
     </div>
   );
-}
+});

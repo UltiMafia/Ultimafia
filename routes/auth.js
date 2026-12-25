@@ -14,7 +14,16 @@ const {
 } = require("../modules/userEligibility");
 const { sendFlaggedUserDiscordAlert } = require("./report");
 const { normalizeFingerprint, checkFingerprintBan } = require("../modules/fingerprintBan");
+const { getUnlinkedAccountIds } = require("../modules/accountUnlink");
+const { prepareFingerprint, recordFromPrepared, storeFingerprintRecord } = require("../modules/fingerprintRecords");
 const { recordLoginFingerprint } = require("../modules/fingerprintLogin");
+const { recordUserEvidence } = require("../modules/userEvidence");
+const { guestSignupsEnabled } = require("../modules/siteSettings");
+const {
+  checkGuestNetwork,
+  guestNetworkBlockMessage,
+} = require("../modules/guestPolicy");
+const Random = require("../lib/Random");
 const {
   prepareFingerprintDiagnostic,
   recordFingerprintDiagnostic,
@@ -35,8 +44,49 @@ const {
 } = require("../modules/authProviders");
 const { emailTakenByOther, planEmailSync } = require("../modules/accountEmail");
 const { resolveDiscordCallbackUrl } = require("../modules/discordCallback");
+const { authReturnPath } = require("../react_main/src/shared/authReturnPath");
 
 const callbackUrl = resolveDiscordCallbackUrl();
+const DISCORD_FINGERPRINT_TTL_MS = 15 * 60 * 1000;
+const DISCORD_ATTEMPT_PATTERN = /^[a-f0-9]{24}$/;
+const DISCORD_ATTEMPT_LIMIT = 5;
+
+// OAuth attempts are keyed by a random attempt id sent as OAuth `state`, so
+// overlapping or cancelled Discord logins cannot consume another attempt's
+// device snapshot.
+function discordAttempts(req) {
+  const now = Date.now();
+  const existing = req.session && req.session.discordFingerprints;
+  const kept = {};
+  if (existing && typeof existing === "object" && !Array.isArray(existing)) {
+    const entries = Object.entries(existing)
+      .filter(([id, value]) =>
+        DISCORD_ATTEMPT_PATTERN.test(id) &&
+        value && typeof value === "object" &&
+        Number.isFinite(value.createdAt) &&
+        now - value.createdAt < DISCORD_FINGERPRINT_TTL_MS
+      )
+      .sort((a, b) => b[1].createdAt - a[1].createdAt)
+      .slice(0, DISCORD_ATTEMPT_LIMIT);
+    for (const [id, value] of entries) kept[id] = value;
+  }
+  if (req.session) req.session.discordFingerprints = kept;
+  return kept;
+}
+
+function takeDiscordAttempt(req) {
+  const state = req.query && typeof req.query.state === "string" ? req.query.state : null;
+  if (!state || !DISCORD_ATTEMPT_PATTERN.test(state)) return null;
+  const stash = req.session && req.session.discordFingerprints;
+  if (!stash || typeof stash !== "object" || !Object.prototype.hasOwnProperty.call(stash, state)) {
+    return null;
+  }
+  const entry = stash[state];
+  delete stash[state];
+  if (!entry || !Number.isFinite(entry.createdAt) ||
+      Date.now() - entry.createdAt >= DISCORD_FINGERPRINT_TTL_MS) return null;
+  return entry;
+}
 
 passport.use(
   new DiscordStrategy(
@@ -52,10 +102,17 @@ passport.use(
         if (profile) {
           if (profile.email) {
             delete req.session.pendingSignup;
-            const result = await authSuccess(req, null, profile.email, profile, null);
+            const attempt = takeDiscordAttempt(req);
+            req.discordReturnTo = attempt?.returnTo;
+            const result = await authSuccess(
+              req, null, profile.email, profile,
+              attempt?.fingerprint || null, null, undefined, attempt
+            );
             if (result?.signupToken) return done(null, result);
-            // Verify that authSuccess actually created a session
-            if (req.session.user) {
+            // Verify that authSuccess actually created a session (and not just
+            // left the previous guest session in place).
+            const stillGuest = await guestSessionUserId(req.session.user);
+            if (req.session.user && !stillGuest) {
               done(null, profile);
             } else {
               // authSuccess silently failed (banned IP, invalid domain, etc.)
@@ -107,11 +164,284 @@ async function removePendingSignup(key) {
   }
 }
 
+// Returns the session's user id when that session is a guest account.
+async function guestSessionUserId(sessionUser) {
+  if (!sessionUser || !sessionUser.id) return null;
+  const isGuest = await models.User.exists({
+    id: sessionUser.id,
+    guest: true,
+    deleted: false,
+  });
+  return isGuest ? sessionUser.id : null;
+}
+
+async function generateGuestName() {
+  for (let i = 0; i < 30; i++) {
+    const name = "Guest" + Random.randInt(1000, 9999);
+    if (!(await models.User.exists({ name: new RegExp("^" + name + "$", "i") }))) {
+      return name;
+    }
+  }
+  return "Guest" + shortid.generate().replace(/[^a-zA-Z0-9]/g, "").slice(0, 8);
+}
+
+// A guest may pick a display name. Same rules as registration: 4..max
+// characters, letters/numbers/single separators, unique case-insensitively
+// across accounts and guests. Returns {} when no name was supplied (a
+// generated Guest#### is used), { error } for a rejected choice, or { name }.
+async function resolveGuestName(rawName) {
+  const name = typeof rawName === "string" ? rawName.trim() : "";
+  if (!name) return {};
+  if (
+    name.length < 4 ||
+    name.length > constants.maxUserNameLength ||
+    !routeUtils.usernameRegex.test(name)
+  ) {
+    return {
+      error:
+        "Choose a valid name: 4 to " +
+        constants.maxUserNameLength +
+        " letters, numbers, or single underscores/hyphens.",
+    };
+  }
+  const existing = await models.User.exists({
+    name: new RegExp("^" + routeUtils.escapeRegExp(name) + "$", "i"),
+  });
+  if (existing) return { error: "That name is taken. Try another one." };
+  return { name };
+}
+
+// A guest must not be an alias for an existing account or guest. This checks
+// exact triples and the locale-bound restrict digest (the same fingerprint
+// definitions used for bans), plus any active user sharing the IP.
+async function guestMatchesExistingUser({ ip, fingerprint, restrictDigest }) {
+  if (ip && (await models.User.exists({ ip, banned: true }))) return "network";
+  if (fingerprint && (await checkFingerprintBan(fingerprint, restrictDigest))) return "device";
+  if (ip && (await models.User.exists({ ip, deleted: { $ne: true } }))) return "network";
+  if (fingerprint) {
+    const clauses = [];
+    if (fingerprint.unstable) {
+      clauses.push({
+        fingerprints: {
+          $elemMatch: {
+            platform: fingerprint.platform,
+            stable: fingerprint.stable,
+            unstable: fingerprint.unstable,
+          },
+        },
+      });
+    }
+    if (restrictDigest) {
+      clauses.push({ fingerprints: { $elemMatch: { platform: fingerprint.platform, restrictDigest } } });
+    }
+    if (clauses.length && (await models.User.exists({ deleted: { $ne: true }, $or: clauses }))) {
+      return "device";
+    }
+  }
+  return null;
+}
+
+// Serialize guest creation for overlapping IP/fingerprint/name keys in the
+// single www process; concurrent requests must not both pass eligibility.
+const guestSignupLocks = new Map();
+async function withGuestLocks(keys, fn) {
+  const unique = [...new Set(keys.filter(Boolean))].sort();
+  const held = [];
+  for (const key of unique) {
+    while (guestSignupLocks.has(key)) {
+      try { await guestSignupLocks.get(key); } catch (_) {}
+    }
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    guestSignupLocks.set(key, gate);
+    held.push([key, release]);
+  }
+  try {
+    return await fn();
+  } finally {
+    for (const [key, release] of held.reverse()) {
+      guestSignupLocks.delete(key);
+      release();
+    }
+  }
+}
+
+// Guest play: a real User document created without any sign-up. Guests can
+// play every ranked and unranked game (never competitive) and are blocked
+// from banned/existing networks/devices, VPNs and the admin's guest-signup switch.
+router.post("/guest", async function (req, res) {
+  res.setHeader("Content-Type", "application/json");
+  try {
+    const rawFingerprint = req.body && req.body.fingerprint;
+    const preparedFingerprint = prepareFingerprint(rawFingerprint);
+    const fingerprint = preparedFingerprint?.fingerprint || null;
+    const restrictDigest = preparedFingerprint?.restrictDigest || null;
+    const ip = routeUtils.getIP(req);
+    const recordGuest = (outcome, checks) => recordFingerprintDiagnostic({
+      source: "guest",
+      raw: rawFingerprint,
+      fp: fingerprint,
+      checks,
+      outcome,
+      ip,
+    }).catch(() => null);
+
+    const sessionId = routeUtils.getUserId(req);
+    if (sessionId) {
+      const sessionUser = await models.User.findOne({
+        id: sessionId,
+        deleted: false,
+      })
+        .select("id name guest")
+        .lean();
+      if (sessionUser) {
+        // Already signed in (guest or full account): keep the current identity.
+        res.send({ id: sessionUser.id, name: sessionUser.name });
+        return;
+      }
+    }
+
+    const rawName = req.body && typeof req.body.name === "string" ? req.body.name.trim() : "";
+    const lockKeys = [];
+    if (ip) lockKeys.push("ip:" + ip);
+    if (fingerprint) lockKeys.push("fp:" + JSON.stringify([fingerprint.platform, fingerprint.stable, fingerprint.unstable]));
+    if (restrictDigest) lockKeys.push("digest:" + restrictDigest);
+    if (rawName) lockKeys.push("name:" + rawName.toLowerCase());
+
+    await withGuestLocks(lockKeys, async () => {
+      if (!(await guestSignupsEnabled())) {
+        await recordGuest("blocked-guest-signups", { guestSignups: false });
+        res.status(403);
+        res.send(JSON.stringify({ guestSignupsDisabled: true }));
+        return;
+      }
+
+      if (!preparedFingerprint) {
+        const missing = rawFingerprint == null || rawFingerprint === "";
+        await recordGuest("blocked-fingerprint", {
+          fingerprint: missing ? "absent" : "invalid",
+        });
+        res.status(400);
+        res.send("Could not verify this device. Refresh the page and try again.");
+        return;
+      }
+
+      if (isBlockedIP(ip)) {
+        await recordGuest("blocked-ip", { blockedRange: "match" });
+        res.status(403);
+        res.send("Guest play is not available from this network. Please sign in.");
+        return;
+      }
+
+      const network = await checkGuestNetwork(ip);
+      if (network.blocked) {
+        if (network.unavailable) {
+          logger.warn("Guest sign-up refused: local IP reputation data is unavailable");
+        }
+        await recordGuest("blocked-network", { network: network.unavailable ? "unavailable" : "vpn" });
+        res.status(403);
+        res.send(guestNetworkBlockMessage(network));
+        return;
+      }
+
+      const armored = await sharesSignupEvidenceWithArmor({ ip, fingerprint, restrictDigest });
+      if (!armored) {
+        const match = await guestMatchesExistingUser({ ip, fingerprint, restrictDigest });
+        if (match === "network") {
+          await recordGuest("blocked-ip", { match: "ip" });
+          res.status(403);
+          res.send("Guest play is not available from this network. Please sign in.");
+          return;
+        }
+        if (match === "device") {
+          await recordGuest("blocked-fingerprint", { match: "fingerprint" });
+          res.status(403);
+          res.send("Guest play is not available on this device. Please sign in.");
+          return;
+        }
+      }
+
+      const chosen = await resolveGuestName(rawName);
+      if (chosen.error) {
+        await recordGuest("name-rejected", { nameError: "invalid" });
+        res.status(422);
+        res.send({ nameError: chosen.error });
+        return;
+      }
+
+      if (typeof models.User.ensureAccountIndexes === "function") {
+        await models.User.ensureAccountIndexes();
+      }
+      let id = shortid.generate();
+      let name = chosen.name || (await generateGuestName());
+      let user = null;
+      for (let attempt = 0; attempt < 4 && !user; attempt++) {
+        try {
+          const candidate = new models.User({
+            id,
+            name,
+            nameChanged: true,
+            accountClaims: ["name"],
+            guest: true,
+            guestCreatedAt: Date.now(),
+            joined: Date.now(),
+            lastActive: Date.now(),
+            tutorialCompleted: false,
+            ip: ip ? [ip] : [],
+            fingerprints: [preparedFingerprint.record],
+          });
+          await candidate.save();
+          user = candidate;
+        } catch (err) {
+          const duplicateName = err && err.code === 11000 && (
+            (err.keyPattern && err.keyPattern.name) ||
+            (err.keyValue && Object.prototype.hasOwnProperty.call(err.keyValue, "name"))
+          );
+          if (duplicateName) {
+            if (chosen.name) {
+              await recordGuest("name-taken", { nameConflict: true });
+              res.status(422);
+              res.send({ nameError: "That name is taken. Try another one." });
+              return;
+            }
+            name = await generateGuestName();
+            id = shortid.generate();
+            continue;
+          }
+          throw err;
+        }
+      }
+      if (!user) throw new Error("Could not allocate a guest name");
+
+      await recordUserEvidence(id, {
+        source: "guest",
+        ip,
+        rawFingerprint: rawFingerprint || fingerprint || undefined,
+        fingerprint: fingerprint || undefined,
+        outcome: "allowed",
+      }).catch(() => null);
+
+      req.session.user = {
+        id,
+        fbUid: null,
+        _id: user._id,
+        csrf: crypto.randomInt(2 ** 48 - 1),
+      };
+
+      res.send({ id, name });
+    });
+  } catch (e) {
+    logger.error(e);
+    errors.serverError(res, "Could not start a guest session. Please try again.");
+  }
+});
+
 router.post("/", async function (req, res) {
   try {
     if (req.body.signupToken) {
       const key = req.session.pendingSignup;
-      if (!key || req.session.user || typeof req.body.signupToken !== "string" ||
+      const sessionIsGuest = await guestSessionUserId(req.session.user);
+      if (!key || (req.session.user && !sessionIsGuest) || typeof req.body.signupToken !== "string" ||
           key !== signupKey(req.body.signupToken)) {
         return res.status(403).send("Sign in again to finish creating your account.");
       }
@@ -131,7 +461,9 @@ router.post("/", async function (req, res) {
         if (!result?.nameError) await removePendingSignup(key);
       }
       if (result?.nameError) return res.status(422).send(result);
-      if (!req.session.user) return res.status(403).send("Authentication failed.");
+      if (!req.session.user || (await guestSessionUserId(req.session.user))) {
+        return res.status(403).send("Authentication failed.");
+      }
       return res.send({ csrf: req.session.user.csrf });
     }
 
@@ -161,8 +493,10 @@ router.post("/", async function (req, res) {
         signInProvider(userData)
       );
       if (result?.signupToken) return res.send(result);
-      // Check if authSuccess actually created a session
-      if (req.session.user) {
+      // Check if authSuccess actually created a session (not just leaving the
+      // browser's guest session in place after a silent failure).
+      const stillGuest = await guestSessionUserId(req.session.user);
+      if (req.session.user && !stillGuest) {
         res.sendStatus(200);
       } else {
         // authSuccess silently failed (banned IP, invalid domain, etc.)
@@ -205,7 +539,47 @@ router.post("/", async function (req, res) {
   }
 });
 
-router.get("/discord", passport.authenticate("discord"));
+// Bind the clicked return path and optional device evidence to the same
+// short-lived, single-use OAuth attempt.
+router.post("/discord/fingerprint", async (req, res) => {
+  try {
+    const rawFingerprint = req.body && req.body.fingerprint;
+    const returnTo = authReturnPath(req.body?.returnTo);
+    if (!rawFingerprint && !returnTo) {
+      res.send({ attemptId: null });
+      return;
+    }
+    const prepared = rawFingerprint ? prepareFingerprint(rawFingerprint) : null;
+    if (rawFingerprint && !prepared) {
+      res.status(400).send({ error: "Invalid fingerprint." });
+      return;
+    }
+    const attemptId = crypto.randomBytes(12).toString("hex");
+    const stash = discordAttempts(req);
+    stash[attemptId] = {
+      returnTo,
+      ...(prepared && {
+        fingerprint: prepared.fingerprint,
+        restrictDigest: prepared.restrictDigest || null,
+        diagnostic: prepareFingerprintDiagnostic(rawFingerprint, prepared.fingerprint),
+      }),
+      createdAt: Date.now(),
+    };
+    discordAttempts(req);
+    res.send({ attemptId });
+  } catch (e) {
+    logger.error(e);
+    errors.serverError(res, "Could not prepare Discord sign-in. Please try again.");
+  }
+});
+
+router.get("/discord", (req, res, next) => {
+  const requested = req.query && typeof req.query.attempt === "string" ? req.query.attempt : null;
+  const stash = req.session && req.session.discordFingerprints;
+  const attemptId = requested && DISCORD_ATTEMPT_PATTERN.test(requested) &&
+    stash && Object.prototype.hasOwnProperty.call(stash, requested) ? requested : null;
+  passport.authenticate("discord", attemptId ? { state: attemptId } : {})(req, res, next);
+});
 
 router.get("/discord/redirect", (req, res, next) => {
   passport.authenticate("discord", { session: false }, (err, user, info) => {
@@ -219,8 +593,11 @@ router.get("/discord/redirect", (req, res, next) => {
       res.send("Authentication failed.");
       return;
     }
+    const returnTo = authReturnPath(req.discordReturnTo);
     if (user?.signupToken) {
-      return res.redirect(`/welcome?signup=1#${user.signupToken}`);
+      const params = new URLSearchParams({ signup: "1" });
+      if (returnTo) params.set("redirect", returnTo);
+      return res.redirect(`/welcome?${params}#${user.signupToken}`);
     }
     if (!req.session.user) {
       // authSuccess failed silently - session was not created
@@ -230,7 +607,7 @@ router.get("/discord/redirect", (req, res, next) => {
       return;
     }
     // Authentication succeeded and session was created
-    res.redirect("/");
+    res.redirect(returnTo || "/");
   })(req, res, next);
 });
 
@@ -443,6 +820,20 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
 
     var id = routeUtils.getUserId(req);
     var ip = routeUtils.getIP(req);
+    // A guest session is not an account: signing in or registering from one
+    // goes through the normal not-signed-in flow. A new sign-up converts the
+    // guest document in place instead of creating a second account.
+    var sessionGuest = null;
+    if (id) {
+      sessionGuest = await models.User.findOne({
+        id,
+        guest: true,
+        deleted: false,
+      })
+        .select("id tutorialCompleted tutorialCompletedAt")
+        .lean();
+      if (sessionGuest) id = null;
+    }
     var user = await models.User.findOne({ email, deleted: false }).select(
       "id deleted discordId fbUid"
     );
@@ -453,7 +844,10 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       email,
       deleted: true,
     }).select("id discordId");
-    const fingerprintMatch = normalizeFingerprint(fingerprint);
+    const preparedFingerprint = prepareFingerprint(fingerprint);
+    const fingerprintMatch = preparedFingerprint?.fingerprint || normalizeFingerprint(fingerprint);
+    const restrictDigest = pending?.diagnostic?.restrictDigest || preparedFingerprint?.restrictDigest || null;
+    const storedFingerprint = fingerprintMatch ? recordFromPrepared(fingerprintMatch, restrictDigest) : null;
     const ips = [...new Set([pending?.ip, ip].filter(Boolean))];
     const ipBlocked = ips.some(isBlockedIP);
 
@@ -518,7 +912,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
           { id: banAccount.id },
           { $addToSet: { ip: ip } }
         );
-        await recordLoginFingerprint(banAccount.id, fingerprint);
+        await recordLoginFingerprint(banAccount.id, fingerprint, pending?.diagnostic, ip);
         // A restricted session that only the ban page endpoints read
         // (routes/banPage.js, gated in app.js by modules/banSessionGate.js);
         // the user is still signed out everywhere else.
@@ -556,18 +950,24 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
 
     if (!user && !bannedUser && !deletedUser) {
       //Create new account (5) (6)
+      // An authenticated guest upgrading in place keeps its pair exceptions.
+      // Anonymous signups have no account identity and therefore no exemption.
+      const unlinkedAccountIds = await getUnlinkedAccountIds(sessionGuest?.id);
+      const evidenceAccountFilter = unlinkedAccountIds.length
+        ? { id: { $nin: unlinkedAccountIds } }
+        : {};
       // Recheck each hop separately so an armored network cannot exempt a
       // banned address used at the other step.
       const signupSharesArmor = (address) => sharesSignupEvidenceWithArmor({
-        ip: address, fingerprint: fingerprintMatch,
+        ip: address, fingerprint: fingerprintMatch, restrictDigest,
       });
       const checks = { ip: "no-match", fingerprint: "not-run", blockedRange: ipBlocked ? "match" : "no-match" };
       const recordSignup = (outcome, fp, userId) => recordFingerprintDiagnostic({
         userId, source: "signup", raw: fingerprint, fp, checks, outcome,
-        diagnostic: pending?.diagnostic,
+        diagnostic: pending?.diagnostic, ip,
       });
       for (const address of ips) {
-        if (!(await models.User.exists({ ip: address, banned: true }))) continue;
+        if (!(await models.User.exists({ ip: address, banned: true, ...evidenceAccountFilter }))) continue;
         if (!(await signupSharesArmor(address))) {
           checks.ip = "match";
           await recordSignup("blocked-ip", fingerprintMatch);
@@ -578,9 +978,12 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       }
 
       var aliasAccount = await findAliasAccount(email);
-      if (aliasAccount) throw { emailAliasInUse: true };
+      if (aliasAccount) {
+        await recordSignup("blocked-email-alias", fingerprintMatch);
+        throw { emailAliasInUse: true };
+      }
 
-      var fingerprintBan = fingerprintMatch ? await checkFingerprintBan(fingerprintMatch) : null;
+      var fingerprintBan = fingerprintMatch ? await checkFingerprintBan(fingerprintMatch, restrictDigest, sessionGuest?.id) : null;
       checks.fingerprint = fingerprintBan || (fingerprintMatch ? "no-match" : "not-run");
       if (fingerprintBan && (await signupSharesArmor(ip))) {
         checks.fingerprintExempt = true;
@@ -597,8 +1000,10 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       }
 
       // Apple's private relay addresses are allowed for Apple sign-ins.
-      if (!isAllowedSignupEmail(email, provider || "", allowedEmailDomans))
+      if (!isAllowedSignupEmail(email, provider || "", allowedEmailDomans)) {
+        await recordSignup("blocked-email-domain", fingerprintMatch);
         return;
+      }
 
       // Keep only verified identity fields, never provider tokens. Re-run the
       // signup checks on submission before granting a session or writing a user.
@@ -610,7 +1015,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
           _id: key, expiresAt: new Date(Date.now() + 15 * 60 * 1000),
           uid, email, provider, ip,
           fingerprint: fingerprintMatch,
-          diagnostic: prepareFingerprintDiagnostic(fingerprint, fingerprintMatch),
+          diagnostic: pending?.diagnostic || prepareFingerprintDiagnostic(fingerprint, fingerprintMatch),
           discord: discordProfile && {
             id: discordProfile.id,
             username: discordProfile.username,
@@ -627,12 +1032,13 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
         return { nameError: "Choose a valid username." };
       }
       const taken = { nameError: "That username is taken. Try another one." };
-      if (await models.User.exists({ name: new RegExp(`^${name}$`, "i") })) return taken;
+      const takenQuery = { name: new RegExp(`^${routeUtils.escapeRegExp(name)}$`, "i") };
+      // A guest keeps their own name when converting to a full account.
+      if (sessionGuest) takenQuery.id = { $ne: sessionGuest.id };
+      if (await models.User.exists(takenQuery)) return taken;
       await models.User.ensureAccountIndexes();
 
-      id = shortid.generate();
-      user = new models.User({
-        id: id,
+      const newAccountFields = {
         name,
         nameChanged: true,
         accountClaims: ["name", uid ? "fbUid" : "discordId"],
@@ -641,20 +1047,50 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
         fbUid: uid,
         joined: Date.now(),
         lastActive: Date.now(),
-        ip: ips,
-        fingerprints: fingerprintMatch ? [fingerprintMatch] : [],
         discordId: discordProfile?.id,
         discordUsername: discordProfile?.username,
         discordName: discordProfile?.global_name,
         goldHearts: constants.initialGoldHeartCapacity,
-      });
-
-      if (process.env.NODE_ENV.includes("development")) {
-        user.dev = true;
-      }
+        guest: false,
+      };
 
       try {
-        await user.save();
+        if (sessionGuest) {
+          // Upgrade the guest account in place so its rating, stats and game
+          // history carry over and it never shows up as a linked alt.
+          const update = { $set: { ...newAccountFields } };
+          // Older guest rows were created with tutorialCompleted: true even
+          // though they never ran one. Only a real finish sets the marker.
+          if (sessionGuest.tutorialCompleted && !sessionGuest.tutorialCompletedAt) {
+            update.$set.tutorialCompleted = false;
+          }
+          if (process.env.NODE_ENV.includes("development")) update.$set.dev = true;
+          const addOps = {};
+          if (ips.length) addOps.ip = { $each: ips };
+          if (Object.keys(addOps).length) update.$addToSet = addOps;
+          user = await models.User.findOneAndUpdate(
+            { id: sessionGuest.id, guest: true, deleted: false },
+            update,
+            { new: true }
+          );
+          if (!user) return;
+          id = user.id;
+          if (storedFingerprint) await storeFingerprintRecord(id, storedFingerprint);
+        } else {
+          id = shortid.generate();
+          user = new models.User({
+            id: id,
+            ...newAccountFields,
+            ip: ips,
+            fingerprints: storedFingerprint ? [storedFingerprint] : [],
+          });
+
+          if (process.env.NODE_ENV.includes("development")) {
+            user.dev = true;
+          }
+
+          await user.save();
+        }
       } catch (err) {
         if (err.code !== 11000) throw err;
         if (err.keyPattern?.name) return taken;
@@ -667,11 +1103,13 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
           name: "Owner",
         }).select("rank");
 
-        var inGroup = new models.InGroup({
-          user: user._id,
-          group: group._id,
-        });
-        await inGroup.save();
+        if (group) {
+          var inGroup = new models.InGroup({
+            user: user._id,
+            group: group._id,
+          });
+          await inGroup.save();
+        }
       }
 
       if (req.session.ref) {
@@ -691,6 +1129,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       var flaggedSameIP = await models.User.find({
         ip: { $in: ips },
         flagged: true,
+        ...evidenceAccountFilter,
       }).select("_id");
       if (!suspicious) {
         suspicious = flaggedSameIP.length > 0;
@@ -768,7 +1207,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
         }
       );
 
-      await recordLoginFingerprint(bannedUser.id, fingerprint);
+      await recordLoginFingerprint(bannedUser.id, fingerprint, pending?.diagnostic, ip);
 
       return;
     } else if (id && bannedUser) {
@@ -817,7 +1256,7 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       }
 
       await models.User.updateOne({ id: id }, { $addToSet: { ip: ip } });
-      await recordLoginFingerprint(id, fingerprint);
+      await recordLoginFingerprint(id, fingerprint, pending?.diagnostic, ip);
       if (ipBlocked) await restrictAccountForBlockedIP(id);
 
       // Link Discord profile if logging in with Discord.
@@ -849,14 +1288,11 @@ async function authSuccess(req, uid, email, discordProfile, fingerprint, provide
       csrf: crypto.randomInt(2 ** 48 - 1),
     };
 
-    // Fire-and-forget: record the login in SiteActivity. A failure here must
-    // not break the auth flow.
-    models.SiteActivity.create({
-      id: shortid.generate(),
-      type: "login",
-      actorId: id,
-      date: Date.now(),
-    }).catch(() => {});
+    // Sign-in and sign-up change fields that /api/user/info serves from the
+    // per-user Redis cache (name, guest flag on in-place guest upgrades,
+    // fbUid/email claims, groups, gold hearts, ...). Refresh it here so the
+    // upgraded account never serves the previous guest name for up to an hour.
+    if (redis.cacheUserInfo) await redis.cacheUserInfo(id, true);
 
     return id;
   } catch (e) {

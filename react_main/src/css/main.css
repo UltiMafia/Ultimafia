@@ -377,45 +377,6 @@ input:focus:not(:focus-visible) {
   outline: none;
 }
 
-.btn:focus:not(:focus-visible) {
-  box-shadow: none;
-}
-
-.btn {
-  display: flex;
-  flex-flow: row nowrap;
-  align-items: center;
-  justify-content: center;
-
-  padding: 5px;
-  border: none;
-
-  background-color: var(--scheme-color-sec);
-  outline: none;
-  text-decoration: none;
-  cursor: pointer;
-  transition: var(--hoverTransition);
-}
-
-.btn:hover {
-  opacity: 0.8;
-}
-
-.btn[disabled] {
-  opacity: 0.5;
-  cursor: default;
-  pointer-events: none;
-}
-
-.btn-theme {
-  background-color: #ac2222;
-  color: white;
-}
-
-.btn-theme-sec {
-  background-color: var(--scheme-color-sec);
-}
-
 .popover hr {
   margin: 5px 0px;
 }
@@ -779,7 +740,9 @@ input:focus:not(:focus-visible) {
   font-size: 2em;
 }
 
-@media only screen and (min-width: 700px) {
+/* Custom scrollbars are for mouse-driven desktops, at any window width.
+   Touch devices get their native scrollbars instead of a persistent desktop bar. */
+@media (hover: hover) and (pointer: fine) {
   *::-webkit-scrollbar {
     width: var(--scrollbar-size);
     height: var(--scrollbar-size);
@@ -807,12 +770,10 @@ input:focus:not(:focus-visible) {
   *::-webkit-scrollbar-corner {
     background: transparent;
   }
-}
 
-/* Chromium ignores the WebKit pseudo-elements when standard scrollbar
-   properties are set. Keep those for Firefox, which lacks the pseudo-elements. */
-@supports not selector(::-webkit-scrollbar) {
-  @media only screen and (min-width: 700px) {
+  /* Chromium ignores the WebKit pseudo-elements when standard scrollbar
+     properties are set. Keep those for Firefox, which lacks the pseudo-elements. */
+  @supports not selector(::-webkit-scrollbar) {
     * {
       scrollbar-width: thin;
       scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);

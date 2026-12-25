@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useState } from "react";
-import { Box, Button, Container, Stack, Typography, Paper, Grid2 } from "@mui/material";
+import { Alert, Box, Container, Typography, Paper, Grid2 } from "@mui/material";
 import { ViewNavigate as Navigate } from "hooks/useViewActivity";
 import "css/main.css";
 import SignupProfile from "../../components/SignupProfile";
@@ -19,9 +19,15 @@ import {
 import axios from "axios";
 import { collectFingerprint } from "../../utils/fingerprint";
 import { useSnackbar } from "hooks/useSnackbar";
-import { Loading } from "../../components/Loading";
+import { PageSkeleton } from "../../components/Skeletons";
 import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
 import { UserContext } from "Contexts";
+import { guestAtLimit } from "../../utils/guest";
+import {
+  currentReturnPath,
+  welcomeRedirectTarget,
+  welcomeUrlFor,
+} from "../../utils/authReturn";
 
 // localStorage.setItem('firebase:debug', 'true');
 
@@ -34,8 +40,11 @@ if (localStorage.getItem("showChatTab") !== null) {
 
 export const Welcome = () => {
   const user = useContext(UserContext);
-  const signupToken = new URLSearchParams(window.location.search).has("signup")
-    ? window.location.hash.slice(1) : null;
+  const params = new URLSearchParams(window.location.search);
+  const signupRequested = params.has("signup");
+  const signupToken = signupRequested ? window.location.hash.slice(1) : null;
+  const defaultTab = signupRequested || (user.guest && !params.has("login")) ? 1 : 0;
+  const redirectTo = welcomeRedirectTarget(window.location.search);
   const [isLoading, setIsLoading] = useState(true);
   const isPhoneDevice = useIsPhoneDevice();
   const snackbarHook = useSnackbar();
@@ -54,11 +63,16 @@ export const Welcome = () => {
           .post("/api/auth", { idToken, fingerprint })
           .then(async ({ data }) => {
             if (data.signupToken) {
-              window.location.replace(`/welcome?signup=1#${data.signupToken}`);
+              window.location.replace(
+                `${welcomeUrlFor(
+                  currentReturnPath(window.location.pathname, window.location.search),
+                  { signup: true }
+                )}#${data.signupToken}`
+              );
               return;
             }
             // Refresh the session in place instead of reloading the document.
-            // The Welcome page redirects to /play once the user is logged in.
+            // The Welcome page redirects once a full account is signed in.
             await user.refreshUser();
           })
           .catch((err) => {
@@ -107,14 +121,14 @@ export const Welcome = () => {
 
   const paddingX = isPhoneDevice ? 1 : 4;
 
-  if (user && user.loggedIn) {
-    return <Navigate to="/play" />;
+  if (user.loggedIn && !user.guest) {
+    return <Navigate to={redirectTo} replace />;
   }
 
   if (signupToken) return <SignupProfile signupToken={signupToken} />;
 
   if (isLoading) {
-    return <Loading />;
+    return <PageSkeleton />;
   }
 
   return (
@@ -142,6 +156,13 @@ export const Welcome = () => {
         >
           The classic social deduction game, <Box component="span" sx={{ color: "primary.main" }}>online.</Box>
         </Typography>
+        {user.guest && (
+          <Alert severity="info" sx={{ mb: 1 }}>
+            {guestAtLimit(user)
+              ? `You’ve played ${user.guestLimit} games as a guest. Sign up to upgrade this account and keep playing — your name, stats, and game history carry over.`
+              : "You’re playing as a guest. Sign up to upgrade this account to a full account — your name, stats, and game history carry over."}
+          </Alert>
+        )}
         <Grid2 container rowSpacing={1} columnSpacing={1}>
           <Grid2 size={{ xs: 12, md: 4 }}>
             <Paper
@@ -153,7 +174,7 @@ export const Welcome = () => {
                 flexDirection: "column",
               }}
             >
-              <Auth defaultTab={0} />
+              <Auth defaultTab={defaultTab} />
             </Paper>
           </Grid2>
 
@@ -202,6 +223,7 @@ export const Welcome = () => {
             >
               <Box
                 component="img"
+                className="pixel-art"
                 src={welcomeImage1}
                 alt="Welcome feature 1"
                 sx={{
@@ -229,6 +251,7 @@ export const Welcome = () => {
             >
               <Box
                 component="img"
+                className="pixel-art"
                 src={welcomeImage2}
                 alt="Welcome feature 2"
                 sx={{
@@ -256,6 +279,7 @@ export const Welcome = () => {
             >
               <Box
                 component="img"
+                className="pixel-art"
                 src={welcomeImage3}
                 alt="Welcome feature 3"
                 sx={{
@@ -283,6 +307,7 @@ export const Welcome = () => {
             >
               <Box
                 component="img"
+                className="pixel-art"
                 src={welcomeImage4}
                 alt="Welcome feature 4"
                 sx={{

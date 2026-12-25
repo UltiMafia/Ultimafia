@@ -166,6 +166,29 @@ async function main() {
       assert.equal(limited.sidebar, false);
     });
 
+    await page.goto(url + "/policy/moderation/reports?perms=public");
+    await page.waitForFunction(() => window.__moderationTabsReady);
+    await page.getByText("Log in to view reports").waitFor({ timeout: 5000 });
+    const guestSectionCount = await page.locator("[data-section]").count();
+    const guestText = await page.locator("body").innerText();
+    check("guest restricted moderation section shows a sign-in screen", () => {
+      assert.equal(new URL(page.url()).pathname, "/policy/moderation/reports");
+      assert.equal(guestSectionCount, 0);
+      assert.ok(guestText.includes("The moderation reports queue is only available to signed-in moderators."));
+    });
+
+    await page.goto(url + "/policy/moderation/reports?perms=loggedin");
+    await page.waitForFunction(() => window.__moderationTabsReady);
+    await page.getByText("Moderator access required").waitFor({ timeout: 5000 });
+    const memberSectionCount = await page.locator("[data-section]").count();
+    const memberText = await page.locator("body").innerText();
+    check("signed-in member without permission sees an access screen", () => {
+      assert.equal(new URL(page.url()).pathname, "/policy/moderation/reports");
+      assert.equal(memberSectionCount, 0);
+      assert.ok(memberText.includes("You don't have permission to view the reports queue."));
+      assert.ok(memberText.toLowerCase().includes("open moderation log"));
+    });
+
     check("no page errors or external requests", () =>
       assert.deepEqual(errors, []),
     );

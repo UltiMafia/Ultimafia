@@ -38,6 +38,8 @@ const PostgameMeeting = require("./PostgameMeeting");
 const { KudosVote, isWinLossResult, pickBotVote } = require("./Kudos");
 const dbStats = require("../../db/stats");
 const { isTestBotPlayer } = require("./botPlayers");
+const { isArmored = () => false } = require("../../modules/plotArmor");
+const { getUnlinkedAccountIds } = require("../../modules/accountUnlink");
 const kicksReminder = require("./kicksReminder");
 const devControls = require("./devControls");
 const gameEventLog = require("../../modules/gameEventLog");
@@ -60,6 +62,12 @@ const skillRating = require("../../modules/skillRating");
 const TutorialController = require("./tutorial/TutorialController");
 const TUTORIAL_DISCONNECT_MS = 5 * 60 * 1000;
 const TUTORIAL_IDLE_MS = 30 * 60 * 1000;
+const RESTRICT_DIGEST_PATTERN = /^v1:[0-9a-f]{64}$/;
+
+function restrictDigestOf(evidence) {
+  const value = evidence && evidence.restrictDigest;
+  return typeof value === "string" && RESTRICT_DIGEST_PATTERN.test(value) ? value : null;
+}
 
 module.exports = class Game {
   constructor(options) {
@@ -87,7 +95,9 @@ module.exports = class Game {
     this.lobby = options.settings.lobby;
     this.lobbyName = options.settings.lobbyName;
     this.private = options.settings.private;
-    this.guests = options.settings.guests;
+    // Guests are allowed in every ranked and unranked game (not an option);
+    // competitive stays account-only.
+    this.guests = !options.settings.competitive;
     this.hasIntegrity = true;
     this.ranked = options.settings.ranked;
     this.competitive = options.settings.competitive;
@@ -387,7 +397,7 @@ module.exports = class Game {
     try {
       await models.User.updateOne(
         { id: this.hostId },
-        { $set: { tutorialCompleted: true } }
+        { $set: { tutorialCompleted: true, tutorialCompletedAt: Date.now() } }
       ).exec();
       await redis.cacheUserInfo(this.hostId, true);
     } catch (e) {
@@ -722,6 +732,299 @@ module.exports = class Game {
     return this.setup;
   }
 
+  // The account id behind a seat, preferring the authenticated connection's
+  // account over anonymous display identities.
+  seatAccountId(player) {
+    if (!player) return undefined;
+    return (
+      player.connectionAccountId ||
+      player.userId ||
+      (player.user && player.user.id) ||
+      accountIdOf(player)
+    );
+  }
+
+  // Add the database's previously recorded IPs and restrict fingerprints to a
+  // connection view. Current evidence can be changed between sessions, so the
+  // stored evidence is unioned with it rather than trusted alone.
+  evidenceView(entity, stored) {
+    if (!entity || !stored) return entity;
+    return {
+      connectionIp: entity.connectionIp,
+      ip: entity.ip,
+      connectionFingerprint: entity.connectionFingerprint,
+      fingerprint: entity.fingerprint,
+      connectionRestrictDigest: entity.connectionRestrictDigest,
+      restrictDigest: entity.restrictDigest,
+      user: entity.user,
+      storedEvidence: stored,
+    };
+  }
+
+  async loadStoredEvidence(ids) {
+    const unique = [
+      ...new Set(
+        (ids || []).filter((id) => typeof id === "string" && id.length > 0)
+      ),
+    ];
+    if (!unique.length || !models.User || typeof models.User.find !== "function") {
+      return new Map();
+    }
+    const docs = await models.User.find({ id: { $in: unique } })
+      .select("id ip fingerprints -_id")
+      .lean();
+    return new Map(
+      (docs || []).filter((doc) => doc && doc.id).map((doc) => [doc.id, doc])
+    );
+  }
+
+  evidenceSummary(entity) {
+    const summary = { ips: new Set(), devices: new Set() };
+    if (!entity) return summary;
+
+    const addIp = (value) => {
+      if (Array.isArray(value)) {
+        for (const item of value) addIp(item);
+        return;
+      }
+      if (typeof value === "string" && value.trim()) summary.ips.add(value.trim());
+    };
+    const addDevice = (platform, digest) => {
+      if (typeof platform !== "string" || !platform) return;
+      const valid = restrictDigestOf({ restrictDigest: digest });
+      if (valid) summary.devices.add(`${platform}\0${valid}`);
+    };
+
+    const currentUser = entity.user || null;
+    addIp(
+      entity.connectionIp ||
+        entity.ip ||
+        (currentUser && currentUser.ip)
+    );
+    const fp =
+      entity.connectionFingerprint ||
+      entity.fingerprint ||
+      (currentUser && currentUser.fingerprint);
+    const digest =
+      entity.connectionRestrictDigest ||
+      entity.restrictDigest ||
+      (currentUser && currentUser.restrictDigest) ||
+      (fp && fp.restrictDigest);
+    if (fp) addDevice(fp.platform, digest);
+
+    const stored = entity.storedEvidence;
+    if (stored) {
+      addIp(stored.ip);
+      if (Array.isArray(stored.fingerprints)) {
+        for (const record of stored.fingerprints) {
+          if (record) addDevice(record.platform, record.restrictDigest);
+        }
+      }
+    }
+    return summary;
+  }
+
+  // Whether two connections look like the same network or device. Device
+  // matching uses the approved restrict fingerprint tier (stable fields minus
+  // canvasDigest, plus language and timezone) via the server-derived digest,
+  // never the canvas-bearing stable hash; network matching uses the exact IP.
+  // Both the current connection and previously recorded evidence are included.
+  connectionsShareEvidence(a, b) {
+    if (!a || !b) return false;
+    const left = this.evidenceSummary(a);
+    const right = this.evidenceSummary(b);
+    for (const ip of left.ips) {
+      if (right.ips.has(ip)) return true;
+    }
+    for (const device of left.devices) {
+      if (right.devices.has(device)) return true;
+    }
+    return false;
+  }
+
+  // True when a seated human player shares this connection's network or
+  // device, using both current and previously recorded evidence. this.players
+  // is an ArrayHash (no .some), so go through filter. Plot-Armored dev/QA
+  // accounts are exempt so a local guest smoke test can sit at the same table
+  // as the tester's own account on one network.
+  async hasConflictingSeat(user) {
+    if (!user) return false;
+    const unlinkedIds = new Set(await getUnlinkedAccountIds(user.id));
+    const seated = this.players.filter(
+      (p) =>
+        p &&
+        !p.left &&
+        !p.isBot &&
+        !isArmored(p.userId || (p.user && p.user.id)) &&
+        !unlinkedIds.has(this.seatAccountId(p))
+    );
+    if (!seated.length) return false;
+    const stored = await this.loadStoredEvidence([
+      user.id,
+      ...seated.map((p) => this.seatAccountId(p)),
+    ]);
+    const userView = this.evidenceView(user, stored.get(user.id));
+    return seated.some((p) => {
+      const id = this.seatAccountId(p);
+      return this.connectionsShareEvidence(
+        this.evidenceView(p, stored.get(id)),
+        userView
+      );
+    });
+  }
+
+  // Real accounts outrank guests. When an account joins a lobby, any guest
+  // whose current or previously recorded IP/device matches the account loses
+  // its seat (moved to spectators); a guest may not take a seat beside a
+  // matching player. Account-vs-account matches are intentionally ignored:
+  // shared networks cause false positives and must not penalise real users.
+  async guestSeatPriority(user, isBot, excludePlayer) {
+    if (
+      this.started ||
+      this.starting ||
+      this.currentState != -1 ||
+      this.isTutorial() ||
+      isBot
+    ) {
+      return { allowed: true };
+    }
+    if (!user || !user.id) return { allowed: true };
+    const unlinkedIds = new Set(await getUnlinkedAccountIds(user.id));
+    const seated = this.players.filter(
+      (p) => p && !p.left && !p.isBot && p !== excludePlayer &&
+        !unlinkedIds.has(this.seatAccountId(p))
+    );
+    if (!user.guest) {
+      // Plot-Armored dev/QA accounts may join beside test guests on the same
+      // local network instead of displacing them.
+      if (isArmored(user.id)) return { allowed: true };
+      const guestSeats = seated.filter((player) => player.isGuestAccount);
+      if (!guestSeats.length) return { allowed: true };
+      const stored = await this.loadStoredEvidence([
+        user.id,
+        ...guestSeats.map((p) => this.seatAccountId(p)),
+      ]);
+      const userView = this.evidenceView(user, stored.get(user.id));
+      const matchingGuests = guestSeats.filter((player) => {
+        const id = this.seatAccountId(player);
+        return this.connectionsShareEvidence(
+          this.evidenceView(player, stored.get(id)),
+          userView
+        );
+      });
+      if (matchingGuests.length > 0) {
+        // Do not displace a guest for an account that cannot actually take a
+        // seat (leave penalty, ranked/competitive lock, etc.).
+        const refusal = await this.seatBlockReason(user);
+        if (refusal) {
+          return { allowed: false, cannotTakeSeat: true, reason: refusal };
+        }
+        for (const player of matchingGuests) {
+          await this.demoteGuestToSpectator(player);
+        }
+      }
+      return { allowed: true };
+    }
+    const candidates = seated.filter(
+      (player) =>
+        !isArmored(player.userId || (player.user && player.user.id))
+    );
+    if (!candidates.length) return { allowed: true };
+    const stored = await this.loadStoredEvidence([
+      user.id,
+      ...candidates.map((p) => this.seatAccountId(p)),
+    ]);
+    const userView = this.evidenceView(user, stored.get(user.id));
+    const conflict = candidates.find((player) => {
+      const id = this.seatAccountId(player);
+      return this.connectionsShareEvidence(
+        this.evidenceView(player, stored.get(id)),
+        userView
+      );
+    });
+    if (conflict) {
+      return {
+        allowed: false,
+        reason:
+          "You can't take a seat because someone in this game is on the same network or device.",
+      };
+    }
+    return { allowed: true };
+  }
+
+  async demoteGuestToSpectator(player) {
+    if (!player || player.left || this.players[player.id] !== player) return null;
+    const omniscient = await this.canSpectateOmnisciently(player.user);
+    const refusal = await this.spectatorJoinRefusal(player.user, omniscient);
+    if (refusal) {
+      const reason =
+        "You were removed from the game because a player on your network or device joined and you cannot spectate this game.";
+      await this.removePregamePlayer(player, reason);
+      return null;
+    }
+    const options = { deliberate: true };
+    if (omniscient) options.omniscient = true;
+    await this.movePlayerToSpectator(player, options);
+    const spectator =
+      (player.user && this.findSpectator(player.user)) ||
+      this.spectators.find(
+        (s) => s.connectionAccountId === player.connectionAccountId
+      );
+    if (spectator) {
+      spectator.sendAlert(
+        ":system: You were moved to spectators because a player on your network or device joined this game."
+      );
+    }
+    return spectator;
+  }
+
+  // Remove a displaced guest who cannot watch. Unlike playerLeave, keep the
+  // lobby alive when this was the only seat so the account that displaced them
+  // can take the seat (and be handed the host role by seatPlayer).
+  async removePregamePlayer(player, reason) {
+    if (!player || player.left || this.players[player.id] !== player) return false;
+    const user = player.user;
+    const userId = user && user.id;
+    const wasHost = userId && userId === this.hostId;
+    if (this.isReadyCheckActive || this.timers["pregameCountdown"]) {
+      this.cancelReadyCheck([player]);
+    }
+    this.pastPregamePlayers[player.id] = this.pastPlayerInfo(player);
+    if (this.pregame) this.pregame.leave(player);
+    this.dropChatMember(this.postgame, player);
+    this.broadcast("playerLeave", player.id);
+    delete this.players[player.id];
+    if (userId) this.playersGone[userId] = this.createPlayerGoneObj(player);
+    player.left = true;
+    player.leaveReason = reason;
+    player.stopTyping();
+    const socket = player.socket;
+    if (socket && socket.clearListeners) socket.clearListeners();
+    if (userId) {
+      pushNotifications.unregisterUser(userId);
+      try {
+        await redis.leaveGame(userId, this.id);
+      } catch (e) {
+        logger.error(e);
+      }
+    }
+    if (socket) {
+      try {
+        socket.send("left", reason ? { reason } : undefined);
+      } catch (e) {}
+      setTimeout(() => {
+        try {
+          socket.terminate();
+        } catch (e) {}
+      }, 100);
+    }
+    if (wasHost) {
+      if (this.players.length > 0) await this.reassignHost();
+      else this._hostSeatVacated = true;
+    }
+    return true;
+  }
+
   async userJoin(user, joinOptions) {
     const isBot = joinOptions === true || !!(joinOptions && joinOptions.isBot);
     const spectate = !this.isTutorial() && !!(
@@ -739,7 +1042,8 @@ module.exports = class Game {
       if (
         currentGame &&
         currentGame !== this.id &&
-        (await redis.gameExists(currentGame))
+        (await redis.gameExists(currentGame)) &&
+        !(spectate && (await redis.getGameState(currentGame)) === "Postgame")
       ) {
         user.send(
           "error",
@@ -794,10 +1098,35 @@ module.exports = class Game {
         return;
       }
 
-      // Reconnect to game if user is already in it
+      // Refresh pregame evidence under the same lock as seat insertion. A
+      // guest can be between its conflict check and the Redis seat write.
       if (player && !player.left) {
-        player = player.setUser(user);
+        if (!this.started && !this.starting && this.currentState == -1) {
+          await this.joinMutexLock();
+          try {
+            // A leave or displacement may have removed this seat while we
+            // waited. Fall through to the normal spectator/join handling.
+            if (player.left || this.players[player.id] !== player) {
+              player = null;
+            } else {
+              player = player.setUser(user);
+              if (!this.started && !this.starting && this.currentState == -1) {
+                const priority = await this.guestSeatPriority(user, false, player);
+                if (!priority.allowed && !priority.cannotTakeSeat) {
+                  await this.demoteGuestToSpectator(player);
+                  return;
+                }
+              }
+            }
+          } finally {
+            this.joinMutexUnlock();
+          }
+        } else {
+          player = player.setUser(user);
+        }
+      }
 
+      if (player && !player.left) {
         // If the original host is reconnecting and host status was reassigned, restore it
         if (
           user.id === this.originalHostId &&
@@ -918,8 +1247,25 @@ module.exports = class Game {
         this.currentState == -1 &&
         !this.banned[user.id]
       ) {
-        const seated = await this.seatPlayer(user, isBot);
+        // Direct initial seating must re-check guest eligibility and
+        // competitive rules even when a token reached the worker without the
+        // HTTP connect flow (other gates stay in seatBlockReason/takeSeat and
+        // the HTTP /connect route, which now issues game-bound tokens).
+        // Unit-test games (isTest) have no Redis identities to check.
+        if (!isBot && (user.guest || (this.competitive && !this.isTest))) {
+          const reason = await this.seatBlockReason(user);
+          if (reason) {
+            user.send("error", reason);
+            return;
+          }
+        }
+        const seatOutcome = {};
+        const seated = await this.seatPlayer(user, isBot, seatOutcome);
         if (seated) return;
+        if (seatOutcome.refusal) {
+          user.send("error", seatOutcome.refusal);
+          return;
+        }
 
         // seatPlayer also returns null when a racing join seated this account
         // first; adding them to spectators here lists the same account twice.
@@ -1029,6 +1375,21 @@ module.exports = class Game {
   async seatBlockReason(user) {
     if (this.banned[user.id]) return "You are banned from this game.";
 
+    if (user.id && user.guest && !this.isTutorial()) {
+      if (this.competitive) {
+        return "Competitive games require an account. Sign in to play.";
+      }
+      const guestDoc = await models.User.findOne({ id: user.id })
+        .select("guestGamesPlayed")
+        .lean();
+      if (
+        guestDoc &&
+        Number(guestDoc.guestGamesPlayed || 0) >= constants.guestGameLimit
+      ) {
+        return "You have played " + constants.guestGameLimit + " games as a guest. Create an account to keep playing.";
+      }
+    }
+
     if (user.id) {
       const leavePenalty = await models.LeavePenalty.findOne({
         userId: user.id,
@@ -1067,20 +1428,32 @@ module.exports = class Game {
     return null;
   }
 
+  // Callers that need the refusal reason pass an optional third argument
+  // (a plain outcome object); the two-argument signature stays compatible
+  // with callers and source-inspecting tests that expect it verbatim.
   async seatPlayer(user, isBot) {
+    const outcome = arguments[2] || {};
+    const { spectator, socket } = outcome;
+    const spectatorIsCurrent = () =>
+      this.spectators.includes(spectator) && spectator.socket === socket;
+    const pregameSeatOpen = () => !this.started && !this.starting && this.currentState == -1;
     await this.joinMutexLock();
 
     var player = null;
 
     try {
-      if (
-        this._tutorialClosing ||
-        this.currentState != -1 ||
-        this.players.length >= this.setup.total ||
-        this.banned[user.id]
-      ) {
-        return null;
+      if (this._tutorialClosing || this.currentState != -1) return null;
+
+      if (spectator) {
+        if (!pregameSeatOpen() || !spectatorIsCurrent()) return null;
+        const reason = await this.seatBlockReason(user);
+        if (reason) {
+          outcome.refusal = reason;
+          return null;
+        }
+        if (!pregameSeatOpen() || !spectatorIsCurrent()) return null;
       }
+      if (this.banned[user.id]) return null;
 
       // A competing packet can seat the same user while this one waited for the
       // lock; two Player objects for one account show up as a duplicate row and
@@ -1090,6 +1463,36 @@ module.exports = class Game {
       );
       if (alreadySeated.length) return null;
 
+      // Real accounts outrank matching guests even in a full pregame lobby:
+      // displace first, then check capacity. If the account cannot actually
+      // take the seat, guestSeatPriority refuses without displacing anyone.
+      if (!isBot && !user.guest) {
+        const priority = await this.guestSeatPriority(user, isBot);
+        if (!priority.allowed) {
+          outcome.refusal = priority.reason;
+          return null;
+        }
+      }
+
+      if (this.players.length >= this.setup.total) return null;
+
+      // Guest joins still refuse conflicts once a seat is open, and never
+      // bypass the capacity check above (a full lobby sends them to spectators).
+      if (!isBot && user.guest) {
+        const priority = await this.guestSeatPriority(user, isBot);
+        if (!priority.allowed) {
+          outcome.refusal = priority.reason;
+          return null;
+        }
+      }
+      // A guest may never hold a seat beside a connection from the same
+      // network or device (see guestSeatPriority).
+      if (user.guest && !isBot && (await this.hasConflictingSeat(user))) {
+        return null;
+      }
+
+      if (spectator && (!pregameSeatOpen() || !spectatorIsCurrent())) return null;
+
       const seatWrite = redis.joinGame(user.id, this.id, this.ranked, this.competitive);
       if (this.isTutorial()) this._tutorialSeatWrite = seatWrite;
       try {
@@ -1098,6 +1501,17 @@ module.exports = class Game {
         if (this.isTutorial()) this._tutorialSeatWrite = null;
       }
       if (this._tutorialClosing) return null;
+
+      if (spectator) {
+        // Keep the live watcher intact until we can commit the seat. Never
+        // clear a newer connection's listeners or seat a departed spectator.
+        if (!spectatorIsCurrent() || !pregameSeatOpen() || this.banned[user.id]) {
+          await redis.leaveGame(user.id, this.id);
+          return null;
+        }
+        this.removeSpectator(spectator);
+        if (socket && socket.clearListeners) socket.clearListeners();
+      }
 
       player = new this.Player(user, this, isBot);
       player.init();
@@ -1113,6 +1527,24 @@ module.exports = class Game {
       // A tutorial bot that shares the player's name is renamed before the
       // player is sent the player list.
       if (this.tutorial) this.tutorial.humanJoined(player);
+      // If the previous sole host was displaced to spectators/removed, pass
+      // hosting to a seated player now that the replacement seat exists.
+      if (this._hostSeatVacated) {
+        this._hostSeatVacated = false;
+        let hostSeated = false;
+        for (const seatedPlayer of this.players) {
+          if (
+            seatedPlayer &&
+            !seatedPlayer.left &&
+            seatedPlayer.user &&
+            seatedPlayer.user.id === this.hostId
+          ) {
+            hostSeated = true;
+            break;
+          }
+        }
+        if (!hostSeated) await this.reassignHost();
+      }
       // Seated now; becoming a spectator again is a new transition.
       if (user.id) this.spectatorHintUserIds.delete(user.id);
       if (isTestBotPlayer(player)) {
@@ -1262,6 +1694,7 @@ module.exports = class Game {
       id: player.id,
       userId: user.id,
       name: player.name,
+      guest: player.isBot ? undefined : user.guest ? true : undefined,
       avatar: user.avatar,
       emojis: user.emojis,
       textColor: user.textColor,
@@ -1303,6 +1736,18 @@ module.exports = class Game {
     const userId = player.user && player.user.id;
     const wasHost = userId && userId === this.hostId;
 
+    // Look up the spectator's view before the seat is touched. Everything from
+    // removing the seat to adding the spectator entry below must run without
+    // an await, or a reconnect landing in the gap finds neither role, takes a
+    // fresh seat, and the user ends up seated and spectating at once.
+    // Deliberate moves already waited for permission before the last-seat check.
+    const omniscient = options.deliberate
+      ? options.omniscient
+      : await this.canSpectateOmnisciently(user);
+
+    if (this.started || this.starting) return null;
+    if (this.players[player.id] !== player) return null;
+
     // A seat opening breaks a running ready check or start countdown, the
     // same as leaving does. Without this the game could start one short.
     if (this.isReadyCheckActive || this.timers["pregameCountdown"]) {
@@ -1326,15 +1771,16 @@ module.exports = class Game {
       }
     }
 
+    // The spectator entry goes in before any await so a reconnect finds it.
+    const spectator = this.addSpectator(user, omniscient);
+
     // Spectators must not hold a seat or count as in a game.
     if (userId) await redis.leaveGame(userId);
 
-    if (wasHost && this.players.length > 0) await this.reassignHost();
-
-    const spectator = this.addSpectator(
-      user,
-      await this.canSpectateOmnisciently(user)
-    );
+    if (wasHost) {
+      if (this.players.length > 0) await this.reassignHost();
+      else this._hostSeatVacated = true;
+    }
 
     if (options.alert) {
       this.sendAlert(options.alert, undefined, undefined, ["info"]);
@@ -1355,6 +1801,12 @@ module.exports = class Game {
     if (this.started || this.currentState != -1) return;
     // "/join" only reads well where spectating is a normal option.
     if (!this.spectating) return;
+
+    // A guest whose device/network is already seated must not be invited back
+    // to a seat.
+    if (spectator.user.guest && (await this.hasConflictingSeat(spectator.user))) {
+      return;
+    }
 
     const reason = await this.seatBlockReason(spectator.user);
     if (reason) return;
@@ -1396,45 +1848,11 @@ module.exports = class Game {
       return;
     }
 
-    const user = spectator.user;
-    const reason = await this.seatBlockReason(user);
-    if (reason) {
-      refuse(spectator, reason);
-      return;
-    }
-
-    await this.joinMutexLock();
-    const seatOpen =
-      this.currentState == -1 && this.players.length < this.setup.total;
-    this.joinMutexUnlock();
-
-    if (!seatOpen) {
-      refuse(spectator, "No open seats.");
-      return;
-    }
-
-    // A racing packet may already have moved this seat, in which case the
-    // socket now belongs to the seated Player: clearing it here strips the
-    // winner's listeners and they can no longer speak, ready up or spectate.
-    // Nothing awaits between this check and the removal below, so the winner
-    // cannot slip in between them.
-    if (this.spectators.indexOf(spectator) == -1) return;
-
-    this.removeSpectator(spectator);
-    if (spectator.socket && spectator.socket.clearListeners) {
-      spectator.socket.clearListeners();
-    }
-
-    const player = await this.seatPlayer(user, false);
+    const seatOutcome = { spectator, socket: spectator.socket };
+    const player = await this.seatPlayer(spectator.user, false, seatOutcome);
     if (!player) {
-      // A racing takeSeat may have seated them; re-adding the spectator entry
-      // is the other half of the duplicate (seated and spectating at once).
-      const seated = this.players.filter(
-        (p) => p && (p.userId || (p.user && p.user.id)) === user.id
-      );
-      if (!seated.length) {
-        const back = this.addSpectator(user, spectator.omniscient);
-        refuse(back, "No open seats.");
+      if (this.spectators.includes(spectator) && spectator.socket === seatOutcome.socket) {
+        refuse(spectator, seatOutcome.refusal || "No open seats.");
       }
       return;
     }
@@ -1462,11 +1880,6 @@ module.exports = class Game {
     const refusal = await this.spectatorJoinRefusal(player.user);
     if (refusal) return /[.!?]$/.test(refusal) ? refusal : `${refusal}.`;
 
-    // Moving the last seated player out would leave a lobby with no players.
-    if (this.players.length <= 1) {
-      return "You are the only player in this game, so you cannot move to spectators. Leave the game instead, or wait for another player to join.";
-    }
-
     return null;
   }
 
@@ -1484,12 +1897,19 @@ module.exports = class Game {
     if (!player || player.spectator) return null;
 
     let reason = await this.spectateFromSeatRefusal(player);
-    // The checks above wait on the database. The start may have begun, or
-    // the seat changed, in the meantime.
+    const omniscient =
+      !reason &&
+      (await this.canSpectateOmnisciently(options.user || player.user));
+
+    // Anyone may have left during the lookup. Do not await again before
+    // exchanging the seat for a spectator slot.
     if (!reason && (this.started || this.starting || this.currentState != -1))
       reason = "You can only move to spectators during pregame.";
-    else if (!reason && (!this.players[player.id] || player.left))
+    else if (!reason && (this.players[player.id] !== player || player.left))
       reason = "You are not seated in this game.";
+    else if (!reason && this.players.length <= 1)
+      reason =
+        "You are the only player in this game, so you cannot move to spectators. Leave the game instead, or wait for another player to join.";
     if (reason) {
       if (options.user) {
         player = player.setUser(options.user);
@@ -1511,6 +1931,7 @@ module.exports = class Game {
       user: options.user,
       alert: `${player.name} is now spectating.`,
       deliberate: true,
+      omniscient,
     });
   }
 
@@ -1898,6 +2319,7 @@ module.exports = class Game {
       id: player.id,
       userId: player.user.id,
       name: player.name,
+      guest: player.isBot ? undefined : player.user.guest ? true : undefined,
       avatar: player.user.avatar,
       emojis: player.user.emojis,
       textColor: player.user.textColor,
@@ -5075,6 +5497,9 @@ module.exports = class Game {
 
       this.finished = true;
       this.gameEndedAt = Date.now();
+      // Count the result now, before a guest can leave the postgame and take
+      // a new seat. Waiting for the postgame meeting to close was too late.
+      await this.recordGuestGamesPlayed();
       this.clearTimers();
       if (this.competitive && this.competitiveRound && !this.isTest) {
         const { season, number } = this.competitiveRound;
@@ -5095,11 +5520,12 @@ module.exports = class Game {
       let stateInfo = this.getStateInfo();
       stateInfo.winners = winnersInfo;
       gameEventLog.server(this, "end", winnersInfo);
+      await redis.setGameState(this.id, stateInfo.name).catch((e) => logger.error(e));
+      if (this._tutorialClosing) return;
       this.broadcastState(stateInfo);
       this.addStateToHistories(stateInfo.name);
       this.addStateExtraInfoToHistories(stateInfo.extraInfo);
       this.broadcast("winners", winnersInfo);
-      redis.setGameState(this.id, stateInfo.name);
       redis.setWinnersInfo(this.id, winnersInfo);
 
       this.events.emit("aboutToFinish");
@@ -5735,6 +6161,37 @@ module.exports = class Game {
    * ensurePostgameTimer recreation) share one run so ranked payouts / Game
    * saves / skill ratings cannot be applied multiple times.
    */
+  // Guest game limit bookkeeping. Clients refresh their user when they receive
+  // the `finished` event to decide whether the sign-up wall has been reached,
+  // so the finished-game count is persisted before that event is broadcast; the
+  // full postgame save in _doEndPostgame runs afterwards. If this early write
+  // fails, _doEndPostgame still increments the counter for that player.
+  async recordGuestGamesPlayed() {
+    if (this._guestGamesCountAttempted) return;
+    this._guestGamesCountAttempted = true;
+    if (this.isTest || this.isTutorial() || !this.countsForRankings()) return;
+    const userIds = new Set();
+    for (const player of this.players) {
+      if (player.isBot || !player.user || !player.user.guest) continue;
+      const userId = accountIdOf(player);
+      if (userId) userIds.add(userId);
+    }
+    const failedIds = new Set();
+    for (const userId of userIds) {
+      try {
+        await models.User.updateOne(
+          { id: userId, guest: true },
+          { $inc: { guestGamesPlayed: 1 } }
+        ).exec();
+      } catch (e) {
+        failedIds.add(userId);
+        logger.warn(`recordGuestGamesPlayed failed for ${userId}: ${e.message}`);
+      }
+    }
+    this._guestGamesFailedIds = failedIds;
+    this._guestGamesRecorded = failedIds.size === 0;
+  }
+
   async endPostgame() {
     if (this._tutorialClosing) return this._cancelPromise;
     if (this._postgameCleanupDone) return this._endPostgamePromise;
@@ -5747,6 +6204,7 @@ module.exports = class Game {
     if (this.isTutorial()) this.stopTutorialLifecycle();
     this.clearTimers();
     this.clearBotKudosTimers();
+    await this.recordGuestGamesPlayed();
     this.broadcast("finished");
 
     this._endPostgamePromise = this._doEndPostgame();
@@ -5983,6 +6441,18 @@ module.exports = class Game {
             kudos: kudosUserIds.includes(player.user.id) ? 1 : 0,
             points: pointsWon > 0 ? pointsWon : 0,
             pointsNegative: pointsWon < 0 ? -pointsWon : 0,
+            // Finished games a guest account has played (drives the sign-up
+            // wall at constants.guestGameLimit). Normally already counted in
+            // recordGuestGamesPlayed before `finished` was sent; this is the
+            // fallback when that early write failed.
+            guestGamesPlayed:
+              player.user.guest &&
+              !this.isTutorial() &&
+              countsForRankings &&
+              !this._guestGamesRecorded &&
+              (!this._guestGamesFailedIds || this._guestGamesFailedIds.has(player.user.id))
+                ? 1
+                : 0,
             ...statIncrements,
           };
 

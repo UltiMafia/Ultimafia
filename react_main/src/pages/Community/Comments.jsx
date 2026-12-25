@@ -10,7 +10,7 @@ import { UserContext } from "../../Contexts";
 import "css/forums.css";
 import "css/comments.css";
 import { Loading } from "../../components/Loading";
-import { Box, Button, IconButton, Paper, Stack, Tooltip, Typography } from "@mui/material";
+import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Paper, Stack, Tooltip, Typography } from "@mui/material";
 import { Comment } from "./Comment";
 
 export default function Comments(props) {
@@ -30,6 +30,7 @@ export default function Comments(props) {
   const [posting, setPosting] = useState(false);
   const [locked, setLocked] = useState(false);
   const [lockBusy, setLockBusy] = useState(false);
+  const [lockConfirmOpen, setLockConfirmOpen] = useState(false);
   const postingRef = useRef(false);
   const draftGeneration = useRef(0);
   const currentLocation = useRef(locationKey);
@@ -44,6 +45,7 @@ export default function Comments(props) {
     setComments([]);
     setLoaded(false);
     setLocked(false);
+    setLockConfirmOpen(false);
     setShowInput(false);
     draftGeneration.current++;
     imageRef.current = null;
@@ -196,6 +198,11 @@ export default function Comments(props) {
       });
   }
 
+  function handleConfirmLockToggle() {
+    setLockConfirmOpen(false);
+    onToggleLock();
+  }
+
   const commentRows = comments.map((comment) => (
     <Comment
       fullWidth={props?.fullWidth}
@@ -220,11 +227,13 @@ export default function Comments(props) {
     : location === "lobby" || String(location || "").startsWith("lobby-");
   const canLock =
     isLobbyWall && user.loggedIn && user.perms && user.perms.lockLobbyWall;
+  const guestPostBlocked = Boolean(user.guest && props.guestCannotPost);
   const canPost =
     Boolean(postLocation) &&
     user.loggedIn &&
     user.perms.postReply &&
-    !locked;
+    !locked &&
+    !guestPostBlocked;
 
   const topBar = (
     <Paper sx={{ p: 1 }}>
@@ -245,6 +254,10 @@ export default function Comments(props) {
             >
               Post Comment
             </Button>
+          ) : guestPostBlocked ? (
+            <Typography variant="caption" color="text.secondary">
+              Create an account to post here.
+            </Typography>
           ) : (
             !canLock && <Box />
           )}
@@ -254,8 +267,8 @@ export default function Comments(props) {
                 <IconButton
                   size="small"
                   aria-label={locked ? "Unlock lobby wall" : "Lock lobby wall"}
-                  onClick={onToggleLock}
-                  disabled={lockBusy}
+                  onClick={() => setLockConfirmOpen(true)}
+                  disabled={lockBusy || lockConfirmOpen}
                   color={locked ? "error" : "inherit"}
                   sx={{ width: 32, height: 32 }}
                 >
@@ -356,6 +369,36 @@ export default function Comments(props) {
         {commentRows}
         {bottomBar}
       </Stack>
+      <Dialog
+        open={lockConfirmOpen}
+        onClose={() => setLockConfirmOpen(false)}
+        maxWidth="xs"
+        fullWidth
+        aria-labelledby="lock-wall-dialog-title"
+      >
+        <DialogTitle id="lock-wall-dialog-title">
+          {locked ? "Unlock lobby wall?" : "Lock lobby wall?"}
+        </DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="textSecondary">
+            {locked
+              ? "Comments will be allowed on the lobby wall again."
+              : "No one will be able to post comments on the lobby wall until it is unlocked."}
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ px: 2, pb: 2 }}>
+          <Button onClick={() => setLockConfirmOpen(false)}>
+            Cancel
+          </Button>
+          <Button
+            onClick={handleConfirmLockToggle}
+            variant="contained"
+            disabled={lockBusy}
+          >
+            {locked ? "Unlock" : "Lock"}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Stack>
   );
 }

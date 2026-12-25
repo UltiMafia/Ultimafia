@@ -1,78 +1,117 @@
 import React, { useContext, useEffect, useRef, useState } from "react";
-import { useLocation, Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { useViewNavigate as useNavigate } from "hooks/useViewActivity";
-import { SiteInfoContext } from "../../../Contexts";
 import { useFieldArray, useForm } from "react-hook-form";
 import axios from "axios";
+import {
+  Alert,
+  Box,
+  Button,
+  Divider,
+  IconButton,
+  Paper,
+  Stack,
+  TextField,
+  Tooltip,
+  Typography,
+} from "@mui/material";
+
+import { SiteInfoContext } from "../../../Contexts";
 import { useErrorAlert } from "../../../components/Alerts";
+import { Loading } from "components/Loading";
+import UiIcon from "components/ui/UiIcon";
+import DeckCoverUpload from "components/DeckCoverUpload";
 import "css/deck.css";
-import "css/form.css";
 
 export default function CreateDecks() {
   const location = useLocation();
   const navigate = useNavigate();
   const params = new URLSearchParams(location.search);
+  const editId = params.get("edit");
   const siteInfo = useContext(SiteInfoContext);
   const errorAlert = useErrorAlert();
 
-  const {
-    register,
-    formState: { errors },
-    handleSubmit,
-    watch,
-    setValue,
-    getValues,
-    control,
-  } = useForm({
-    defaultValues: {
-      defProfile: [
-        {
-          name: "test",
-          avatar: "",
-          color: "",
-          /*deathMessage: "",*/ id: "",
-          deck: "",
-          preview: "",
-          image: "",
-        },
-      ],
-    },
+  const { register, handleSubmit, setValue, control } = useForm({
+    defaultValues: { cards: [] },
   });
-  const { fields, append, remove } = useFieldArray({
-    name: "cards",
-    control,
-  });
+  const { fields, append, remove } = useFieldArray({ name: "cards", control });
 
   const [deckName, setDeckName] = useState("");
   const [editing, setEditing] = useState(false);
+  const [loaded, setLoaded] = useState(!editId);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [selectedFiles, setSelectedFiles] = useState([]);
   const [slots, setSlots] = useState({ owned: 0, purchased: 0 });
   const [coverPhoto, setCoverPhoto] = useState("");
   const [coverFile, setCoverFile] = useState(null);
   const [coverPreview, setCoverPreview] = useState("");
-  const coverInputRef = useRef(null);
 
-  const setFile = (index) => (e) => {
-    let newArr = [...selectedFiles]; // copying the old datas array
-    newArr[index] = e.target.files; // replace e.target.value with whatever you want to change it to
-    setSelectedFiles(newArr);
-  };
+  useEffect(() => () => {
+    if (coverPreview) URL.revokeObjectURL(coverPreview);
+  }, [coverPreview]);
 
-  if (params.get("edit") && !editing) {
-    setEditing(true);
-    axios
-      .get(`/api/deck/${params.get("edit")}`)
-      .then((res) => {
-        let deck = res.data;
-        setDeckName(deck.name);
-        setCoverPhoto(deck.coverPhoto || "");
-        getDeckProfiles(deck.profiles, deck.id);
-      })
-      .catch(errorAlert);
+  function setFile(index) {
+    return (event) => {
+      const next = selectedFiles.slice();
+      next[index] = event.target.files;
+      setSelectedFiles(next);
+    };
   }
 
-  function onCoverSelect(e) {
-    const file = e.target.files && e.target.files[0];
+  useEffect(() => {
+    if (!editId) {
+      setEditing(false);
+      setLoadFailed(false);
+      setLoaded(true);
+      return;
+    }
+    let active = true;
+    setEditing(true);
+    setLoaded(false);
+    setLoadFailed(false);
+    axios
+      .get(`/api/deck/${encodeURIComponent(editId)}`)
+      .then((res) => {
+        if (!active) return;
+        const deck = res.data;
+        setDeckName(deck.name || "");
+        setCoverPhoto(deck.coverPhoto || "");
+        const profiles = (deck.profiles || []).map((profile) => ({
+          ...profile,
+          image: profile.avatar,
+          deckId: deck.id,
+        }));
+        setValue("cards", profiles, {
+          shouldValidate: true,
+          shouldDirty: true,
+        });
+        setLoaded(true);
+      })
+      .catch((error) => {
+        if (!active) return;
+        setLoadFailed(true);
+        setLoaded(true);
+        errorAlert(error);
+      });
+    return () => {
+      active = false;
+    };
+  }, [editId]);
+
+  useEffect(() => {
+    document.title = "Create Anonymous Deck | UltiMafia";
+  }, []);
+
+  useEffect(() => {
+    axios
+      .get("/api/deck/slots/info")
+      .then((res) => setSlots(res.data))
+      .catch(() => {});
+  }, []);
+
+  function onCoverSelect(event) {
+    const file = event.target.files && event.target.files[0];
     if (!file) return;
     setCoverFile(file);
     setCoverPreview(URL.createObjectURL(file));
@@ -81,12 +120,12 @@ export default function CreateDecks() {
   function onCoverRemove() {
     setCoverFile(null);
     setCoverPreview("");
-    if (!editing || !params.get("edit")) {
+    if (!editing || !editId) {
       setCoverPhoto("");
       return;
     }
     const formData = new FormData();
-    formData.append("deckId", params.get("edit"));
+    formData.append("deckId", editId);
     axios
       .post("/api/deck/coverPhoto", formData, {
         headers: { "Content-Type": "multipart/form-data" },
@@ -113,358 +152,371 @@ export default function CreateDecks() {
         siteInfo.clearCache();
       })
       .catch((e) => {
-        if (e.response == null || e.response.status == 413)
-          errorAlert("Cover photo too large, must be less than 2 MB.");
-        else errorAlert(e);
+        if (e.response == null || e.response.status === 413)
+          throw new Error(
+            "Deck saved, but the cover photo could not be uploaded. It must be less than 2 MB."
+          );
+        throw e;
       });
   }
 
   function removeProfile(index) {
     remove(index);
-    let newArr = [...selectedFiles];
-    newArr.splice(index, 1);
-    setSelectedFiles(newArr);
+    const next = selectedFiles.slice();
+    next.splice(index, 1);
+    setSelectedFiles(next);
   }
 
-  function getDeckProfiles(profiles, deckId) {
+  function onFileUpload(profiles) {
+    if (!profiles.length) return Promise.resolve();
+    const formData = {};
     for (let i = 0; i < profiles.length; i++) {
-      profiles[i].image = profiles[i].avatar;
-      profiles[i].deckId = deckId;
+      formData[`${i}`] = {
+        name: profiles[i].name,
+        color: profiles[i].color,
+        deckId: profiles[i].deckId,
+        avatar: profiles[i].image ? profiles[i].image[0] : null,
+        id: profiles[i].id,
+      };
     }
-    setValue("cards", profiles, {
-      shouldValidate: true,
-      shouldDirty: true,
-    });
+    return axios
+      .post(`/api/deck/profiles/create`, formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+      })
+      .then(() => siteInfo.clearCache())
+      .catch((e) => {
+        if (e.response == null || e.response.status === 413)
+          throw new Error("File too large, must be less than 1 MB.");
+        throw e;
+      });
   }
 
-  function onCreateDeck(editing, data) {
-    let profiles = data.cards;
+  function onCreateDeck(isEditing, data) {
+    if (submitting) return;
+    if (!deckName.trim()) {
+      errorAlert("Deck name is required.");
+      return;
+    }
+    setSubmitting(true);
     axios
       .post("/api/deck/create", {
         name: deckName,
-        profiles: profiles,
-        editing: editing,
-        id: params.get("edit"),
+        profiles: data.cards,
+        editing: isEditing,
+        id: editId,
       })
-      .then((res) => {
-        siteInfo.showAlert(
-          `${editing ? "Edited" : "Created"} deck '${deckName}'`,
-          "success"
-        );
-        if (editing) {
-          let profiles = data.cards;
-          for (let i = 0; i < fields.length; i++) {
-            if (selectedFiles[i]) {
-              profiles[i].image = selectedFiles[i];
-            }
-          }
-          onFileUpload(profiles);
-          uploadCoverPhoto(params.get("edit"));
+      .then(async (res) => {
+        if (isEditing) {
+          const profiles = data.cards.map((profile, i) => ({
+            ...profile,
+            deckId: editId,
+            image: selectedFiles[i] || null,
+          }));
+          await onFileUpload(profiles);
+          await uploadCoverPhoto(editId);
         } else {
-          navigate({ search: `?edit=${res.data.id}` });
-          setEditing(true);
-          uploadCoverPhoto(res.data.id);
+          navigate({ search: `?edit=${res.data.id}` }, { replace: true });
+          await uploadCoverPhoto(res.data.id);
           axios
             .get("/api/deck/slots/info")
             .then((res) => setSlots(res.data))
             .catch(() => {});
         }
+        siteInfo.showAlert(
+          `${isEditing ? "Edited" : "Created"} deck '${deckName}'`,
+          "success"
+        );
       })
-      .catch(errorAlert);
+      .catch(errorAlert)
+      .finally(() => setSubmitting(false));
   }
-
-  function onFileUpload(profiles) {
-    if (profiles.length) {
-      let formData = {};
-      for (let i = 0; i < profiles.length; i++) {
-        formData[`${i}`] = {
-          name: profiles[i].name,
-          color: profiles[i].color,
-          // deathMessage: profiles[i].deathMessage,
-          deckId: profiles[i].deckId,
-          avatar: profiles[i].image ? profiles[i].image[0] : null,
-          id: profiles[i].id,
-        };
-      }
-
-      axios
-        .post(`/api/deck/profiles/create`, formData, {
-          headers: {
-            "Content-Type": "multipart/form-data",
-          },
-        })
-        .then((res) => {
-          siteInfo.clearCache();
-        })
-        .catch((e) => {
-          if (e.response == null || e.response.status == 413)
-            errorAlert("File too large, must be less than 1 MB.");
-          else errorAlert(e);
-        });
-    }
-  }
-
-  useEffect(() => {
-    document.title = "Create Anonymous Deck | UltiMafia";
-  }, []);
-
-  useEffect(() => {
-    axios
-      .get("/api/deck/slots/info")
-      .then((res) => setSlots(res.data))
-      .catch(() => {});
-  }, []);
 
   const atLimit = slots.owned >= slots.purchased;
 
+  if (!loaded) {
+    return (
+      <Box sx={{ maxWidth: 960, mx: "auto" }}>
+        <Loading small />
+      </Box>
+    );
+  }
+
   return (
-    <div className="deck">
-      <div className="main-section">
-        <div className="span-panel deck-editor">
-          <form
-            onSubmit={handleSubmit((data) => {
-              onCreateDeck(editing, data);
-            })}
-          >
-            <div className="deck-cover-section">
-              <span className="deck-field-label">Cover Photo</span>
-              <div
-                className={`deck-cover-upload ${
-                  coverPreview || coverPhoto ? "" : "empty"
-                }`}
-                onClick={() =>
-                  coverInputRef.current && coverInputRef.current.click()
-                }
-                style={
-                  coverPreview
-                    ? { backgroundImage: `url(${coverPreview})` }
-                    : coverPhoto
-                    ? {
-                        backgroundImage: `url(/uploads${coverPhoto}?t=${siteInfo.cacheVal})`,
-                      }
-                    : undefined
-                }
+    <Box sx={{ maxWidth: 960, mx: "auto" }}>
+      <Paper sx={{ p: { xs: 2, sm: 3 } }}>
+        <Stack spacing={2.5}>
+          <Box>
+            <Typography variant="h2" gutterBottom>
+              {editing ? "Edit character deck" : "Create character deck"}
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              Give the deck a name and cover. After creating it, you can
+              customize its character cards.
+            </Typography>
+          </Box>
+
+          {loadFailed && (
+            <Alert severity="error">Could not load this deck.</Alert>
+          )}
+
+          <form onSubmit={handleSubmit((data) => onCreateDeck(editing, data))}>
+            <Stack
+              spacing={3}
+              divider={<Divider flexItem />}
+              sx={{ "& > :last-child": { pb: 0 } }}
+            >
+              <DeckCoverUpload
+                coverPhoto={coverPhoto}
+                preview={coverPreview}
+                cacheVal={siteInfo.cacheVal}
+                onSelect={onCoverSelect}
+                onRemove={onCoverRemove}
+              />
+
+              <Box
+                sx={{
+                  display: "grid",
+                  gridTemplateColumns: { xs: "minmax(0, 1fr)", md: "minmax(0, 1fr) auto" },
+                  gap: 2,
+                  alignItems: "end",
+                }}
               >
-                {!coverPreview && !coverPhoto && (
-                  <div className="deck-cover-placeholder">
-                    <i className="far fa-image" />
-                    <span>Click to upload</span>
-                  </div>
-                )}
-                <input
-                  ref={coverInputRef}
-                  className="hidden-upload"
-                  type="file"
-                  accept="image/*"
-                  onChange={onCoverSelect}
-                />
-              </div>
-              {(coverPreview || coverPhoto) && (
-                <a
-                  className="btn deck-cover-remove"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onCoverRemove();
-                  }}
-                >
-                  Remove cover
-                </a>
-              )}
-            </div>
-            <div className="deck-top-bar">
-              <div className="deck-name-section">
-                <label className="deck-field-label" htmlFor="deck-name-input">
-                  Deck Name
-                </label>
-                <input
+                <TextField
                   id="deck-name-input"
-                  className="deck-input deck-name-input"
-                  type="text"
+                  label="Deck name"
                   value={deckName}
-                  onChange={(e) => setDeckName(e.target.value)}
+                  onChange={(event) => setDeckName(event.target.value)}
                   placeholder="Enter deck name"
-                  maxLength={25}
+                  inputProps={{ maxLength: 25 }}
+                  helperText={`${deckName.length}/25 characters`}
                 />
-              </div>
-              {!params.get("edit") && (
-                <div className="deck-slots-info">
-                  <div className="deck-slots-label">
-                    Decks created:{" "}
-                    <span className="deck-slots-count">
-                      {slots.owned}/{slots.purchased}
-                    </span>
-                  </div>
-                  {atLimit && (
-                    <Link
-                      className="btn deck-buy-btn"
-                      to="/user/shop?buy=anonymousDeck"
-                    >
-                      Buy More Decks
-                    </Link>
-                  )}
-                </div>
-              )}
-            </div>
-            {editing && fields.length > 0 && (
-              <div className="deck-grid">
-                <div className="deck-grid-header">
-                  <span>Card</span>
-                  <span>Image</span>
-                  <span>Name</span>
-                  <span>Color</span>
-                  <span className="deck-grid-header-delete">Delete</span>
-                </div>
-                {fields.map((profile, index) => {
-                  return (
-                    <section key={profile.id} className="deck-grid-row">
-                      <div className="deck-row-index">#{index + 1}</div>
-                      <ImageUpload
-                        indx={index}
-                        reg={register}
-                        setFile={setFile}
-                        watch={watch}
-                        getValues={getValues}
-                        selectedFile={selectedFiles[index]}
-                      />
-                      <input
-                        className="deck-input"
-                        placeholder="Name"
-                        maxLength={20}
-                        {...register(`cards.${index}.name`)}
-                        defaultValue={profile.name}
-                      />
-                      <input
-                        className="color-input"
-                        type="color"
-                        {...register(`cards.${index}.color`)}
-                        defaultValue={profile.color}
-                      />
-                      <a
-                        className="btn deck-delete-btn"
-                        onClick={() => removeProfile(index)}
-                        title="Delete card"
+                {!editId && (
+                  <Stack
+                    spacing={1}
+                    sx={{
+                      alignItems: { xs: "flex-start", md: "flex-end" },
+                    }}
+                  >
+                    <Typography variant="body2" color="text.secondary">
+                      Decks created: {slots.owned}/{slots.purchased}
+                    </Typography>
+                    {atLimit && (
+                      <Button
+                        component={Link}
+                        to="/user/shop?buy=anonymousDeck"
+                        variant="outlined"
+                        size="small"
                       >
-                        <i className="fas fa-trash-alt"></i>
-                      </a>
-                    </section>
-                  );
-                })}
-              </div>
-            )}
-            <div className="deck-actions">
-              <button
-                type="submit"
-                className="btn btn-success deck-submit-btn"
-                title="Save deck"
-              >
-                <i className="fas fa-check-circle fa-lg"></i>
-              </button>
-              {editing && fields.length < 50 && (
-                <a
-                  className="btn deck-add-btn"
-                  onClick={() =>
-                    append({ name: `Profile ${fields.length + 1}` })
-                  }
-                  title="Add card"
-                >
-                  <i className="fas fa-plus"></i>
-                </a>
+                        Buy more decks
+                      </Button>
+                    )}
+                  </Stack>
+                )}
+              </Box>
+
+              {editing && (
+                <Stack spacing={1.5}>
+                  <Box>
+                    <Typography variant="overline" color="text.secondary">
+                      Character cards
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary">
+                      Set each card&apos;s image, name and color.
+                    </Typography>
+                  </Box>
+
+                  <Stack divider={<Divider flexItem />}>
+                    {fields.map((profile, index) => {
+                      const nameField = register(`cards.${index}.name`);
+                      return (
+                        <Box
+                          key={profile.id || profile.key}
+                          data-profile-index={index}
+                          sx={{
+                            display: "grid",
+                            gridTemplateColumns: {
+                              xs: "minmax(0, 1fr) auto",
+                              sm: "32px 64px minmax(0, 1fr) 56px auto",
+                            },
+                            gap: { xs: 1.5, sm: 2 },
+                            alignItems: "center",
+                            py: 1.5,
+                          }}
+                        >
+                          <Typography
+                            variant="body2"
+                            color="text.secondary"
+                            sx={{
+                              gridColumn: { xs: "1 / 2", sm: "auto" },
+                              fontWeight: 600,
+                            }}
+                          >
+                            #{index + 1}
+                          </Typography>
+                          <ImageUpload
+                            indx={index}
+                            selectedFile={selectedFiles[index]}
+                            onSelectFile={setFile(index)}
+                            existingAvatar={profile.avatar}
+                            cacheVal={siteInfo.cacheVal}
+                          />
+                          <TextField
+                            size="small"
+                            inputRef={nameField.ref}
+                            name={nameField.name}
+                            onChange={nameField.onChange}
+                            onBlur={nameField.onBlur}
+                            defaultValue={profile.name}
+                            placeholder="Name"
+                            inputProps={{
+                              maxLength: 20,
+                              "aria-label": `Card ${index + 1} name`,
+                            }}
+                            sx={{
+                              gridColumn: { xs: "1 / -1", sm: "auto" },
+                              gridRow: { xs: 2, sm: "auto" },
+                            }}
+                          />
+                          <Box
+                            component="input"
+                            type="color"
+                            aria-label={`Card ${index + 1} color`}
+                            {...register(`cards.${index}.color`)}
+                            defaultValue={profile.color || "#ffffff"}
+                            sx={{
+                              width: 52,
+                              height: 40,
+                              p: 0.5,
+                              border: 1,
+                              borderColor: "divider",
+                              borderRadius: 1,
+                              bgcolor: "background.paper",
+                              cursor: "pointer",
+                            }}
+                          />
+                          <Tooltip title="Remove card">
+                            <IconButton
+                              type="button"
+                              size="small"
+                              color="error"
+                              aria-label={`Remove card ${index + 1}`}
+                              onClick={() => removeProfile(index)}
+                              sx={{ justifySelf: { xs: "end", sm: "center" } }}
+                            >
+                              <UiIcon name="trash" size={18} />
+                            </IconButton>
+                          </Tooltip>
+                        </Box>
+                      );
+                    })}
+                  </Stack>
+
+                  {fields.length < 50 && (
+                    <Button
+                      type="button"
+                      variant="outlined"
+                      startIcon={<UiIcon name="plus" size={18} />}
+                      onClick={() =>
+                        append({
+                          name: `Profile ${fields.length + 1}`,
+                          color: "#ffffff",
+                        })
+                      }
+                      sx={{ alignSelf: "flex-start" }}
+                    >
+                      Add card
+                    </Button>
+                  )}
+                </Stack>
               )}
-            </div>
+
+              <Stack direction="row" spacing={1.5} sx={{ flexWrap: "wrap" }}>
+                <Button
+                  type="submit"
+                  variant="contained"
+                  disabled={submitting || !loaded}
+                >
+                  {submitting
+                    ? "Saving..."
+                    : editing
+                    ? "Save changes"
+                    : "Create deck"}
+                </Button>
+                <Button component={Link} to="/play/decks" variant="text">
+                  Cancel
+                </Button>
+              </Stack>
+            </Stack>
           </form>
-        </div>
-      </div>
-    </div>
+        </Stack>
+      </Paper>
+    </Box>
   );
 }
 
-export const ImageUpload = (props) => {
-  const [selectedFile, setSelectedFile] = useState();
-  const [preview, setPreview] = useState();
-  const inputRef = useRef();
-  const setFile = props.setFile;
-  const siteInfo = useContext(SiteInfoContext);
+export function ImageUpload({
+  indx,
+  selectedFile,
+  onSelectFile,
+  existingAvatar,
+  cacheVal,
+}) {
+  const [preview, setPreview] = useState(null);
+  const inputRef = useRef(null);
 
   useEffect(() => {
-    let objectUrl = null;
-    if (!selectedFile) {
-      if (props.selectedFile == null) {
-        setPreview(undefined);
-        return;
-      } else {
-        setSelectedFile(props.selectedFile[0]);
-        objectUrl = URL.createObjectURL(props.selectedFile[0]);
-      }
-    } else {
-      objectUrl = URL.createObjectURL(selectedFile);
-    }
-
-    setPreview(objectUrl);
-
-    return () => URL.revokeObjectURL(objectUrl);
-  }, [selectedFile]);
-
-  const onSelectFile = (e) => {
-    if (!e.target.files || e.target.files.length === 0) {
-      setSelectedFile(undefined);
+    const file = selectedFile && selectedFile[0];
+    if (!file) {
+      setPreview(null);
       return;
     }
+    const url = URL.createObjectURL(file);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [selectedFile]);
 
-    setSelectedFile(e.target.files[0]);
-    setFile(props.indx)(e);
-  };
-
-  function onClick() {
-    inputRef.current.click();
-  }
-
-  let style;
-
-  if (selectedFile) {
-    style = {
-      backgroundImage: `url(${preview})`,
-    };
-  } else {
-    style = {
-      backgroundImage: `url(/uploads${props.getValues(
-        `cards.${props.indx}.avatar`
-      )}?t=${siteInfo.cacheVal})`,
-    };
-  }
+  const background = preview
+    ? preview
+    : existingAvatar
+    ? `/uploads${existingAvatar}?t=${cacheVal}`
+    : null;
 
   return (
-    <div className="upload">
-      <div className="avatar" style={style} onClick={onClick}>
-        <div className="edit">
-          <i className="far fa-file-image" />
-          <input
-            id={`preview-${props.indx}`}
-            {...props.reg(`cards.${props.indx}.image`)}
-            className="hidden-upload"
-            type="file"
-            ref={inputRef}
-            onChange={onSelectFile}
-          />
-          {selectedFile && false && (
-            <img
-              className="card-preview"
-              {...props.reg(`cards.${props.indx}`.preview)}
-              src={preview}
-            />
-          )}
-          {!selectedFile && false && (
-            <img
-              className="card-preview"
-              {...props.reg(`cards.${props.indx}`.preview)}
-              style={{
-                backgroundImage: `url(/uploads${props.getValues(
-                  `cards.${props.indx}.avatar`
-                )}?t=${siteInfo.cacheVal})`,
-              }}
-            />
-          )}
-        </div>
-      </div>
-    </div>
+    <Box>
+      <Box
+        component="button"
+        type="button"
+        aria-label={`Choose image for card ${indx + 1}`}
+        onClick={() => inputRef.current?.click()}
+        sx={{
+          width: 64,
+          height: 64,
+          p: 0,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          borderRadius: "50%",
+          border: 1,
+          borderColor: "divider",
+          bgcolor: "action.hover",
+          color: "text.secondary",
+          backgroundImage: background ? `url("${background}")` : undefined,
+          backgroundSize: "cover",
+          backgroundPosition: "center",
+          cursor: "pointer",
+          overflow: "hidden",
+          "&:hover": { borderColor: "primary.main" },
+        }}
+      >
+        {!background && <UiIcon name="image" size={24} />}
+      </Box>
+      <input
+        ref={inputRef}
+        className="hidden-upload"
+        type="file"
+        accept="image/*"
+        onChange={onSelectFile}
+      />
+    </Box>
   );
-};
+}

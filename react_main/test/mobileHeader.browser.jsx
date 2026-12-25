@@ -5,7 +5,9 @@ import React from "react";
 import ReactDOM from "react-dom";
 import { BrowserRouter } from "react-router-dom";
 import { CssBaseline, ThemeProvider } from "@mui/material";
-import { Header } from "../src/Main";
+import { AppShell, Header } from "../src/Main";
+import { MobileNav } from "../src/components/MobileNav";
+import { useIsPhoneDevice } from "../src/hooks/useIsPhoneDevice";
 import { getSiteTheme } from "../src/constants/themes";
 import { SiteInfoContext, UserContext } from "../src/Contexts";
 import "../src/css/main.css";
@@ -28,18 +30,17 @@ const user = {
 const siteInfo = { cacheVal: 1, showAlert() {} };
 
 function Fixture() {
-  const [collapsed, setCollapsed] = React.useState(false);
-  React.useLayoutEffect(() => {
-    document.documentElement.style.setProperty("--sidebar-width", collapsed ? "64px" : "240px");
-  }, [collapsed]);
+  const isPhone = useIsPhoneDevice();
   return (
     <ThemeProvider theme={theme} noSsr defaultMode="dark">
       <CssBaseline />
       <UserContext.Provider value={user}>
         <SiteInfoContext.Provider value={siteInfo}>
           <BrowserRouter>
-            <Header collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)}
-              setShowAnnouncementTemporarily={() => {}} />
+            <AppShell isPhoneDevice={isPhone}>
+              <Header setShowAnnouncementTemporarily={() => {}} />
+              {isPhone && <MobileNav />}
+            </AppShell>
           </BrowserRouter>
         </SiteInfoContext.Provider>
       </UserContext.Provider>

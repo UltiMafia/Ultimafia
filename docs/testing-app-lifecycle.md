@@ -71,8 +71,10 @@ Browser cases exercise actual React 17/React Router/MUI components:
   and no redirect on server-driven leave while browsing another page;
 - game-entry spectator/bot intent retained through lazy mounting, authentication,
   guest joins and reconnects while browsing, with only server-confirmed seat
-  changes replacing the spectator reconnect mode; explicit lobby Spectate
-  actions use document navigation so a retained seated session is not reused;
+  changes replacing the spectator reconnect mode; explicit lobby Spectate and
+  Join actions request a role change over the retained socket;
+- Bounce keyboard controls, focus and visibility, including a hidden site
+  dialog, mobile Arena/Chat navigation, spectator mode and returning to play;
 - full public lobbies hide Join but retain Spectate, without exposing private,
   broken or spectating-disabled games or bypassing the logged-in requirement;
 - conditional/imperative site redirects not hijacking a game while inactive;
@@ -100,9 +102,9 @@ frame updates, CSS, MUI transition and assertions are real. This is not a phone
 FPS benchmark or proof of physical touch capture. Native mouse drag was also
 smoke-tested against the real local application.
 
-The explicit Spectate regression observes document navigation and prevents the
-actual reload so the fixture can finish. It verifies the client action, not a
-live server's membership transition; the game-engine tests cover that path.
+The explicit Spectate regression checks the client's membership packets and
+socket identity across controlled server acknowledgements. Game-engine tests
+cover the server's membership transition.
 
 ## Retained-view rules
 
@@ -119,9 +121,9 @@ Session-owner and ready-check navigation remains intentionally app-global.
 Game/chat sockets and game state updates intentionally continue while browsing.
 The hosted session owns its original game-entry query, not the current site's
 URL. Server-confirmed membership changes update its spectator reconnect mode.
-An explicit Spectate action uses a document navigation (like the in-game
-Spectate button) to ask the server to change membership; ordinary navigation back
-to the game retains the existing session and never implicitly takes a seat.
+An explicit Spectate or Join action carries the requested role in router state.
+For an existing session, Game applies each request once over its socket. Ordinary
+navigation back retains the session and never implicitly takes a seat.
 Changing account identity discards the previous game's client session; it does
 not send another account's leave command or promise that the server seat has
 already been removed. A same-account refresh preserves the session.

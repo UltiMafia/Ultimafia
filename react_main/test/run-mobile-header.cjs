@@ -15,6 +15,10 @@ const path = require("node:path");
 async function main() {
   assert.ok(process.env.PLAYWRIGHT_MODULE, "Set PLAYWRIGHT_MODULE");
   const { chromium } = require(process.env.PLAYWRIGHT_MODULE);
+  const { siteLink, visibleSiteNavigation } = await import("../src/lib/siteNavigation.js");
+  const expectedLinks = visibleSiteNavigation({ loggedIn: true, groups: [] })
+    .flatMap((section) => section.links)
+    .map(({ path: href, label, icon }) => ({ href, label, icon }));
   const directory = path.resolve(
     process.argv[2] || "/tmp/ultimafia-mobile-header-browser",
   );
@@ -96,17 +100,37 @@ async function main() {
         for (const size of [240, 64]) {
           if (size === 64) await page.getByLabel("Collapse sidebar").click();
           await page.waitForFunction((w) => document.querySelector("aside")?.offsetWidth === w, size);
+          if (size === 240) {
+            const logoBox = await sidebar.locator('img[alt="Site logo"]').boundingBox();
+            const toggleBox = await sidebar.getByLabel("Collapse sidebar").boundingBox();
+            check(logoBox && logoBox.width >= 185, `${size}px sidebar: logo is larger than the 175px preset`,
+              `${logoBox ? logoBox.width.toFixed(1) : "none"}px`);
+            check(logoBox && toggleBox && logoBox.x + logoBox.width <= toggleBox.x + 0.5,
+              `${size}px sidebar: logo clears the collapse control`,
+              logoBox && toggleBox ? `logo ends ${logoBox.x + logoBox.width}, button starts ${toggleBox.x}` : "missing box");
+          }
           const heart = sidebar.locator('a[href="/fame/competitive"] [data-icon="heart"]');
           check(await sidebar.locator('[data-icon="heart"], .fa-heart').count() === 1 && await heart.isVisible(),
             `${size}px sidebar: only the competitive balance is shown`);
           const bounds = await heart.boundingBox();
           check(bounds && bounds.x >= 0 && bounds.x + bounds.width <= size, `${size}px sidebar: heart fits`);
           check(await sidebar.getByLabel("Notifications").first().isVisible(), `${size}px sidebar: notifications visible`);
+          check(await sidebar.locator('[data-testid="dm-button"] [data-icon="comment-dots"]').count() === 1,
+            `${size}px sidebar: DM button uses the shared chat icon`);
           if (shots) {
             fs.mkdirSync(shots, { recursive: true });
             await sidebar.screenshot({ path: path.join(shots, `sidebar-${size}.png`) });
           }
         }
+        const desktopLinks = await sidebar.locator('nav[aria-label="Site navigation"] a').evaluateAll((links) =>
+          links.map((link) => ({
+            href: new URL(link.href).pathname,
+            label: link.getAttribute("aria-label"),
+            icon: link.querySelector("[data-icon]")?.getAttribute("data-icon") || null,
+          }))
+        );
+        check(JSON.stringify(desktopLinks) === JSON.stringify(expectedLinks),
+          "desktop sidebar matches the shared navigation", JSON.stringify(desktopLinks));
         check(errors.length === 0, "sidebar: no page errors", errors.join("; "));
         await page.close();
         continue;
@@ -149,6 +173,11 @@ async function main() {
         `${layout.leftGap}px left, ${layout.rightGap}px right`);
       check(layout.row.width <= layout.viewport + 0.5, `${label}: row fits viewport`, `${layout.row.width} <= ${layout.viewport}`);
       check(layout.avatar !== null, `${label}: avatar is rendered`);
+      check(
+        await page.locator('header [data-testid="dm-button"] [data-icon="comment-dots"]').count() === 1 &&
+          await page.locator('header [data-testid="dm-button"] .fa-comment-dots').count() === 0,
+        `${label}: DM button uses the shared chat icon`
+      );
       if (layout.avatar) {
         check(
           layout.avatar.right <= layout.viewport + 0.5,
@@ -159,6 +188,32 @@ async function main() {
       if (layout.logo) {
         check(layout.logo.width > 0, `${label}: logo keeps visible width`, `${layout.logo.width}px`);
       }
+      await page.getByLabel("Menu", { exact: true }).click();
+      const mobileLinks = await page.locator('[role="menu"] a').evaluateAll((links) =>
+        links.map((link) => ({
+          href: new URL(link.href).pathname,
+          label: link.textContent.trim(),
+          icon: link.querySelector("[data-icon]")?.getAttribute("data-icon") || null,
+        }))
+      );
+      check(JSON.stringify(mobileLinks) === JSON.stringify(expectedLinks),
+        `${label}: phone menu matches the shared navigation`, JSON.stringify(mobileLinks));
+      await page.keyboard.press("Escape");
+      const bottomTabs = await page.locator(".mobile-nav button").evaluateAll((buttons) =>
+        buttons.map((button) => ({
+          label: button.querySelector(".MuiBottomNavigationAction-label")?.textContent,
+          icon: button.querySelector("[data-icon]")?.getAttribute("data-icon") || null,
+        }))
+      );
+      const hostLink = siteLink("host");
+      const expectedTabs = [
+        { label: siteLink("games").label, icon: siteLink("games").icon },
+        { label: hostLink.shortLabel || hostLink.label, icon: hostLink.icon },
+        { label: siteLink("forums").label, icon: siteLink("forums").icon },
+        { label: "Profile", icon: "user" },
+      ];
+      check(JSON.stringify(bottomTabs) === JSON.stringify(expectedTabs),
+        `${label}: bottom bar matches the shared navigation`, JSON.stringify(bottomTabs));
       check(errors.length === 0, `${label}: no page errors`, errors.join("; "));
       if (shots) {
         fs.mkdirSync(shots, { recursive: true });

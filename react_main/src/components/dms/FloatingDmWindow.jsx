@@ -53,9 +53,18 @@ export default function FloatingDmWindow() {
 
   if (!user.loggedIn || !dm.open || dm.access.locked) return null;
 
+  function isTitleBarControl(e) {
+    // Menus portal out of the title bar but still bubble through its React
+    // handlers. Only pointer events physically in the bar may start a drag.
+    return (
+      !e.currentTarget.contains(e.target) ||
+      e.target.closest("button, a, input")
+    );
+  }
+
   function onPointerDown(e) {
     if (e.button !== undefined && e.button !== 0) return;
-    if (e.target.closest("button")) return;
+    if (isTitleBarControl(e)) return;
     const rect = boxRef.current.getBoundingClientRect();
     drag.current = { dx: e.clientX - rect.left, dy: e.clientY - rect.top };
     e.currentTarget.setPointerCapture && e.currentTarget.setPointerCapture(e.pointerId);
@@ -101,7 +110,7 @@ export default function FloatingDmWindow() {
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
         onDoubleClick={(e) => {
-          if (!e.target.closest("button")) dm.setCollapsed(!dm.collapsed);
+          if (!isTitleBarControl(e)) dm.setCollapsed(!dm.collapsed);
         }}
         sx={{
           height: DM_TITLE_BAR_HEIGHT,

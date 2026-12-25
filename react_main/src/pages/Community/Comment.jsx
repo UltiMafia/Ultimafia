@@ -69,6 +69,7 @@ export const Comment = (props) => {
                   avatar={comment.author.avatar}
                   groups={comment.author.groups}
                   vanityUrl={comment.author.vanityUrl}
+                  guest={comment.author.guest === true}
                   color={theme.palette.text.primary}
                   subContent={
                     <Box sx={{

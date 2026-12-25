@@ -212,7 +212,7 @@
 .fa-info-circle::before { --utility-icon: var(--um-icon-info-circle); }
 .fa-landmark::before { --utility-icon: var(--um-icon-bank); }
 .fa-link::before { --utility-icon: var(--um-icon-link); }
-.fa-list-alt::before { --utility-icon: var(--um-icon-bullet-list); }
+.fa-list-alt::before { --utility-icon: var(--um-icon-list-alt); }
 .fa-lock::before { --utility-icon: var(--um-icon-lock); }
 .fa-lock-open::before { --utility-icon: var(--um-icon-lock-open); }
 .fa-minus-circle::before { --utility-icon: var(--um-icon-minus); }
