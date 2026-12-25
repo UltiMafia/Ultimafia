@@ -554,6 +554,14 @@ export default function Game(props) {
     signInFromGameRef.current = false;
     window.location.reload();
   }, [user.loaded, user.loggedIn, user.guest, user.id, gameId]);
+  // Open the dialog with the page, so signing in does not take an extra click.
+  // Closing it leaves the explanation and its Log in button.
+  useEffect(() => {
+    if (!active || !needsSignIn || !user.loaded) return;
+    if (user.loggedIn && !user.guest) return;
+    signInFromGameRef.current = true;
+    setSignInOpen(true);
+  }, [active, needsSignIn, user.loaded, user.loggedIn, user.guest]);
   useGameMembership(socket, gameId, sessionIdentityValid);
   // Socket handlers are created once and would otherwise capture the value of
   // `active` from when they were registered.
