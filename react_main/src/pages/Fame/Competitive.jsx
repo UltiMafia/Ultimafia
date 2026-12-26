@@ -670,7 +670,9 @@ export default function Competitive() {
         }
       } else if (!currentRoundInfo.round.completed) {
         displayTitle = `Season ${currentRoundInfo.seasonNumber} - Round ${currentRoundInfo.round.number} - Day ${currentRoundInfo.round.currentDay}`;
-        caption = "The round stays open until a player reaches 1,500 Fortune.";
+        caption = `The round stays open until a player reaches ${(
+          currentRoundInfo.round.finishLinePoints ?? 1500
+        ).toLocaleString()} Fortune.`;
       } else {
         displayTitle = `Season ${currentRoundInfo.seasonNumber} - Round ${currentRoundInfo.round.number} - Closed`;
         caption = `Round completed on ${formatUTCDateOnly(

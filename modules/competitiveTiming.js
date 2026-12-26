@@ -2,10 +2,18 @@ const { competitiveHeartGracePeriodMillis } = require("../data/constants");
 
 const UTC_DAY_MS = 24 * 60 * 60 * 1000;
 
+function graceStart(round) {
+  const { clockEndsAt, openPhaseEndedAt } = round;
+  if (!clockEndsAt) return openPhaseEndedAt;
+  return openPhaseEndedAt ? Math.min(clockEndsAt, openPhaseEndedAt) : clockEndsAt;
+}
+
 function getGraceEnd(round) {
-  return round.openPhaseEndedAt
-    ? round.openPhaseEndedAt + competitiveHeartGracePeriodMillis
-    : null;
+  const start = graceStart(round);
+  const duration = round.graceHours == null
+    ? competitiveHeartGracePeriodMillis
+    : round.graceHours * 3600000;
+  return start ? start + duration : null;
 }
 
 function isRoundPlayable(round, now = Date.now()) {
@@ -31,9 +39,10 @@ function getRoundNextEvent(round, now = Date.now()) {
     };
   }
   if (round.currentDay < 1) return { type: "start", date: new Date(start) };
-  if (!round.openPhaseEndedAt) return null;
-  if (now < round.openPhaseEndedAt) {
-    return { type: "graceStart", date: new Date(round.openPhaseEndedAt) };
+  const cutoff = graceStart(round);
+  if (!cutoff) return null;
+  if (now < cutoff) {
+    return { type: "graceStart", date: new Date(cutoff) };
   }
   return { type: "graceEnd", date: new Date(getGraceEnd(round)) };
 }

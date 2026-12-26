@@ -1222,6 +1222,14 @@ var schemas = {
     paused: { type: Boolean, default: false },
     completed: { type: Boolean, default: false },
     numRounds: { type: Number },
+    openDays: { type: Number },
+    reviewDays: { type: Number },
+    dailyHearts: { type: Number },
+    finishLinePoints: { type: Number }, // null turns off the finish line
+    finishAtNextDay: { type: Boolean },
+    graceHours: { type: Number },
+    breakDays: { type: Number },
+    roundIntervalDays: { type: Number },
   }),
   CompetitiveRound: new mongoose.Schema({
     season: { type: Number },
@@ -1231,8 +1239,18 @@ var schemas = {
     accounted: { type: Boolean, default: false },
     startDate: { type: String }, // YYYY-MM-DD (inclusive)
     dateCompleted: { type: String }, // YYYY-MM-DD (inclusive)
+    // An optional moderator clock is independent of the UTC scoring day.
+    clockEndsAt: Number,
+    clockRestarts: {
+      type: [{ requestId: String, at: Number, openDays: Number }],
+      select: false,
+    },
+    heartGrantPendingAt: Number,
+    finishLinePoints: Number,
+    finishAtNextDay: Boolean,
+    graceHours: Number,
     remainingReviewDays: { type: Number, required: true },
-    /** UTC millis scheduled for daily heart drops to stop and 24-hour grace to start. */
+    /** UTC millis scheduled for daily heart drops to stop and grace to start. */
     openPhaseEndedAt: { type: Number, default: null },
   }),
   CompetitiveGameCompletion: new mongoose.Schema({
