@@ -46,7 +46,7 @@ describe("report workflow fingerprint/IP parity", function () {
       async getUserRank(id) { return id === "mod" ? 10 : 1; },
       async cacheUserPermissions(id) { cachedPermissions.push(id); },
       async cacheUserInfo() {},
-      async getBasicUserInfo(id) { return { id, name: id, avatar: id === "reporter", guest: id.startsWith("guest-") }; },
+      async getBasicUserInfo(id) { return { id, name: id === "former-mod" ? "Former Moderator" : id, avatar: id === "reporter", guest: id.startsWith("guest-") }; },
     });
     replace("../modules/logging", () => ({ error(error) { loggedErrors.push(error); }, warn() {}, info() {} }));
     ["../modules/gameLoadBalancer", "../modules/roleIconCreditUtils", "../modules/fortunePoints", "../modules/skillRating", "../lib/StockMarket", "firebase-admin"].forEach((name) => replace(name, {}));
@@ -111,6 +111,25 @@ describe("report workflow fingerprint/IP parity", function () {
     assert.equal(report.linkedViolationTicketId, ticket.id);
     assert.equal(report.linkedBanId, ban.id);
     assert.ok(await models.ViolationTicket.exists({ userId: "partial" }));
+  });
+
+  it("returns history actor names in both report detail and completion without saving them", async function () {
+    await fixture();
+    await models.Report.updateOne({ id: "case" }, { $push: { history: {
+      status: "open", changedBy: "former-mod", action: "assignment", assigneesRemoved: ["former-mod"],
+    } } });
+
+    const detail = response();
+    await handler(modRouter, "/reports/:id")(request("mod"), detail);
+    assert.equal(detail.statusCode, 200);
+    assert.equal(detail.body.history[0].changedByName, "Former Moderator");
+
+    const completed = await complete();
+    assert.equal(completed.body.report.history[0].changedByName, "Former Moderator");
+    assert.equal(completed.body.report.history.at(-1).changedByName, "mod");
+
+    const stored = await models.Report.findOne({ id: "case" }).lean();
+    assert.equal(stored.history[0].changedByName, undefined);
   });
 
   it("completion records linked bans and tickets for direct IP and exact fingerprint accounts only", async function () {
