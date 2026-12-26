@@ -209,6 +209,21 @@ describe("Tutorial Play again", function () {
     await redis.deleteGame(other);
   });
 
+  it("lets a player start a tutorial from normal postgame", async function () {
+    const old = `tutorial-postgame-${Date.now()}`;
+    await redis.createGame(old, { type: "Mafia", status: "In Progress", settings: {} });
+    try {
+      await redis.joinGame(userId, old);
+      await redis.setGameState(old, "Postgame");
+      const r = await startTutorial();
+      expect(r.statusCode).to.equal(200);
+      expect(await redis.inGame(userId)).to.equal(r.body);
+      expect((await redis.getGameInfo(old, true)).players).not.to.include(userId);
+    } finally {
+      await redis.deleteGame(old);
+    }
+  });
+
   it("has no 30-second cooldown between tutorials and does not use up the hosting cooldown", async function () {
     for (let i = 0; i < 3; i++) {
       const r = await startTutorial(i == 1 ? "lawyer" : "cop");

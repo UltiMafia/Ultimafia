@@ -15,7 +15,7 @@ const Utils = require("./Utils");
 const ArrayHash = require("./ArrayHash");
 const Action = require("./Action");
 const Winners = require("./Winners");
-const { games, deprecationCheck } = require("../games");
+const { games, deprecationCheck, leavePreviousPostgame } = require("../games");
 const { refundTargets, accountIdOf } = require("../../modules/heartRefund");
 const events = require("events");
 const models = require("../../db/models");
@@ -63,6 +63,7 @@ const TutorialController = require("./tutorial/TutorialController");
 const TUTORIAL_DISCONNECT_MS = 5 * 60 * 1000;
 const TUTORIAL_IDLE_MS = 30 * 60 * 1000;
 const RESTRICT_DIGEST_PATTERN = /^v1:[0-9a-f]{64}$/;
+const occupiedMessage = "You must leave your current game before joining a new one.";
 
 function restrictDigestOf(evidence) {
   const value = evidence && evidence.restrictDigest;
@@ -247,6 +248,7 @@ module.exports = class Game {
   }
 
   async init() {
+    let hostSeat;
     try {
       await redis.createGame(this.id, {
         type: this.type,
@@ -283,17 +285,21 @@ module.exports = class Game {
       });
 
       if (!this.scheduled) {
-        await redis.joinGame(
+        hostSeat = await redis.joinGame(
           this.hostId,
           this.id,
           this.ranked,
           this.competitive
         );
+        if (hostSeat === false) throw new Error(occupiedMessage);
         this.startHostingTimer();
         if (this.tutorialSettings) {
           this.scheduleTutorialDisconnect();
           this.resetTutorialIdle();
           await this.initTutorial();
+        }
+        if (hostSeat?.previousGameId) {
+          await leavePreviousPostgame(hostSeat.previousGameId, this.hostId).catch(e => logger.error(e));
         }
       } else {
         await redis.setHostingScheduled(this.hostId, this.id);
@@ -301,23 +307,14 @@ module.exports = class Game {
       }
     } catch (e) {
       logger.error(e);
-      // A tutorial without its bots is an empty lobby the player can do
-      // nothing in. Close it and let the create request fail instead.
-      if (this.tutorialSettings) {
-        await this.abandonTutorialSetup();
-        throw e;
+      // Preserve normal lobby handling for unrelated timer/notification errors.
+      if (!this.tutorialSettings && (this.scheduled || (hostSeat && !hostSeat.previousGameId))) return;
+      // Never acknowledge a new lobby whose host lost a concurrent seat claim.
+      if (hostSeat?.previousGameId) {
+        await redis.leaveGame(this.hostId, this.id, hostSeat.previousGameId);
       }
-      // this.handleError(e);
-    }
-  }
-
-  // Undo a tutorial whose setup failed: no one stays in it, and the host is
-  // free to start another one.
-  async abandonTutorialSetup() {
-    try {
       await this.cancel();
-    } catch (e) {
-      logger.error(e);
+      throw e;
     }
   }
 
@@ -1038,17 +1035,14 @@ module.exports = class Game {
 
       if (!isBot) currentGame = await redis.inGame(user.id);
 
-      // A closed lobby can leave a stale Redis seat behind.
+      // Keep postgame chat until a new seat has actually been accepted.
       if (
         currentGame &&
         currentGame !== this.id &&
         (await redis.gameExists(currentGame)) &&
-        !(spectate && (await redis.getGameState(currentGame)) === "Postgame")
+        (await redis.getGameState(currentGame)) !== "Postgame"
       ) {
-        user.send(
-          "error",
-          "You must leave your current game before joining a new one."
-        );
+        user.send("error", occupiedMessage);
         user.socket.terminate();
         return;
       }
@@ -1221,7 +1215,7 @@ module.exports = class Game {
         // The host is added to redis at create time. Spectators must not keep
         // that player membership or they count as a filled seat.
         if (user.id && (await redis.inGame(user.id)) == this.id) {
-          await redis.leaveGame(user.id);
+          await redis.leaveGame(user.id, this.id);
         }
 
         // Two connections can reach here at once (two tabs opening the game
@@ -1446,6 +1440,13 @@ module.exports = class Game {
 
       if (spectator) {
         if (!pregameSeatOpen() || !spectatorIsCurrent()) return null;
+        // The watcher may have joined a different match in another tab.
+        // Refuse before guest priority can displace an existing player.
+        const active = user.id && await redis.getActiveGameId(user.id);
+        if (active && active !== this.id) {
+          outcome.refusal = occupiedMessage;
+          return null;
+        }
         const reason = await this.seatBlockReason(user);
         if (reason) {
           outcome.refusal = reason;
@@ -1495,10 +1496,15 @@ module.exports = class Game {
 
       const seatWrite = redis.joinGame(user.id, this.id, this.ranked, this.competitive);
       if (this.isTutorial()) this._tutorialSeatWrite = seatWrite;
+      let seat;
       try {
-        await seatWrite;
+        seat = await seatWrite;
       } finally {
         if (this.isTutorial()) this._tutorialSeatWrite = null;
+      }
+      if (seat === false) {
+        outcome.refusal = occupiedMessage;
+        return null;
       }
       if (this._tutorialClosing) return null;
 
@@ -1506,7 +1512,7 @@ module.exports = class Game {
         // Keep the live watcher intact until we can commit the seat. Never
         // clear a newer connection's listeners or seat a departed spectator.
         if (!spectatorIsCurrent() || !pregameSeatOpen() || this.banned[user.id]) {
-          await redis.leaveGame(user.id, this.id);
+          await redis.leaveGame(user.id, this.id, seat?.previousGameId);
           return null;
         }
         this.removeSpectator(spectator);
@@ -1524,6 +1530,9 @@ module.exports = class Game {
       }
 
       this.players.push(player);
+      if (seat?.previousGameId) {
+        await leavePreviousPostgame(seat.previousGameId, user.id).catch(e => logger.error(e));
+      }
       // A tutorial bot that shares the player's name is renamed before the
       // player is sent the player list.
       if (this.tutorial) this.tutorial.humanJoined(player);
@@ -1775,7 +1784,7 @@ module.exports = class Game {
     const spectator = this.addSpectator(user, omniscient);
 
     // Spectators must not hold a seat or count as in a game.
-    if (userId) await redis.leaveGame(userId);
+    if (userId) await redis.leaveGame(userId, this.id);
 
     if (wasHost) {
       if (this.players.length > 0) await this.reassignHost();
@@ -2008,7 +2017,7 @@ module.exports = class Game {
     // Leave removes push subscriptions; disconnect alone does not. Use the
     // connection account because a Disguiser swap can move it to another seat.
     const userId = player.connectionAccountId;
-    if (userId) {
+    if (userId && !player.transferredSeat) {
       pushNotifications.unregisterUser(userId);
     }
 
@@ -5520,7 +5529,9 @@ module.exports = class Game {
       let stateInfo = this.getStateInfo();
       stateInfo.winners = winnersInfo;
       gameEventLog.server(this, "end", winnersInfo);
-      await redis.setGameState(this.id, stateInfo.name).catch((e) => logger.error(e));
+      await redis.setGameState(
+        this.id, stateInfo.name, this.originalRanked || this.originalCompetitive
+      ).catch((e) => logger.error(e));
       if (this._tutorialClosing) return;
       this.broadcastState(stateInfo);
       this.addStateToHistories(stateInfo.name);

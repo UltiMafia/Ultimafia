@@ -1028,6 +1028,7 @@ var schemas = {
     {
       id: { type: String, index: true },
       userId: { type: String, index: true },
+      gameId: String,
       modId: { type: String, index: true },
       expires: { type: Number, index: true },
       permissions: [String],

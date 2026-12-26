@@ -1354,56 +1354,93 @@ async function createGame(gameId, info) {
   }
 }
 
-async function joinGame(userId, gameId, ranked, competitive) {
-  const currentGame = await client.getAsync(`user:${userId}:game`);
+// Check the previous seat and transfer the roster entry in one operation,
+// including when different workers accept two simultaneous joins.
+const claimSeat = `
+  local previous = redis.call('get', KEYS[1])
+  if previous == ARGV[2] then return 'same' end
+  if previous then
+    if redis.call('sismember', 'games', previous) == 1 and
+       redis.call('get', 'game:' .. previous .. ':gameState') ~= 'Postgame' then
+      return 'occupied'
+    end
+    redis.call('srem', 'game:' .. previous .. ':players', ARGV[1])
+  end
+  redis.call('sadd', KEYS[2], ARGV[1])
+  redis.call('set', KEYS[1], ARGV[2])
+  return {'claimed', previous or ''}
+`;
 
-  if (currentGame == gameId) return;
-  else if (currentGame != null) await leaveGame(userId);
-
-  await client.saddAsync(`game:${gameId}:players`, userId);
-  await client.setAsync(`user:${userId}:game`, gameId);
-
-  if (ranked || competitive) {
-    const ban = new models.Ban({
-      id: shortid.generate(),
-      userId,
-      modId: null,
-      expires: 0,
-      permissions: [
-        "createThread",
-        "postReply",
-        "editPost",
-        "publicChat",
-        "privateChat",
-      ],
-      type: "gameAuto",
-      auto: true,
-    });
-    await ban.save();
-  }
-  await cacheUserPermissions(userId);
+async function removeGameBans(userId, gameId) {
+  // Older workers wrote unscoped gameAuto bans. Never remove a new game's ban.
+  const removed = await models.Ban.deleteMany({
+    userId, type: "gameAuto", gameId: { $in: [gameId, null] },
+  }).exec();
+  return removed.deletedCount;
 }
 
-async function leaveGame(userId, expectedGameId) {
+async function joinGame(userId, gameId, ranked, competitive) {
+  const result = await client.evalAsync(
+    claimSeat, 2, `user:${userId}:game`, `game:${gameId}:players`, userId, gameId
+  );
+  if (result === "occupied") return false;
+  if (result === "same") return { previousGameId: null };
+  const previousGameId = result[1];
+
+  try {
+    if (ranked || competitive) {
+      await models.Ban.create({
+        id: shortid.generate(),
+        userId,
+        gameId,
+        modId: null,
+        expires: 0,
+        permissions: [
+          "createThread",
+          "postReply",
+          "editPost",
+          "publicChat",
+          "privateChat",
+        ],
+        type: "gameAuto",
+        auto: true,
+      });
+    }
+    if (previousGameId) await removeGameBans(userId, previousGameId);
+    await cacheUserPermissions(userId);
+    // A manual leave can run on the worker while the ban is being saved.
+    if ((await inGame(userId)) !== gameId) {
+      await removeGameBans(userId, gameId);
+      await cacheUserPermissions(userId);
+      return false;
+    }
+    return { previousGameId };
+  } catch (error) {
+    await leaveGame(userId, gameId, previousGameId);
+    throw error;
+  }
+}
+
+async function leaveGame(userId, expectedGameId, restorePostgameId) {
   const membershipKey = `user:${userId}:game`;
-  if (expectedGameId != null) {
+  const gameId = expectedGameId ?? (await client.getAsync(membershipKey));
+  if (gameId) {
     const removed = await client.evalAsync(
-      "if redis.call('get', KEYS[1]) ~= ARGV[1] then return 0 end " +
-      "redis.call('del', KEYS[1]); redis.call('srem', KEYS[2], ARGV[2]); return 1",
-      2, membershipKey, `game:${expectedGameId}:players`, expectedGameId, userId
+      `if redis.call('get', KEYS[1]) ~= ARGV[1] then return 0 end
+       redis.call('del', KEYS[1])
+       redis.call('srem', KEYS[2], ARGV[2])
+       if ARGV[3] ~= '' and redis.call('sismember', 'games', ARGV[3]) == 1 and
+          redis.call('get', 'game:' .. ARGV[3] .. ':gameState') == 'Postgame' then
+         redis.call('set', KEYS[1], ARGV[3])
+         redis.call('sadd', 'game:' .. ARGV[3] .. ':players', ARGV[2])
+       end
+       return 1`,
+      2, membershipKey, `game:${gameId}:players`, gameId, userId, restorePostgameId || ""
     );
     if (!removed) return;
-  } else {
-    const gameId = await client.getAsync(membershipKey);
-
-    if (gameId) {
-      await client.delAsync(membershipKey);
-      await client.sremAsync(`game:${gameId}:players`, userId);
-    }
+    await removeGameBans(userId, gameId);
+    await cacheUserPermissions(userId);
   }
-
-  await models.Ban.deleteMany({ userId, type: "gameAuto" }).exec();
-  await cacheUserPermissions(userId);
 }
 
 async function reserveGame(userId, gameId) {
@@ -1471,7 +1508,7 @@ async function breakGame(gameId) {
     cursor = reply[0];
     for (const key of reply[1]) {
       if ((await client.getAsync(key)) === gameId) {
-        await leaveGame(key.slice(5, -5));
+        await leaveGame(key.slice(5, -5), gameId);
       }
     }
   } while (cursor !== "0");
@@ -1518,8 +1555,18 @@ async function setSpectatorCount(gameId, spectatorCount) {
   await client.setAsync(`game:${gameId}:spectatorCount`, spectatorCount);
 }
 
-async function setGameState(gameId, gameState) {
+async function setGameState(gameId, gameState, hasGameRestrictions = true) {
   await client.setAsync(`game:${gameId}:gameState`, gameState);
+  if (gameState === "Postgame" && hasGameRestrictions) {
+    const users = await client.smembersAsync(`game:${gameId}:players`);
+    // Invalidate the cached permissions together. Avoid rebuilding every
+    // player's full permission list before announcing the winners.
+    if (users.length && (await removeGameBans({ $in: users }, gameId))) {
+      await client.delAsync(users.flatMap(id => [
+        `user:${id}:perms`, `user:${id}:permissionRefresh`,
+      ]));
+    }
+  }
 }
 
 async function getGameState(gameId) {
@@ -1617,6 +1664,11 @@ async function getAllLastActive() {
 async function cacheUserPermissions(userId) {
   const permKey = `user:${userId}:perms`;
   const rankKey = `user:${userId}:rank`;
+  // An older Mongo read must not overwrite a newer seat's permissions or
+  // repopulate a cache invalidated when the game ended.
+  const refreshKey = `user:${userId}:permissionRefresh`;
+  const refreshId = shortid.generate();
+  await client.setAsync(refreshKey, refreshId, "EX", 60);
 
   var user = await models.User.findOne({ id: userId, deleted: false }).select(
     "rank permissions"
@@ -1652,11 +1704,14 @@ async function cacheUserPermissions(userId) {
 
   for (let ban of bans) for (let perm of ban.permissions) delete perms[perm];
 
-  client.set(permKey, JSON.stringify(perms));
-  client.expire(permKey, 3600);
-
-  client.set(rankKey, maxRank);
-  client.expire(rankKey, 3600);
+  await client.evalAsync(
+    `if redis.call('get', KEYS[1]) ~= ARGV[1] then return 0 end
+     redis.call('setex', KEYS[2], 3600, ARGV[2])
+     redis.call('setex', KEYS[3], 3600, ARGV[3])
+     redis.call('del', KEYS[1])
+     return 1`,
+    3, refreshKey, permKey, rankKey, refreshId, JSON.stringify(perms), maxRank
+  );
 
   return { perms, rank: maxRank };
 }
@@ -1664,22 +1719,11 @@ async function cacheUserPermissions(userId) {
 async function getUserPermissions(userId) {
   const permKey = `user:${userId}:perms`;
   const rankKey = `user:${userId}:rank`;
-  const exists =
-    (await client.existsAsync(permKey)) && (await client.existsAsync(rankKey));
-
-  if (!exists) return await cacheUserPermissions(userId);
-  else {
-    const perms = await client.getAsync(permKey);
-    const rank = await client.getAsync(rankKey);
-
-    client.expire(permKey, 3600);
-    client.expire(rankKey, 3600);
-
-    return {
-      perms: JSON.parse(perms),
-      rank: Number(rank),
-    };
-  }
+  const [perms, rank] = await client.mgetAsync([permKey, rankKey]);
+  if (perms == null || rank == null) return cacheUserPermissions(userId);
+  client.expire(permKey, 3600);
+  client.expire(rankKey, 3600);
+  return { perms: JSON.parse(perms), rank: Number(rank) };
 }
 
 async function getUserRank(userId) {

@@ -1060,10 +1060,13 @@ async function tests() {
     api.socket.socket.message('winners'); await until(() => api.member.inGame === null, 'postgame did not clear membership');
     pending[3].resolve({userId:'member', gameId:'one'}); await wait();
     assert(api.member.inGame === null,'late response resurrected warning');
+    await until(() => pending.length === 5, 'postgame permission refresh');
+    pending[4].resolve({userId:'member',gameId:null,perms:{publicChat:true}});
+    await until(() => api.member.perms.publicChat, 'postgame did not restore posting');
     api.member.setInGame('other'); await wait(); api.socket.socket.message('left'); await wait();
     assert(api.member.inGame === 'other','old session cleared another game');
-    api.member.refreshUser(); await until(() => pending.length === 5,'full refresh');
-    pending[4].resolve(session); await until(() => api.member.inGame === null,'absent membership not cleared');
+    api.member.refreshUser(); await until(() => pending.length === 6,'full refresh');
+    pending[5].resolve(session); await until(() => api.member.inGame === null,'absent membership not cleared');
     api.member.setInGame('one'); await wait(); api.member.clear(); await wait();
     assert(api.member.inGame === null,'logout warning remains');
   });

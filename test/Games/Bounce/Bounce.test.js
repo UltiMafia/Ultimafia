@@ -1377,6 +1377,7 @@ describe("Games/Bounce", function () {
         expect(lastState.data.arrows.length).to.equal(1);
 
         // Finish the match and make sure endGame records the result cleanly.
+        const announced = new Promise(resolve => users[0].socket.onClientEvent("winners", resolve));
         game.world.roundsToWin = 1;
         const otherPlayer = game.players.array().find(
           (player) => player.id !== hostPlayer.id
@@ -1390,6 +1391,8 @@ describe("Games/Bounce", function () {
           await sleep(2);
         }
         expect(game.finished).to.equal(true);
+        // finished stops the ticker before the asynchronous postgame write.
+        await announced;
         expect(
           users[0].socket.clientMessages
             .filter((message) => message.eventName === "state")
