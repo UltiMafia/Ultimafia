@@ -77,6 +77,7 @@ import Form, { useForm } from "../../components/Form";
 import { Modal } from "../../components/Modal";
 import SiteLogo from "../../components/SiteLogo";
 import LeaveGameDialog from "../../components/LeaveGameDialog";
+import ReportDialog from "../../components/ReportDialog";
 import { SportsmanshipJoinModal } from "../../components/SportsmanshipJoinModal";
 import GuestNamePicker from "../../components/GuestNamePicker";
 import GuestLimitDialog from "../../components/GuestLimitDialog";
@@ -122,6 +123,7 @@ import {
   DialogContent,
   DialogTitle,
   IconButton,
+  Menu,
   MenuItem,
   Select,
   Stack,
@@ -168,6 +170,7 @@ import {
   canReplyTo,
   describeQuotedMessage,
   isReplyClick,
+  isMessageMenuTarget,
   redirectTypingToChat,
   hasSelectionIn,
   REPLY_CLICK_DELAY_MS,
@@ -179,6 +182,13 @@ import {
   showPinButton,
 } from "utils/messageReply";
 import { buildQuotePayload, findMessageState } from "utils/messageQuote";
+import {
+  findMessageById,
+  formatChatTimestamp,
+  formatMessageReportDescription,
+  linkedMessageId,
+  messageReportContext,
+} from "utils/messageReport";
 import {
   filterTranscriptMessages,
   hasSpeechFilter,
@@ -437,6 +447,7 @@ export default function Game(props) {
   const [dev, setDev] = useState(false);
   const [pingInfo, setPingInfo] = useState(null);
   const [leaveDialogOpen, setLeaveDialogOpen] = useState(false);
+  const [messageReport, setMessageReport] = useState(null);
   const [roleRevealModalOpen, setRoleRevealModalOpen] = useState(false);
   const [roleRevealData, setRoleRevealData] = useState(null);
   const [hostId, setHostId] = useState(null);
@@ -580,6 +591,14 @@ export default function Game(props) {
   // above is the route param and is empty when the hosted session renders
   // outside the route table.
   const locationGameId = gameIdAt(location.pathname);
+  // A report links to one message of the review. The location key lets the same
+  // link be opened again.
+  const messageLinkId =
+    review && locationGameId === gameId ? linkedMessageId(location.search) : null;
+  const messageLink = useMemo(
+    () => (messageLinkId ? { id: messageLinkId, key: location.key } : null),
+    [messageLinkId, location.key]
+  );
 
   // Keep the URL equal to the role the server confirmed. Otherwise a stale
   // ?spectate=true would move a newly seated player back to spectators on
@@ -588,6 +607,8 @@ export default function Game(props) {
   // no URL state.
   useEffect(() => {
     if (!active || !loaded || leave || joinOptionsRef.current.isBot) return;
+    // Keep a message link in the address bar, so a reload opens it again.
+    if (messageLink) return;
     // Null when the URL already names a different game, which is the moment a
     // new session is taking over: do not rewrite it back to this one.
     const target = gameUrlTarget({ routeGameId: locationGameId, gameId, isSpectator });
@@ -599,7 +620,7 @@ export default function Game(props) {
         state: { membershipUpdate: true },
       });
     }
-  }, [active, loaded, leave, isSpectator, gameId, navigate, locationGameId]);
+  }, [active, loaded, leave, isSpectator, gameId, navigate, locationGameId, messageLink]);
 
   // A lobby Join/Spectate click for the game already hosted asks for the other
   // role. Send that over the existing socket instead of replacing the session
@@ -653,6 +674,22 @@ export default function Game(props) {
 
   const isParticipant = !isSpectator && !review;
   const currentStateObject = history.states[history.currentState];
+  const canReportMessages =
+    user.loggedIn && (review || currentStateObject?.name === "Postgame");
+  const onMessageReport = useCallback((message, sender, context) => {
+    if (!sender?.userId || sender.anonId != null || message.isQuote) return;
+    setMessageReport({
+      game: gameId,
+      userId: sender.userId,
+      userName: sender.name,
+      description: formatMessageReportDescription(message, {
+        ...context,
+        gameId,
+        origin: window.location.origin,
+      }),
+    });
+  }, [gameId]);
+
   const unresolvedActionCount = Object.values(
     currentStateObject ? currentStateObject.meetings : {}
   ).filter(
@@ -2130,6 +2167,8 @@ export default function Game(props) {
   else {
     const gameContext = {
       gameId: gameId,
+      onMessageReport: canReportMessages ? onMessageReport : undefined,
+      messageLink,
       active: active,
       socket: socket,
       review: review,
@@ -2293,6 +2332,12 @@ export default function Game(props) {
             socket.send("changeSetup", setupId);
             setChangeSetupDialogOpen(false);
           }}
+        />
+        <ReportDialog
+          open={active && messageReport !== null}
+          sessionOpen={messageReport !== null}
+          onClose={() => setMessageReport(null)}
+          prefilledArgs={messageReport || {}}
         />
         <Dialog open={active && seatConversion?.kind === "login"} onClose={() => setSeatConversion(null)}>
           <DialogTitle>Sign in to take a seat</DialogTitle>
@@ -3017,6 +3062,23 @@ export function TextMeetingLayout({ seatActions = true } = {}) {
       game.updateStateViewing({ type: "set", stateNum: Number(quote.fromState) });
     }
   }, [quoteHistory, reviewSpectatorHistory, isSpectator, singleState, updateHistory, game.updateStateViewing]);
+
+  // Open a linked message the way a quote does. The timer lets the game page
+  // choose its first phase before this moves to the linked one. A message this
+  // viewer was not sent leaves the page as it is.
+  const { messageLink } = game;
+  const openedMessageLink = useRef(null);
+  useEffect(() => {
+    if (!messageLink || stateViewing == null) return;
+    if (openedMessageLink.current === messageLink.key) return;
+    const source = findMessageById(quoteHistory, messageLink.id);
+    if (!source) return;
+    const timer = setTimeout(() => {
+      openedMessageLink.current = messageLink.key;
+      onQuoteJump(source);
+    });
+    return () => clearTimeout(timer);
+  }, [messageLink, stateViewing, quoteHistory, onQuoteJump]);
 
   const speechMeetings = getSpeechMeetings(meetings);
   const spectatorChatMeeting = findSpectatorChatMeeting(meetings, isSpectator);
@@ -3853,6 +3915,7 @@ export function rowStateClass(stateViewing) {
 }
 
 function Message(props) {
+  const game = useContext(GameContext);
   const {
     history,
     isMessagePinned,
@@ -3912,12 +3975,18 @@ function Message(props) {
     ));
   }
   const nameState = meetingState ?? stateViewing;
+  const reportContext = game?.onMessageReport
+    ? messageReportContext(history, message, props.sourceState)
+    : null;
   // History changes on every append. Only quotes and summary rows need it;
   // ordinary rows depend on the meeting's name, not its growing message array.
   return (
     <MessageRow
       {...rowProps}
       iWasPinged={iWasPinged}
+      onMessageReport={game?.onMessageReport}
+      reportPhaseName={reportContext?.phaseName}
+      reportMeetingName={reportContext?.meetingName}
       pinned={isMessagePinned(message)}
       replyPreview={replyPreview || undefined}
       replyReferenceQuote={replyPreview ? replyQuote : undefined}
@@ -4112,6 +4181,7 @@ const MessageRow = React.memo(function MessageRow(props) {
   const user = useContext(UserContext);
   const theme = useTheme();
   const [isHovering, setIsHovering] = useState(false);
+  const [actionMenuOpen, setActionMenuOpen] = useState(false);
   const accessibleNameColors = user.settings?.accessibleNameColors;
   // Click to reply: the pending single click, cleared by a double-click, by
   // another click and on unmount.
@@ -4129,7 +4199,10 @@ const MessageRow = React.memo(function MessageRow(props) {
   const touchCallbacks = useRef(null);
   touchCallbacks.current = {
     onReply: startReply,
-    onPin: () => props.onPinMessage(messageObj),
+    onPin: () => {
+      if (reportable) setActionMenuOpen(true);
+      else props.onPinMessage(messageObj);
+    },
   };
   // Chat text effect (/wave etc.), attached by the server for item owners.
   // Plays once when the message first appears; pinned and review rows stay plain.
@@ -4189,14 +4262,30 @@ const MessageRow = React.memo(function MessageRow(props) {
     });
   const clickToReply = replyable && !isPhoneDevice;
   const swipeToReply = replyable && isPhoneDevice;
+  // Named, ordinary rows only. Quote/reply preview targets keep their own
+  // identity and must not be mistaken for the row's sender.
+  const reportable = !!props.onMessageReport && !message.isQuote &&
+    isPlayerMessage && typeof message.content === "string" &&
+    (players[message.senderId] || spectators?.[message.senderId])?.userId &&
+    (players[message.senderId] || spectators?.[message.senderId])?.anonId == null;
+
   useEffect(() => {
     if (!isPhoneDevice || !rowRef.current) return;
     return bindMessageTouch(rowRef.current, {
       canReply: swipeToReply,
+      cancelOnContextMenu: reportable,
       onReply: () => touchCallbacks.current.onReply(),
       onPin: () => touchCallbacks.current.onPin(),
     });
-  }, [isPhoneDevice, swipeToReply, messageObj, props.stateViewing]);
+  }, [isPhoneDevice, swipeToReply, reportable, messageObj, props.stateViewing]);
+  // Preserve the existing device-specific pin policy: phone holds can pin,
+  // while desktop pinning excludes review and pregame transcript rows.
+  const canMenuPin = isPhoneDevice || showPinButton({
+    review: props.review,
+    isQuote: message.isQuote,
+    isHovering: true,
+    stateViewing: props.stateViewing,
+  });
   const thumbtackFaClass = props.pinned
     ? "fas fa-thumbtack"
     : "fas fa-thumbtack fa-rotate-270";
@@ -4440,10 +4529,20 @@ const MessageRow = React.memo(function MessageRow(props) {
       data-message-id={message.id ?? undefined}
       data-message-state={props.sourceState ?? props.stateViewing}
       data-message-meeting={message.meetingId ?? undefined}
+      onContextMenuCapture={
+        reportable
+          ? (e) => {
+              if (!isMessageMenuTarget(e.target, e.currentTarget)) return;
+              e.preventDefault();
+              cancelReplyClick();
+              setActionMenuOpen(true);
+            }
+          : undefined
+      }
       onPointerDown={clickToReply ? onRowPointerDown : undefined}
       onClick={clickToReply ? onRowClick : undefined}
       onKeyDown={clickToReply ? onRowKeyDown : undefined}
-      tabIndex={clickToReply ? 0 : undefined}
+      tabIndex={clickToReply || reportable ? 0 : undefined}
       aria-keyshortcuts={clickToReply ? "Enter" : undefined}
       onDoubleClick={() => {
         cancelReplyClick();
@@ -4632,6 +4731,34 @@ const MessageRow = React.memo(function MessageRow(props) {
           )}
         </div>
       </div>
+      {actionMenuOpen && (
+        <Menu
+          anchorEl={rowRef.current}
+          open={Boolean(reportable)}
+          onClose={() => setActionMenuOpen(false)}
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => e.stopPropagation()}
+        >
+          {canMenuPin && (
+            <MenuItem onClick={() => {
+              setActionMenuOpen(false);
+              if (canMenuPin) props.onPinMessage(messageObj);
+            }}>
+              {props.pinned ? "Unpin message" : "Pin message"}
+            </MenuItem>
+          )}
+          <MenuItem onClick={() => {
+            setActionMenuOpen(false);
+            props.onMessageReport(messageObj, player, {
+              phaseName: props.reportPhaseName,
+              meetingName: props.reportMeetingName,
+            });
+          }}>
+            Report message
+          </MenuItem>
+        </Menu>
+      )}
       {swipeToReply && <span className="reply-swipe-cue fas fa-reply" aria-hidden="true" />}
       {!isPhoneDevice && !isRightAligned && (
         <div
@@ -4755,17 +4882,7 @@ function WinnersMessage(props) {
 }
 
 export function Timestamp(props) {
-  const time = new Date(props.time);
-
-  var hours = String(time.getHours()).padStart(2, "0");
-  var minutes = String(time.getMinutes()).padStart(2, "0");
-  var seconds = String(time.getSeconds()).padStart(2, "0");
-
-  return (
-    <span className="time">
-      {minutes}:{seconds}
-    </span>
-  );
+  return <span className="time">{formatChatTimestamp(props.time)}</span>;
 }
 
 function SpeechInput(props) {
