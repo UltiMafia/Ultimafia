@@ -36,7 +36,7 @@ const MAX_OFFENSE_NUMBER = 10;
 const HISTORY_ACTION_LABELS = {
   created: "Created",
   status_change: "Status changed",
-  assignment: "Assigned",
+  assignment: "Assignees changed",
   completed: "Completed",
   reopened: "Reopened",
   appealed: "Appealed",
@@ -252,6 +252,8 @@ export default function ReportDetail({
         notes: finalRuling.notes || "",
       });
       setReport(res.data.report);
+      setStatus(res.data.report.status);
+      setAssignees(res.data.report.assignees || []);
       setShowCompleteDialog(false);
       // Reset form
       setFinalRuling({ banType: "", rule: "", offenseNumber: 1, notes: "" });

@@ -47,7 +47,6 @@ export default function Reports({ basePath = "/policy" }) {
   const [reportedUserOptions, setReportedUserOptions] = useState([]);
   const [reportedUserIdMap, setReportedUserIdMap] = useState({});
   const [selectedReport, setSelectedReport] = useState(null);
-  const [showDetail, setShowDetail] = useState(false);
 
   const user = useContext(UserContext);
   const siteInfo = useContext(SiteInfoContext);
@@ -58,13 +57,13 @@ export default function Reports({ basePath = "/policy" }) {
 
   useEffect(() => {
     document.title = "Reports | UltiMafia";
+    setSelectedReport(null);
     if (reportId) {
-      loadReport(reportId);
-    } else {
-      setShowDetail(false);
-      setSelectedReport(null);
-      loadReports();
+      const controller = new AbortController();
+      loadReport(reportId, controller.signal);
+      return () => controller.abort();
     }
+    loadReports();
   }, [page, statusFilter, assigneeFilter, reportedUserFilter, reportId]);
 
   useEffect(() => {
@@ -126,17 +125,14 @@ export default function Reports({ basePath = "/policy" }) {
     }
   };
 
-  const loadReport = async (id) => {
+  const loadReport = async (id, signal) => {
     try {
-      setLoading(true);
-      const res = await axios.get(`/api/mod/reports/${id}`);
-      setSelectedReport(res.data);
-      setShowDetail(true);
+      const res = await axios.get(`/api/mod/reports/${id}`, { signal });
+      if (!signal.aborted) setSelectedReport(res.data);
     } catch (e) {
+      if (signal.aborted) return;
       errorAlert(e);
       navigate(`${basePath}/reports`);
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -157,8 +153,6 @@ export default function Reports({ basePath = "/policy" }) {
 
   const handleReportClick = (report) => {
     navigate(`${basePath}/reports/${report.id}`);
-    setSelectedReport(report);
-    setShowDetail(true);
   };
 
   const handleMobileRowClick = (e, report) => {
@@ -167,24 +161,22 @@ export default function Reports({ basePath = "/policy" }) {
   };
 
   const handleBackToList = () => {
-    setShowDetail(false);
-    setSelectedReport(null);
     navigate(`${basePath}/reports`);
   };
 
-  if (loading && !selectedReport) {
-    return <PageSkeleton />;
-  }
-
-  if (reportId && showDetail && selectedReport) {
+  if (reportId) {
+    if (selectedReport?.id !== reportId) return <PageSkeleton />;
     return (
       <ReportDetail
+        key={reportId}
         report={selectedReport}
         onBack={handleBackToList}
         onUpdate={loadReports}
       />
     );
   }
+
+  if (loading) return <PageSkeleton />;
 
   return (
     <Box>

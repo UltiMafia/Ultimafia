@@ -3609,6 +3609,31 @@ router.get("/reports", async (req, res) => {
   }
 });
 
+async function populateReportHistoryActorNames(report, reportedUserName = report.reportedUserName) {
+  const userNameById = new Map();
+  if (report.reportedUserId && reportedUserName) {
+    userNameById.set(report.reportedUserId, reportedUserName);
+  }
+  for (const person of [...(report.reporterInfo || []), ...(report.assigneeInfo || [])]) {
+    if (person?.id && person?.name) userNameById.set(person.id, person.name);
+  }
+
+  for (const entry of report.history || []) {
+    const actorId = entry?.changedBy;
+    if (!actorId || actorId === "system") continue;
+    if (!userNameById.has(actorId)) {
+      try {
+        const actorInfo = await getBasicUserInfo(actorId);
+        userNameById.set(actorId, actorInfo?.name || actorId);
+      } catch (e) {
+        logger.warn(`Error looking up history actor ${actorId} for report ${report.id}:`, e);
+        userNameById.set(actorId, actorId);
+      }
+    }
+    entry.changedByName = userNameById.get(actorId);
+  }
+}
+
 router.get("/reports/:id", async (req, res) => {
   res.setHeader("Content-Type", "application/json");
   try {
@@ -3712,32 +3737,11 @@ router.get("/reports/:id", async (req, res) => {
           }
         }
       }
-      // Populate display names for history actors using already-fetched info first
-      if (Array.isArray(report.history) && report.history.length > 0) {
-        const userNameById = new Map();
-        if (report.reportedUserId && report.reportedUserName) {
-          userNameById.set(report.reportedUserId, report.reportedUserName);
-        }
-        for (const r of report.reporterInfo || []) {
-          if (r?.id && r?.name) userNameById.set(r.id, r.name);
-        }
-        for (const a of report.assigneeInfo || []) {
-          if (a?.id && a?.name) userNameById.set(a.id, a.name);
-        }
-        for (const entry of report.history) {
-          const actorId = entry?.changedBy;
-          if (!actorId) continue;
-          if (!userNameById.has(actorId)) {
-            const actorInfo = await getBasicUserInfo(actorId);
-            userNameById.set(actorId, actorInfo?.name || actorId);
-          }
-          entry.changedByName = userNameById.get(actorId);
-        }
-      }
     } catch (e) {
       logger.warn(`Error populating user info for report ${report.id}:`, e);
     }
 
+    await populateReportHistoryActorNames(report);
     res.send(report);
   } catch (e) {
     logger.error(e);
@@ -4337,8 +4341,10 @@ router.post("/reports/:id/complete", async (req, res) => {
       reporterIds
     );
 
+    const completedReport = report.toJSON();
+    await populateReportHistoryActorNames(completedReport, reportedUserInfo?.name);
     res.send({
-      report,
+      report: completedReport,
       violationTicket: violationTicket ? violationTicket.toJSON() : null,
       ban: ban ? ban.toJSON() : null,
     });

@@ -39,7 +39,7 @@ const baseline = process.env.BASELINE === "1";
         }
       }
       if (!baseline) {
-        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
         const list = width < 900
           ? page.locator('[data-report-id="report-1234567890"]')
           : page.getByRole("table");
@@ -86,7 +86,7 @@ const baseline = process.env.BASELINE === "1";
           await page.getByText("Report #report-1234567890", { exact: true }).waitFor();
           const historyCard = page.locator('[data-testid="report-history"]');
           await historyCard.waitFor();
-          for (const label of ["Status changed", "Assigned", "Created", "Investigating game logs", "Report created"]) {
+          for (const label of ["Status changed", "Assignees changed", "Created", "Investigating game logs", "Report created"]) {
             assert.equal(await historyCard.getByText(label, { exact: true }).isVisible(), true, label);
           }
           assert.equal(await historyCard.getByText("status_change", { exact: false }).count(), 0);
@@ -128,6 +128,35 @@ const baseline = process.env.BASELINE === "1";
           await page.getByText("Report #report-1234567890", { exact: true }).waitFor();
           await page.getByRole("button", { name: /Back to Reports/ }).click();
           await page.getByRole("link", { name: /Open report report-1234567890/i }).waitFor();
+
+          await page.evaluate(() => { window.__reportsFixture.deferReportId = "report-1234567890"; });
+          await page.getByRole("link", { name: /Open report report-1234567890/i }).click();
+          await page.waitForFunction(() => Boolean(window.__reportsFixture.releaseReport));
+          await page.goBack();
+          await page.getByRole("link", { name: /Open report report-2:/i }).click();
+          await page.getByText("Report #report-2", { exact: true }).waitFor();
+          const wasAborted = await page.evaluate(async () => {
+            const aborted = window.__reportsFixture.releaseReport();
+            await new Promise(requestAnimationFrame);
+            return aborted;
+          });
+          assert.equal(wasAborted, true);
+          assert.equal(await page.getByText("Report #report-2", { exact: true }).isVisible(), true);
+          await page.getByRole("button", { name: /Back to Reports/ }).click();
+
+          await page.getByRole("link", { name: /Open report report-1234567890/i }).click();
+          await page.getByRole("button", { name: "Complete Report", exact: true }).click();
+          const completeDialog = page.getByRole("dialog", { name: "Complete Report" });
+          await completeDialog.getByRole("combobox").first().click();
+          await page.getByRole("option", { name: "Dismiss Report (No Violation)" }).click();
+          await completeDialog.getByRole("textbox", { name: "Decision Summary" }).fill("Fixture decision");
+          await completeDialog.getByRole("button", { name: "Complete Report" }).click();
+          await completeDialog.waitFor({ state: "hidden" });
+          await historyCard.getByRole("link", { name: "Staff", exact: true }).waitFor();
+          assert.equal(await historyCard.getByRole("link", { name: "LongStaffMemberName", exact: true }).count(), 2);
+          await page.getByRole("button", { name: "Reopen Report", exact: true }).waitFor();
+          await page.getByRole("button", { name: /Back to Reports/ }).click();
+
           await page.getByRole("combobox", { name: "Status" }).click();
           await page.getByRole("option", { name: "Complete", exact: true }).click();
           await page.getByText("No reports found", { exact: true }).waitFor();

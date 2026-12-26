@@ -10,7 +10,7 @@ import Reports from "../src/pages/Policy/Reports";
 import "../src/css/main.css";
 import "../src/css/user.css";
 
-const palette = new URLSearchParams(location.search).get("palette") === "light" ? "light" : "dark";
+const palette = new URLSearchParams(window.location.search).get("palette") === "light" ? "light" : "dark";
 document.documentElement.classList.add(`${palette}-mode`);
 const reports = [
   {
@@ -27,7 +27,7 @@ const reports = [
     createdAt: Date.now() - 3600000,
     history: [
       { status: "open", changedBy: "reporter1", timestamp: Date.now() - 3600000 * 1008, action: "created", note: "Report created" },
-      { status: "in-progress", changedBy: "staff1", timestamp: Date.now() - 3600000 * 1000, action: "assignment" },
+      { status: "in-progress", changedBy: "staff1", timestamp: Date.now() - 3600000 * 1000, action: "assignment", assigneesRemoved: ["staff3"] },
       { status: "in-progress", changedBy: "staff1", changedByName: "LongStaffMemberName", timestamp: Date.now() - 3600000 * 999, action: "status_change", note: "Investigating game logs" },
     ],
   },
@@ -57,19 +57,51 @@ const completedReport = {
   linkedViolationTicketId: "ticket-1",
   createdAt: Date.now() - 86400000,
 };
-window.__reportsFixture = { requests: [], alerts: [] };
-axios.get = async (url) => {
-  window.__reportsFixture.requests.push(url);
+const fixture = window.__reportsFixture = { requests: [], alerts: [] };
+axios.get = async (url, { signal } = {}) => {
+  fixture.requests.push(url);
   if (url.startsWith("/api/mod/reports?")) {
     const params = new URLSearchParams(url.split("?")[1]);
     return { data: { reports: params.get("status") === "complete" ? [] : reports, totalPages: 1 } };
   }
-  if (url.startsWith("/api/mod/reports/")) return { data: reports.find((report) => url.endsWith(report.id)) };
+  if (url.startsWith("/api/mod/reports/")) {
+    const data = reports.find((report) => url.endsWith(report.id));
+    if (data && fixture.deferReportId === data.id) {
+      fixture.deferReportId = null;
+      await new Promise((resolve) => {
+        fixture.releaseReport = () => {
+          resolve();
+          return signal?.aborted;
+        };
+      });
+    }
+    return { data };
+  }
   if (url.startsWith("/api/user/") && url.endsWith("/reports")) {
     return { data: { reports: url.includes("/reported1/reports") ? [completedReport] : [] } };
   }
   if (url.startsWith("/api/user/searchName")) return { data: [] };
   throw new Error(`Unexpected GET ${url}`);
+};
+axios.post = async (url, body) => {
+  if (url !== "/api/mod/reports/report-1234567890/complete" || !body.dismissed) {
+    throw new Error(`Unexpected POST ${url}`);
+  }
+  const { id, reporterId, reportedUserId, history } = reports[0];
+  return {
+    data: {
+      report: {
+        id, reporterId, reportedUserId, status: "complete", assignees: ["staff"],
+        history: [
+          ...history.map((entry) => ({
+            ...entry,
+            changedByName: entry.changedBy === "reporter1" ? "FirstReporterLongName" : "LongStaffMemberName",
+          })),
+          { status: "complete", changedBy: "staff", changedByName: "Staff", action: "completed" },
+        ],
+      },
+    },
+  };
 };
 const user = { id: "staff", name: "Staff", loaded: true, loggedIn: true, settings: {}, perms: { viewModActions: true }, autoContrastColor: (color) => color };
 const site = { roles: {}, emojis: {}, emotes: {}, stickers: {}, showAlert: (message) => window.__reportsFixture.alerts.push(message) };
