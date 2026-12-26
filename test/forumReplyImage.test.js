@@ -148,6 +148,7 @@ function loadForumRouter(state) {
   const query = (value) => ({
     select(projection) { state.projections.push(projection); return this; },
     populate() { return this; },
+    lean() { return Promise.resolve(value); },
     then(resolve, reject) { return Promise.resolve(value).then(resolve, reject); },
   });
   class ForumReply {
@@ -165,6 +166,11 @@ function loadForumRouter(state) {
     ForumReply,
     ForumThread: { findOne: () => query(state.thread), updateOne: update },
     ForumBoard: { updateOne: update },
+    User: {
+      findOne: () => ({
+        select: () => ({ lean: async () => ({ guest: state.guest === true }) }),
+      }),
+    },
   };
   const mocks = {
     "../db/models": models,

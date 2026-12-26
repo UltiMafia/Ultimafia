@@ -99,6 +99,7 @@ export default function Board(props) {
           name={reply.author.name}
           avatar={reply.author.avatar}
           vanityUrl={reply.author.vanityUrl}
+          guest={reply.author.guest === true}
         />
         <Link
           className="reply-age"
@@ -139,6 +140,7 @@ export default function Board(props) {
             name={thread.author.name}
             groups={thread.author.groups}
             vanityUrl={thread.author.vanityUrl}
+            guest={thread.author.guest === true}
           />
           <div className="counts">
             <ViewsAndReplies
@@ -184,6 +186,7 @@ export default function Board(props) {
     <div className="board-wrapper">
       <CreateThreadModal
         boardId={boardId}
+        canCreateThread={user.perms.createThread}
         show={showCreateModal}
         setShow={setShowCreateModal}
         threadTitle={newThreadTitle}
@@ -201,7 +204,7 @@ export default function Board(props) {
           className="create-thread"
           variant="contained"
           onClick={onCreateThreadClick}
-          disabled={!user.perms.createThread}
+          disabled={!user.perms.createThread || user.guest}
         >
           <i className="fas fa-plus" />
           Create Thread
@@ -350,7 +353,7 @@ function CreateThreadModal(props) {
 
   const footer = (
     <div className="control">
-      <Button className="post" variant="contained" onClick={onPostThread}>
+      <Button className="post" variant="contained" onClick={onPostThread} disabled={!props.canCreateThread}>
         Post
       </Button>
       <Button className="cancel" variant="text" onClick={onCancel}>
@@ -376,6 +379,7 @@ function CreateThreadModal(props) {
   }
 
   function onPostThread() {
+    if (!props.canCreateThread) return;
     const threadData = {
       board: props.boardId,
       title: props.threadTitle,

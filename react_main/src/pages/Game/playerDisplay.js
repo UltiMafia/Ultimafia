@@ -15,6 +15,7 @@ export function playerNameWithAvatarProps(
     id: anonymous ? undefined : player.userId,
     avatarId: anonymous ? player.anonId : player.userId,
     name: player.name,
+    guest: anonymous ? undefined : player.guest === true ? true : undefined,
     avatar: player.avatar,
     isSquare: !anonymous && !!square && player.avatarShape === "square",
     color: resolveDisplayNameColor({

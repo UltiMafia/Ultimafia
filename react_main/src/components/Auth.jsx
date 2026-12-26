@@ -27,6 +27,7 @@ import {
 import axios from "axios";
 import { verifyRecaptcha } from "../utils";
 import { collectFingerprint } from "../utils/fingerprint";
+import { currentReturnPath, welcomeUrlFor } from "../utils/authReturn";
 import { useSnackbar } from "../hooks/useSnackbar";
 import { SiteInfoContext, UserContext } from "../Contexts";
 import { Link } from "react-router-dom";
@@ -155,7 +156,12 @@ export const Auth = ({ defaultTab = 0, open, onClose, asDialog = false }) => {
       try {
         const { data } = await axios.post("/api/auth", { idToken, fingerprint });
         if (data.signupToken) {
-          window.location.replace(`/welcome?signup=1#${data.signupToken}`);
+          window.location.replace(
+          `${welcomeUrlFor(
+            currentReturnPath(window.location.pathname, window.location.search),
+            { signup: true }
+          )}#${data.signupToken}`
+        );
           return;
         }
         // Refresh the session in place instead of reloading the document.
@@ -249,7 +255,12 @@ export const Auth = ({ defaultTab = 0, open, onClose, asDialog = false }) => {
       try {
         const { data } = await axios.post("/api/auth", { idToken, fingerprint });
         if (data.signupToken) {
-          window.location.replace(`/welcome?signup=1#${data.signupToken}`);
+          window.location.replace(
+          `${welcomeUrlFor(
+            currentReturnPath(window.location.pathname, window.location.search),
+            { signup: true }
+          )}#${data.signupToken}`
+        );
           return;
         }
         // Refresh the session in place instead of reloading the document.
@@ -304,6 +315,25 @@ export const Auth = ({ defaultTab = 0, open, onClose, asDialog = false }) => {
     setLoading(false);
   };
 
+  const prepareDiscordAttempt = async () => {
+    const returnTo = currentReturnPath(window.location.pathname, window.location.search, null);
+    let fingerprint;
+    try {
+      fingerprint = await collectFingerprint();
+    } catch (err) {
+      console.error(err);
+    }
+    try {
+      const { data } = await axios.post("/api/auth/discord/fingerprint", { fingerprint, returnTo });
+      if (typeof data?.attemptId === "string") return data.attemptId;
+      if (returnTo) throw new Error("Could not preserve the Discord return path.");
+    } catch (err) {
+      if (returnTo) throw err;
+      console.error(err);
+    }
+    return null;
+  };
+
   const loginDiscord = async () => {
     setLoading(true);
     try {
@@ -314,6 +344,8 @@ export const Auth = ({ defaultTab = 0, open, onClose, asDialog = false }) => {
       } else {
         hrefUrl = "/api/auth/discord";
       }
+      const attemptId = await prepareDiscordAttempt();
+      if (attemptId) hrefUrl += `?attempt=${encodeURIComponent(attemptId)}`;
       window.location.href = hrefUrl;
     } catch (err) {
       if (err.message.includes("(auth/too-many-requests)")) {
@@ -419,6 +451,8 @@ export const Auth = ({ defaultTab = 0, open, onClose, asDialog = false }) => {
         import.meta.env.MODE !== "development"
           ? `${window.location.origin}/auth/discord`
           : "/api/auth/discord";
+      const attemptId = await prepareDiscordAttempt();
+      if (attemptId) hrefUrl += `?attempt=${encodeURIComponent(attemptId)}`;
       window.location.href = hrefUrl;
     } catch (err) {
       if (!err?.message) return;

@@ -41,7 +41,12 @@ async function refuseIfDmLocked(socket, userId, memberIds) {
 // Member fields DM clients get: enough for names and avatars, nothing else
 // (sendMessage populates blockedUsers/settings for its own checks).
 function publicMembers(members) {
-  return (members || []).map((m) => ({ id: m.id, name: m.name, avatar: m.avatar }));
+  return (members || []).map((m) => ({
+    id: m.id,
+    name: m.name,
+    avatar: m.avatar,
+    ...(m.guest ? { guest: true } : {}),
+  }));
 }
 
 // A DM channel as clients see it, with the last-message preview the floating
@@ -171,7 +176,7 @@ async function isAdmin(userId) {
               .select("name public creatorId memberIds members -_id")
               .populate(
                 "members",
-                "id name avatar settings.nameColor settings.textColor -_id"
+                "id name avatar guest settings.nameColor settings.textColor -_id"
               );
 
             if (!channel) return;
@@ -275,7 +280,7 @@ async function isAdmin(userId) {
               rank: { $lte: permInfo.rank },
             })
               .select("id public creatorId memberIds members lastMessageDate -_id")
-              .populate("members", "id name avatar blockedUsers settings -_id");
+              .populate("members", "id name avatar guest blockedUsers settings -_id");
 
             if (!channel) return;
             else if (channel.public && !permInfo.perms.publicChat) {
@@ -452,7 +457,7 @@ async function isAdmin(userId) {
               name: new RegExp(query, "i"),
               deleted: false,
             })
-              .select("id name avatar -_id")
+              .select("id name avatar guest -_id")
               .limit(constants.chatUserSearchAmt)
               .sort("name");
             users = users.map((user) => user.toJSON());
@@ -489,7 +494,7 @@ async function isAdmin(userId) {
             var channelId = userIdsToChannelId(userIds);
             var channel = await models.ChatChannel.findOne({ id: channelId })
               .select("id public creatorId memberIds members lastMessageDate -_id")
-              .populate("members", "id name avatar -_id");
+              .populate("members", "id name avatar guest -_id");
 
             if (channel) {
               var channelOpen = await models.ChannelOpen.findOne({
@@ -560,7 +565,7 @@ async function isAdmin(userId) {
 
             channel = await models.ChatChannel.findOne({ id: channelId })
               .select("id public creatorId memberIds members lastMessageDate -_id")
-              .populate("members", "id name avatar -_id");
+              .populate("members", "id name avatar guest -_id");
 
             socket.send("newDirectChannel", {
               channel: directForClient(channel, null),
@@ -696,7 +701,7 @@ async function sendChatInfo(userId, socket) {
       select: "id name public creatorId memberIds members lastMessageDate -_id",
       populate: {
         path: "members",
-        select: "id name avatar -_id",
+        select: "id name avatar guest -_id",
       },
     });
   var notifs = await models.Notification.find({

@@ -263,7 +263,7 @@ export default function Reports({ basePath = "/policy" }) {
                     <Chip label={report.status} color={getStatusColor(report.status)} size="small" />
                   </Stack>
                   <ReportField label="Reported user">
-                    <NameWithAvatar small id={report.reportedUserId} name={report.reportedUserName || report.reportedUserId} avatar={report.reportedUserAvatar} />
+                    <NameWithAvatar small id={report.reportedUserId} name={report.reportedUserName || report.reportedUserId} avatar={report.reportedUserAvatar} guest={report.reportedUserGuest === true} />
                   </ReportField>
                   <ReportField label={report.reporterInfo?.length > 1 ? "Reporters" : "Reporter"}>
                     <Reporters report={report} small />
@@ -337,6 +337,7 @@ export default function Reports({ basePath = "/policy" }) {
                       id={report.reportedUserId}
                       name={report.reportedUserName || report.reportedUserId}
                       avatar={report.reportedUserAvatar}
+                      guest={report.reportedUserGuest === true}
                     />
                   </TableCell>
                   <TableCell>
@@ -389,7 +390,7 @@ function Reporters({ report, small = false }) {
     return (
       <Stack direction={small ? "column" : "row"} spacing={0.5} flexWrap="wrap" alignItems={small ? "flex-start" : "center"}>
         {report.reporterInfo.slice(0, 2).map((r) => (
-          <NameWithAvatar key={r.id} id={r.id} name={r.name || r.id} avatar={r.avatar} small={small} />
+          <NameWithAvatar key={r.id} id={r.id} name={r.name || r.id} avatar={r.avatar} guest={r.guest === true} small={small} />
         ))}
         {report.reporterInfo.length > 2 && (
           <Typography variant="caption" color="textSecondary">+{report.reporterInfo.length - 2}</Typography>
@@ -397,7 +398,7 @@ function Reporters({ report, small = false }) {
       </Stack>
     );
   }
-  return <NameWithAvatar id={report.reporterId} name={report.reporterName || report.reporterId} avatar={report.reporterAvatar} small={small} />;
+  return <NameWithAvatar id={report.reporterId} name={report.reporterName || report.reporterId} avatar={report.reporterAvatar} guest={report.reporterGuest === true} small={small} />;
 }
 
 function ReportAssignees({ report, small = false }) {
@@ -408,7 +409,8 @@ function ReportAssignees({ report, small = false }) {
       {(report.assigneeInfo || report.assignees).slice(0, 3).map((assignee) => {
         const id = typeof assignee === "string" ? assignee : assignee.id;
         return <NameWithAvatar key={id} id={id} name={typeof assignee === "string" ? assignee : assignee.name || id}
-          avatar={typeof assignee === "string" ? false : assignee.avatar} small={small} />;
+          avatar={typeof assignee === "string" ? false : assignee.avatar}
+          guest={typeof assignee === "string" ? false : assignee.guest === true} small={small} />;
       })}
       {report.assignees.length > 3 && <Typography variant="caption">+{report.assignees.length - 3}</Typography>}
     </Stack>

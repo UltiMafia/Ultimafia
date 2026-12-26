@@ -199,6 +199,7 @@ function VerdictDialog({
                   name={report.reporterName}
                   // Older profile-report responses omitted reporterAvatar.
                   avatar={report.reporterAvatar ?? true}
+                  guest={report.reporterGuest === true}
                 />
               </Box>
             </Box>
@@ -214,6 +215,7 @@ function VerdictDialog({
                   id={report.reportedUserId}
                   name={report.reportedUserName}
                   avatar={report.reportedUserAvatar}
+                  guest={report.reportedUserGuest === true}
                 />
               </Box>
             </Box>

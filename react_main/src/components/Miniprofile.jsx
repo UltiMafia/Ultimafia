@@ -7,7 +7,7 @@ import { Link } from "react-router-dom";
 
 import { KUDOS_ICON, KARMA_ICON, ACHIEVEMENTS_ICON } from "pages/User/profileIcons";
 import { PieChart } from "pages/User/PieChart";
-import { Avatar } from "pages/User/UserWidgets";
+import { Avatar, GuestLeaf } from "pages/User/UserWidgets";
 
 import { TIER_ICONS, getConservativeRank } from "utils/skillRating";
 import { UserContext, SiteInfoContext } from "Contexts";
@@ -38,6 +38,7 @@ function Miniprofile(props) {
   const avatarId = inheritedProps.avatarId;
   const hasDefaultPronouns = pronouns === "";
   const vanityUrl = user.vanityUrl;
+  const guest = user.guest === true || inheritedProps.guest === true;
 
   const [showAlignmentStats, setShowAlignmentStats] = useState(false);
   const mafiaStats = !user.settings?.hideStatistics && user.stats?.Mafia?.all;
@@ -155,6 +156,7 @@ function Miniprofile(props) {
                 }}
               >
                 {name}
+                {guest && <GuestLeaf small />}
               </div>
             </Stack>
           </Link>

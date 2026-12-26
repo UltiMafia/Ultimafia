@@ -20,6 +20,7 @@ import {
   getLoveTitle,
   NameWithAvatar,
   OnlineStatus,
+  GuestLeaf,
 } from "./UserWidgets";
 import { FamilyAvatarImage } from "utils/avatarUrl";
 import { HiddenUpload, TextEditor } from "components/Form";
@@ -185,6 +186,7 @@ export default function Profile() {
   const [profileLoaded, setProfileLoaded] = useState(false);
   const [profileProblemState, setProfileProblemState] = useState(null);
   const [name, setName] = useState();
+  const [profileGuest, setProfileGuest] = useState(false);
   const [avatar, setAvatar] = useState();
   const [banner, setBanner] = useState();
   const [bannerExt, setBannerExt] = useState("webp");
@@ -345,6 +347,7 @@ export default function Profile() {
           setProfileLoaded(true);
           setProfileTotalGames(res.data.totalGames ?? 0);
           setName(res.data.name);
+          setProfileGuest(res.data.guest === true);
           setAvatar(res.data.avatar);
           setBanner(res.data.banner);
           setBannerExt(res.data.bannerExt || "webp");
@@ -1163,6 +1166,7 @@ export default function Profile() {
       <NameWithAvatar
         id={user.id}
         name={user.name}
+        guest={user.guest === true}
         avatar={user.avatar}
         vanityUrl={user.vanityUrl}
       />
@@ -1179,6 +1183,7 @@ export default function Profile() {
         <NameWithAvatar
           id={friend.id}
           name={friend.name}
+          guest={friend.guest === true}
           avatar={friend.avatar}
           vanityUrl={friend.vanityUrl}
         />
@@ -1475,6 +1480,7 @@ export default function Profile() {
               }}
             >
               {name}
+              {profileGuest && <GuestLeaf />}
             </Typography>
             {pronouns && (
               <Typography
@@ -1767,7 +1773,7 @@ export default function Profile() {
                   px: 2,
                 }}
               >
-                <Comments fullWidth location={profileUserId} />
+                <Comments fullWidth location={profileUserId} guestCannotPost />
               </Box>
             )}
           </Stack>
@@ -2257,7 +2263,7 @@ export default function Profile() {
         </Grid>
         {isPhoneDevice && (
           <Grid item xs={12} sx={{ mt: 1 }}>
-            <Comments fullWidth location={profileUserId} />
+            <Comments fullWidth location={profileUserId} guestCannotPost />
           </Grid>
         )}
       </Grid>

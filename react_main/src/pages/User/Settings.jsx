@@ -2,6 +2,7 @@ import React, { useState, useEffect, useContext } from "react";
 import { Link, Route, Routes, useLocation } from "react-router-dom";
 import { ViewNavigate as Navigate, useViewNavigate as useNavigate } from "hooks/useViewActivity";
 import axios from "axios";
+import { getFingerprint } from "../../utils/fingerprint";
 import update from "immutability-helper";
 import { ContrastComparison } from "utilsFolder/autoContrast";
 
@@ -2165,9 +2166,10 @@ export default function Settings() {
       });
   }
 
-  function onLogoutClick() {
+  async function onLogoutClick() {
+    const fingerprint = await getFingerprint();
     axios
-      .post("/api/user/logout")
+      .post("/api/user/logout", { fingerprint })
       .then(() => {
         user.clear();
         setCaptchaVisible(true);

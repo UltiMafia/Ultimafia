@@ -21,6 +21,8 @@ const { colorHasGoodContrastForBothThemes } = require("../shared/colors");
 const logger = require("../modules/logging")(".");
 const errors = require("../lib/errors");
 const { emailTakenByOther, planEmailSync } = require("../modules/accountEmail");
+const { recordUserEvidence } = require("../modules/userEvidence");
+const { guestSignupsEnabled } = require("../modules/siteSettings");
 const stockMarket = require("../lib/StockMarket");
 const skillRatingModule = require("../modules/skillRating");
 const blocks = require("../modules/blocks");
@@ -107,7 +109,11 @@ router.get("/info", async function (req, res) {
 
     if (!userId) {
       // A site-banned user's restricted session: the client shows the ban page.
-      res.send(req.session.siteBan ? { siteBanned: true } : {});
+      if (req.session.siteBan) {
+        res.send({ siteBanned: true });
+        return;
+      }
+      res.send({ guestSignupsEnabled: await guestSignupsEnabled() });
       return;
     }
 
@@ -122,23 +128,30 @@ router.get("/info", async function (req, res) {
     // than as four sequential round trips — this endpoint gates the client's
     // first render, so its latency lands directly on page load time.
     const [inGame, userPerms, isDonor, userDb] = await Promise.all([
-      redis.inGame(user.id),
+      redis.getActiveGameId(user.id),
       redis.getUserPermissions(userId),
       redis.userInDonorGroup(userId),
       // Coin balance comes straight from the database to guarantee consistency
       // with the shop.
-      models.User.findOne({ id: userId }).select("coins tutorialCompleted joined").lean(),
+      models.User.findOne({ id: userId })
+        .select("coins tutorialCompleted joined guest guestGamesPlayed")
+        .lean(),
     ]);
 
     const perms = userPerms || {};
     user.csrf = req.session.user.csrf;
-    user.inGame = inGame;
+    user.inGame = inGame || false;
     user.rank = String(perms.rank || 0);
     user.perms = perms.perms || {};
     user.isDonor = isDonor;
     user.coins = userDb ? userDb.coins : 0;
     user.tutorialCompleted = !!(userDb && userDb.tutorialCompleted);
-    // Soft tutorial prompt: only accounts created since the tutorial shipped.
+    user.guest = !!(userDb && userDb.guest);
+    user.guestGamesPlayed = (userDb && userDb.guestGamesPlayed) || 0;
+    user.guestLimit = constants.guestGameLimit;
+    user.guestSignupsEnabled = await guestSignupsEnabled();
+    // Soft tutorial prompt: accounts created since the tutorial shipped,
+    // including guests, who can play the same skippable tutorial.
     user.tutorialPrompt =
       !user.tutorialCompleted &&
       !!userDb &&
@@ -337,6 +350,39 @@ router.get("/newest", async function (req, res) {
   }
 });
 
+router.get("/guest-flags", async function (req, res) {
+  res.setHeader("Content-Type", "application/json");
+  try {
+    const raw = typeof req.query.ids === "string" ? req.query.ids : "";
+    const ids = [
+      ...new Set(
+        raw
+          .split(",")
+          .map((id) => id.trim())
+          .filter((id) => id.length > 0 && id.length <= 64)
+      ),
+    ].slice(0, 200);
+
+    if (ids.length === 0) {
+      res.send({ guests: [] });
+      return;
+    }
+
+    const guests = await models.User.find({
+      id: { $in: ids },
+      guest: true,
+      deleted: false,
+    })
+      .select("id -_id")
+      .lean();
+
+    res.send({ guests: guests.map((user) => user.id) });
+  } catch (e) {
+    logger.error(e);
+    res.send({ guests: [] });
+  }
+});
+
 router.get("/flagged", async function (req, res) {
   res.setHeader("Content-Type", "application/json");
   try {
@@ -427,7 +473,7 @@ router.get("/:id/profile", async function (req, res) {
     var isSelf = reqUserId == userId;
     var user = await models.User.findOne({ id: userId, deleted: false })
       .select(
-        "id name avatar profileBackground settings wins losses kudos karma points pointsNegative championshipPoints achievements bio pronouns banner bannerExt setups games numFriends stats lastActive joined favoriteRoles roleIconCredits skillRating _id"
+        "id name avatar guest profileBackground settings wins losses kudos karma points pointsNegative championshipPoints achievements bio pronouns banner bannerExt setups games numFriends stats lastActive joined favoriteRoles roleIconCredits skillRating _id"
       )
       .populate({
         path: "setups",
@@ -785,7 +831,7 @@ router.get("/:id/profile", async function (req, res) {
     if (isSelf) {
       var friendRequests = await models.FriendRequest.find({ targetId: userId })
         .select("userId user")
-        .populate("user", "id name avatar");
+        .populate("user", "id name avatar guest");
 
       // Add vanity URLs to friend requests — one indexed $in lookup rather than
       // one query per request.
@@ -905,12 +951,14 @@ router.get("/:id/profile", async function (req, res) {
     user.isFriend = false;
     if (reqUserId && !isSelf) {
       user.isFriendRequested =
+        reqUserId &&
         (await models.FriendRequest.findOne({
           userId: reqUserId,
           targetId: userId,
         })) != null;
 
       user.isFriend =
+        reqUserId &&
         (await models.Friend.findOne({
           userId: reqUserId,
           friendId: userId,
@@ -941,6 +989,7 @@ router.get("/:id/profile", async function (req, res) {
       } else if (user.love.type === "Lover") {
         if (reqUserId) {
           user.isMarried =
+            reqUserId &&
             (await models.LoveRequest.findOne({
               userId: reqUserId,
               targetId: userId,
@@ -1201,7 +1250,7 @@ router.get("/:id/friends", async function (req, res) {
       first,
       "friendId friend lastActive -_id",
       constants.friendsPerPage,
-      ["friend", "id name avatar -_id"]
+      ["friend", "id name avatar guest -_id"]
     );
 
     friends = friends.map((friend) => friend.toJSON());
@@ -1459,12 +1508,14 @@ router.get("/:id/reports", async function (req, res) {
         if (reportedUserInfo) {
           report.reportedUserName = reportedUserInfo.name;
           report.reportedUserAvatar = reportedUserInfo.avatar;
+          report.reportedUserGuest = reportedUserInfo.guest === true;
         }
 
         const reporterInfo = await getBasicUserInfo(report.reporterId);
         if (reporterInfo) {
           report.reporterName = reporterInfo.name;
           report.reporterAvatar = reporterInfo.avatar;
+          report.reporterGuest = reporterInfo.guest === true;
         }
 
         // Add violation ticket info if linked
@@ -4233,6 +4284,17 @@ router.post("/referred", async function (req, res) {
 router.post("/logout", async function (req, res) {
   try {
     var userId = await routeUtils.verifyLoggedIn(req);
+    // Record the logout IP/fingerprint too; alt links must survive a user
+    // logging out from a shared device.
+    try {
+      await recordUserEvidence(userId, {
+        source: "logout",
+        ip: routeUtils.getIP(req),
+        rawFingerprint: req.body && req.body.fingerprint,
+      });
+    } catch (e) {
+      logger.error(e);
+    }
     await models.Session.deleteMany({ "session.user.id": userId }).exec();
     res.sendStatus(200);
   } catch (e) {

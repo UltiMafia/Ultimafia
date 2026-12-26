@@ -104,6 +104,14 @@ const RESTRICTED_PAGES = [
       "You don't have permission to review GitHub links.",
   },
   {
+    match: "/guest-play",
+    permission: "manageGuestSignups",
+    guestTitle: "Log in to manage guest play",
+    guestMessage: "Guest play settings are only available to signed-in staff.",
+    deniedTitle: "Guest play access required",
+    deniedMessage: "You don't have permission to manage guest play.",
+  },
+  {
     match: "/ban-appeals",
     permission: "unban",
     guestTitle: "Log in to view ban appeals",
@@ -141,6 +149,7 @@ function getTabValue(pathname) {
   if (pathname.includes("/flagged-intake")) return "flagged-intake";
   if (pathname.includes("/github-links")) return "github-links";
   if (pathname.includes("/volunteer")) return "volunteer";
+  if (pathname.includes("/guest-play")) return "guest-play";
   if (pathname.includes("/ban-appeals")) return "ban-appeals";
   return "log";
 }
@@ -210,7 +219,7 @@ export default function Moderation() {
   return (
     <Box>
       <Tabs
-        value={tabValue}
+        value={sections.some((section) => section.value === tabValue) ? tabValue : false}
         onChange={handleTabChange}
         variant="scrollable"
         scrollButtons="auto"

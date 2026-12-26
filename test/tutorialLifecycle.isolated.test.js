@@ -345,6 +345,7 @@ for (const staff of [true, false]) {
         getInProgressGames: async () => [...inProgress], getInProgressPublicGames: async () => [...inProgress],
         getGameReservations: async () => [] },
       blocks: { gameBlockedIds: async () => new Set() }, tutorialSetup: setup,
+      guestsAllowedInGame: () => false,
       models: { Setup: { find: criteria => { requestedSetups = [...criteria.id.$in]; return { select: () => [doc("normal")] }; } },
         Game: { find: () => finished } }, gameListPaging: paging,
       logger: { error: error => { throw error; } },

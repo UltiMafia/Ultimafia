@@ -5,6 +5,7 @@ const models = require("../db/models");
 const redis = require("../modules/redis");
 const userRouter = require("../routes/user");
 const familyRouter = require("../routes/family");
+const constants = require("../data/constants");
 
 function handler(router, method, path) {
   const layer = router.stack.find(
@@ -64,6 +65,9 @@ describe("guest access to public profiles and families", function () {
     stub(redis, "getUserStatus", async () => "offline");
     stub(redis, "inGame", async () => null);
     stub(redis, "hasPermission", async () => false);
+    stub(redis, "getUserInfo", async (id) => ({ id, name: id }));
+    stub(redis, "getUserPermissions", async () => ({ rank: 0, perms: {} }));
+    stub(redis, "userInDonorGroup", async () => false);
   });
 
   afterEach(async function () {
@@ -88,6 +92,27 @@ describe("guest access to public profiles and families", function () {
     await user.save();
     return user;
   }
+
+  it("gives new guests the same skippable tutorial prompt as new accounts", async function () {
+    await makeUser("guestpage-prompt", {
+      guest: true,
+      joined: constants.tutorialPromptSince + 1000,
+      tutorialCompleted: false,
+    });
+    const session = { user: { id: "guestpage-prompt", csrf: 123 } };
+
+    const initial = await call(userRouter, "get", "/info", { session });
+    expect(initial.statusCode).to.equal(200);
+    expect(initial.body.guest).to.equal(true);
+    expect(initial.body.tutorialPrompt).to.equal(true);
+
+    await models.User.updateOne(
+      { id: "guestpage-prompt" },
+      { $set: { tutorialCompleted: true } }
+    );
+    const completed = await call(userRouter, "get", "/info", { session });
+    expect(completed.body.tutorialPrompt).to.equal(false);
+  });
 
   it("returns a public profile to a signed-out visitor without private fields", async function () {
     await makeUser("guestpage-alice", {

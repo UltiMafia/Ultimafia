@@ -1,5 +1,6 @@
 export function canComposeForumReply(thread, user) {
   return Boolean(
+    !user.guest &&
     user.perms?.postReply &&
     (!thread.locked || user.perms.postInLocked) &&
     !thread.isMuted &&

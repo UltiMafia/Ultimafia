@@ -513,6 +513,10 @@ module.exports = {
   defaultSkillRatingMu: 750,
   defaultSkillRatingSigma: 250,
 
+  // A guest account is shown the sign-up page once it has finished this many
+  // games, and cannot take a new seat until it converts.
+  guestGameLimit: 20,
+
   pointsNominalAmount: 60,
   /** Fortune points scale (ranked/competitive); payouts derived from empirical setup win rates. */
   fortunePointsNominalK: 120,
@@ -632,6 +636,7 @@ module.exports = {
     seeModPanel: true,
     deleteViolation: true,
     approveGameBlocks: true,
+    manageGuestSignups: true,
     devApi: true,
     devTestPublic: true,
     approveGithubLinks: true,
@@ -704,6 +709,7 @@ module.exports = {
         "deleteFanart",
         "seeModPanel",
         "approveGameBlocks",
+        "manageGuestSignups",
       ],
     },
     Liaison: {

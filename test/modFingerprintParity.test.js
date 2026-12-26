@@ -137,10 +137,25 @@ describe("moderation fingerprint parity endpoints", function () {
     ["ban", "unban", "viewAlts", "clearAllIPs"].forEach((permission) => allowed.add(`mod:${permission}`));
   });
 
+  it("returns all diagnostics without a 20-row limit", async function () {
+    await models.FingerprintDiagnostic.create(
+      Array.from({ length: 25 }, (_, i) => ({
+        userId: "target",
+        source: "login",
+        at: new Date(Date.now() - i * 1000),
+        components: { i },
+      }))
+    );
+    const res = response();
+    await handlers.diagnostics(request({ query: { userId: "target" } }), res);
+    res.statusCode.should.equal(200);
+    res.body.should.have.length(25);
+  });
+
   it("returns diagnostics with or without components without logging a mod action", async function () {
     const components = { language: "en" };
     await models.FingerprintDiagnostic.create({
-      userId: "target", expiresAt: new Date(Date.now() + 60000), components,
+      userId: "target", ip: "198.51.100.9", expiresAt: new Date(Date.now() + 60000), components,
     });
     const routeUtils = require("../routes/utils");
     const original = routeUtils.createModAction;
@@ -156,6 +171,7 @@ describe("moderation fingerprint parity endpoints", function () {
         res.headers["Cache-Control"].should.equal("no-store");
         res.body.should.have.length(1);
         res.body[0].userId.should.equal("target");
+        res.body[0].ip.should.equal("198.51.100.9");
         if (include) res.body[0].components.should.deep.equal(components);
         else res.body[0].should.not.have.property("components");
         calls.should.be.empty;
@@ -284,19 +300,41 @@ describe("moderation fingerprint parity endpoints", function () {
   });
 
   ["ip", "fingerprint"].forEach((linkType) => {
-    it(`/unlinkAccounts removes shared ${linkType} evidence and /alts no longer returns the counterpart`, async function () {
+    it(`/unlinkAccounts preserves ${linkType} evidence but excludes only the pair from alts and bans`, async function () {
       const shared = linkType === "ip" ? { ip: ["198.51.100.4"] } : { fingerprints: [fingerprint("unlink-shared")] };
-      await users([{ id: "one", name: "One", ...shared }, { id: "two", name: "Two", ...shared }]);
+      await users(["one", "two", "third"].map((id) => ({ id, name: id, ...shared })));
+      ["one", "two", "third"].forEach((id) => ranks.set(id, 2));
+      await models.FingerprintDiagnostic.create({ userId: "one", source: "login", ip: "198.51.100.4", fingerprint: fingerprint("unlink-shared") });
       const res = response();
       await handlers.unlink(request({ body: { userId1: "one", userId2: "two" } }), res);
       res.statusCode.should.equal(200);
-      if (linkType === "ip") res.body.removedIpCount.should.equal(1);
-      else res.body.removedFingerprintCount.should.equal(1);
+      res.body.removedIpCount.should.equal(0);
+      res.body.removedFingerprintCount.should.equal(0);
+      res.body.evidencePreserved.should.equal(true);
+      res.body.message.should.include("preserved");
       res.body.should.not.have.property("removed");
       JSON.stringify(res.body).should.not.include("198.51.100.4");
+      for (const id of ["one", "two", "third"]) {
+        const user = await models.User.findOne({ id }).lean();
+        for (const key of Object.keys(shared)) user[key].should.deep.equal(shared[key]);
+      }
+      const diagnostic = await models.FingerprintDiagnostic.findOne({ userId: "one" }).select("+ip +fingerprint").lean();
+      diagnostic.ip.should.equal("198.51.100.4");
+      diagnostic.fingerprint.should.deep.equal(fingerprint("unlink-shared"));
       const alts = response();
       await handlers.alts(request({ query: { userId: "one" } }), alts);
-      alts.body.map((user) => user.id).should.deep.equal(["one"]);
+      alts.body.map((user) => user.id).sort().should.deep.equal(["one", "third"]);
+      const reverse = response();
+      await handlers.alts(request({ query: { userId: "two" } }), reverse);
+      reverse.body.map((user) => user.id).sort().should.deep.equal(["third", "two"]);
+      for (const banType of ["site", "game"]) {
+        const banned = response();
+        await handlers.ban(request({ body: { userId: "one", length: "1 hour", banType, reason: "Test separation" } }), banned);
+        banned.statusCode.should.equal(200);
+        const bans = await models.Ban.find({ type: banType, auto: false }).lean();
+        bans.map((ban) => ban.userId).sort().should.deep.equal(["one", "third"]);
+      }
+      (await models.User.findOne({ id: "two" }).lean()).banned.should.not.equal(true);
     });
   });
 
