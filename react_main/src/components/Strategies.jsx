@@ -684,9 +684,41 @@ function StrategiesBase({
     return null;
   }
 
-  // "fill" covers the containers that give the list its own scroll area: the
-  // floating window and the mobile game's Info tab.
-  if (variant === "fill") {
+  // "fill" covers containers that give the list its own scroll area (the
+  // floating window): the list fills the height and scrolls inside itself.
+  // "inline" is the mobile game's Info tab, which is a single scrolling page
+  // - the header and the list sit in normal flow beneath the setup details
+  // and scroll with them.
+  if (variant === "fill" || variant === "inline") {
+    const headerBar = header && (
+      <Stack
+        direction="row"
+        spacing={1}
+        sx={{
+          alignItems: "center",
+          px: 1,
+          py: 0.5,
+          flexShrink: 0,
+          bgcolor: "var(--scheme-color-background)",
+        }}
+      >
+        {header}
+      </Stack>
+    );
+
+    if (variant === "inline") {
+      return (
+        <>
+          {headerBar}
+          <Box data-testid="strategy-list" sx={{ px: 1, pb: 1 }}>
+            {listContent}
+          </Box>
+          {dialog}
+          {reader}
+        </>
+      );
+    }
+
     return (
       <>
         <Stack
@@ -697,21 +729,7 @@ function StrategiesBase({
             flexDirection: "column",
           }}
         >
-          {header && (
-            <Stack
-              direction="row"
-              spacing={1}
-              sx={{
-                alignItems: "center",
-                px: 1,
-                py: 0.5,
-                flexShrink: 0,
-                bgcolor: "var(--scheme-color-background)",
-              }}
-            >
-              {header}
-            </Stack>
-          )}
+          {headerBar}
           <Box
             data-testid="strategy-list-scroll"
             sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 1, pb: 1 }}

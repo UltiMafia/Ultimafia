@@ -4,20 +4,15 @@
 import React, { useState } from "react";
 import ReactDOM from "react-dom";
 import { BrowserRouter } from "react-router-dom";
-import {
-  Box,
-  Stack,
-  Typography,
-  createTheme,
-  CssBaseline,
-  ThemeProvider,
-} from "@mui/material";
+import { Box, Stack, Typography, CssBaseline, ThemeProvider } from "@mui/material";
 import axios from "axios";
 
 import { StrategiesPanel, StrategiesSection } from "../src/components/Strategies";
 import { StrategyWindowsProvider } from "../src/components/strategyWindows/StrategyWindowsContext";
 import FloatingStrategyWindows from "../src/components/strategyWindows/FloatingStrategyWindows";
 import { GameContext, SiteInfoContext, UserContext } from "../src/Contexts";
+import { getSiteTheme } from "../src/constants/themes";
+import "../src/css/main.css";
 import { MobileLayout, GameTypeContext } from "../src/pages/Game/Game";
 import { GuidesMovedHint } from "../src/pages/Game/MafiaGame";
 
@@ -75,7 +70,20 @@ const user = {
   settings: {},
   autoContrastColor: (color) => color,
 };
-const siteInfo = { showAlert: () => {}, hideAllAlerts: () => {} };
+const rolesRaw = {
+  Cop: { alignment: "Village" },
+  Doctor: { alignment: "Village" },
+  Tracker: { alignment: "Village" },
+  Watcher: { alignment: "Village" },
+  Villager: { alignment: "Village" },
+  Disguiser: { alignment: "Mafia" },
+  Mafioso: { alignment: "Mafia" },
+};
+const siteInfo = {
+  showAlert: () => {},
+  hideAllAlerts: () => {},
+  rolesRaw: { Mafia: rolesRaw },
+};
 
 const mode = new URLSearchParams(window.location.search).get("mode") || "desktop";
 
@@ -95,12 +103,32 @@ function DesktopRig() {
   );
 }
 
-// Exercise the real Info-tab wrapper, not a stand-in with different CSS.
+const mobileSetup = {
+  id: "setupMobile",
+  name: "Open Roles 12P",
+  gameType: "Mafia",
+  total: 12,
+  ranked: true,
+  competitive: true,
+  creator: { id: "author-1", name: "Anchor", groups: [] },
+  gameSettings: {},
+  roles: [{ Cop: 1, Doctor: 1, Tracker: 1, Watcher: 1, Villager: 6, Disguiser: 1, Mafioso: 1 }],
+};
+
+// Exercise the real Info-tab wrapper, not a stand-in with different CSS: the
+// mobile TopBar's setup details (rendered by MobileLayout inside the tab) and
+// the guide list share the tab's one scrolling page.
 function MobileRig() {
   const [selectedPanel, setSelectedPanel] = useState("info");
   const game = {
+    gameId: "mobile-info-fixture",
     selectedPanel, setSelectedPanel, settings: {}, updateSettings: () => {},
     onLeaveGameClick: () => {},
+    setup: mobileSetup,
+    options: { gameTypeOptions: {} },
+    history: { states: { 0: { name: "Day 1" } }, currentState: 0 },
+    review: false,
+    dev: false,
   };
   return (
     <GameContext.Provider value={game}>
@@ -112,9 +140,6 @@ function MobileRig() {
           sx={{ width: "100%", height: "100dvh", overflow: "hidden" }}
           data-testid="phone"
         >
-          <Box sx={{ height: 260, flexShrink: 0, p: 1, bgcolor: "background.paper" }}>
-            Setup details (space used by the game's TopBar)
-          </Box>
           <MobileLayout
             chatTab
             outerLeftContent={<div>Players</div>}
@@ -123,7 +148,7 @@ function MobileRig() {
               <GuidesMovedHint onOpenGuides={() => setSelectedPanel("info")} />
             }
             additionalInfoContent={
-              <StrategiesSection setupId="setupMobile" title="Open Roles 12P" variant="fill" />
+              <StrategiesSection setupId="setupMobile" title="Open Roles 12P" variant="inline" />
             }
           />
         </Stack>
@@ -132,12 +157,16 @@ function MobileRig() {
   );
 }
 
-const root = document.createElement("div");
-document.body.append(root);
+// The app shell puts the colour scheme class on <html>; main.css keys its
+// --scheme-color-* variables off it.
+document.documentElement.classList.add("dark-mode");
+
+// Mount into the page's #root so main.css's full-height shell applies.
+const root = document.getElementById("root");
 
 ReactDOM.render(
   <BrowserRouter>
-    <ThemeProvider theme={createTheme({ palette: { mode: "dark" } })}>
+    <ThemeProvider theme={getSiteTheme()} defaultMode="dark" noSsr>
       <CssBaseline />
       <UserContext.Provider value={user}>
         <SiteInfoContext.Provider value={siteInfo}>
