@@ -12,6 +12,20 @@ module.exports = class MafiaAction extends Action {
     this.ability = options.ability;
   }
 
+  do() {
+    if (!this.reportRecipients && !this.game?.reportRecipients) return super.do();
+
+    // Only redirect alerts produced by this action. Leave the original
+    // actors and meeting members intact for visit and investigation logic.
+    const previous = this.game.reportRecipients;
+    this.game.reportRecipients = this.reportRecipients;
+    try {
+      return super.do();
+    } finally {
+      this.game.reportRecipients = previous;
+    }
+  }
+
   heal(power, target) {
     power = power || 1;
     target = target || this.target;

@@ -860,6 +860,15 @@ module.exports = class MafiaGame extends Game {
     return `${role}${modifiers ? `:${modifiers}` : ""}`;
   }
 
+  queueAlert(message, priority, recipients, tags) {
+    if (recipients && this.reportRecipients) {
+      recipients = recipients.map(
+        (player) => this.reportRecipients.get(player) ?? player
+      );
+    }
+    super.queueAlert(message, priority, recipients, tags);
+  }
+
   createInformation(infoType, ...args) {
     const infoClass = Utils.importGameClass(this.type, "information", infoType);
     const info = new infoClass(...args);
