@@ -32,7 +32,6 @@ import { ConnectionBanner } from "./components/ConnectionBanner";
 import { RemoteBackendBanner } from "./components/RemoteBackendBanner";
 import UserNavSection from "./pages/User/UserNavSection";
 import CookieBanner from "./components/CookieBanner";
-import IosBetaTicker from "./components/IosBetaTicker";
 import LeaveGameDialog from "./components/LeaveGameDialog";
 import NavDropdown from "./components/NavDropdown";
 import { Loading } from "./components/Loading";
@@ -77,6 +76,7 @@ import { useSnowstorm } from "./hooks/useSnowstorm";
 import { GuestAuthButtons } from "./components/GuestAuthButtons";
 import FirebaseRedirectHandler from "./components/FirebaseRedirectHandler";
 import { lobbiesFor } from "./constants/lobbies";
+import { IOS_BETA_URL } from "./constants/iosBeta";
 import { visibleSiteNavigation } from "./lib/siteNavigation";
 
 // Component to handle snowstorm with user settings
@@ -310,7 +310,6 @@ function Main(props) {
   const siteContent = (
     <AppShell isPhoneDevice={isPhoneDevice} hidden={inGame && !errorContent}>
       <CookieBanner />
-      <IosBetaTicker />
       <Header
         setShowAnnouncementTemporarily={setShowAnnouncementTemporarily}
       />
@@ -356,10 +355,16 @@ function Main(props) {
               warning is pointless, and the Snackbar portals to <body>, where
               the hidden shell does not reach it. */}
           {!inGame && <InGameWarning />}
+          {isPhoneDevice && (
+            <Box component="footer" sx={{ display: "flex", justifyContent: "center", py: 2 }}>
+              <IosBetaFooterLink />
+            </Box>
+          )}
         </Stack>
       </Stack>
-      {/* The large site footer is website chrome; on phones it is hidden so the
-          app does not end in a wall of links. Those links remain in the Policy
+      {/* The large site footer is website chrome; on phones only the compact
+          iOS beta link is shown at the end of the scrolling content, so the app
+          does not end in a wall of links. Those links remain in the Policy
           menu and the pages themselves. */}
       {!isPhoneDevice && <Footer />}
       {isPhoneDevice && <MobileNav />}
@@ -711,6 +716,22 @@ function useUnreadNotifications() {
   return unreadCount;
 }
 
+function IosBetaFooterLink() {
+  if (!IOS_BETA_URL) return null;
+
+  return (
+    <MuiLink
+      variant="body2"
+      href={IOS_BETA_URL}
+      target="_blank"
+      rel="noopener noreferrer"
+      sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
+    >
+      <Icon icon="simple-icons:apple" /> UltiMafia for iOS public beta
+    </MuiLink>
+  );
+}
+
 function Footer() {
   const isPhoneDevice = useIsPhoneDevice();
   let year = new Date().getYear() + 1900;
@@ -757,6 +778,7 @@ function Footer() {
             />
           </MuiLink>
         </Stack>
+        <IosBetaFooterLink />
         <Typography variant="body2" sx={{ textAlign: "center" }}>
           By accessing this website, you agree to our{" "}
           <MuiLink
