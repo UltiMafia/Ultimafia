@@ -1390,14 +1390,26 @@ describe("Games/Bounce", function () {
           await sleep(2);
         }
         expect(game.finished).to.equal(true);
-        expect(
+        // endGame() sets game.finished before awaiting async cleanup and
+        // broadcasting Postgame/winners, so wait for the Postgame transition.
+        const lastPostgameState = () =>
           users[0].socket.clientMessages
             .filter((message) => message.eventName === "state")
-            .at(-1)?.data
-        ).to.include({ id: -2, name: "Postgame" });
-        const winnersMessage = users[0].socket.clientMessages
-          .filter((message) => message.eventName === "winners")
-          .pop();
+            .at(-1)?.data;
+        const lastWinnersMessage = () =>
+          users[0].socket.clientMessages
+            .filter((message) => message.eventName === "winners")
+            .at(-1);
+        for (
+          let i = 0;
+          i < 200 &&
+          (lastPostgameState()?.id !== -2 || !lastWinnersMessage());
+          i++
+        ) {
+          await sleep(5);
+        }
+        expect(lastPostgameState()).to.include({ id: -2, name: "Postgame" });
+        const winnersMessage = lastWinnersMessage();
         expect(winnersMessage).to.exist;
         const final = game.history.states[-2].extraInfo.finalSnapshot;
         expect(final).to.include({ phase: "ended", mode: "Arrows", winnerId: hostPlayer.id });
