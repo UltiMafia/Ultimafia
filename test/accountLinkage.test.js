@@ -66,9 +66,12 @@ describe("modules/accountLinkage", function () {
       user.ip.should.deep.equal(ip);
       user.fingerprints.should.deep.equal([fp]);
     }
-    const diagnostics = await models.FingerprintDiagnostic.find({}).select("+fingerprint").sort("userId").lean();
+    const diagnostics = await models.FingerprintDiagnostic.find({})
+      .select("+fingerprint")
+      .sort({ userId: 1, "fingerprint.unstable": 1 })
+      .lean();
     diagnostics.map(({ userId, fingerprint }) => [userId, fingerprint]).should.deep.equal([
-      [members[0], fp], [members[0], otherFp], [members[1], fp], ["unlink-other", fp],
+      [members[0], otherFp], [members[0], fp], [members[1], fp], ["unlink-other", fp],
     ]);
 
     await models.User.updateMany({ id: { $in: members } }, { $set: { ip, fingerprints: [fp] } });
