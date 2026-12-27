@@ -601,13 +601,14 @@ export default function MafiaGame() {
           </>
         }
         // Guides live in the Info tab, which is on screen in every phase of
-        // the game, instead of only while the pregame screen is up.
+        // the game, instead of only while the pregame screen is up. They sit
+        // in normal flow under the setup details, on the tab's one scroll page.
         additionalInfoContent={
           <StrategiesSection
             setupId={setupId}
             visible={Boolean(setupId)}
             title={setupTitle}
-            variant="fill"
+            variant="inline"
           />
         }
         innerRightContent={

@@ -91,6 +91,15 @@ function stealIdentity(disguiser, target) {
   const appearance = disguiser.getAppearance("investigate");
   const targetAppearance = target.getAppearance("investigate");
   disguiser.swapIdentity(target);
+  // swapIdentity moves existing alerts. Pending reports still address the
+  // victim's old seat, either directly or through a shared meeting.
+  for (const action of game.actions[0]) {
+    if (action.actors.includes(target) || action.meeting?.hasJoined(target)) {
+      action.reportRecipients ??= new Map();
+      action.reportRecipients.set(target, disguiser);
+    }
+  }
+
   disguiser.setTempAppearance("investigate", appearance);
   target.setTempAppearance("investigate", targetAppearance);
 

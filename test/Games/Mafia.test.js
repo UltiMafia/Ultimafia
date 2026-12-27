@@ -2087,6 +2087,7 @@ describe("Games/Mafia", function () {
     async function playNight({
       bomb = false,
       save,
+      victim = "Villager",
       killOrder = ["Disguiser"],
     } = {}) {
       await db.promise;
@@ -2115,10 +2116,11 @@ describe("Games/Mafia", function () {
         expect(meeting.votes[player.id], name).to.equal(selection);
       }
 
-      for (const role of killOrder) vote(roles[role], "Mafia Kill", Villager.id);
+      for (const role of killOrder)
+        vote(roles[role], "Mafia Kill", roles[victim].id);
       if (roles.Janitor) {
         vote(roles.Janitor, "Clean Death", bomb ? "No" : "Yes");
-        vote(roles.Watcher, "Watch", Villager.id);
+        vote(roles.Watcher, "Watch", roles[victim].id);
       }
       vote(Disguiser, "Steal Identity", "Yes");
       vote(Cop, "Investigate", Disguiser.id);
@@ -2127,6 +2129,24 @@ describe("Games/Mafia", function () {
       if (game.getStateName() === "Night" && !game.finished) game.gotoNextState();
       game.clearTimers();
       return { game, ...roles, protectedFromBomb };
+    }
+
+    for (const [victim, report] of [
+      ["Cop", "After investigating, you learn that"],
+      ["Tracker", ":track:"],
+    ]) {
+      it(`keeps the cleaned ${victim}'s report private after a guise`, async function () {
+        const { game, Disguiser, Janitor, [victim]: stolenSeat } = await playNight({
+          victim,
+          killOrder: ["Disguiser", "Janitor"],
+        });
+        expect(stolenSeat.connectionAccountId).to.equal(Disguiser.user.id);
+        expect(Disguiser.connectionAccountId).to.equal(stolenSeat.user.id);
+        expect(Disguiser.alive).to.equal(false);
+        expect(Janitor.role.cleanedPlayer.id).to.equal(Disguiser.id);
+        expect(gameHasAlert(game, report, "Disguiser")).to.equal(false);
+        expect(gameHasAlert(game, report, victim)).to.equal(true);
+      });
     }
 
     it("reports the original name and guilt to the Cop on a successful guise", async function () {

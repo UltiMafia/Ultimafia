@@ -319,72 +319,113 @@ async function main() {
           0,
           "mobile: no pop-out button on a phone"
         );
-        const infoTab = phone.locator("[data-testid=strategy-list-scroll]").locator("../..");
+        // The Info tab is one scrolling page: the mobile TopBar's setup
+        // details come first, the guide list sits below them in normal flow.
+        const infoTab = phone.getByTestId("game-info-tab");
         const tabBox = await infoTab.boundingBox();
-        assert.ok(tabBox.height > 200, `mobile: the Info tab has room (${tabBox.height}px)`);
+        assert.ok(tabBox.height > 500, `mobile: the Info tab fills the screen above the nav (${tabBox.height}px)`);
+        const setupHeading = infoTab.getByText("Open Roles 12P", { exact: true });
+        await setupHeading.waitFor();
         await infoTab.getByText("Info tab guide 1").waitFor();
-        checks += 3;
+        const strategiesHeader = infoTab.getByText("Strategies", { exact: true });
+        const [setupBox, strategiesBox, firstGuideBox] = [
+          await setupHeading.boundingBox(),
+          await strategiesHeader.boundingBox(),
+          await infoTab.getByText("Info tab guide 1").boundingBox(),
+        ];
+        assert.ok(
+          setupBox.y < strategiesBox.y && strategiesBox.y < firstGuideBox.y,
+          `mobile: setup details (${Math.round(setupBox.y)}), Strategies (${Math.round(strategiesBox.y)}) and guides (${Math.round(firstGuideBox.y)}) run top to bottom`
+        );
+        checks += 4;
+        if (process.env.SCREENSHOT_DIR) {
+          await phone.screenshot({
+            path: path.join(process.env.SCREENSHOT_DIR, `strategies-mobile-top-${engine}.png`),
+          });
+        }
 
-        // The list fills the tab and scrolls, rather than collapsing.
-        const scroller = infoTab.locator("[data-testid=strategy-list-scroll]");
-        const metrics = await scroller.evaluate((el) => ({
+        // No second scroller: the tab box itself is the only element that
+        // scrolls inside the Info tab.
+        const scrollers = await infoTab.evaluate((tab) => {
+          const scrolls = (el) => {
+            const style = getComputedStyle(el);
+            return (
+              (["auto", "scroll"].includes(style.overflowY) ||
+                ["auto", "scroll"].includes(style.overflowX)) &&
+              (el.scrollHeight > el.clientHeight + 1 ||
+                el.scrollWidth > el.clientWidth + 1)
+            );
+          };
+          return [tab, ...tab.querySelectorAll("*")]
+            .filter(scrolls)
+            .map((el) => el.dataset.testid || el.tagName);
+        });
+        assert.deepEqual(scrollers, ["game-info-tab"], "mobile: the Info tab is a single scroller");
+        const tabMetrics = await infoTab.evaluate((el) => ({
           clientHeight: el.clientHeight,
           scrollHeight: el.scrollHeight,
         }));
-        assert.ok(metrics.clientHeight > 100, "mobile: the guide list has a real height");
-        assert.ok(metrics.clientHeight < 500, "mobile: the guide list stays inside the available tab space");
         assert.ok(
-          metrics.scrollHeight > metrics.clientHeight,
-          "mobile: a longer guide list scrolls inside the tab"
+          tabMetrics.scrollHeight > tabMetrics.clientHeight,
+          `mobile: setup details and the guide list share one taller scroll (${tabMetrics.scrollHeight}px in ${tabMetrics.clientHeight}px)`
         );
-        checks += 3;
+        checks += 2;
+
+        // Scrolling the tab takes the setup details off the top: they belong
+        // to the same page as the guides, not to a fixed pane above them.
+        await infoTab.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+        assert.ok(await infoTab.evaluate((el) => el.scrollTop > 0), "mobile: the Info tab scrolls");
+        assert.ok(
+          (await setupHeading.boundingBox()).y < 0,
+          "mobile: scrolling the tab carries the setup details out of view"
+        );
+        await infoTab.evaluate((el) => { el.scrollTop = 0; });
+        checks += 2;
 
         // A guide can be opened while the game runs (the tab is not pregame-only).
         await infoTab.getByText("Info tab guide 3").click();
         await infoTab.getByText("Body of guide 3.", { exact: false }).waitFor();
-        await scroller.evaluate(el => { el.scrollTop = el.scrollHeight; });
-        assert.ok(await scroller.evaluate(el => el.scrollTop > 0), "mobile: can scroll an expanded long guide");
-        await scroller.evaluate(el => { el.scrollTop = 0; });
-        checks += 2;
-
-        await infoTab.getByRole("button", { name: "Read full screen" }).click({ timeout: 3000 });
-        const reader = phone.getByRole("dialog", { name: "Info tab guide 3" });
-        await reader.waitFor();
-        const readerScroll = reader.locator("[data-testid=strategy-reader-scroll]");
-        for (const viewport of [{ width: 320, height: 640 }, { width: 495, height: 847 }, { width: 740, height: 390 }, { width: 390, height: 800 }]) {
-          await phone.setViewportSize(viewport);
-          const bounds = await reader.boundingBox();
-          near(bounds.width, viewport.width, 1, "mobile: reader uses full viewport width");
-          near(bounds.height, viewport.height, 1, "mobile: reader uses full viewport height");
-          assert.ok(await readerScroll.evaluate(el => el.scrollHeight > el.clientHeight), "mobile: long reader body overflows");
-          checks += 3;
-        }
-        const scrollBox = await readerScroll.boundingBox();
-        await phone.mouse.move(scrollBox.x + scrollBox.width / 2, scrollBox.y + scrollBox.height / 2);
-        await phone.mouse.wheel(0, 600);
-        await phone.waitForFunction(() => document.querySelector("[data-testid=strategy-reader-scroll]").scrollTop > 0);
-        await reader.getByText("END OF GUIDE", { exact: true }).scrollIntoViewIfNeeded();
-        const ending = await reader.getByText("END OF GUIDE", { exact: true }).boundingBox();
-        assert.ok(ending.y >= 0 && ending.y + ending.height <= 800, "mobile: final paragraph is reachable");
-        const close = reader.getByRole("button", { name: "Close full-screen guide" });
-        assert.ok(await close.isVisible(), "mobile: close button stays visible after scrolling");
+        assert.ok(
+          await infoTab.getByText("Body of guide 3.", { exact: false }).isVisible(),
+          "mobile: an expanded guide shows its body in the page"
+        );
+        // The end of the expanded guide is reachable by scrolling the page.
+        const endOfGuide = infoTab.getByText("END OF GUIDE", { exact: true });
+        await endOfGuide.scrollIntoViewIfNeeded();
+        const endBox = await endOfGuide.boundingBox();
+        assert.ok(
+          endBox.y >= tabBox.y &&
+            endBox.y + endBox.height <= tabBox.y + tabBox.height,
+          "mobile: the end of the expanded long guide is reachable inside the tab"
+        );
+        assert.ok(
+          await infoTab.evaluate((el) => el.scrollTop > 0),
+          "mobile: reaching the end of the expanded guide scrolls the tab"
+        );
+        await infoTab.evaluate((el) => { el.scrollTop = 0; });
         checks += 3;
-        if (process.env.SCREENSHOT_DIR) {
-          await readerScroll.evaluate(el => { el.scrollTop = 0; });
-          await phone.screenshot({ path: path.join(process.env.SCREENSHOT_DIR, `strategies-reader-${engine}.png`) });
-        }
-        await close.click();
-        await reader.waitFor({ state: "hidden" });
-        assert.ok(await infoTab.getByText("Body of guide 3.", { exact: false }).isVisible(), "mobile: closing preserves the expanded guide");
-        await infoTab.getByRole("button", { name: "Read full screen" }).click();
-        await reader.waitFor();
-        await phone.keyboard.press("Escape");
-        await reader.waitFor({ state: "hidden" });
+
+        // There is no separate full-screen reader any more: the page itself is
+        // the reading surface, so the old expand button is gone.
+        assert.equal(
+          await infoTab.getByRole("button", { name: "Read full screen" }).count(),
+          0,
+          "mobile: no full-screen reader button"
+        );
+        assert.equal(
+          await phone.getByTestId("strategy-reader").count(),
+          0,
+          "mobile: no full-screen reader dialog"
+        );
         await navButton("Chat").click();
-        assert.equal(await scroller.isVisible(), false, "mobile: Info content hides on other tabs");
+        assert.equal(await infoTab.isVisible(), false, "mobile: Info content hides on other tabs");
         await navButton("Info").click();
-        assert.ok(await scroller.isVisible(), "mobile: Info content returns when selected");
-        checks += 4;
+        assert.ok(await infoTab.isVisible(), "mobile: Info content returns when selected");
+        assert.ok(
+          await infoTab.getByText("Body of guide 3.", { exact: false }).isVisible(),
+          "mobile: the expanded guide is still open after returning to the tab"
+        );
+        checks += 5;
 
         // The pregame Actions tab points at where the guides went, instead of
         // keeping a second copy of the list.
@@ -404,12 +445,13 @@ async function main() {
         }
         await phone.getByTestId("guides-moved-open").click();
         assert.ok(
-          await scroller.isVisible(),
+          await infoTab.isVisible(),
           "mobile: the hint opens the guide list in the Info tab"
         );
         checks += 3;
 
         if (process.env.SCREENSHOT_DIR) {
+          await infoTab.evaluate((el) => { el.scrollTop = 0; });
           await phone.waitForTimeout(350);
           await phone.screenshot({
             path: path.join(process.env.SCREENSHOT_DIR, `strategies-mobile-${engine}.png`),
