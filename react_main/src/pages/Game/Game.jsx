@@ -2440,12 +2440,17 @@ export function useSocketListeners(listeners, socket, options) {
   }, [socket]);
 }
 
-export function TopBar({ forceShow = false } = {}) {
+export function TopBar({ forceShow = false, inInfoTab = false } = {}) {
   const game = useContext(GameContext);
   const { singleState } = useContext(GameTypeContext);
 
   const theme = useTheme();
   const isPhoneDevice = useIsPhoneDevice();
+  // The mobile layout is the phone's top bar and, inside MobileLayout, the
+  // setup details at the top of the Info tab. inInfoTab pins it to the mobile
+  // layout, so the first render does not take the desktop branch while the
+  // media query is still resolving.
+  const isPhoneLayout = isPhoneDevice || inInfoTab;
   const gameId = game.gameId;
   const errorAlert = useErrorAlert();
   const siteInfo = useContext(SiteInfoContext);
@@ -2466,8 +2471,10 @@ export function TopBar({ forceShow = false } = {}) {
       });
   }
 
-  if (isPhoneDevice && game.selectedPanel !== "info" && !forceShow) {
-    // The top bar doubles as an info panel for mobile
+  if (isPhoneLayout && !forceShow && !inInfoTab) {
+    // On a phone the setup details are the top of the Info tab, which
+    // MobileLayout renders (inInfoTab). forceShow is the copy for games that
+    // hide that tab and show the details on the Menu panel instead.
     return <></>;
   }
 
@@ -2481,7 +2488,7 @@ export function TopBar({ forceShow = false } = {}) {
     <Stack direction="row" sx={{
       // With a history strip beside it, the wordmark is a fixed-size image and
       // growing would only take width the strip can use.
-      flex: isPhoneDevice
+      flex: isPhoneLayout
         ? "1"
         : showStateSwitcher
         ? "0 0 auto"
@@ -2496,9 +2503,9 @@ export function TopBar({ forceShow = false } = {}) {
     <Stack direction="column" spacing={1} sx={{
       alignItems: "stretch",
       justifyContent: "center",
-      flex: isPhoneDevice || !showStateSwitcher ? "none" : "1 1 0",
+      flex: isPhoneLayout || !showStateSwitcher ? "none" : "1 1 0",
       // Keep a usable strip when a large setup wants most of the bar.
-      minWidth: isPhoneDevice || !showStateSwitcher ? 0 : 320,
+      minWidth: isPhoneLayout || !showStateSwitcher ? 0 : 320,
     }}>
       {showStateSwitcher && (
         <Paper sx={{ minWidth: 0 }}>
@@ -2515,8 +2522,8 @@ export function TopBar({ forceShow = false } = {}) {
       // The setup takes the width its roles need instead of stretching across
       // whatever the strip (or an empty bar) leaves, capped near the width the
       // old top bar gave it so a large setup cannot crowd out the strip.
-      fitContent={!isPhoneDevice}
-      maxWidth={!isPhoneDevice ? "32rem" : undefined}
+      fitContent={!isPhoneLayout}
+      maxWidth={!isPhoneLayout ? "32rem" : undefined}
     />
   ) : (
     <></>
@@ -2553,7 +2560,7 @@ export function TopBar({ forceShow = false } = {}) {
         </Tooltip>
       )}
 
-      {!isPhoneDevice && (
+      {!isPhoneLayout && (
         <Button
           onClick={game.onLeaveGameClick}
           startIcon={<UiIcon name="logout" size={20} />}
@@ -2564,7 +2571,7 @@ export function TopBar({ forceShow = false } = {}) {
     </ButtonGroup>
   );
 
-  if (!isPhoneDevice) {
+  if (!isPhoneLayout) {
     // DESKTOP ================================================================
     return (
       <Stack
@@ -2602,12 +2609,19 @@ export function TopBar({ forceShow = false } = {}) {
     );
   } else {
     // MOBILE ================================================================
+    // In the Info tab the details sit in the tab's own scroll page (inInfoTab),
+    // so they keep their natural height. On the Menu panel (forceShow) there
+    // is no outer scroller, so this box scrolls on its own.
     return (
-      <Stack direction="column" spacing={1} sx={{
-        p: 1,
-        flex: "1 1",
-        overflowY: "scroll",
-      }}>
+      <Stack
+        direction="column"
+        spacing={1}
+        sx={
+          inInfoTab
+            ? { p: 1, flexShrink: 0 }
+            : { p: 1, flex: "1 1", overflowY: "scroll" }
+        }
+      >
         <Stack direction="row" spacing={1}>
           {logo}
           {buttonGroup}
@@ -2721,7 +2735,11 @@ export function MobileLayout({
       </Stack>
       {!hideInfoTab && (
         <Box data-testid="game-info-tab" sx={mobileInfoTabSx(selectedPanel)}>
-          {/* The additionalInfoContent displays after the mobile version of TopBar */}
+          {/* One scrolling page: the mobile top bar's setup details come
+              first, the game's additional info (the guide list) sits below
+              them in normal flow. The top bar only mounts while this tab is
+              the one on screen, as it did when it sat above the tab. */}
+          {selectedPanel === "info" && <TopBar inInfoTab />}
           {additionalInfoContent}
         </Box>
       )}
