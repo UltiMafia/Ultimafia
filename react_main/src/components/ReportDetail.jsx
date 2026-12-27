@@ -33,6 +33,36 @@ import RapSheet, { getViolationBaseName } from "./RapSheet";
 
 const MAX_OFFENSE_NUMBER = 10;
 
+const HISTORY_ACTION_LABELS = {
+  created: "Created",
+  status_change: "Status changed",
+  assignment: "Assignees changed",
+  completed: "Completed",
+  reopened: "Reopened",
+  appealed: "Appealed",
+  rule_change: "Rule changed",
+  reporter_added: "Reporter added",
+};
+
+function formatHistoryAction(action) {
+  if (!action) return "Updated";
+  if (HISTORY_ACTION_LABELS[action]) return HISTORY_ACTION_LABELS[action];
+  const spaced = String(action).replace(/_/g, " ").trim();
+  return spaced ? spaced.charAt(0).toUpperCase() + spaced.slice(1) : "Updated";
+}
+
+function resolveHistoryActorName(report, entry) {
+  if (entry.changedByName) return entry.changedByName;
+  const id = entry.changedBy;
+  if (!id) return "Unknown";
+  if (report.reportedUserId === id && report.reportedUserName) return report.reportedUserName;
+  const reporter = (report.reporterInfo || []).find((r) => r.id === id);
+  if (reporter?.name) return reporter.name;
+  const assignee = (report.assigneeInfo || []).find((a) => a.id === id);
+  if (assignee?.name) return assignee.name;
+  return id;
+}
+
 function nextOffenseNumberForRule(reports, ruleName) {
   if (!ruleName) return 1;
   const activeCount = (reports || []).filter((entry) => {
@@ -222,6 +252,8 @@ export default function ReportDetail({
         notes: finalRuling.notes || "",
       });
       setReport(res.data.report);
+      setStatus(res.data.report.status);
+      setAssignees(res.data.report.assignees || []);
       setShowCompleteDialog(false);
       // Reset form
       setFinalRuling({ banType: "", rule: "", offenseNumber: 1, notes: "" });
@@ -496,46 +528,117 @@ export default function ReportDetail({
             </Card>
           )}
 
-          <Card sx={{ p: 2 }}>
-            <Typography variant="h6" sx={{ mb: 2 }}>
+          <Card sx={{ p: 2 }} data-testid="report-history">
+            <Typography variant="h6" sx={{ mb: 1 }}>
               History
             </Typography>
-            <Stack spacing={1}>
-              {report.history &&
-                report.history
+            {report.history && report.history.length > 0 ? (
+              <Box>
+                {report.history
                   .slice()
                   .reverse()
-                  .map((entry, idx) => (
-                    <Paper key={idx} sx={{ p: 1 }}>
-                      <Stack direction="row" spacing={1} alignItems="center">
-                        <Chip
-                          label={entry.status}
-                          color={getStatusColor(entry.status)}
-                          size="small"
-                        />
-                        <Typography variant="body2">
-                          {entry.timestamp && (
-                            <Time
-                              millisec={Date.now() - entry.timestamp}
-                              suffix=" ago"
+                  .map((entry, idx) => {
+                    const actorName = resolveHistoryActorName(report, entry);
+                    const hasActorLink = Boolean(entry.changedBy && entry.changedBy !== "system");
+                    return (
+                      <Box
+                        key={`${entry.timestamp || idx}-${entry.action || idx}-${idx}`}
+                        sx={{
+                          py: 1.25,
+                          borderTop: idx === 0 ? 0 : 1,
+                          borderColor: "divider",
+                          minWidth: 0,
+                        }}
+                      >
+                        <Box
+                          sx={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 1,
+                            mb: 0.5,
+                          }}
+                        >
+                          <Box
+                            sx={{
+                              display: "flex",
+                              alignItems: "center",
+                              flexWrap: "wrap",
+                              columnGap: 0.75,
+                              rowGap: 0.25,
+                              minWidth: 0,
+                            }}
+                          >
+                            <Chip
+                              label={entry.status}
+                              color={getStatusColor(entry.status)}
+                              size="small"
+                              sx={{ flexShrink: 0 }}
                             />
+                            <Typography
+                              variant="body2"
+                              sx={{ fontWeight: 500, overflowWrap: "anywhere" }}
+                            >
+                              {formatHistoryAction(entry.action)}
+                            </Typography>
+                          </Box>
+                          {entry.timestamp && (
+                            <Typography
+                              variant="caption"
+                              color="text.secondary"
+                              sx={{ whiteSpace: "nowrap", flexShrink: 0 }}
+                            >
+                              <Time
+                                millisec={Date.now() - entry.timestamp}
+                                abbreviate
+                                suffix=" ago"
+                              />
+                            </Typography>
+                          )}
+                        </Box>
+                        <Typography
+                          variant="body2"
+                          color="text.secondary"
+                          sx={{ overflowWrap: "anywhere" }}
+                        >
+                          by{" "}
+                          {hasActorLink ? (
+                            <Box
+                              component={Link}
+                              to={`/user/${entry.changedBy}`}
+                              sx={{
+                                color: "text.primary",
+                                textDecoration: "none",
+                                "@media (hover: hover)": {
+                                  "&:hover": { textDecoration: "underline" },
+                                },
+                              }}
+                            >
+                              {actorName}
+                            </Box>
+                          ) : (
+                            actorName
                           )}
                         </Typography>
-                        <Typography variant="body2" color="textSecondary">
-                          by {entry.changedBy}
-                        </Typography>
-                        <Typography variant="body2" color="textSecondary">
-                          - {entry.action}
-                        </Typography>
                         {entry.note && (
-                          <Typography variant="body2" color="textSecondary">
-                            ({entry.note})
+                          <Typography
+                            variant="caption"
+                            color="text.secondary"
+                            component="div"
+                            sx={{ mt: 0.25, overflowWrap: "anywhere" }}
+                          >
+                            {entry.note}
                           </Typography>
                         )}
-                      </Stack>
-                    </Paper>
-                  ))}
-            </Stack>
+                      </Box>
+                    );
+                  })}
+              </Box>
+            ) : (
+              <Typography variant="body2" color="text.secondary">
+                No history yet
+              </Typography>
+            )}
           </Card>
         </Grid>
 
