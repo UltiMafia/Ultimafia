@@ -1,6 +1,6 @@
 import UiIcon from "components/ui/UiIcon";
 import React, { useContext } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import {
   BottomNavigation,
   BottomNavigationAction,
@@ -43,7 +43,6 @@ function buildTabs(user) {
 export function MobileNav() {
   const user = useContext(UserContext);
   const location = useLocation();
-  const navigate = useNavigate();
 
   const tabs = buildTabs(user);
 
@@ -75,10 +74,12 @@ export function MobileNav() {
         backgroundImage: "none",
       }}
     >
+      {/* Anchors, not buttons with an onClick: this bar is the only navigation
+          on a phone, and Google crawls the phone layout. As buttons it left the
+          rendered page with no links at all to /play or /community/forums. */}
       <BottomNavigation
         showLabels
         value={activeIndex}
-        onChange={(event, value) => navigate(tabs[value].path)}
         sx={{
           height: 56,
           "& .MuiBottomNavigationAction-label": { fontSize: "0.7rem" },
@@ -87,6 +88,8 @@ export function MobileNav() {
         {tabs.map((tab) => (
           <BottomNavigationAction
             key={tab.path}
+            component={Link}
+            to={tab.path}
             label={tab.label}
             icon={<UiIcon name={tab.icon} />}
           />
