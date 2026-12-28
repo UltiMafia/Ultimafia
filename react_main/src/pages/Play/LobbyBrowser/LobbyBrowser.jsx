@@ -250,6 +250,10 @@ export default function LobbyBrowser({ firstPage }) {
   }, [active]);
 
   const glowingHostButton = !openGames.hasOpen;
+
+  // The lobby wall is for accounts: guests and logged-out visitors do not see
+  // it at all, and the API refuses the comment query for them as well.
+  const canSeeLobbyWall = Boolean(user.loggedIn && !user.guest);
   const featuredCategory = lobbyName === "Games" ? "minigames" : "main";
 
   useEffect(() => {
@@ -608,7 +612,7 @@ export default function LobbyBrowser({ firstPage }) {
               {buttons}
               {gameList}
             </Stack>
-            {showExtras && <LazyComments
+            {showExtras && canSeeLobbyWall && <LazyComments
               fullWidth
               location={
                 lobbyName === "All"
