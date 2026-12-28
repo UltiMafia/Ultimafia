@@ -9,6 +9,7 @@ import {
   hasSelectionIn,
   isDrag,
   isReplyClick,
+  isMessageMenuTarget,
   isTypingKey,
   redirectTypingToChat,
   REPLY_CLICK_MOVE_PX,
@@ -514,4 +515,17 @@ test("typing outside a text field moves focus to the chat box, Tab does not", ()
   redirectTypingToChat({ key: "Enter" }, doc("DIV"));
   redirectTypingToChat({ key: "h" }, doc("INPUT"));
   assert.equal(focused, 1);
+});
+
+test("a message menu ignores outer wrappers but respects embedded controls", () => {
+  const wrapper = { matches: () => true };
+  const row = { parentElement: wrapper, contains: (el) => el !== wrapper };
+  const body = { parentElement: row, matches: () => false };
+  assert.equal(isMessageMenuTarget(body, row), true);
+  assert.equal(isMessageMenuTarget(row, row), true);
+  assert.equal(isMessageMenuTarget(wrapper, row), false);
+  for (const name of ["a", "img", "button", ".reply-reference", ".pin-button-wrapper"]) {
+    const control = { parentElement: body, matches: (s) => s.split(", ").includes(name) };
+    assert.equal(isMessageMenuTarget({ parentElement: control }, row), false);
+  }
 });
