@@ -206,7 +206,11 @@ describe("Guest sessions and conversion", function () {
     return { platform: "web", stable: hash(stable), unstable: hash(unstable), components: { version: "web-v2", stable, unstable } };
   }
 
-  async function createGuest({ ip = "198.51.100.40", fingerprint = FP, session = {}, name } = {}) {
+  // Guest creation requires a verified component snapshot, so use a real one
+  // wherever a test just needs an ordinary successful guest.
+  const GUEST_FP = componentFingerprint();
+
+  async function createGuest({ ip = "198.51.100.40", fingerprint = GUEST_FP, session = {}, name } = {}) {
     const body = { fingerprint };
     if (name !== undefined) body.name = name;
     const req = makeReq({ body, session, ip });
@@ -228,7 +232,7 @@ describe("Guest sessions and conversion", function () {
     assert.equal(user.banned, false);
     assert.deepEqual(user.ip, ["198.51.100.40"]);
     assert.equal(user.fingerprints.length, 1);
-    assert.equal(user.fingerprints[0].stable, FP.stable);
+    assert.equal(user.fingerprints[0].stable, GUEST_FP.stable);
     assert.equal(user.tutorialCompleted, false);
 
     const diagnostic = await models.FingerprintDiagnostic.findOne({
@@ -259,6 +263,48 @@ describe("Guest sessions and conversion", function () {
       rows.map((row) => row.checks.fingerprint).sort(),
       ["absent", "absent", "invalid"]
     );
+  });
+
+  it("requires a verified component snapshot to create a guest", async function () {
+    const verified = componentFingerprint();
+    const unverified = [
+      { fingerprint: FP, componentStatus: "absent" },
+      {
+        fingerprint: { ...FP, components: { version: "web-v1" } },
+        componentStatus: "unsupported",
+      },
+      {
+        fingerprint: { ...FP, components: { version: "web-v2", stable: "not-json", unstable: "{}" } },
+        componentStatus: "invalid",
+      },
+      {
+        fingerprint: { ...verified, stable: "v2:" + "0".repeat(64) },
+        componentStatus: "mismatch",
+      },
+      {
+        fingerprint: { ...FP, components: { version: "web-v2", tooLarge: true } },
+        componentStatus: "oversized",
+      },
+    ];
+    for (const { fingerprint, componentStatus } of unverified) {
+      const req = makeReq({ body: { fingerprint }, ip: "198.51.100.42" });
+      const res = makeRes();
+      await guestHandler(req, res);
+      assert.equal(res.statusCode, 400, componentStatus);
+      assert.match(res.body, /Could not verify this device/);
+      assert.equal(req.session.user, undefined, componentStatus);
+      const row = await models.FingerprintDiagnostic.findOne({
+        source: "guest",
+        outcome: "blocked-fingerprint",
+        componentStatus,
+      }).select("+checks").lean();
+      assert.ok(row, componentStatus);
+      assert.equal(row.checks.fingerprint, "unverified", componentStatus);
+    }
+    assert.equal(await models.User.countDocuments({}), 0);
+
+    const accepted = await createGuest({ fingerprint: verified });
+    assert.equal(accepted.res.statusCode, 200);
   });
 
   it("stores the restrict digest when a guest supplies a verified component snapshot", async function () {
@@ -383,18 +429,24 @@ describe("Guest sessions and conversion", function () {
   });
 
   it("refuses a device matching a banned account's fingerprint", async function () {
+    const bannedFp = componentFingerprint({ userAgent: "banned-agent" });
     await models.User.create({
       id: "banned-user",
       name: "banned",
       banned: true,
-      fingerprints: [FP],
+      fingerprints: [{
+        platform: bannedFp.platform,
+        stable: bannedFp.stable,
+        unstable: bannedFp.unstable,
+      }],
     });
-    const exact = await createGuest();
+    const exact = await createGuest({ fingerprint: bannedFp });
     assert.equal(exact.res.statusCode, 403);
     assert.match(exact.res.body, /not available on this device/);
-    // A legacy stable-only record without a locale-bound digest is not a match.
+    // A legacy record without a locale-bound digest is not a match when the
+    // unstable hash differs, even with the same stable components.
     const partial = await createGuest({
-      fingerprint: { ...FP, unstable: "v2:otherunstable" },
+      fingerprint: componentFingerprint({ userAgent: "other-agent" }),
     });
     assert.equal(partial.res.statusCode, 200);
     assert.equal(await models.User.countDocuments({ banned: true }), 1);
@@ -409,7 +461,15 @@ describe("Guest sessions and conversion", function () {
   });
 
   it("refuses a guest whose exact fingerprint matches another user", async function () {
-    await models.User.create({ id: "clean-fp", name: "CleanFP", fingerprints: [FP] });
+    await models.User.create({
+      id: "clean-fp",
+      name: "CleanFP",
+      fingerprints: [{
+        platform: GUEST_FP.platform,
+        stable: GUEST_FP.stable,
+        unstable: GUEST_FP.unstable,
+      }],
+    });
     const { res } = await createGuest();
     assert.equal(res.statusCode, 403);
     assert.match(res.body, /not available on this device/);

@@ -316,10 +316,12 @@ router.post("/guest", async function (req, res) {
         return;
       }
 
-      if (!preparedFingerprint) {
+      if (!preparedFingerprint || preparedFingerprint.componentStatus !== "verified") {
         const missing = rawFingerprint == null || rawFingerprint === "";
         await recordGuest("blocked-fingerprint", {
-          fingerprint: missing ? "absent" : "invalid",
+          fingerprint: !preparedFingerprint
+            ? (missing ? "absent" : "invalid")
+            : "unverified",
         });
         res.status(400);
         res.send("Could not verify this device. Refresh the page and try again.");
