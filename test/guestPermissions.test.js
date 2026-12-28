@@ -133,6 +133,13 @@ describe("Guest permissions", function () {
     }
   });
 
+  async function get(path, userId) {
+    const response = await fetch(`${baseUrl}${path}`, {
+      headers: userId ? { "x-test-user": userId } : {},
+    });
+    return { status: response.status, body: await response.text() };
+  }
+
   async function post(path, userId, body) {
     await clearRate(userId);
     const response = await fetch(`${baseUrl}${path}`, {
@@ -163,6 +170,34 @@ describe("Guest permissions", function () {
     });
     assert.equal(accountPost.status, 200, accountPost.body);
     assert.equal(await models.Comment.countDocuments({ location: "lobby", author: guest._id }), 0);
+  });
+
+  it("hides the lobby wall from guests and logged-out visitors but keeps other walls open", async function () {
+    const q = (loc) => encodeURIComponent(loc);
+    for (const location of ["lobby", "lobby-Main"]) {
+      for (const [who, userId] of [["guest", ids.guest], ["anonymous", undefined]]) {
+        const denied = await get(`/api/comment?location=${q(location)}`, userId);
+        assert.equal(denied.status, 403, `${location} ${who}`);
+        assert.match(denied.body, /log in to see the lobby wall/i, `${location} ${who}`);
+      }
+    }
+
+    const mixed = await get(
+      `/api/comment?locations=${q("lobby")},${q(`setup/gp-${tag}`)}`,
+      ids.guest
+    );
+    assert.equal(mixed.status, 403, mixed.body);
+
+    const account = await get(`/api/comment?location=${q("lobby")}`, ids.user);
+    assert.equal(account.status, 200, account.body);
+
+    const setupWall = await get(`/api/comment?location=${q(`setup/gp-${tag}`)}`, ids.guest);
+    assert.equal(setupWall.status, 200, setupWall.body);
+
+    for (const [who, userId] of [["guest", ids.guest], ["anonymous", undefined]]) {
+      const profileWall = await get(`/api/comment?location=${q(ids.profile)}`, userId);
+      assert.equal(profileWall.status, 200, `${who} ${profileWall.body}`);
+    }
   });
 
   it("blocks guests from profile walls (own and others) while accounts can post", async function () {

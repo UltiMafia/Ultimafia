@@ -43,6 +43,21 @@ router.get("/", async function (req, res) {
       commentFilter.location = locations[0];
     }
 
+    // The lobby wall is for signed-in accounts only: guests and logged-out
+    // visitors do not see it. Every other wall (profiles, setups, roles,
+    // families) stays readable without an account.
+    if (locations.some(isLobbyCommentLocation)) {
+      const reader = userId
+        ? await models.User.findOne({ id: userId, deleted: false })
+            .select("guest")
+            .lean()
+        : null;
+      if (!reader || reader.guest) {
+        errors.forbidden(res, "Log in to see the lobby wall.");
+        return;
+      }
+    }
+
     if (!(await routeUtils.verifyPermission(userId, "viewDeleted")))
       commentFilter.deleted = false;
 
