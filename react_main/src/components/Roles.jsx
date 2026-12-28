@@ -63,29 +63,29 @@ function RoleMechanics({ gameType, roleName, roleData, showCopy = false }) {
 
   return (
     <Stack direction="column" spacing={1}>
-      {mechanics.length > 0 && (
-        <Typography>
-          <span style={{ fontWeight: "bold" }}>Mechanics</span>
+      <Stack direction="row" alignItems="center" justifyContent="space-between">
+        <Typography sx={{ fontWeight: "bold" }}>
+          {mechanics.length > 0 && "Mechanics"}
         </Typography>
-      )}
+        {showCopy && (
+          <Button
+            size="small"
+            variant="text"
+            color="inherit"
+            startIcon={<i className="fas fa-copy" />}
+            onClick={copyRole}
+            sx={{ minWidth: 0, py: 0, textTransform: "none" }}
+          >
+            Copy
+          </Button>
+        )}
+      </Stack>
       {mechanics.map((mechanic) => (
         <Typography key={mechanic.name}>
           <span style={{ fontWeight: "bold" }}>{mechanic.name}</span>
           {mechanic.definition && `: ${mechanic.definition}`}
         </Typography>
       ))}
-      {showCopy && (
-        <Button
-          size="small"
-          variant="outlined"
-          color="inherit"
-          startIcon={<i className="fas fa-copy" />}
-          onClick={copyRole}
-          sx={{ alignSelf: "flex-start", textTransform: "none" }}
-        >
-          Copy
-        </Button>
-      )}
     </Stack>
   );
 }
