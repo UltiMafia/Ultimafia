@@ -65,6 +65,7 @@ var schemas = {
   User: new mongoose.Schema({
     id: { type: String, index: true },
     name: { type: String, index: true },
+    nameLocked: { type: Boolean, default: false },
     accountClaims: { type: [String], default: undefined, select: false },
     primaryEmailClaim: { type: String, select: false },
     previousNames: [
@@ -94,10 +95,12 @@ var schemas = {
     discordName: String,
     discordUsername: String,
     avatar: Boolean,
+    avatarLocked: { type: Boolean, default: false },
     deathSound: Boolean,
     // File extension for custom death sound (mp3, ogg, wav, webm)
     deathSoundExt: { type: String, default: "ogg" },
     banner: Boolean,
+    bannerLocked: { type: Boolean, default: false },
     // File extension for profile banner (webp static, or gif/webp animated)
     bannerExt: { type: String, default: "webp" },
     forumBanner: Boolean,

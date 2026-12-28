@@ -3153,6 +3153,76 @@ router.post("/changeName", async (req, res) => {
   }
 });
 
+router.post("/setProfileLock", async function (req, res) {
+  res.setHeader("Content-Type", "application/json");
+  try {
+    const userId = await routeUtils.verifyLoggedIn(req);
+    if (!(await routeUtils.verifyPermission(res, userId, "lockUserProfile")))
+      return;
+
+    const userIdToLock = String(req.body.userId || "").trim();
+    const requestedContentTypes = Array.isArray(req.body.contentTypes)
+      ? req.body.contentTypes
+      : [req.body.contentType];
+    const contentTypes = [
+      ...new Set(requestedContentTypes.map((contentType) => String(contentType || ""))),
+    ];
+    const locked = req.body.locked === true || req.body.locked === "true";
+
+    if (!userIdToLock) {
+      errors.badRequest(res, "User is required.");
+      return;
+    }
+    if (
+      contentTypes.length === 0 ||
+      contentTypes.some(
+        (contentType) => !["name", "avatar", "banner"].includes(contentType)
+      )
+    ) {
+      errors.badRequest(res, "Select at least one valid content type.");
+      return;
+    }
+    if (
+      req.body.locked !== true &&
+      req.body.locked !== false &&
+      req.body.locked !== "true" &&
+      req.body.locked !== "false"
+    ) {
+      errors.badRequest(res, "Locked must be true or false.");
+      return;
+    }
+
+    const userToLock = await models.User.findOne({
+      id: userIdToLock,
+      deleted: false,
+    }).select("_id");
+    if (!userToLock) {
+      errors.notFound(res, "User does not exist.");
+      return;
+    }
+
+    const lockUpdate = {};
+    for (const contentType of contentTypes)
+      lockUpdate[`${contentType}Locked`] = locked;
+
+    await models.User.updateOne(
+      { id: userIdToLock },
+      { $set: lockUpdate }
+    ).exec();
+    await redis.cacheUserInfo(userIdToLock, true);
+    await routeUtils.createModAction(userId, "Set Profile Lock", [
+      userIdToLock,
+      contentTypes.join(","),
+      locked ? "locked" : "unlocked",
+    ]);
+
+    res.send({ contentTypes, locked });
+  } catch (e) {
+    logger.error(e);
+    errors.serverError(res, "Could not update the profile lock. Please try again.");
+  }
+});
+
 router.get("/actions", async function (req, res) {
   res.setHeader("Content-Type", "application/json");
   try {

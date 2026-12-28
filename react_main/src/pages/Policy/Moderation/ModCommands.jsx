@@ -10,9 +10,13 @@ import {
   Box,
   Button,
   ButtonBase,
+  Checkbox,
   Select,
   MenuItem,
   FormControl,
+  FormControlLabel,
+  FormGroup,
+  FormLabel,
   InputLabel,
   Autocomplete,
 } from "@mui/material";
@@ -255,6 +259,46 @@ export function ModCommands(props) {
         );
       }
 
+      if (arg.type === "checkboxes") {
+        const selectedValues = Array.isArray(argValue)
+          ? argValue
+          : Array.isArray(arg.default)
+            ? arg.default
+            : [];
+
+        return (
+          <FormControl
+            component="fieldset"
+            key={arg.name}
+            disabled={isPrefilled}
+            sx={{ width: "100%" }}
+          >
+            <FormLabel component="legend">{arg.label}</FormLabel>
+            <FormGroup row>
+              {arg.options.map((option) => (
+                <FormControlLabel
+                  key={option.value}
+                  label={option.label}
+                  control={
+                    <Checkbox
+                      checked={selectedValues.includes(option.value)}
+                      onChange={(event) => {
+                        const nextValues = event.target.checked
+                          ? [...selectedValues, option.value]
+                          : selectedValues.filter(
+                              (value) => value !== option.value
+                            );
+                        updateArgValue(arg.name, nextValues);
+                      }}
+                    />
+                  }
+                />
+              ))}
+            </FormGroup>
+          </FormControl>
+        );
+      }
+
       if (arg.type === "select") {
         return (
           <FormControl key={arg.name} sx={{ width: "100%" }}>
@@ -336,6 +380,10 @@ export function ModCommands(props) {
           errorAlert(`Missing arguments: ${arg.name}`);
           return;
         }
+      }
+      if (arg.type === "checkboxes" && argValues[arg.name]?.length === 0) {
+        errorAlert(`Select at least one option for ${arg.label}.`);
+        return;
       }
     }
 

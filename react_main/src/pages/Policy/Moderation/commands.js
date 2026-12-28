@@ -768,6 +768,58 @@ export function useModCommands(argValues, commandRan, setResults) {
           .catch(errorAlert);
       },
     },
+    "Set Profile Lock": {
+      perm: "lockUserProfile",
+      category: "User Management",
+      args: [
+        {
+          label: "User",
+          name: "userId",
+          type: "user_search",
+        },
+        {
+          label: "Content Type",
+          name: "contentTypes",
+          type: "checkboxes",
+          options: [
+            { value: "name", label: "Name" },
+            { value: "avatar", label: "Profile Picture" },
+            { value: "banner", label: "Banner" },
+          ],
+          default: ["name", "avatar", "banner"],
+        },
+        {
+          label: "Lock State",
+          name: "locked",
+          type: "select",
+          options: [
+            { value: "true", label: "Locked" },
+            { value: "false", label: "Unlocked" },
+          ],
+          default: "true",
+        },
+      ],
+      run: function () {
+        axios
+          .post("/api/mod/setProfileLock", argValues)
+          .then((res) => {
+            const contentLabels = {
+              name: "Name",
+              avatar: "Profile picture",
+              banner: "Banner",
+            };
+            const contentLabel = res.data.contentTypes
+              .map((contentType) => contentLabels[contentType])
+              .join(", ");
+            siteInfo.showAlert(
+              `${contentLabel} ${res.data.locked ? "locked" : "unlocked"}.`,
+              "success"
+            );
+            commandRan();
+          })
+          .catch(errorAlert);
+      },
+    },
     "Review Block Requests": {
       perm: "approveGameBlocks",
       category: "User Management",
