@@ -14,7 +14,7 @@ export default function Categories(props) {
   const errorAlert = useErrorAlert();
 
   useEffect(() => {
-    document.title = "Categories | UltiMafia";
+    document.title = "Forums | UltiMafia";
     props.updateForumNavInfo({ action: "home" });
 
     axios
