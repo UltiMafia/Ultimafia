@@ -91,7 +91,7 @@ function createJobs() {
       run: async function () {
         try {
           let oldGames = await models.Game.find({
-            endTime: { $lt: Date.now() - 1000 * 60 * 60 * 24 * 30 },
+            endTime: { $lt: Date.now() - 1000 * 60 * 60 * 24 * 60 },
           }).select("_id id players");
 
           for (let game of oldGames) {
