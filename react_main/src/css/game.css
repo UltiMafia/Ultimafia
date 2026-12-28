@@ -7,7 +7,7 @@
   height: 100%;
   width: 100%;
 
-  background-image: url("/src/images/white-diamond-dark.png");
+  background-image: var(--site-background-image);
 }
 
 .game a {

@@ -154,7 +154,7 @@ export default function Family() {
       siteWrapper.style.backgroundPosition = backgroundPosition || "top left";
       siteWrapper.style.backgroundAttachment = "fixed";
     } else {
-      // Remove inline styles to restore CSS default (white-diamond-dark.png)
+      // Remove inline styles to restore CSS default (site diamond pattern)
       siteWrapper.style.backgroundImage = "";
       siteWrapper.style.backgroundSize = "";
       siteWrapper.style.backgroundRepeat = "";
@@ -165,7 +165,7 @@ export default function Family() {
     // Cleanup: restore original background when component unmounts
     return () => {
       if (siteWrapper) {
-        // Remove inline styles to restore CSS default (white-diamond-dark.png)
+        // Remove inline styles to restore CSS default (site diamond pattern)
         siteWrapper.style.backgroundImage = "";
         siteWrapper.style.backgroundSize = "";
         siteWrapper.style.backgroundRepeat = "";
