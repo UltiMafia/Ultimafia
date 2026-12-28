@@ -17,6 +17,7 @@ import {
   TableRow,
   Paper,
   Stack,
+  Button,
 } from "@mui/material";
 
 import { RoleSearch, ModifierSearch, GameSettingSearch } from "components/Roles";
@@ -190,6 +191,40 @@ function LearnTabsLayout({
   );
 }
 
+// Draft copy for the search landing: what the game is and how to get into one,
+// in the page's own words rather than the hidden block in index.html that no
+// renderer ever shows. Edit freely; it is the only place this text lives.
+function PlayMafiaLead() {
+  return (
+    <Box sx={{ mb: 3, textAlign: "left" }}>
+      <Typography variant="h1" gutterBottom>
+        Play Mafia Online
+      </Typography>
+      <Typography variant="body1" paragraph>
+        Ultimafia is a free, browser-based Mafia game — no download, no paywall and no narrator.
+        You are dealt a secret role in a live game: the town argues and votes by day, the Mafia
+        kill by night, and the engine resolves every ability and vote for you.
+      </Typography>
+      <Typography variant="body1" paragraph>
+        It plays like the party game, with 100+ roles across Village, Mafia, Cult and Independent,
+        custom setups you can build and share, and ranked seasons. Read the roles and rules
+        below, or watch a game first and learn by playing.
+      </Typography>
+      <Stack direction="row" spacing={1.5} sx={{ flexWrap: "wrap", rowGap: 1 }}>
+        <Button variant="contained" component={RouterLink} to="/play">
+          Browse open games
+        </Button>
+        <Button variant="outlined" component={RouterLink} to="/welcome">
+          Create a free account
+        </Button>
+        <Button variant="text" component={RouterLink} to="/learn/glossary">
+          Mafia glossary
+        </Button>
+      </Stack>
+    </Box>
+  );
+}
+
 function LearnGamePanel({ gameType, Layout }) {
   const siteInfo = useContext(SiteInfoContext);
   const learnGameDescriptionByType = siteInfo.learnGameDescriptionByType || {};
@@ -209,7 +244,13 @@ function LearnGamePanel({ gameType, Layout }) {
   }, [siteInfo.items, gameType]);
 
   useEffect(() => {
-    document.title = `Learn ${gameType} | UltiMafia`;
+    // The Mafia page is the one "play mafia online" searches land on, so it
+    // carries the site's landing title. nginx serves the same title in the
+    // raw HTML (react_main/nginx.conf); keep the two in step.
+    document.title =
+      gameType === "Mafia"
+        ? "Play Mafia Online — Rules, Roles and How to Play | UltiMafia"
+        : `Learn ${gameType} | UltiMafia`;
   }, [gameType]);
 
   const description = learnGameDescriptionByType[gameType] ?? [];
@@ -307,6 +348,7 @@ export default function Games(props) {
 
   return (
     <>
+      {panelGameType === "Mafia" && <PlayMafiaLead />}
       <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 2 }}>
         <Typography variant="h2" component="span" gutterBottom={false}>
           Learn

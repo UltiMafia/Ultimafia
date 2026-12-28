@@ -72,10 +72,11 @@ describe("per-route head metadata", function () {
     }
   });
 
-  it("the home page title served in the HTML is the one the lobby sets on mount", function () {
+  it("the titles nginx serves are the ones the pages set on mount", function () {
     const lobby = read("react_main/src/pages/Play/LobbyBrowser/LobbyBrowser.jsx");
     lobby.should.include(`document.title = "${titles.default}";`);
-    sitemapPaths.should.include("/");
+    const learn = read("react_main/src/pages/Learn/Games.jsx");
+    learn.should.include(`"${titles["/learn/games"]}"`);
   });
 
   it("no title or description carries an unescaped quote or semicolon", function () {
