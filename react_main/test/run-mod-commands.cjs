@@ -224,7 +224,7 @@ async function main() {
     await watchPage(page, errors);
     await page.goto(url);
     await page.waitForFunction(() => window.__modCommandsReady && window.__modCommands, null, { timeout: 10000 });
-    const { Ban, Unban } = await page.evaluate(() => window.__modCommands);
+    const { Ban, Unban, SetProfileLock } = await page.evaluate(() => window.__modCommands);
     const tally = await page.evaluate(() => window.__tally);
 
     for (const [name, args, scopeLabel, rest] of [
@@ -247,12 +247,37 @@ async function main() {
         assert.equal(scope.default, "linked");
       });
     }
+    check("profile locks use checkboxes with all content selected by default", () => {
+      assert.deepEqual(SetProfileLock.map((a) => a.name), ["userId", "contentTypes", "locked"]);
+      const contentTypes = SetProfileLock.find((a) => a.name === "contentTypes");
+      assert.equal(contentTypes.type, "checkboxes");
+      assert.deepEqual(contentTypes.options, ["name", "avatar", "banner"]);
+      assert.deepEqual(contentTypes.default, ["name", "avatar", "banner"]);
+    });
     check("tally wording says how many votes each outcome needs", () =>
       assert.deepEqual(tally, [
         "2 admins: accept 1 of 2 needed, deny 0 of 1 needed",
         "1 admin: accept 0 of 1 needed, deny 1 of 1 needed",
         "0 admins: nobody can vote",
       ]));
+    let lockRequestBody;
+    let lockRequestReceived;
+    const lockRequest = new Promise((resolve) => {
+      lockRequestReceived = resolve;
+    });
+    await page.route("**/api/mod/setProfileLock", async (route) => {
+      lockRequestBody = route.request().postDataJSON();
+      lockRequestReceived();
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          contentTypes: lockRequestBody.contentTypes,
+          locked: lockRequestBody.locked === true || lockRequestBody.locked === "true",
+        }),
+      });
+    });
+
     const trigger = page.getByRole("button", { name: "Open moderation commands", exact: true });
     await trigger.press("Enter");
     const search = page.getByPlaceholder(/Command Name/);
@@ -273,6 +298,35 @@ async function main() {
     await page.waitForFunction(() => document.activeElement.getAttribute("aria-label") === "Open moderation commands");
     const focused = await trigger.evaluate((node) => node === document.activeElement);
     check("Escape restores focus to the profile trigger", () => assert.ok(focused));
+
+    await trigger.press("Enter");
+    await page.getByRole("button", { name: "Set Profile Lock", exact: true }).click();
+    const profileDialog = page.getByRole("dialog", { name: "", exact: true });
+    await profileDialog.waitFor({ timeout: 5000 });
+    const nameLock = profileDialog.getByRole("checkbox", { name: "Name", exact: true });
+    const avatarLock = profileDialog.getByRole("checkbox", { name: "Profile Picture", exact: true });
+    const bannerLock = profileDialog.getByRole("checkbox", { name: "Banner", exact: true });
+    const defaultChecked = await Promise.all(
+      [nameLock, avatarLock, bannerLock].map((checkbox) => checkbox.isChecked())
+    );
+    check("profile lock dialog selects all three checkboxes", () =>
+      assert.deepEqual(defaultChecked, [true, true, true]));
+    if (process.env.MOD_COMMAND_SCREENSHOTS) {
+      await profileDialog.screenshot({
+        path: path.join(process.env.MOD_COMMAND_SCREENSHOTS, "profile-lock-checkboxes.png"),
+        animations: "disabled",
+      });
+    }
+    await bannerLock.uncheck();
+    await profileDialog.getByRole("button", { name: "Execute", exact: true }).click();
+    await lockRequest;
+    check("unchecking Banner submits only Name and Profile Picture", () =>
+      assert.deepEqual(lockRequestBody, {
+        userId: "fixture",
+        contentTypes: ["name", "avatar"],
+        locked: "true",
+      }));
+
     await checkDrawers(browser, url, errors);
     check("no page errors or unexpected requests", () => assert.deepEqual(errors, []));
   } finally {

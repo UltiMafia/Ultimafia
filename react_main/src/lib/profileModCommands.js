@@ -13,6 +13,7 @@ export const PROFILE_MOD_COMMAND_PERMS = [
   "clearUserContent",
   "approveGameBlocks",
   "changeUsersName",
+  "lockUserProfile",
   "awardTrophy",
   "awardStamp",
   "whitelist",

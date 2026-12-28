@@ -587,6 +587,39 @@ describe("Guest sessions and conversion", function () {
     );
   });
 
+  it("does not let guest conversion bypass a moderator name lock", async function () {
+    await models.User.create({
+      id: "locked-guest",
+      name: "Guest2222",
+      nameLocked: true,
+      guest: true,
+    });
+    const session = { user: { id: "locked-guest", csrf: 123 } };
+
+    const firstReq = makeReq({
+      body: { idToken: "valid", fingerprint: FP },
+      session,
+    });
+    const firstRes = makeRes();
+    await authHandler(firstReq, firstRes);
+    assert.equal(firstRes.statusCode, 200);
+    assert.ok(firstRes.body.signupToken);
+
+    const secondReq = makeReq({
+      body: { signupToken: firstRes.body.signupToken, name: "DifferentName" },
+      session: firstReq.session,
+    });
+    const secondRes = makeRes();
+    await authHandler(secondReq, secondRes);
+    assert.match(secondRes.body.nameError, /username is locked by a moderator/);
+
+    const user = await models.User.findOne({ id: "locked-guest" }).lean();
+    assert.equal(user.name, "Guest2222");
+    assert.equal(user.nameLocked, true);
+    assert.equal(user.guest, true);
+    assert.equal(secondReq.session.user.id, "locked-guest");
+  });
+
   for (const match of ["ip", "fingerprint", "flagged-ip"]) {
     it(`honors a guest's account separation during upgrade for ${match} evidence`, async function () {
       const ip = "198.51.100.40";

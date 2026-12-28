@@ -3178,6 +3178,17 @@ router.post("/banner", async function (req, res) {
   try {
     var userId = await routeUtils.verifyLoggedIn(req);
     var itemsOwned = await redis.getUserItemsOwned(userId);
+    const currentUser = await models.User.findOne({ id: userId })
+      .select("bannerLocked")
+      .lean();
+
+    if (currentUser?.bannerLocked) {
+      errors.forbidden(
+        res,
+        "Your profile banner is locked by a moderator. Please contact a moderator to change it."
+      );
+      return;
+    }
 
     // Need Profile Customization and/or Animated Profile Banner
     if (!itemsOwned.customProfile && !itemsOwned.animatedBanner) {
@@ -3291,14 +3302,22 @@ router.post("/banner", async function (req, res) {
 
       // New banner is ready — replace existing files, then promote temp → final
       const finalPath = `${uploadPath}/${userId}_banner.${bannerExt}`;
+      const bannerUpdate = await models.User.updateOne(
+        { id: userId, bannerLocked: { $ne: true } },
+        { $set: { banner: true, bannerExt } }
+      ).exec();
+      if (!(bannerUpdate.matchedCount ?? bannerUpdate.n)) {
+        errors.forbidden(
+          res,
+          "Your profile banner is locked by a moderator. Please contact a moderator to change it."
+        );
+        return;
+      }
+
       removeUserBannerFiles(userId);
       fs.renameSync(tempPath, finalPath);
       tempPath = null;
 
-      await models.User.updateOne(
-        { id: userId },
-        { $set: { banner: true, bannerExt } }
-      );
       await redis.cacheUserInfo(userId, true);
 
       res.sendStatus(200);
@@ -3328,12 +3347,19 @@ router.post("/banner/clear", async function (req, res) {
   try {
     var userId = await routeUtils.verifyLoggedIn(req);
 
-    removeUserBannerFiles(userId);
-
-    await models.User.updateOne(
-      { id: userId },
+    const bannerUpdate = await models.User.updateOne(
+      { id: userId, bannerLocked: { $ne: true } },
       { $set: { banner: false, bannerExt: "webp" } }
-    );
+    ).exec();
+    if (!(bannerUpdate.matchedCount ?? bannerUpdate.n)) {
+      errors.forbidden(
+        res,
+        "Your profile banner is locked by a moderator. Please contact a moderator to change it."
+      );
+      return;
+    }
+
+    removeUserBannerFiles(userId);
     await redis.cacheUserInfo(userId, true);
 
     res.sendStatus(200);
@@ -3429,6 +3455,17 @@ router.post("/avatar", async function (req, res) {
   try {
     var userId = await routeUtils.verifyLoggedIn(req);
     var itemsOwned = await redis.getUserItemsOwned(userId);
+    const currentUser = await models.User.findOne({ id: userId })
+      .select("avatarLocked")
+      .lean();
+
+    if (currentUser?.avatarLocked) {
+      errors.forbidden(
+        res,
+        "Your profile picture is locked by a moderator. Please contact a moderator to change it."
+      );
+      return;
+    }
 
     var form = new formidable();
     // 25 MB only with Animated Profile Picture; static avatars stay 1 MB
@@ -3516,6 +3553,18 @@ router.post("/avatar", async function (req, res) {
 
       const finalPath = `${uploadPath}/${userId}_avatar.webp`;
       const staticPath = `${uploadPath}/${userId}_avatar_static.webp`;
+      const avatarUpdate = await models.User.updateOne(
+        { id: userId, avatarLocked: { $ne: true } },
+        { $set: { avatar: true } }
+      ).exec();
+      if (!(avatarUpdate.matchedCount ?? avatarUpdate.n)) {
+        errors.forbidden(
+          res,
+          "Your profile picture is locked by a moderator. Please contact a moderator to change it."
+        );
+        return;
+      }
+
       removeUserAvatarFiles(userId);
       fs.renameSync(tempPath, finalPath);
       tempPath = null;
@@ -3529,7 +3578,6 @@ router.post("/avatar", async function (req, res) {
         logger.warn(staticErr);
       }
 
-      await models.User.updateOne({ id: userId }, { $set: { avatar: true } });
       await redis.cacheUserInfo(userId, true);
 
       res.sendStatus(200);
@@ -3561,7 +3609,17 @@ router.post("/avatar/delete", async function (req, res) {
   try {
     var userId = await routeUtils.verifyLoggedIn(req);
 
-    await models.User.updateOne({ id: userId }, { $set: { avatar: false } });
+    const avatarUpdate = await models.User.updateOne(
+      { id: userId, avatarLocked: { $ne: true } },
+      { $set: { avatar: false } }
+    ).exec();
+    if (!(avatarUpdate.matchedCount ?? avatarUpdate.n)) {
+      errors.forbidden(
+        res,
+        "Your profile picture is locked by a moderator. Please contact a moderator to change it."
+      );
+      return;
+    }
     await redis.cacheUserInfo(userId, true);
 
     // Best-effort delete of uploaded files (default letter avatar when avatar is false)
@@ -3741,6 +3799,17 @@ router.post("/name", async function (req, res) {
 
     if (!(await routeUtils.verifyPermission(res, userId, perm))) return;
 
+    const currentUser = await models.User.findOne({ id: userId }).select(
+      "name nameLocked"
+    );
+    if (currentUser?.nameLocked) {
+      errors.forbidden(
+        res,
+        "Your username is locked by a moderator. Please contact a moderator to change it."
+      );
+      return;
+    }
+
     if (name.length == 3 && !itemsOwned.threeCharName) {
       errors.forbidden(
         res,
@@ -3801,9 +3870,6 @@ router.post("/name", async function (req, res) {
     }
 
     // Get current user to record previous name
-    const currentUser = await models.User.findOne({ id: userId }).select(
-      "name"
-    );
     const oldName = currentUser ? currentUser.name : null;
 
     // Update name and record previous name
@@ -3824,7 +3890,17 @@ router.post("/name", async function (req, res) {
     }
 
     await models.User.ensureAccountIndexes();
-    await models.User.updateOne({ id: userId }, updateQuery).exec();
+    const nameUpdate = await models.User.updateOne(
+      { id: userId, nameLocked: { $ne: true } },
+      updateQuery
+    ).exec();
+    if (!(nameUpdate.matchedCount ?? nameUpdate.n)) {
+      errors.forbidden(
+        res,
+        "Your username is locked by a moderator. Please contact a moderator to change it."
+      );
+      return;
+    }
 
     await redis.cacheUserInfo(userId, true);
 

@@ -32,6 +32,7 @@ function Probe() {
   window.__modCommands = {
     Ban: describeArgs(commands.Ban),
     Unban: describeArgs(commands.Unban),
+    SetProfileLock: describeArgs(commands["Set Profile Lock"]),
   };
   window.__tally = [
     formatAppealTally({ admins: 2, accept: 1, acceptAt: 2, deny: 0, denyAt: 1 }),
@@ -70,7 +71,7 @@ ReactDOM.render(
     <ThemeProvider theme={getSiteTheme(null, palette)} noSsr defaultMode={palette}>
       <CssBaseline />
       <SiteInfoContext.Provider value={siteInfo}>
-        <UserContext.Provider value={{ perms: { ban: true }, settings: {} }}>
+        <UserContext.Provider value={{ perms: { ban: true, lockUserProfile: true }, settings: {} }}>
           <Probe />
           <FixturePage />
         </UserContext.Provider>
