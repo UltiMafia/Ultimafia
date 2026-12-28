@@ -21,6 +21,7 @@
   --game-row-h: #4f525e;
 
   --gold-heart-color: rgb(237, 179, 52);
+  --site-background-image: url("/src/images/white-diamond-pixel-dark.png");
 }
 
 .light-mode {
@@ -34,6 +35,11 @@
   --scrollbar-thumb-hover: rgba(24, 26, 27, 0.44);
   --scrollbar-thumb-active: #d50032;
   --gradient-color: var(--gradient-color-light);
+  --site-background-image: linear-gradient(
+      rgba(255, 255, 255, 0.45),
+      rgba(255, 255, 255, 0.45)
+    ),
+    url("/src/images/white-diamond-pixel-light.png");
 }
 
 .dark-mode {
@@ -58,6 +64,11 @@
     --scrollbar-thumb-hover: rgba(24, 26, 27, 0.44);
     --scrollbar-thumb-active: #d50032;
     --gradient-color: var(--gradient-color-light);
+    --site-background-image: linear-gradient(
+        rgba(255, 255, 255, 0.45),
+        rgba(255, 255, 255, 0.45)
+      ),
+      url("/src/images/white-diamond-pixel-light.png");
   }
 }
 @media (prefers-color-scheme: dark) {
@@ -184,7 +195,7 @@ a {
 }
 
 .site-wrapper {
-  background-image: url("/src/images/white-diamond-dark.png");
+  background-image: var(--site-background-image);
 }
 
 .header {
