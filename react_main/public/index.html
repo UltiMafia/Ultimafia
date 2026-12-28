@@ -117,7 +117,13 @@
     </script>
 
     <link rel="icon" href="<%= assetPrefix %>/images/favicon.webp" />
-    <link rel="canonical" href="https://ultimafia.com/" />
+    <!-- Per-route head tags. nginx replaces the __SEO_*__ tokens with the
+         values mapped to the requested path in react_main/nginx.conf, so each
+         route gets its own title, description and self-referencing canonical
+         instead of every URL sharing the home page's. Served without nginx
+         (`npm start`, or build/ opened directly) the tokens show through; the
+         app sets document.title again as soon as it mounts. -->
+    <link rel="canonical" href="__SEO_URL__" />
 
     <!--
       PWA. `scope` in the manifest is what keeps the app in standalone mode when
@@ -146,12 +152,9 @@
       content="width=device-width, shrink-to-fit=no, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
     />
     <meta name="author" content="Ultimafia" />
-    <meta
-      name="description"
-      content="Ultimafia is a free online social deduction game and a browser-based alternative to Town of Salem, mafia.gg, EpicMafia, and Werewolf Online. Play Mafia, Werewolf, Secret Hitler, and more in real time with 100+ roles, custom setups, and competitive ranked play — no download."
-    />
+    <meta name="description" content="__SEO_DESCRIPTION__" />
     <meta name="keywords" content="online mafia game, werewolf game, social deduction game, free mafia online, epicmafia successor, town of salem alternative, mafia.gg alternative, werewolf online alternative, secret hitler online, resistance game, browser party game" />
-    <title>Ultimafia — Free Online Mafia &amp; Social Deduction Games</title>
+    <title>__SEO_TITLE__</title>
 
     <!-- Mastodon -->
     <a
@@ -162,12 +165,9 @@
 
     <!-- Open Graph / Facebook -->
     <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://ultimafia.com" />
-    <meta property="og:title" content="Ultimafia" />
-    <meta
-      property="og:description"
-      content="Free online social deduction game. Play Mafia, Werewolf, Secret Hitler, and more with real players in your browser. The successor to EpicMafia."
-    />
+    <meta property="og:url" content="__SEO_URL__" />
+    <meta property="og:title" content="__SEO_TITLE__" />
+    <meta property="og:description" content="__SEO_DESCRIPTION__" />
     <meta
       property="og:image"
       content="<%= assetPrefix %>/images/umtwbannerv6.webp"
@@ -175,12 +175,9 @@
 
     <!-- Twitter -->
     <meta property="twitter:card" content="summary_large_image" />
-    <meta property="twitter:url" content="https://ultimafia.com" />
-    <meta property="twitter:title" content="Ultimafia — Free Online Mafia &amp; Social Deduction" />
-    <meta
-      property="twitter:description"
-      content="Free online social deduction game. Play Mafia, Werewolf, Secret Hitler, and more with real players in your browser. The successor to EpicMafia."
-    />
+    <meta property="twitter:url" content="__SEO_URL__" />
+    <meta property="twitter:title" content="__SEO_TITLE__" />
+    <meta property="twitter:description" content="__SEO_DESCRIPTION__" />
     <meta
       property="twitter:image"
       content="<%= assetPrefix %>/images/umtwbannerv6.webp"
@@ -328,7 +325,7 @@
         </p>
 
         <p>
-          <a href="https://ultimafia.com/auth/login">Sign up free</a> ·
+          <a href="https://ultimafia.com/welcome">Sign up free</a> ·
           <a href="https://ultimafia.com/learn/games">Learn the games</a> ·
           <a href="https://ultimafia.com/learn/glossary">Mafia terminology</a> ·
           <a href="https://ultimafia.com/community/forums">Community forums</a>

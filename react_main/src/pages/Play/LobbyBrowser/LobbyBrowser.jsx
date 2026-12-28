@@ -290,7 +290,9 @@ export default function LobbyBrowser({ firstPage }) {
 
   useEffect(() => {
     if (!active) return;
-    document.title = `🔪 Ultimafia Lobby`;
+    // The lobby is the home page, so its tab title is the site's search title.
+    // nginx serves the same one in the raw HTML (react_main/nginx.conf).
+    document.title = "Play Mafia Online Free — UltiMafia";
     if (snapshot !== null && firstPage) {
       firstPage.current = null;
       syncLobby(lobbyName);
