@@ -53,7 +53,7 @@ module.exports = class Gun extends Item {
                 }
               }
               //Modifier that don't change target
-              if (!this.item.isTargetValid(this.target)) {
+              if (!this.item.isTargetValid(this.target, this.actor)) {
                 this.actor.queueAlert(`Your gun has no effect on your target!`);
                 return;
               }
@@ -191,14 +191,15 @@ module.exports = class Gun extends Item {
     return this.getMeetingName(this.currentMeetingIndex);
   }
 
-  isTargetValid(player) {
+  // The gun has already been dropped here, so it no longer has a holder.
+  isTargetValid(player, shooter) {
     if (this.modifiers.includes("Loyal")) {
-      if (player.getFaction() != this.holder.getFaction()) {
+      if (player.getFaction() != shooter.getFaction()) {
         return false;
       }
     }
     if (this.modifiers.includes("Disloyal")) {
-      if (player.getFaction() == this.holder.getFaction()) {
+      if (player.getFaction() == shooter.getFaction()) {
         return false;
       }
     }

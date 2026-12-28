@@ -2083,6 +2083,35 @@ describe("Games/Mafia", function () {
     });
   });
 
+  describe("Gun modifiers", function () {
+    for (const [modifier, target, dies] of [
+      ["Loyal", "Mafioso", false],
+      ["Disloyal", "Mafioso", true],
+    ]) {
+      it(`${dies ? "kills" : "spares"} a ${target} shot by a ${modifier} Sheriff`, async function () {
+        await db.promise;
+        await redis.client.flushdbAsync();
+        const lineup = { [`Sheriff:${modifier}`]: 1, Villager: 2, Mafioso: 1, Godfather: 1 };
+        const game = await makeGame({ total: 5, roles: [lineup] }, 60000);
+        const roles = getRoles(game);
+        [roles.Villager] = roles.Villager;
+        game.clearTimers();
+        const kill = game.getMeetingByName("Mafia Kill");
+        for (const role of ["Mafioso", "Godfather"])
+          kill.vote(kill.members[roles[role].id], "*");
+        if (game.getStateName() === "Night") game.gotoNextState();
+        game.clearTimers();
+        const meeting = game.getMeetingByName("Shoot Gun");
+        meeting.vote(meeting.members[roles.Sheriff.id], roles[target].id);
+        expect(roles[target].alive).to.equal(!dies);
+        expect(
+          gameHasAlert(game, "Your gun has no effect on your target!", "Sheriff")
+        ).to.equal(!dies);
+        game.clearTimers();
+      });
+    }
+  });
+
   describe("Disguiser", function () {
     async function playNight({
       bomb = false,
