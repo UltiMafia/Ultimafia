@@ -869,6 +869,17 @@ module.exports = class MafiaGame extends Game {
     super.queueAlert(message, priority, recipients, tags);
   }
 
+  // After an identity swap, pending actions still address the old seat.
+  // Send the alerts they produce to the seat that now holds the account.
+  redirectPendingReports(from, to) {
+    for (const action of this.actions[0]) {
+      if (action.actors.includes(from) || action.meeting?.hasJoined(from)) {
+        action.reportRecipients ??= new Map();
+        action.reportRecipients.set(from, to);
+      }
+    }
+  }
+
   createInformation(infoType, ...args) {
     const infoClass = Utils.importGameClass(this.type, "information", infoType);
     const info = new infoClass(...args);
