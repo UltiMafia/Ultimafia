@@ -523,18 +523,6 @@ export default function Chat({
     setNewDMUsers({});
   }
 
-  function onCloseDM(channelId) {
-    socket.send("closeDM", channelId);
-
-    setCurrentChannelId(null);
-    updateChannel({ type: "clear" });
-    updateChatInfo({
-      type: "remove",
-      channelType: channel?.public ? "rooms" : "directs",
-      channelId,
-    });
-  }
-
   const rooms = chatInfo.rooms || [];
   const directs = (chatInfo.directs || []).slice();
   const usersList = chatInfo.users || [];

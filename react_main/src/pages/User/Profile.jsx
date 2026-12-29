@@ -196,8 +196,6 @@ export default function Profile() {
   const [oldBio, setOldBio] = useState();
   const [editingBio, setEditingBio] = useState(false);
   const [pronouns, setPronouns] = useState("");
-  const [oldPronouns, setOldPronouns] = useState();
-  const [editingPronouns, setEditingPronouns] = useState(false);
   const [isFriend, setIsFriend] = useState(false);
   const [isFriendRequested, setIsFriendRequested] = useState(false);
   const [isLove, setIsLove] = useState(false);
@@ -313,7 +311,6 @@ export default function Profile() {
 
   useEffect(() => {
     setEditingBio(false);
-    setEditingPronouns(false);
     setUserFamily(null);
     setProfileFamily(null);
     // Stop previous profile's player immediately; otherwise the iframe
@@ -782,11 +779,6 @@ export default function Profile() {
     setOldBio(bio);
   }
 
-  function onPronounsClick() {
-    setEditingPronouns(isSelf);
-    setOldPronouns(pronouns);
-  }
-
   function onEditBio(e) {
     axios
       .post(`/api/user/bio`, { bio: bio })
@@ -797,26 +789,10 @@ export default function Profile() {
       .catch(errorAlert);
   }
 
-  function onEditPronouns(e) {
-    axios
-      .post(`/api/user/pronouns`, { pronouns: pronouns })
-      .then(() => {
-        setEditingPronouns(false);
-        setPronouns(filterProfanity(pronouns, user.settings, "\\*"));
-      })
-      .catch(errorAlert);
-  }
-
   function onCancelEditBio(e) {
     e.stopPropagation();
     setEditingBio(false);
     setBio(oldBio);
-  }
-
-  function onCancelEditPronouns(e) {
-    e.stopPropagation();
-    setEditingPronouns(false);
-    setPronouns(oldPronouns);
   }
 
   function onAcceptFriend(_userId) {

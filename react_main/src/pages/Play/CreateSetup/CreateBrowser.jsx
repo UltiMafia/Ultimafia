@@ -928,41 +928,6 @@ export default function CreateSetup(props) {
     );
   });
 
-  const gameModifiers = siteInfo.modifiers ? siteInfo.modifiers[gameType] : [];
-
-  function getCompatibleModifiers(...selectedModifiers) {
-    const mappedMods = selectedModifiers.map((e) =>
-      gameModifiers.find((x) => x.name === e)
-    );
-    let temp;
-    if (mappedMods && mappedMods.length <= 0) {
-      temp = [];
-    } else {
-      temp = mappedMods
-        .filter((k) => k)
-        .map((e) => e.incompatible)
-        .flat();
-    }
-    const incompatibles = temp;
-    const modifierOptions = gameModifiers
-      .filter((modifier) => !modifier.legacy)
-      .filter((e) => !e.hidden)
-      .filter((e) => e.allowDuplicate || !selectedModifiers.includes(e.name))
-      .filter((e) => !incompatibles.includes(e.name))
-      .map((modifier) => (
-        <option value={modifier.name} key={modifier.name}>
-          {modifier.name}
-        </option>
-      ));
-
-    modifierOptions.unshift(
-      <option value="" key={"None"}>
-        None
-      </option>
-    );
-    return modifierOptions;
-  }
-
   if ((editParam || copyParam) && setupLoadProblem) {
     if (setupLoadProblem === "not-found") {
       return (

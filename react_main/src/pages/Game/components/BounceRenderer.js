@@ -105,48 +105,6 @@ export function spawnDeathEffect(effects, event, map) {
   addShake(effects, offscreen ? 9 : 7, 0.24);
 }
 
-export function spawnHitEffect(effects, event, map) {
-  if (!effects || !map || !Number.isFinite(event.x) || !Number.isFinite(event.y)) return;
-  const r = playerRadius(map);
-  const x = clamp(event.x, 0, map.width);
-  const y = clamp(event.y, 0, map.height);
-  const baseColor = event.color || "#ffffff";
-  const particles = [];
-  for (let i = 0; i < 8; i++) {
-    const a = (TAU * i) / 8 + (Math.random() - 0.5) * 0.5;
-    const speed = 130 + Math.random() * 190;
-    particles.push({
-      x,
-      y,
-      vx: Math.cos(a) * speed,
-      vy: Math.sin(a) * speed,
-      size: r * (0.14 + Math.random() * 0.16),
-      angle: Math.random() * TAU,
-      spin: (Math.random() - 0.5) * 8,
-      life: 0,
-      maxLife: 0.26 + Math.random() * 0.16,
-      color: i % 2 === 0 ? baseColor : "#ffffff",
-      square: Math.random() < 0.5,
-      gravity: 220,
-      drag: 4.5,
-    });
-  }
-  effects.bursts.push({
-    x,
-    y,
-    color: baseColor,
-    life: 0,
-    maxLife: 0.42,
-    ringStart: r * 0.65,
-    ringEnd: r * 2.1,
-    ringLife: 0.22,
-    flashLife: 0.08,
-    flashRadius: r * 0.9,
-    particles,
-  });
-  addShake(effects, 3.2, 0.12);
-}
-
 export function spawnShotEffect(effects, x, y, angle, color, r) {
   if (!effects) return;
   const particles = [];

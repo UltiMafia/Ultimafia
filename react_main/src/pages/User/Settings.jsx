@@ -2,7 +2,6 @@ import React, { useState, useEffect, useContext } from "react";
 import { Link, Route, Routes, useLocation } from "react-router-dom";
 import { ViewNavigate as Navigate, useViewNavigate as useNavigate } from "hooks/useViewActivity";
 import axios from "axios";
-import { getFingerprint } from "../../utils/fingerprint";
 import update from "immutability-helper";
 import { ContrastComparison } from "utilsFolder/autoContrast";
 
@@ -39,7 +38,6 @@ import BannerUpload from "components/BannerUpload";
 import { useCookieConsent } from "../../hooks/useCookieConsent";
 
 import "css/settings.css";
-import { setCaptchaVisible } from "utils";
 import { PageSkeleton } from "components/Skeletons";
 import { Loading } from "components/Loading";
 import SectionSidebar from "components/SectionSidebar";
@@ -2164,18 +2162,6 @@ export default function Settings() {
           errorAlert("File too large, must be less than 5 MB.");
         else errorAlert(e);
       });
-  }
-
-  async function onLogoutClick() {
-    const fingerprint = await getFingerprint();
-    axios
-      .post("/api/user/logout", { fingerprint })
-      .then(() => {
-        user.clear();
-        setCaptchaVisible(true);
-        navigate("/");
-      })
-      .catch(errorAlert);
   }
 
   function onDeleteClick() {

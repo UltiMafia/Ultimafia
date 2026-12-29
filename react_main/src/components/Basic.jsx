@@ -19,11 +19,6 @@ import {
 import { useAvatarImageUrl, AvatarPhoto } from "utils/avatarUrl";
 import { findChatIdentity } from "shared/chatIdentity";
 
-export function ItemList(props) {
-  const itemRows = props.items.map(props.map);
-  return <div className={`item-list ${props.className || ""}`}>{itemRows}</div>;
-}
-
 export function PanelGrid(props) {
   const panels = props.panels.map((panel, i) => (
     <div className="box-panel" key={i}>
