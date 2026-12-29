@@ -37,7 +37,7 @@ export default function Play(props) {
   const navigate = useNavigate();
   const params = new URLSearchParams(location.search);
   const inLobby = location.pathname === "/play";
-  const [gameType, setGameType] = useState(
+  const [gameType] = useState(
     params.get("game") || localStorage.getItem("gameType") || defaultGameType
   );
 
@@ -69,10 +69,6 @@ export default function Play(props) {
   }, [location.pathname, gameType, active]);
   // Allow logged-out users to access Play page
 
-  function onFilterGameType(gameType) {
-    setGameType(gameType);
-  }
-
   return (
     <>
       <div className="inner-content play">
@@ -93,18 +89,5 @@ export default function Play(props) {
         </Suspense>
       </div>
     </>
-  );
-}
-
-export function BotBarLink(props) {
-  const active = props.sel.toLowerCase() === props.text.toLowerCase();
-
-  return (
-    <div
-      className={`top-link ${active ? "active" : ""}`}
-      onClick={props.onClick}
-    >
-      {props.text}
-    </div>
   );
 }

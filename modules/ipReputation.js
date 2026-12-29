@@ -185,11 +185,6 @@ function matchesIntervals(value, intervals) {
   return false;
 }
 
-function matchesList(parsed, intervals) {
-  if (!parsed || !intervals || intervals.length === 0) return false;
-  return matchesIntervals(parsed.value, intervals);
-}
-
 function cacheGet(key) {
   if (!cache.has(key)) return undefined;
   const value = cache.get(key);
