@@ -25,22 +25,6 @@ module.exports = class Utils {
     return string.split(" ").join("");
   }
 
-  static snakeCase(string) {
-    return string.split(" ").join("_");
-  }
-
-  static camelCase(string) {
-    var parts = string.split(" ");
-    var res = parts[0];
-
-    for (let i = 1; i < parts.length; i++) {
-      let part = parts[i];
-      res += part[0].toUpperCase() + part.slice(1, part.length);
-    }
-
-    return res;
-  }
-
   static pascalCase(string) {
     if (!string) {
       return "";

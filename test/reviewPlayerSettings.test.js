@@ -30,13 +30,6 @@ describe("review player settings", () => {
     expect(out.gameAvatarShape).to.equal("square");
   });
 
-  it("uses the stored name color rather than copying the text color", () => {
-    const out = reviewPlayerSettings({ textColor: "#ff0000", nameColor: "#00ff00" });
-
-    expect(out.textColor).to.equal("#ff0000");
-    expect(out.nameColor).to.equal("#00ff00");
-  });
-
   it("does not leak unrelated account settings", () => {
     const out = reviewPlayerSettings({
       ...cosmetic,

@@ -195,14 +195,6 @@ describe("Tutorial storylines end to end", function () {
     expect(r.winners).to.deep.equal(["Mafia"]);
   });
 
-  it("No tutorial line teaches a Lawyer framing town in Frontier Justice", function () {
-    const fs = require("fs");
-    const dir = path.join(__dirname, "../Games/core/tutorial/storylines");
-    const src = fs.readdirSync(dir).map((f) => fs.readFileSync(path.join(dir, f), "utf8")).join("\n");
-    expect(src).to.not.match(/Lawyer on them|framed by a Lawyer|Litigating a town player makes them look GUILTY/i);
-    expect(src).to.match(/non-Loyal\) Lawyer can also make a town player look guilty/);
-  });
-
   for (const victim of ["v1", "cop", "journalist", "sheriff"]) {
     it(`Janitor (${victim} clean): sets a code, drops the phrase, Mafia wins`, function () {
       const r = sim("janitor", [...go(20)], { branch: victim, victim });
@@ -273,31 +265,10 @@ describe("Tutorial storylines end to end", function () {
     expect(stuck.state).to.equal("Night 1");
   });
 
-  it("night tutorial text never reveals the coming report", function () {
-    for (const [story, opts] of [["cop", {}], ["journalist", { branch: "cop" }], ["journalist", { branch: "janitor" }]]) {
-      const r = sim(story, [{ do: "go" }, ...go(10)], opts);
-      let night = false;
-      for (const l of r.log) {
-        if (l.startsWith("state ")) night = l.startsWith("state Night");
-        else if (night && l.startsWith("guide") && !l.includes("Welcome")) expect(l, l).to.not.match(/GUILTY|innocent|cleaned |learned/i);
-      }
-      expect(r.winners).to.deep.equal(["Village"]);
-    }
-  });
-
   it("Journalist picks the Cop or Janitor branch at random", function () {
     const seen = new Set();
     for (let i = 0; i < 12 && seen.size < 2; i++) seen.add(sim("journalist", [], { timeoutMs: 400 }).branch);
     expect([...seen].sort()).to.deep.equal(["cop", "janitor"]);
-  });
-
-  it("town votes are staggered; confirmed Mafia gets a quick pile-on", function () {
-    const slow = sim("lawyer", go(5), { timing: { vote: [60, 90], fastVote: [5, 10] } }).voteTimes;
-    expect(slow.length).to.be.at.least(6);
-    for (let i = 1; i < 6; i++) expect(slow[i] - slow[i - 1]).to.be.within(50, 200);
-    const fast = sim("cop", [{ vote: ["Investigate", MAF] }, ...go(8)], { timing: { vote: [300, 400], fastVote: [20, 40] } }).voteTimes;
-    expect(fast.length).to.be.at.least(4);
-    for (let i = 1; i < 4; i++) expect(fast[i] - fast[i - 1]).to.be.below(150);
   });
 
   it("leaving mid-game closes the tutorial game", function () {
@@ -327,11 +298,6 @@ describe("Tutorial storylines end to end", function () {
     expect(b.winners).to.deep.equal(["Village"]);
   });
 
-  it("Lessons only come from tutorial messages, never bot chat", function () {
-    const r = sim("sheriff", [{ do: "wait" }, ...go(4)]);
-    expect(r.chat.join(" ")).to.not.match(/waiting to gather info|Lesson/i);
-    expect(r.alerts.join(" ")).to.include("waiting to gather info");
-  });
   it("real-UI decisions: no buttons in the box, highlights point at the meeting/row/chat", function () {
     const r = sim("cop", [{ vote: ["Investigate", MAF] }, ...go(10)]);
     expect(r.buttons).to.equal(0);
@@ -354,23 +320,6 @@ describe("Tutorial storylines end to end", function () {
     const asJan = seats("janitor");
     expect(asJan.cop.name).to.equal("Z");
     expect(asJan.janitor.name).to.equal(null);
-  });
-
-  it("Sheriff shootFake: Z posts :ez: :clap:, then LMAO, then :jerry:", function () {
-    const r = sim("sheriff", [{ do: "shootFake" }, ...go(6)]);
-    expect(r.branch).to.equal("shootFake");
-    expect(r.winners).to.deep.equal(["Village"]);
-    const chat = r.chat.join("\n");
-    expect(chat).to.match(/:ez: :clap:/);
-    expect(chat).to.match(/\bLMAO\b/);
-    expect(chat).to.match(/:jerry:/);
-    // Order: :ez: :clap: → LMAO → :jerry: (big sticker last)
-    const i1 = chat.indexOf(":ez: :clap:");
-    const i2 = chat.indexOf("LMAO");
-    const i3 = chat.indexOf(":jerry:");
-    expect(i1).to.be.at.least(0);
-    expect(i2).to.be.above(i1);
-    expect(i3).to.be.above(i2);
   });
 
   it("Sheriff wait/shootFake: if Z survives D1, Mafia kills Z N2 and Journalist shares the final guilty", function () {

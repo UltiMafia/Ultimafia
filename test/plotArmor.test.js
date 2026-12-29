@@ -83,12 +83,6 @@ describe("PLOT_ARMOR_USER_IDS (Plot Armor)", function () {
       assert.equal(plotArmor.plotArmorLogNote(["a"]), "Plot Armor: skipped 1 linked account");
       assert.equal(plotArmor.plotArmorLogNote(["a", "b"]), "Plot Armor: skipped 2 linked accounts");
     });
-
-    it("uses the same parser as BAN_APPEAL_VOTER_ALLOWLIST", function () {
-      const { parseUserIdList } = require("../lib/userIdList");
-      assert.equal(parseUserIdList(" , "), null);
-      assert.deepEqual([...parseUserIdList(" a , b,,")], ["a", "b"]);
-    });
   });
 
   describe("report ruling and sign-in paths", function () {

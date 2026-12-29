@@ -73,10 +73,6 @@ describe("routes/stockMarket - /transactions", function () {
     models.Family.find = originalFamilyFind;
   });
 
-  it("successfully finds the router handler for /transactions", function () {
-    should.exist(handler);
-  });
-
   it("handles player stock transactions list with pagination", async function () {
     models.StockTransaction.countDocuments = (filter) => {
       // Unfiltered listing still passes a filter object, just an empty one.

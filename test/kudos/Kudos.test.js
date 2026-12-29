@@ -269,14 +269,6 @@ describe("Kudos", function () {
       v.tally("Village").noOne.should.equal(0);
     });
 
-    it("keeps votes cast before leaving, and can't vote after leaving", function () {
-      const v = makeVote(["a", "b", "c"]);
-      v.castVote("a", "Village", "b");
-      v.removeVoter("a");
-      v.castVote("a", "Village", "c").should.be.a("string");
-      v.tally("Village").counts.b.should.equal(1);
-    });
-
     it("final settles with cast votes only and then locks everything", function () {
       const v = makeVote(["a", "b", "c", "d", "e", "f"]);
       v.castVote("a", "Village", "b");

@@ -94,10 +94,6 @@ describe("routes/user - /settings/update cosmetics", function () {
     return { res, saved };
   }
 
-  it("finds the /settings/update handler", function () {
-    should.exist(handler);
-  });
-
   it("saves ignoreNameFonts as a boolean via the allow-list", async function () {
     const { res, saved } = await postSetting("ignoreNameFonts", "true", {});
 

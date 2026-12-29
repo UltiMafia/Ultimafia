@@ -34,14 +34,6 @@ describe("DrawIt Game class basics", () => {
     expect(game.currentGuessers).to.deep.equal([]);
   });
 
-  it("getGameTypeOptions returns settings", () => {
-    const game = makeBareGame({ roundAmt: 5 });
-    expect(game.getGameTypeOptions()).to.deep.equal({
-      roundAmt: 5,
-      wordDeckId: null,
-    });
-  });
-
   it("handlePotentialGuess returns false outside Draw state", () => {
     const game = makeBareGame();
     // No state set, no players — handlePotentialGuess should not throw

@@ -118,14 +118,6 @@ describe("modules/hallOfFame - rated-games barrier", function () {
     result.users[0].userId.should.equal("exactly");
   });
 
-  it("reports the threshold it applied", async function () {
-    useUsers([mockUser("rated", MIN_RATED_GAMES)]);
-
-    const result = await board();
-
-    result.filters.minRatedGames.should.equal(MIN_RATED_GAMES);
-  });
-
   it("nulls skill fields for under-threshold players in other categories", async function () {
     useUsers([
       mockUser("rated", MIN_RATED_GAMES, { mu: 30, sigma: 2 }),

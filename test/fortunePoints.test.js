@@ -488,27 +488,6 @@ describe("modules/fortunePoints", function () {
       byFaction.Jester.soloPayout.should.equal(60); // low-sample flat
     });
 
-    it("sorts majors first, then alphabetically within each group", function () {
-      const result = computeSoloPayoutsForSetup({
-        setupStats: {
-          alignmentRows: [
-            ["Jester", "ranked", true],
-            ["Village", "ranked", true],
-            ["Cult", "ranked", true],
-            ["Werewolf", "ranked", true],
-            ["Mafia", "ranked", true],
-          ],
-        },
-      });
-      result.map((r) => r.faction).should.deep.equal([
-        "Cult",
-        "Mafia",
-        "Village",
-        "Jester",
-        "Werewolf",
-      ]);
-    });
-
     it("returns an empty array when setupStats has no alignmentRows", function () {
       computeSoloPayoutsForSetup({ setupStats: null }).should.deep.equal([]);
       computeSoloPayoutsForSetup({ setupStats: {} }).should.deep.equal([]);

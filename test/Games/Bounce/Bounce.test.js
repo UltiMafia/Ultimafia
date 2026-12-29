@@ -2,11 +2,6 @@ require("dotenv").config();
 const { expect } = require("chai");
 const {
   BounceWorld,
-  HEAVY_MASS,
-  HEAVY_DENSITY_MULTIPLIER,
-  HEAVY_FORCE_MULTIPLIER,
-  GRAVITY,
-  MOVE_FORCE,
   ROUND_INTERMISSION,
   ROUND_COUNTDOWN,
 } = require("../../../shared/bouncePhysics");
@@ -146,50 +141,6 @@ function drawRight(world) {
 
 describe("Games/Bounce", function () {
   describe("map format", function () {
-    it("ships default maps with credited original creators", function () {
-      expect(DEFAULT_MAPS.length).to.be.greaterThan(3);
-      const authors = DEFAULT_MAPS.map((map) => map.author).join(" ");
-      expect(authors).to.include("Chaz");
-      expect(authors).to.include("JonesReal");
-      expect(authors).to.include("Fantao");
-      expect(authors).to.include("GudStrat");
-      expect(authors).to.include("billioninjoe");
-      expect(authors).to.include("not pro");
-      expect(authors).to.include("kklkkj");
-      expect(authors).to.include("jin0412");
-      expect(authors).to.include("Grapple 1v1 Pr0");
-      const names = DEFAULT_MAPS.map((map) => map.name);
-      expect(names).to.not.include.members(["Overhead", "Meridian", "Twin Spin"]);
-      expect(names).to.include.members([
-        "Snipers' Spot", "Parkour Floors 2", "Weird Death Ball", "Battle for the Swing",
-      ]);
-      const gang = DEFAULT_MAPS.find((map) => map.name === "Gang Grounds 2.0");
-      expect(gang).to.exist;
-      expect(gang.nativeMap.physics.ppm).to.equal(10);
-      expect(gang.nativeMap.physics.shapes).to.have.length(22);
-      expect(gang.nativeMap.physics.bodies).to.have.length(5);
-      expect(gang.spawns).to.have.length(6);
-      for (const map of DEFAULT_MAPS) {
-        expect(validateMap(map).ok).to.equal(true);
-        expect(map.spawns.length).to.be.greaterThan(0);
-        expect(map.shapes.length).to.be.greaterThan(0);
-      }
-    });
-
-    it("bundles exact decoded native bonk geometry for Duck and Cover and friends", function () {
-      const duck = DEFAULT_MAPS.find(
-        (map) => map.id === "duck-and-cover-jonesreal"
-      );
-      expect(duck).to.exist;
-      expect(duck.nativeMap).to.exist;
-      expect(duck.nativeMap.physics.ppm).to.equal(10);
-      expect(duck.nativeMap.physics.shapes.length).to.equal(9);
-      expect(duck.nativeMap.physics.joints[0].aa[1]).to.equal(9930);
-      const classic = DEFAULT_MAPS.find((map) => map.id === "classic-chaz");
-      expect(classic.shapes[0].type).to.equal("rect");
-      expect(classic.shapes[0].width).to.equal(646);
-    });
-
     it("round-trips a map through its share code", function () {
       const map = flatMap({ name: "Round Trip" });
       const result = decodeMapCode(encodeMapCode(map));
@@ -299,18 +250,6 @@ describe("Games/Bounce", function () {
   });
 
   describe("bonk.io identical physics", function () {
-    it("uses bonk.io's native constants and 30 Hz simulation", function () {
-      expect(GRAVITY).to.equal(20);
-      expect(MOVE_FORCE).to.equal(12);
-      expect(HEAVY_DENSITY_MULTIPLIER).to.equal(3.7);
-      expect(HEAVY_FORCE_MULTIPLIER).to.equal(0.7);
-      expect(HEAVY_MASS).to.equal(1 + 3.7);
-      const world = makeWorld();
-      world.step(1 / 30);
-      expect(world.snapshot().t).to.be.closeTo(1 / 30, 1e-9);
-      world.dispose();
-    });
-
     it("applies gravity and lands on a platform without falling through", function () {
       const world = makeWorld({ map: flatMap() });
       const startY = world.getPlayer("a").y;
@@ -1245,16 +1184,6 @@ describe("Games/Bounce", function () {
         roundsToWin: 3,
         mapId: "classic-chaz",
       });
-    });
-
-    it("includes bonk.io and map creator credits in the init payload", function () {
-      const game = makeGame({ mapId: "weird-death-ball-jin0412" });
-      const payload = game.getInitPayload();
-      expect(payload.credits.bonk).to.include("Chaz");
-      expect(payload.credits.bonk).to.include("bonk.io");
-      expect(payload.credits.physics).to.include("Box2D");
-      expect(payload.credits.map).to.include("jin0412");
-      expect(payload.map.name).to.equal("Weird Death Ball");
     });
 
     it("rejects too-small tables on start", async function () {

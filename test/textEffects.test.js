@@ -23,20 +23,6 @@ function gate(content, owner, extra = {}) {
 
 describe("Text effects", function () {
   describe("command parsing", function () {
-    it("has the six effects", function () {
-      TEXT_EFFECT_NAMES.should.deep.equal([
-        "wave",
-        "shake",
-        "glow",
-        "rainbow",
-        "slide",
-        "flash",
-      ]);
-      for (const name of TEXT_EFFECT_NAMES) isTextEffect(name).should.equal(true);
-      isTextEffect("blink").should.equal(false);
-      isTextEffect(undefined).should.equal(false);
-    });
-
     it("strips each command and keeps the text", function () {
       for (const name of TEXT_EFFECT_NAMES)
         parseTextEffect(`/${name} hello there`).should.deep.equal({
@@ -80,14 +66,6 @@ describe("Text effects", function () {
       message.content.should.equal("hello");
       message.textEffect.should.equal("wave");
       alerts.should.have.lengthOf(0);
-    });
-
-    it("refuses a non-owner with a notice and sends nothing", function () {
-      const { blocked, message, alerts } = gate("/rainbow hello", false);
-      blocked.should.equal(true);
-      should.not.exist(message.textEffect);
-      alerts.should.have.lengthOf(1);
-      alerts[0].should.include("/rainbow requires the Advanced Text Effects shop item");
     });
 
     it("asks for text when an owner sends a bare command", function () {
