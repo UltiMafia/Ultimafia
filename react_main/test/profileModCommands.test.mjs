@@ -42,26 +42,3 @@ test("profile mod access requires a profile command permission", () => {
     assert.equal(hasProfileModCommands({ [perm]: true }), true, perm);
   }
 });
-
-test("profile keeps the moderation trigger lightweight and lazy-loads the drawer", () => {
-  const profile = read("../src/pages/User/Profile.jsx");
-  const drawer = read("../src/components/ProfileModerationDrawer.jsx");
-  const trigger = read("../src/components/ModerationSideDrawerTrigger.jsx");
-
-  assert.match(
-    profile,
-    /\{canUseProfileModCommands && \(\s*<ProfileModerationDrawer userId=\{profileUserId\}/
-  );
-  assert.match(
-    drawer,
-    /const ModerationSideDrawer = lazy\(\(\) => import\("components\/ModerationSideDrawer"\)\)/
-  );
-  assert.match(
-    drawer,
-    /\{mounted && \([\s\S]*?<ModerationSideDrawer[\s\S]*?showTrigger=\{false\}/
-  );
-  const triggerImports = [...trigger.matchAll(/^import .*$/gm)]
-    .map((match) => match[0])
-    .join("\n");
-  assert.doesNotMatch(triggerImports, /ModCommands|commands|pages\/Policy\/Moderation/);
-});

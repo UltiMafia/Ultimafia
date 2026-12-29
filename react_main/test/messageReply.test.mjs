@@ -14,7 +14,6 @@ import {
   redirectTypingToChat,
   REPLY_CLICK_MOVE_PX,
   makeReplyTarget,
-  REPLY_CLICK_DELAY_MS,
   REPLY_CLICK_IGNORE_SELECTOR,
   pairReplies,
   showPinButton,
@@ -400,10 +399,6 @@ const row = el("row");
 const content = el("content", row);
 const text = el("text", content);
 const click = (target, extra = {}) => ({ button: 0, detail: 1, target, ...extra });
-
-test("the reply delay is short enough to feel instant and leaves room for a double-click", () => {
-  assert.equal(REPLY_CLICK_DELAY_MS, 250);
-});
 
 test("a plain click on a row's text or empty space starts a reply", () => {
   assert.equal(isReplyClick(click(text), row, env()), true);

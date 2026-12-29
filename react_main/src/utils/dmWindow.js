@@ -1,7 +1,7 @@
 // Plain helpers for the floating DM window (components/dms). Kept free of
 // React so they can be unit tested with node --test.
 
-export const DM_WINDOW_STORAGE_KEY = "dmWindow";
+const DM_WINDOW_STORAGE_KEY = "dmWindow";
 export const DM_WINDOW_WIDTH = 360;
 export const DM_WINDOW_HEIGHT = 468;
 export const DM_TITLE_BAR_HEIGHT = 52;

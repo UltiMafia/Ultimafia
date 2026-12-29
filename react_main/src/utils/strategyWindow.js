@@ -2,12 +2,12 @@
 // (components/strategyWindows). Kept free of React so they can be unit tested
 // with node --test, the same way utils/dmWindow.js is.
 
-export const STRATEGY_WINDOWS_STORAGE_KEY = "strategyWindows";
+const STRATEGY_WINDOWS_STORAGE_KEY = "strategyWindows";
 export const STRATEGY_WINDOW_WIDTH = 420;
 export const STRATEGY_WINDOW_HEIGHT = 460;
 export const STRATEGY_TITLE_BAR_HEIGHT = 44;
-export const STRATEGY_WINDOW_MIN_WIDTH = 280;
-export const STRATEGY_WINDOW_MIN_HEIGHT = 200;
+const STRATEGY_WINDOW_MIN_WIDTH = 280;
+const STRATEGY_WINDOW_MIN_HEIGHT = 200;
 // Gap kept between a window and the viewport edge. A guide is meant to be
 // read, so a window always stays fully on screen instead of being allowed to
 // hang its body off the bottom.
@@ -87,7 +87,7 @@ export function clampWindowSize(size, viewport) {
 
 // New windows land in a cascade from the top-left of the viewport instead of
 // all on top of each other.
-export function cascadePos(index, viewport, size) {
+function cascadePos(index, viewport, size) {
   const step = 28;
   const slot = Math.max(0, num(index, 0)) % 8;
   return clampWindowPos(
@@ -97,7 +97,7 @@ export function cascadePos(index, viewport, size) {
   );
 }
 
-export function defaultWindowSize(viewport) {
+function defaultWindowSize(viewport) {
   return clampWindowSize(
     { width: STRATEGY_WINDOW_WIDTH, height: STRATEGY_WINDOW_HEIGHT },
     {
