@@ -10,6 +10,7 @@ const shortid = require("shortid");
 const color = require("color");
 const axios = require("axios");
 const models = require("../db/models");
+const wrapped = require("../modules/wrapped");
 const routeUtils = require("./utils");
 const utils = require("../lib/Utils");
 const dateOnly = require("../lib/dateOnly");
@@ -147,6 +148,14 @@ router.get("/info", async function (req, res) {
     user.coins = userDb ? userDb.coins : 0;
     user.tutorialCompleted = !!(userDb && userDb.tutorialCompleted);
     user.guest = !!(userDb && userDb.guest);
+    user.wrappedEnabled = !!process.env.WRAPPED_PATH && !user.guest;
+    user.wrappedBannerYear = user.wrappedEnabled
+      ? await wrapped.lobbyYear(userId).catch((error) => {
+          // A missing recap file must not prevent sign-in.
+          logger.warn(error);
+          return null;
+        })
+      : null;
     user.guestGamesPlayed = (userDb && userDb.guestGamesPlayed) || 0;
     user.guestLimit = constants.guestGameLimit;
     user.guestSignupsEnabled = await guestSignupsEnabled();
@@ -163,6 +172,21 @@ router.get("/info", async function (req, res) {
   } catch (e) {
     logger.error(e);
     errors.serverError(res, "Could not load user info. Please refresh and try again.");
+  }
+});
+
+router.get("/me/wrapped", async function (req, res) {
+  res.set("Cache-Control", "private, no-store");
+  try {
+    const id = await routeUtils.verifyLoggedIn(req, true);
+    if (!id || req.devApi) return res.sendStatus(403);
+    if (!(await routeUtils.rateLimit(id, "wrapped", res))) return;
+    const data = await wrapped.load(id, models);
+    if (!data) return res.status(204).end();
+    res.json(data);
+  } catch (e) {
+    logger.error(e);
+    errors.serverError(res, "Could not load your Wrapped.");
   }
 });
 

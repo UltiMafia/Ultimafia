@@ -102,6 +102,11 @@ export default function UserNavSection({
       path: profilePath,
       icon: <UiIcon name="user" />,
     },
+    ...(user.wrappedEnabled ? [{
+      text: "UltiMafia Wrapped",
+      path: "/user/wrapped",
+      icon: <UiIcon name="trophy" />,
+    }] : []),
     ...(userFamily
       ? [
           {

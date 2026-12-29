@@ -1,0 +1,69 @@
+.umw {
+  --paper:#fff0cf; --ink:#19151c; --flare:#ff583c;
+  --bg:var(--flare); --fg:var(--ink); --pop:var(--ink);
+  position:relative; overflow:hidden;
+  box-sizing:border-box; width:min(100%, 540px); margin:0 auto; isolation:isolate;
+  container-type:inline-size; display:flex; flex-direction:column;
+  min-height:min(760px, 92svh); padding:clamp(18px,4vw,34px);
+  background:var(--bg); color:var(--fg); font: 18px/1.3 'Segoe UI', Arial, sans-serif;
+  overflow-wrap:anywhere; text-align:left;
+}
+.umw-1 {--bg:var(--ink); --fg:var(--paper); --pop:#ff795c}
+.umw-2 {--bg:var(--paper); --fg:var(--ink); --pop:#ae2e19}
+.umw .umw-meter,.umw-brand,.umw-controls,.umw li {display:flex; align-items:center; justify-content:space-between; gap:5px}
+.umw-meter i {height:4px; background:currentColor; opacity:.23; flex:1}
+.umw-meter .lit {opacity:1}
+.umw .umw-brand,.umw small {font: bold 13px/1.3 'Courier New',monospace; letter-spacing:.08em; text-transform:uppercase; color:inherit}
+.umw .umw-brand {margin:16px 0 28px}
+.umw-frame {flex:1; display:grid; align-items:center}
+.umw .umw-scene {animation:umw-enter .36s ease-out}
+.umw .umw-scene>small {display:block; margin-bottom:10px}
+.umw h2 {margin:0; color:inherit; font:900 clamp(35px,12cqw,64px)/.98 Arial,sans-serif; letter-spacing:-.065em; text-wrap:balance}
+.umw:has(.umw-lineup) h2 {font-size:22cqw; letter-spacing:-.055em}
+.umw p {font:inherit; font-size:clamp(17px,5cqw,23px); margin:18px 0; color:inherit}
+.umw-lineup {
+  display:flex; align-items:flex-end; justify-content:center;
+  background:repeating-linear-gradient(to top, var(--paper) 0 9cqw, #e6caa2 9cqw 10cqw);
+  padding:6cqw 0 2cqw; border:4px solid var(--ink); box-shadow:0 6px var(--ink);
+}
+.umw-lineup img {width:32%; image-rendering:pixelated}
+.umw-lineup img:nth-child(2) {width:43%; margin:0 -5%; z-index:1}
+.umw-stat {font:bold 19cqw/1 Arial,sans-serif; letter-spacing:-.08em; color:var(--pop); margin:36px 0 16px}
+.umw-track {background:var(--ink); height:18px; transform:skew(-15deg)}
+.umw-track i {display:block; height:100%; background:var(--pop)}
+.umw ol {margin:25px 0 0; padding:0}
+.umw li {padding:12px 0; border-top:1px solid currentColor; gap:13px; font-size:clamp(16px,5cqw,23px)}
+.umw li strong {flex:1; letter-spacing:-.04em}
+.umw li b {color:var(--pop); font-variant-numeric:tabular-nums}
+.umw-note {font-size:14px; line-height:1.45; margin-top:22px}
+.umw-controls {margin-top:24px; gap:12px}
+.umw-controls button {appearance:none; cursor:pointer; color:var(--fg); border:2px solid var(--fg); font:bold 20px Arial,sans-serif; border-radius:40px; background:transparent; width:54px; height:52px}
+.umw-controls button {display:inline-flex; align-items:center; justify-content:center; gap:8px}
+.umw-controls button:disabled {opacity:.35; cursor:default}
+.umw-controls .umw-next {background:var(--fg); color:var(--bg); flex:1; font-size:17px}
+.umw-controls button:enabled:hover {transform:translateY(-2px)}
+.umw-controls button:focus-visible {outline:3px solid var(--fg); outline-offset:4px}
+.umw-intro {position:absolute; inset:0; z-index:10; overflow:hidden; cursor:pointer; color:var(--paper)}
+.umw-curtain {position:absolute; top:0; bottom:0; width:52%; background:var(--ink);}
+.umw-curtain-l {left:0; border-right:3px solid var(--flare); animation:umw-curtain-l .62s cubic-bezier(.7,0,.25,1) 1.26s both}
+.umw-curtain-r {right:0; animation:umw-curtain-r .62s cubic-bezier(.7,0,.25,1) 1.26s both}
+.umw-intro-content {position:relative; z-index:1; height:100%; min-height:inherit; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:clamp(10px,3cqw,20px); padding:24px; text-align:center; animation:umw-intro-out .36s ease-in 1.23s both}
+.umw-intro-content small {color:var(--flare); font-size:12px; letter-spacing:.15em; animation:umw-fade-in .45s ease-out both}
+.umw-intro-cast {display:flex; align-items:flex-end; justify-content:center; margin-top:8px}
+.umw-intro-cast img {width:clamp(58px,22cqw,112px); image-rendering:pixelated; filter:drop-shadow(0 8px 0 rgba(0,0,0,.28)); animation:umw-cast-in .55s cubic-bezier(.2,.9,.3,1.15) both}
+.umw-intro-cast .umw-cast-1 {animation-delay:.12s; transform-origin:bottom right}
+.umw-intro-cast .umw-cast-2 {width:clamp(78px,29cqw,148px); margin:0 -3%; z-index:1; animation-delay:.24s}
+.umw-intro-cast .umw-cast-3 {animation-delay:.36s; transform-origin:bottom left}
+.umw-intro-title {display:flex; color:var(--paper); font:900 clamp(48px,17cqw,100px)/.9 Arial,sans-serif; letter-spacing:-.07em; margin-top:2px; perspective:500px}
+.umw-intro-title span {display:inline-block; text-shadow:5px 5px 0 var(--flare); animation:umw-letter-in .52s cubic-bezier(.16,.84,.25,1.18) both; animation-delay:calc(.29s + var(--i) * 52ms)}
+.umw-intro-title span:nth-child(2n) {text-shadow:-5px 5px 0 var(--flare)}
+.umw-intro-foot {display:flex; align-items:center; gap:10px; color:var(--paper); font:bold 11px 'Courier New',monospace; letter-spacing:.16em; text-transform:uppercase; animation:umw-fade-in .4s ease-out .9s both}
+.umw-intro-foot i {display:block; width:28px; height:4px; background:var(--flare)}
+@keyframes umw-enter {from {opacity:0; transform:translateY(12px)}}
+@keyframes umw-curtain-l {to {transform:translateX(-101%)}}
+@keyframes umw-curtain-r {to {transform:translateX(101%)}}
+@keyframes umw-intro-out {from {opacity:1} to {opacity:0; transform:translateY(-14px)}}
+@keyframes umw-fade-in {from {opacity:0; transform:translateY(8px)} to {opacity:1; transform:none}}
+@keyframes umw-cast-in {0% {opacity:0; transform:translateY(36px) scale(.5) rotate(-7deg)} 65% {opacity:1; transform:translateY(-7px) scale(1.06) rotate(2deg)} 100% {opacity:1; transform:none}}
+@keyframes umw-letter-in {0% {opacity:0; transform:translateY(38px) rotateX(65deg) scale(1.3)} 100% {opacity:1; transform:none}}
+@media (prefers-reduced-motion:reduce) {.umw .umw-scene {animation:none}}
