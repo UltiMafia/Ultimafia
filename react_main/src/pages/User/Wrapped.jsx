@@ -22,6 +22,9 @@ function Ranking({ rows }) {
 
 export function Story({ data: d }) {
   const [index, setIndex] = useState(0);
+  const [intro, setIntro] = useState(() =>
+    typeof window.matchMedia !== "function" || !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
   const touch = useRef(null);
   const minutes = Math.round(d.ms / 60000);
   const decided = d.wins + d.losses;
@@ -76,14 +79,26 @@ export function Story({ data: d }) {
   const last = slides.length - 1;
   const [label, title, body, note] = slides[index];
   useEffect(() => {
+    if (!intro) return undefined;
+    const timer = setTimeout(() => setIntro(false), 1950);
+    return () => clearTimeout(timer);
+  }, [intro]);
+  useEffect(() => {
     function keys(e) {
       if (e.altKey || e.ctrlKey || e.metaKey || e.target.closest?.("input,textarea,[contenteditable]")) return;
+      if (intro) {
+        if (["ArrowRight", "ArrowLeft", "Enter", "Escape", " "].includes(e.key)) {
+          e.preventDefault();
+          setIntro(false);
+        }
+        return;
+      }
       if (e.key === "ArrowRight") setIndex((i) => Math.min(last, i + 1));
       if (e.key === "ArrowLeft") setIndex((i) => Math.max(0, i - 1));
     }
     window.addEventListener("keydown", keys);
     return () => window.removeEventListener("keydown", keys);
-  }, [last]);
+  }, [last, intro]);
   return (
     <section className={`umw umw-${index % 3}`} aria-label="UltiMafia Wrapped"
       onTouchStart={(e) => { touch.current = e.touches[0]; }}
@@ -110,6 +125,28 @@ export function Story({ data: d }) {
           <UiIcon name={index === last ? "refresh" : "angle-right"} size={20} />
         </button>
       </div>
+      {intro && (
+        <div
+          className="umw-intro"
+          aria-hidden="true"
+          onClick={() => setIntro(false)}
+        >
+          <div className="umw-curtain umw-curtain-l" />
+          <div className="umw-curtain umw-curtain-r" />
+          <div className="umw-intro-content">
+            <small>UltiMafia presents · {d.year}</small>
+            <div className="umw-intro-cast">
+              <img className="umw-cast-1" src={cop} alt="" />
+              <img className="umw-cast-2" src={mafioso} alt="" />
+              <img className="umw-cast-3" src={doctor} alt="" />
+            </div>
+            <div className="umw-intro-title">
+              {"WRAPPED".split("").map((letter, i) => <span key={i} style={{ "--i": i }}>{letter}</span>)}
+            </div>
+            <div className="umw-intro-foot"><i />Your year in Mafia<i /></div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
