@@ -7,6 +7,7 @@ import doctor from "images/roles/village/doctor-vivid.png";
 import "./Wrapped.css";
 
 const number = (n) => n.toLocaleString("en-US");
+const ordinal = (n) => String(n).padStart(2, "0");
 const date = (iso) => new Date(iso).toLocaleDateString("en-US", {
   month: "short", day: "numeric", timeZone: "UTC",
 });
@@ -53,6 +54,15 @@ export function Story({ data: d }) {
       `Full names of other players in your ${number(d.messages)} public day-chat messages. Repeats count.`],
     ["Heard around town", "Who said your name?", <Ranking rows={d.heard} />,
       "Exact, case-insensitive mentions at your table. No private or anonymous chat. Common words can match names."],
+    ["Your ballot", "Who did you vote the most?", <Ranking rows={d.voted || []} />,
+      `${number(d.votes || 0)} non-self votes cast. Re-votes count; unvotes and hidden ballots are excluded.`],
+    ["The ballot box", "Who voted you the most?", <Ranking rows={d.votedBy || []} />,
+      "Votes cast for you by other players in public village ballots. Self-votes excluded."],
+    ["Reading the room", "How often did you vote Mafia?", <>
+      <div className="umw-stat">{d.votes ? `${(100 * d.mafiaVotes / d.votes).toFixed(1)}%` : "—"}</div>
+      <p><b>{number(d.mafiaVotes || 0)} of {number(d.votes || 0)} votes</b> targeted Mafia-aligned players.</p>
+      {d.votes > 0 && <div className="umw-track"><i style={{ width: `${100 * d.mafiaVotes / d.votes}%` }} /></div>}
+    </>, "Based on starting alignments. Self-votes, unvotes, hidden ballots and anonymous tables excluded."],
     ["Familiar faces", "Back at your table", <Ranking rows={d.tables} />,
       "Games together, on either side. Anonymous tables excluded."],
     ["The casting call", "Your most dealt roles", <Ranking rows={d.roles} />,
@@ -84,7 +94,7 @@ export function Story({ data: d }) {
         if (Math.abs(dx) > Math.max(50, Math.abs(dy))) setIndex(Math.min(last, Math.max(0, index + (dx < 0 ? 1 : -1))));
       }}>
       <div className="umw-meter" aria-hidden="true">{slides.map((_, i) => <i key={i} className={i <= index ? "lit" : ""} />)}</div>
-      <div className="umw-brand"><b>UltiMafia / {d.year}</b><span>0{index + 1} — 0{slides.length}</span></div>
+      <div className="umw-brand"><b>UltiMafia / {d.year}</b><span>{ordinal(index + 1)} — {ordinal(slides.length)}</span></div>
       <div aria-live="polite" className="umw-frame">
         <div key={index} className="umw-scene">
           <small>{label}</small><h2>{title}</h2>{body}

@@ -17,22 +17,37 @@ def unpack(value):
 def profile():
     return dict(games=0, wins=0, losses=0, ms=0, messages=0, days=set(),
                 roles=Counter(), setups=Counter(), tables=Counter(),
-                said=Counter(), heard=Counter(), months=Counter())
+                said=Counter(), heard=Counter(), voted=Counter(), votedBy=Counter(),
+                votes=0, mafiaVotes=0, months=Counter())
 
 
-def count_chat(game, seats, people):
+def count_social(game, seats, people, alignments):
     names = {name.casefold(): uid for uid, name in seats.values() if name}
-    if not names:
-        return
-    pattern = re.compile(r'(?<!\w)(?:' + '|'.join(map(re.escape, sorted(names, key=len, reverse=True))) + r')(?!\w)')
+    pattern = (re.compile(r'(?<!\w)(?:' + '|'.join(map(re.escape, sorted(names, key=len, reverse=True))) + r')(?!\w)')
+               if names else None)
     senders = {uid: uid for uid in names.values()}
     senders.update({seat: uid for seat, (uid, _) in seats.items()})
+    by_seat = {seat: uid for seat, (uid, _) in seats.items()}
     for phase, state in unpack(game.get('history')).items():
         if phase.startswith('-'):
             continue
         for meeting in state.get('meetings', {}).values():
             if meeting.get('actionName') != 'Vote to Condemn':
                 continue
+            # Hidden ballots use anonIds instead of seat IDs in the record.
+            if not meeting.get('anonymous') and not meeting.get('anonymousVotes'):
+                for vote in meeting.get('voteRecord', []):
+                    if vote.get('type') != 'vote':
+                        continue
+                    voter = by_seat.get(vote.get('voterId'))
+                    target = by_seat.get(vote.get('target'))
+                    if voter is None or target is None or voter == target:
+                        continue
+                    people[voter]['votes'] += 1
+                    people[voter]['voted'][target] += 1
+                    people[target]['votedBy'][voter] += 1
+                    if alignments.get(target) == 'Mafia':
+                        people[voter]['mafiaVotes'] += 1
             for msg in meeting.get('messages', []):
                 # Whispers share the village meeting. History serializes the
                 # prefix, not necessarily the ability or recipient list.
@@ -41,7 +56,7 @@ def count_chat(game, seats, people):
                     continue
                 sender = senders.get(msg.get('senderId'))
                 text = msg.get('content')
-                if not sender or not isinstance(text, str):
+                if not sender or not isinstance(text, str) or pattern is None:
                     continue
                 people[sender]['messages'] += 1
                 for match in pattern.finditer(text.casefold()):
@@ -71,6 +86,7 @@ def build(games, year, since=None):
             continue
         dates[day] += 1
         roles = unpack(game.get('playerRoleMap'))
+        alignments = unpack(game.get('playerAlignmentMap'))
         winners = set(game.get('winners') or [])
         setup = (game.get('setup') or {}).get('name')
         for seat, (uid, name) in seats.items():
@@ -90,16 +106,20 @@ def build(games, year, since=None):
                     labels[uid] = (start, name)
                 p['tables'].update(other for other, label in seats.values() if other != uid and label)
         if not game.get('anonymousGame'):
-            count_chat(game, seats, people)
+            count_social(game, seats, people, alignments)
 
     volumes = sorted(p['games'] for p in people.values())
     for uid, p in people.items():
         p['name'] = labels.get(uid, (0, None))[1]
         p['rank'] = len(volumes) - bisect_right(volumes, p['games']) + 1
         p['days'] = len(p['days'])
-        for key in ('said', 'heard', 'tables', 'roles', 'setups'):
-            peers = key in ('said', 'heard', 'tables')
-            p[key] = [[labels[k][1] if peers else k, n] for k, n in p[key].most_common(5)]
+        for key in ('said', 'heard', 'voted', 'votedBy', 'tables', 'roles', 'setups'):
+            peers = key in ('said', 'heard', 'voted', 'votedBy', 'tables')
+            grouped = {}
+            for k, n in p[key].most_common():
+                label = labels[k][1] if peers and k in labels and labels[k][1] else k
+                grouped[label] = grouped.get(label, 0) + n
+            p[key] = [[label, n] for label, n in sorted(grouped.items(), key=lambda item: -item[1])[:5]]
     if not dates:
         raise ValueError('No eligible games')
     return dict(year=year, first=min(dates), last=max(dates), population=len(people),
