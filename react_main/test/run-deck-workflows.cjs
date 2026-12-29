@@ -141,6 +141,25 @@ const mime = { ".html": "text/html", ".js": "application/javascript", ".css": "t
           }
         }
       }
+      if (width === 1440) {
+        await page.goto(origin + `/user/settings/cookies?palette=${palette}`);
+        await page.getByText("Cookie Preferences", { exact: true }).waitFor();
+        const settingsBounds = async () => page.getByRole("navigation", { name: "Settings sections" }).evaluate((el) => {
+          const bounds = el.getBoundingClientRect();
+          return { x: bounds.x, y: bounds.y };
+        });
+        const cookiesBounds = await settingsBounds();
+        if (process.env.SCREENSHOT_DIR) {
+          await page.screenshot({ path: path.join(process.env.SCREENSHOT_DIR, `settings-cookies-${palette}-1440.png`) });
+        }
+        await page.getByRole("link", { name: "Family", exact: true }).click();
+        await page.getByText("Manage Family", { exact: true }).waitFor();
+        const familyBounds = await settingsBounds();
+        assert.deepEqual(familyBounds, cookiesBounds, `settings navigation shifts between Cookies and Family: ${JSON.stringify({ cookiesBounds, familyBounds })}`);
+        if (process.env.SCREENSHOT_DIR) {
+          await page.screenshot({ path: path.join(process.env.SCREENSHOT_DIR, `settings-family-${palette}-1440.png`) });
+        }
+      }
       await page.goto(origin + `/play/createDeck?edit=character1&palette=${palette}`);
       await page.getByRole("button", { name: "Add card" }).click();
       assert.equal(await page.getByLabel("Card 6 name").inputValue(), "Profile 6");
