@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useContext, useCallback, useRef } from "react";
 import { unstable_batchedUpdates } from "react-dom";
 import { TutorialLobbyBanner } from "components/TutorialPrompt";
+import WrappedLobbyBanner from "./WrappedLobbyBanner";
 import { useLocation, Link } from "react-router-dom";
 import { useViewNavigate as useNavigate } from "hooks/useViewActivity";
 import axios from "axios";
@@ -609,6 +610,13 @@ export default function LobbyBrowser({ firstPage }) {
           <Stack spacing={2}>
             <Stack direction="column" spacing={1}>
               <TutorialLobbyBanner />
+              {user.loggedIn && !user.guest && user.wrappedBannerYear && (
+                <WrappedLobbyBanner
+                  key={`${user.id}:${user.wrappedBannerYear}`}
+                  userId={user.id}
+                  year={user.wrappedBannerYear}
+                />
+              )}
               {buttons}
               {gameList}
             </Stack>

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import axios from "axios";
+import UiIcon from "components/ui/UiIcon";
 import cop from "images/roles/village/cop-vivid.png";
 import mafioso from "images/roles/mafia/mafioso-vivid.png";
 import doctor from "images/roles/village/doctor-vivid.png";
@@ -91,9 +92,12 @@ export function Story({ data: d }) {
         </div>
       </div>
       <div className="umw-controls">
-        <button disabled={!index} aria-label="Previous" onClick={() => setIndex(index - 1)}>←</button>
+        <button disabled={!index} aria-label="Previous" onClick={() => setIndex(index - 1)}>
+          <UiIcon name="angle-left" />
+        </button>
         <button className="umw-next" onClick={() => setIndex(index === last ? 0 : index + 1)}>
-          {!index ? "Open my recap →" : index === last ? "Replay ↻" : "Next →"}
+          {!index ? "Open my recap" : index === last ? "Replay" : "Next"}
+          <UiIcon name={index === last ? "refresh" : "angle-right"} size={20} />
         </button>
       </div>
     </section>

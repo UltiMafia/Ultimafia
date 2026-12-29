@@ -1,6 +1,34 @@
 const fs = require("node:fs/promises");
 
-let snapshot;
+let snapshotPromise;
+
+async function readSnapshot(path) {
+  const [text, stats] = await Promise.all([fs.readFile(path, "utf8"), fs.stat(path)]);
+  const launch = process.env.WRAPPED_LAUNCH_DATE
+    ? Date.parse(process.env.WRAPPED_LAUNCH_DATE)
+    : stats.mtimeMs;
+  return { data: JSON.parse(text), launch };
+}
+
+function snapshot() {
+  snapshotPromise ??= readSnapshot(process.env.WRAPPED_PATH).catch((error) => {
+    snapshotPromise = undefined;
+    throw error;
+  });
+  return snapshotPromise;
+}
+
+function bannerYear(data, id, launch, now) {
+  const end = launch + 14 * 24 * 60 * 60 * 1000;
+  return now >= launch && now < end && Object.hasOwn(data.players, id)
+    ? data.year
+    : null;
+}
+
+async function lobbyYear(id) {
+  const { data, launch } = await snapshot();
+  return bannerYear(data, id, launch, Date.now());
+}
 
 function recap({ players, ...coverage }, id) {
   return Object.hasOwn(players, id) ? { ...coverage, ...players[id] } : null;
@@ -25,8 +53,7 @@ function countReports(reports, id, start, end) {
 
 async function load(id, models) {
   if (!process.env.WRAPPED_PATH) return null;
-  snapshot ??= JSON.parse(await fs.readFile(process.env.WRAPPED_PATH, "utf8"));
-  const data = recap(snapshot, id);
+  const data = recap((await snapshot()).data, id);
   if (!data) return null;
   const start = Date.UTC(data.year, 0, 1);
   const end = Date.UTC(data.year + 1, 0, 1);
@@ -40,4 +67,4 @@ async function load(id, models) {
   return { ...data, moderation: { violations, ...countReports(reports, id, start, end) } };
 }
 
-module.exports = { load, recap, countReports };
+module.exports = { load, recap, countReports, lobbyYear, bannerYear };

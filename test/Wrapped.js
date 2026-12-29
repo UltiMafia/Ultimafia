@@ -1,7 +1,17 @@
 const assert = require("node:assert/strict");
-const { recap, countReports } = require("../modules/wrapped");
+const { recap, countReports, bannerYear } = require("../modules/wrapped");
 
 describe("Wrapped", () => {
+  it("promotes only existing recaps during the two-week launch window", () => {
+    const data = { year: 2026, players: { a: {} } };
+    const launch = Date.UTC(2026, 11, 25);
+    assert.equal(bannerYear(data, "a", launch, launch - 1), null);
+    assert.equal(bannerYear(data, "b", launch, launch), null);
+    assert.equal(bannerYear(data, "a", launch, launch), 2026);
+    assert.equal(bannerYear(data, "a", launch, Date.UTC(2027, 0, 7)), 2026);
+    assert.equal(bannerYear(data, "a", launch, Date.UTC(2027, 0, 8)), null);
+  });
+
   it("only returns the requested account and public coverage", () => {
     const snapshot = { year: 2026, players: { a: { wins: 1 }, b: { wins: 8 } } };
     assert.deepEqual(recap(snapshot, "a"), { year: 2026, wins: 1 });

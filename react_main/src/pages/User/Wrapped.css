@@ -37,6 +37,7 @@
 .umw-note {font-size:14px; line-height:1.45; margin-top:22px}
 .umw-controls {margin-top:24px; gap:12px}
 .umw-controls button {appearance:none; cursor:pointer; color:var(--fg); border:2px solid var(--fg); font:bold 20px Arial,sans-serif; border-radius:40px; background:transparent; width:54px; height:52px}
+.umw-controls button {display:inline-flex; align-items:center; justify-content:center; gap:8px}
 .umw-controls button:disabled {opacity:.35; cursor:default}
 .umw-controls .umw-next {background:var(--fg); color:var(--bg); flex:1; font-size:17px}
 .umw-controls button:enabled:hover {transform:translateY(-2px)}
