@@ -125,11 +125,11 @@ module.exports = class MagusGame extends Card {
           rolesEvil = Random.randomizeArray(rolesEvil);
           shuffledPlayers = Random.randomizeArray(alivePlayers);
           if (shuffledPlayers[0]) {
-            shuffledPlayers[0].role.appearance.reveal = rolesEvil[0].split(":");
+            shuffledPlayers[0].role.appearance.reveal = rolesEvil[0].split(":")[0];
             shuffledPlayers[0].role.appearance.investigate =
-              rolesEvil[0].split(":");
+              rolesEvil[0].split(":")[0];
             shuffledPlayers[0].role.appearance.condemn =
-              rolesEvil[0].split(":");
+              rolesEvil[0].split(":")[0];
             shuffledPlayers[0].role.hideModifier = {
               death: false,
               reveal: true,
@@ -139,10 +139,10 @@ module.exports = class MagusGame extends Card {
           }
           rolesEvil = Random.randomizeArray(rolesEvil);
           this.actor.role.alignment = this.game.getRoleAlignment(rolesEvil[0]);
-          this.actor.role.appearance.death = rolesEvil[0].split(":");
-          this.actor.role.appearance.reveal = rolesEvil[0].split(":");
-          this.actor.role.appearance.investigate = rolesEvil[0].split(":");
-          this.actor.role.appearance.condemn = rolesEvil[0].split(":");
+          this.actor.role.appearance.death = rolesEvil[0].split(":")[0];
+          this.actor.role.appearance.reveal = rolesEvil[0].split(":")[0];
+          this.actor.role.appearance.investigate = rolesEvil[0].split(":")[0];
+          this.actor.role.appearance.condemn = rolesEvil[0].split(":")[0];
           this.actor.role.hideModifier = {
             death: true,
             reveal: true,
