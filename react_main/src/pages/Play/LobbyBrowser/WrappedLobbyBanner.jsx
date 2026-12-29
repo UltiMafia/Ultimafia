@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import { Box, Button, IconButton, Typography } from "@mui/material";
-import mafioso from "images/roles/mafia/mafioso-vivid.png";
+import partyHost from "images/roles/village/party-host-vivid.png";
 import UiIcon from "components/ui/UiIcon";
 
 export default function WrappedLobbyBanner({ userId, year }) {
@@ -33,7 +33,7 @@ export default function WrappedLobbyBanner({ userId, year }) {
         bgcolor: "#ff583c", color: "#19151c", borderRadius: 1,
       }}
     >
-      <Box component="img" src={mafioso} alt="" sx={{ width: { xs: 45, sm: 60 }, imageRendering: "pixelated" }} />
+      <Box component="img" src={partyHost} alt="" sx={{ width: { xs: 45, sm: 60 }, imageRendering: "pixelated" }} />
       <Box sx={{ flex: 1, display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1 }}>
         <Box sx={{ flex: "1 1 250px" }}>
           <Typography component="strong" sx={{ fontWeight: 800, color: "inherit" }}>
