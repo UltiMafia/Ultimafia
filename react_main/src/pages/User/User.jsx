@@ -16,6 +16,7 @@ import { UserContext } from "Contexts";
 // viewing a profile also downloaded and evaluated Settings (and firebase/auth
 // with it), Shop, Notifications and Family. Declared at module scope, not in render, so
 // the component identities stay stable across re-renders.
+const Wrapped = lazyWithRetry(() => import("./Wrapped"));
 const Profile = lazyWithRetry(() => import("./Profile"));
 const Settings = lazyWithRetry(() => import("./Settings"));
 const Shop = lazyWithRetry(() => import("./Shop"));
@@ -40,6 +41,14 @@ export default function User(props) {
     // would blank the whole page (header and all) on every sub-route switch.
     <Suspense fallback={<RouteSkeleton />}>
       <Routes>
+        <Route
+          path="wrapped"
+          element={
+            <SignedInOnly title="Log in to view Wrapped" message="Your recap is private.">
+              <Wrapped />
+            </SignedInOnly>
+          }
+        />
         <Route
           path="/"
           element={

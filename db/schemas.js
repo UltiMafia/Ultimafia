@@ -1738,6 +1738,7 @@ schemas.CompetitiveGameCompletion.index({ season: 1, round: 1, day: 1 });
 schemas.Report.index({ status: 1, createdAt: -1 });
 schemas.Report.index({ assignees: 1, status: 1 });
 schemas.Report.index({ reportedUserId: 1, status: 1 });
+schemas.Report.index({ "reporters.userId": 1, createdAt: -1 });
 
 // Compound indexes for ViolationTicket schema
 schemas.ViolationTicket.index({ userId: 1, createdAt: -1 });
