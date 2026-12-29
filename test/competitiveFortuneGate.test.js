@@ -171,6 +171,7 @@ function fixture({ points, goldHearts = 4, openPhaseEndedAt = null } = {}) {
     "../lib/errors": errors,
     "../modules/competitiveTiming": require("../modules/competitiveTiming"),
     "../modules/competitiveFortune": competitiveFortune,
+    "../modules/competitiveSettings": require("../modules/competitiveSettings"),
   }));
   return {
     state, app, competitiveFortune, makeFortune, redis, models,
@@ -219,6 +220,103 @@ describe("Competitive fortune gate over HTTP", function () {
       signal: AbortSignal.timeout(5000),
     });
   }
+
+  it("re-arms a full paused lobby after Play without a seat change", async function () {
+    const source = fs.readFileSync(path.join(root, "Games/core/Game.js"), "utf8");
+    const start = source.indexOf("  startPregameCountdown() {");
+    const end = source.indexOf("  async abortStart()", start);
+    assert.ok(start >= 0 && end > start);
+    const methods = vm.runInNewContext(`(class { ${source.slice(start, end)} })`);
+    const game = new methods();
+    let paused = true;
+    let checks = 0;
+    Object.assign(game, {
+      players: [{}, {}], setup: { total: 2 }, readyCheck: true, timers: {},
+      competitive: true, competitiveRound: { season: 12, number: 1 },
+      competitivePaused: async () => paused,
+      createTimer(name, delay, then) { this.timers[name] = then; },
+      clearTimer(name) { delete this.timers[name]; },
+      cancelReadyCheck() { this.clearTimer("pregameCountdown"); },
+      sendAlert() {}, broadcast() {},
+      start() { assert.fail("The paused countdown must not start a game"); },
+      checkGameStart() { checks++; },
+    });
+    game.startPregameCountdown();
+    await game.timers.pregameCountdown();
+    await game.timers.competitivePlay();
+    assert.equal(checks, 0);
+    paused = false;
+    await game.timers.competitivePlay();
+    assert.equal(checks, 1);
+    game.players.pop();
+    await game.timers.competitivePlay();
+    assert.equal(checks, 1);
+  });
+
+  it("clears a pending finish when the moderator disables it", async function () {
+    const f = fixture({});
+    const url = await listen(f);
+    f.redis.invalidateCompRoundCache = async () => {};
+    f.models.CompetitiveSeason = {
+      findOneAndUpdate: () => query({ currentRound: 1, number: 12, paused: false }),
+    };
+    const round = {
+      _id: "r", currentDay: 4, startDate: "2026-12-01", finishLinePoints: 1500,
+      openPhaseEndedAt: Date.now() + 60000, clockEndsAt: null,
+    };
+    f.models.CompetitiveRound = {
+      findOne: () => query(round),
+      async updateOne(filter, update) {
+        assert.equal(filter.openPhaseEndedAt, round.openPhaseEndedAt);
+        Object.assign(round, update.$set);
+        return { matchedCount: 1 };
+      },
+    };
+    const response = await fetch(new URL("/api/competitive/controls", url), {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-fixture-user": "admin" },
+      body: JSON.stringify({ seasonNumber: 12, settings: { openDays: 3, finishLinePoints: null } }),
+    });
+    assert.equal(response.status, 200, await response.text());
+    assert.equal(round.openPhaseEndedAt, null);
+    assert.equal(round.finishLinePoints, null);
+    assert.ok(round.clockEndsAt > Date.now());
+  });
+
+  it("Restart claims the old clock and refuses an in-flight heart grant", async function () {
+    const f = fixture({});
+    const url = await listen(f);
+    const oldDeadline = Date.now() - 1000;
+    const round = { _id: "r", currentDay: 8, clockEndsAt: oldDeadline, clockRestarts: [] };
+    f.redis.invalidateCompRoundCache = async () => {};
+    f.models.CompetitiveSeason = { findOne: () => query({ currentRound: 1, number: 12, openDays: 3 }) };
+    let granting = true;
+    f.models.CompetitiveRound = {
+      findOne: () => query(round),
+      async updateOne(filter, update) {
+        assert.equal(filter.clockEndsAt, oldDeadline);
+        assert.equal(filter.heartGrantPendingAt, null);
+        assert.equal(filter.openPhaseEndedAt, null);
+        if (granting) return { matchedCount: 0 };
+        Object.assign(round, update.$set);
+        round.clockRestarts.push(update.$push.clockRestarts);
+        return { matchedCount: 1 };
+      },
+    };
+    const restart = () => fetch(new URL("/api/competitive/restartClock", url), {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-fixture-user": "admin" },
+      body: JSON.stringify({ seasonNumber: 12, roundNumber: 1, requestId: "request-for-test-1" }),
+    });
+    assert.equal((await restart()).status, 409);
+    granting = false;
+    const response = await restart();
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(round.clockEndsAt, result.restartedAt + 3 * 86400000);
+    assert.equal((await (await restart()).json()).replay, true);
+    assert.equal(round.clockRestarts.length, 1);
+  });
 
   it("joining another game releases postgame and waits for cleanup before issuing a token", async function () {
     const fixtureState = fixture({ points: 800 });

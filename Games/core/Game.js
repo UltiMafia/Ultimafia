@@ -2849,8 +2849,48 @@ module.exports = class Game {
     }
     
     this.createTimer("pregameCountdown", this.pregameCountdownLength, () =>
-      this.start()
+      this.startUnlessPaused()
     );
+  }
+
+  async competitivePaused() {
+    try {
+      const season = await models.CompetitiveSeason.findOne({
+        number: this.competitiveRound.season, completed: false,
+      }).select("paused").lean();
+      return !season || season.paused;
+    } catch (err) {
+      logger.error(err);
+      return true;
+    }
+  }
+
+  // Check before entering game-specific start methods, which can mutate state.
+  async startUnlessPaused() {
+    if (!this.competitive || !this.competitiveRound || this.isTest) return this.start();
+    const countdown = this.timers.pregameCountdown;
+    const paused = await this.competitivePaused();
+    if (this._cancelPromise || this.started || this.starting ||
+        this.timers.pregameCountdown !== countdown || !this.tableIsFull()) return;
+    if (!paused) return this.start();
+
+    this.cancelReadyCheck();
+    this.sendAlert("Competitive play is paused. Ready checks will resume on Play.");
+    this.waitForCompetitivePlay();
+  }
+
+  // The lobby lives on a different worker from the moderator controls.
+  waitForCompetitivePlay() {
+    this.clearTimer("competitivePlay");
+    this.createTimer("competitivePlay", 10000, async () => {
+      const retry = this.timers.competitivePlay;
+      const paused = await this.competitivePaused();
+      if (this.timers.competitivePlay !== retry || this._cancelPromise ||
+          this.started || this.starting || this.isReadyCheckActive ||
+          this.timers.pregameCountdown || !this.tableIsFull()) return;
+      if (paused) this.waitForCompetitivePlay();
+      else this.checkGameStart();
+    }, []);
   }
 
   tableIsFull() {

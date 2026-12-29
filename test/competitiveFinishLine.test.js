@@ -16,6 +16,7 @@ function fixture({ now, maxFortune = 0, crossedAt = now, failAfterGrant = false,
   const state = { hearts: 3, resets: 0, invalidations: 0 };
   const season = { number: 12, currentRound: 1, paused: false };
   let grantAt = null;
+  let beforeWrite;
   let resetGate;
   let resetStarted;
   const date = () => Date.parse(now);
@@ -28,12 +29,20 @@ function fixture({ now, maxFortune = 0, crossedAt = now, failAfterGrant = false,
     function matches(query) {
       return Object.entries(query).every(([key, value]) => {
         if (key === "$or") return value.some(matches);
+        if (value === null) return round[key] == null;
+        if (value && typeof value === "object" && "$exists" in value)
+          return Object.hasOwn(round, key) === value.$exists;
         if (value && typeof value === "object") return round[key] > value.$gt;
         return round[key] === value;
       });
     }
     return {
       exec: async () => {
+        if (beforeWrite) {
+          const action = beforeWrite;
+          beforeWrite = null;
+          action(round);
+        }
         if (!matches(filter)) return { matchedCount: 0, modifiedCount: 0 };
         Object.assign(round, update.$set);
         for (const [key, value] of Object.entries(update.$inc || {})) round[key] += value;
@@ -87,6 +96,7 @@ function fixture({ now, maxFortune = 0, crossedAt = now, failAfterGrant = false,
   }, { filename: modulePath });
   return {
     api: mod.exports, round, state, setNow: value => { now = value; },
+    beforeNextWrite(fn) { beforeWrite = fn; },
     scoreResult(fortune) { pending = []; maxFortune = fortune; },
     holdNextReset() {
       let release;
@@ -98,6 +108,55 @@ function fixture({ now, maxFortune = 0, crossedAt = now, failAfterGrant = false,
 }
 
 describe("competitive finish line", function () {
+  it("does not close or grant against a clock that Restart just replaced", async function () {
+    const restarted = Date.parse("2026-12-12T00:00:01Z");
+    for (const clock of ["2026-12-09T00:00:00Z", "2026-12-10T00:00:00Z"]) {
+      const { api, state, round, beforeNextWrite } = fixture({
+        now: "2026-12-09T00:00:01Z", clockEndsAt: Date.parse(clock),
+      });
+      beforeNextWrite((live) => { live.clockEndsAt = restarted; });
+      await api.progressCompetitive();
+      assert.equal(round.clockEndsAt, restarted);
+      assert.equal(round.openPhaseEndedAt, null);
+      assert.equal(state.hearts, 3);
+      assert.equal(round.currentDay, 8);
+    }
+  });
+
+  it("starts grace at a configured deadline without granting another day", async function () {
+    const clockEndsAt = Date.parse("2026-12-09T00:00:00Z");
+    const { api, round, state, setNow } = fixture({
+      now: "2026-12-09T00:00:01Z", clockEndsAt, graceHours: 2, finishLinePoints: null,
+    });
+    await api.progressCompetitive();
+    assert.equal(round.openPhaseEndedAt, clockEndsAt);
+    assert.equal(state.hearts, 3);
+    setNow("2026-12-09T02:00:00Z");
+    await api.progressCompetitive();
+    assert.equal(round.completed, true);
+    assert.equal(state.hearts, 0);
+  });
+
+  it("gives a crossing just after midnight the entire new day", async function () {
+    const { api, round } = fixture({
+      now: "2026-12-09T00:04:00Z", crossedAt: "2026-12-09T00:00:01Z",
+      maxFortune: 1000, finishLinePoints: 1000, finishAtNextDay: true,
+    });
+    await api.progressCompetitive();
+    assert.equal(round.openPhaseEndedAt, Date.parse("2026-12-10T00:00:00Z"));
+  });
+
+  it("ignores a stale scoring write after a moderator disables the finish line", async function () {
+    const { api, round } = fixture({
+      now: "2026-12-09T00:04:00Z", maxFortune: 2000, finishLinePoints: 1500,
+    });
+    const snapshot = { ...round };
+    round.finishLinePoints = null;
+    assert.equal(await api.checkFortuneHammerAndEndOpenPhase(12, snapshot), false);
+    assert.equal(await api.checkFortuneHammerAndEndOpenPhase(12, round), false);
+    assert.equal(round.openPhaseEndedAt, null);
+  });
+
   it("keeps granting hearts past the old time limit without scheduling a cutoff", async function () {
     const { api, round, state } = fixture({ now: "2026-12-09T00:00:01Z", maxFortune: 1499 });
     await api.progressCompetitive();
