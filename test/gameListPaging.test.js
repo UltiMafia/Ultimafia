@@ -162,12 +162,22 @@ describe("GET /api/game/list paging", function () {
     const p2 = await getPage({ page: "2", last: "0" });
     const p3 = await getPage({ page: "3", last: "0" });
 
+    // Page 1 holds the live games plus the rest of the page in recent games;
+    // once the live games are behind it a page is finished games only.
+    const finishedOnPage1 = PAGE - 2;
+    const finishedPage = (start) =>
+      Array.from({ length: PAGE }, (_, i) => `f${start + i}`);
+
     p1.should.deep.equal(
-      ["open1", "prog1"].concat([0, 1, 2, 3, 4, 5, 6, 7].map((i) => `f${i}`))
+      ["open1", "prog1"].concat(finishedPage(0).slice(0, finishedOnPage1))
     );
-    p2.should.deep.equal([8, 9, 10, 11, 12, 13, 14, 15, 16, 17].map((i) => `f${i}`));
-    p3.should.deep.equal([18, 19, 20, 21, 22, 23, 24, 25, 26, 27].map((i) => `f${i}`));
-    calls.map((c) => c._skip).should.deep.equal([0, 8, 18]);
+    p2.should.deep.equal(finishedPage(finishedOnPage1));
+    p3.should.deep.equal(finishedPage(finishedOnPage1 + PAGE));
+    calls.map((c) => c._skip).should.deep.equal([
+      0,
+      finishedOnPage1,
+      finishedOnPage1 + PAGE,
+    ]);
   });
 
   it("drops a repeated finished id and still fills the page", async function () {

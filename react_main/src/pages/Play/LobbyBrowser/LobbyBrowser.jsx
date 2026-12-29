@@ -538,7 +538,7 @@ export default function LobbyBrowser({ firstPage }) {
   // for the very first load, when there is nothing to show yet.
   const gameList =
     loading && games.length === 0 ? (
-      <ListSkeleton rows={4} />
+      <ListSkeleton rows={5} height={120} />
     ) : games.length ? (
     <Stack direction="column" spacing={1}>
       {games.map((game) => {
@@ -558,8 +558,6 @@ export default function LobbyBrowser({ firstPage }) {
               game={game}
               key={game.id}
               showLobbyName
-              showGameTypeIcon
-              showGameState
             />
           </ListItem>
         );

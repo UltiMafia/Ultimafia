@@ -60,7 +60,7 @@ function GamePage() {
 function LobbyPage() {
   return (
     <div>
-      <GameStatus game={game} status={game.status} showGameState={false} />
+      <GameStatus game={game} />
     </div>
   );
 }
