@@ -159,7 +159,9 @@ import dice6 from "images/emotes/dice6.webp";
 import { Timer } from "components/gameComponents/Timer";
 import { ChangeHeadPing } from "components/gameComponents/ChangeHeadPing";
 import RoleRevealModal from "components/gameComponents/RoleRevealModal";
-import ChangeSetupDialog from "components/gameComponents/ChangeSetupDialog";
+import PregameSetupActions, {
+  SetupSuggestionAction,
+} from "components/gameComponents/PregameSetupActions";
 import UrgencyOverlay from "./components/UrgencyOverlay";
 import ReadyCheckDialog from "./components/ReadyCheck";
 import PushNotificationPrompt from "./components/PushNotificationPrompt";
@@ -451,7 +453,6 @@ export default function Game(props) {
   const [roleRevealModalOpen, setRoleRevealModalOpen] = useState(false);
   const [roleRevealData, setRoleRevealData] = useState(null);
   const [hostId, setHostId] = useState(null);
-  const [changeSetupDialogOpen, setChangeSetupDialogOpen] = useState(false);
   const [kudos, setKudos] = useState(null);
   const tutorialGameRef = useRef(false);
   const [tutorialGameId, setTutorialGameId] = useState(null);
@@ -2241,8 +2242,6 @@ export default function Game(props) {
       setRehostInviteSlots: setRehostInviteSlots,
       dev: dev,
       hostId: hostId,
-      changeSetupDialogOpen: changeSetupDialogOpen,
-      setChangeSetupDialogOpen: setChangeSetupDialogOpen,
       spectators: spectators,
       setSpectators: setSpectators,
       readyCheckInfo: readyCheckInfo,
@@ -2331,16 +2330,6 @@ export default function Game(props) {
             gameType={gameType}
           />
         )}
-        <ChangeSetupDialog
-          open={active && changeSetupDialogOpen}
-          onClose={() => setChangeSetupDialogOpen(false)}
-          gameType={gameType}
-          currentSetup={setup}
-          onSetupChange={(setupId) => {
-            socket.send("changeSetup", setupId);
-            setChangeSetupDialogOpen(false);
-          }}
-        />
         <ReportDialog
           open={active && messageReport !== null}
           sessionOpen={messageReport !== null}
@@ -2605,6 +2594,8 @@ export function TopBar({ forceShow = false, inInfoTab = false } = {}) {
         </Tooltip>
       )}
 
+      {!isPhoneLayout && <PregameSetupActions iconOnly />}
+
       {!isPhoneLayout && (
         <Button
           onClick={game.onLeaveGameClick}
@@ -2678,6 +2669,7 @@ export function TopBar({ forceShow = false, inInfoTab = false } = {}) {
           setup={game.setup}
           gameTypeOptions={game.options?.gameTypeOptions}
         />
+        <PregameSetupActions sx={{ p: 0 }} />
       </Stack>
     );
   }
@@ -4708,6 +4700,9 @@ const MessageRow = React.memo(function MessageRow(props) {
                   </React.Fragment>
                 ))}
               </TextEffect>
+              {message.setupSuggestion && (
+                <SetupSuggestionAction suggestion={message.setupSuggestion} />
+              )}
             </>
           )}
           {message.isQuote && !quotedMessage && (
@@ -7682,23 +7677,9 @@ function SettingsForm({ handleClose = null, onLeave = null }) {
     }
   }
 
-  const canChangeSetup =
-    game.gameType === "Mafia" &&
-    !game.review &&
-    !game.options?.competitive &&
-    game.history.currentState === -1 &&
-    game.self &&
-    game.players[game.self] &&
-    game.players[game.self].userId === game.hostId;
-
   const menuContent = (
     <Stack direction="column" spacing={1}>
       <Form compact fields={formFields.slice(0, 1)} onChange={handleFieldChange} />
-      {canChangeSetup && (
-        <Button onClick={() => game.setChangeSetupDialogOpen(true)}>
-          Change Setup
-        </Button>
-      )}
       <Form compact fields={formFields.slice(1)} onChange={handleFieldChange} />
       <Typography variant="caption" color="text.secondary">
         Virtualization keeps long chats responsive by rendering only nearby messages.

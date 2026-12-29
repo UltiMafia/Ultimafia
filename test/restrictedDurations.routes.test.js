@@ -200,7 +200,7 @@ describe("Duration HTTP boundary (controlled services)", function () {
 });
 
 // Do not import core/Game: doing so registers a worker in Redis. Execute the
-// complete real setup-change methods and the actual player socket callback.
+// complete real setup-change methods and the actual player socket callbacks.
 const gameSource = fs.readFileSync(path.join(root, "Games/core/Game.js"), "utf8");
 const playerSource = fs.readFileSync(path.join(root, "Games/core/Player.js"), "utf8");
 function slice(source, start, end) {
@@ -208,33 +208,191 @@ function slice(source, start, end) {
   assert.ok(from >= 0 && to > from, `Missing method markers: ${start}`);
   return source.slice(from, to);
 }
-describe("Existing live setup-change mutation boundary", function () {
-  for (const mode of ["ranked", "competitive"]) {
-    for (const started of [false, true]) {
-      it(`${mode} ${started ? "started" : "pregame"}: direct and socket setup-change requests cannot alter timing`, async () => {
-        let reads = 0, writes = 0;
-        const methods = vm.runInNewContext(`({${slice(gameSource, "  canChangeSetup() {", "  async changeSetup(setupID) {")},${slice(gameSource, "  async changeSetup(setupID) {", "  checkGameEnd() {")}})`, {
-          models: { Setup: { findOne: async () => { reads++; throw new Error("Must reject before setup load"); } } },
-          redis: { setGameSetup: () => { writes++; } },
-        });
-        const game = { ...methods, [mode]: true, started, finished: false, hostId: "host",
-          players: [{ user: { id: "host" } }], setup: { id: "original" },
-          states: [{ name: "Day", length: defaults.Day }], sendAlert() {},
-        };
-        const before = clone({ setup: game.setup, states: game.states });
-        await game.changeSetup("one-minute-fixed-timer-setup");
-        let callback;
-        vm.runInNewContext(`(function () {${slice(playerSource, '    socket.on("changeSetup",', '    socket.on("slurDetected",')}}).call(player);`, {
-          socket: { on: (name, listener) => { assert.equal(name, "changeSetup"); callback = listener; } },
-          player: { user: { id: "host" }, game }, Utils: { validProp: () => true },
-          logger: { error: error => { throw error; } },
-        });
-        callback("one-minute-fixed-timer-setup");
-        assert.equal(reads, 0); assert.equal(writes, 0);
-        assert.deepEqual(clone({ setup: game.setup, states: game.states }), before);
-      });
+function setupDoc(fields = {}) {
+  const doc = {
+    id: "approved-ranked",
+    name: "Approved Ranked",
+    gameType: "Mafia",
+    ranked: true,
+    competitive: false,
+    total: 5,
+    roles: JSON.stringify([{ Villager: 4, Mafioso: 1 }]),
+    ...fields,
+  };
+  doc.toJSON = () => ({ ...doc });
+  return doc;
+}
+function setupChangeHarness(docs = {}) {
+  const reads = [], writes = [], broadcasts = [], alerts = [];
+  let checkStarts = 0;
+  const methods = vm.runInNewContext(
+    `({${slice(gameSource, "  canChangeSetup() {", "  async changeSetup(setupID) {")},${slice(gameSource, "  async changeSetup(setupID) {", "  checkGameEnd() {")}})`,
+    {
+      models: {
+        Setup: {
+          findOne: async ({ id }) => {
+            reads.push(id);
+            return docs[id] || null;
+          },
+        },
+      },
+      redis: { setGameSetup: (gameId, setupId) => writes.push([gameId, setupId]) },
     }
+  );
+  function makeGame(props = {}) {
+    return {
+      ...methods,
+      id: "setup-change-game",
+      type: "Mafia",
+      started: false,
+      finished: false,
+      ranked: false,
+      competitive: false,
+      hostId: "host",
+      players: [{ user: { id: "host" } }],
+      setup: { id: "original", gameType: "Mafia", total: 5 },
+      states: [
+        { name: "Day", length: defaults.Day },
+        { name: "Night", length: defaults.Night },
+      ],
+      OptionsDayLength: defaults.Day,
+      OptionsNightLength: defaults.Night,
+      getFixedDayLength: () => 0,
+      getFixedNightLength: () => 0,
+      getTimerDecayAmount: () => 0,
+      getSetupInfo() {
+        return this.setup;
+      },
+      checkGameStart() {
+        checkStarts++;
+      },
+      broadcast(event, data) {
+        broadcasts.push([event, data]);
+      },
+      sendAlert(message) {
+        alerts.push(message);
+      },
+      ...props,
+    };
   }
+  return { methods, makeGame, reads, writes, broadcasts, alerts, checkStarts: () => checkStarts };
+}
+function playerSocketHandlers(game, player = {}) {
+  const handlers = {};
+  vm.runInNewContext(
+    `(function () {${slice(playerSource, '    socket.on("changeSetup",', '    socket.on("slurDetected",')}}).call(player);`,
+    {
+      socket: { on: (name, listener) => { handlers[name] = listener; } },
+      player: { user: { id: "host" }, game, ...player },
+      Utils: { validProp: (value) => Object.prototype[value] == null },
+      logger: { error: (error) => { throw error; } },
+    }
+  );
+  return handlers;
+}
+
+describe("Live setup-change mutation boundary", function () {
+  for (const started of [false, true]) {
+    it(`competitive ${started ? "started" : "pregame"}: setup changes are rejected before setup load`, async () => {
+      const harness = setupChangeHarness();
+      const game = harness.makeGame({ competitive: true, started });
+      const before = clone({ setup: game.setup, states: game.states });
+      await game.changeSetup("one-minute-fixed-timer-setup");
+      const handlers = playerSocketHandlers(game);
+      handlers.changeSetup("one-minute-fixed-timer-setup");
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(harness.reads.length, 0);
+      assert.equal(harness.writes.length, 0);
+      assert.deepEqual(clone({ setup: game.setup, states: game.states }), before);
+    });
+  }
+
+  it("ranked started: setup changes are rejected before setup load", async () => {
+    const harness = setupChangeHarness();
+    const game = harness.makeGame({ ranked: true, started: true });
+    const before = clone({ setup: game.setup, states: game.states });
+    await game.changeSetup("approved-ranked");
+    const handlers = playerSocketHandlers(game);
+    handlers.changeSetup("approved-ranked");
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(harness.reads.length, 0);
+    assert.equal(harness.writes.length, 0);
+    assert.deepEqual(clone({ setup: game.setup, states: game.states }), before);
+  });
+
+  it("ranked pregame: a setup not approved for ranked play cannot alter the setup or timing", async () => {
+    const harness = setupChangeHarness({
+      unapproved: setupDoc({ id: "unapproved", ranked: false, gameSettings: { "Fixed Day Length": 1 } }),
+    });
+    const game = harness.makeGame({ ranked: true });
+    const before = clone({ setup: game.setup, states: game.states });
+    await game.changeSetup("unapproved");
+    assert.deepEqual(harness.reads, ["unapproved"]);
+    assert.equal(harness.writes.length, 0);
+    assert.equal(harness.broadcasts.length, 0);
+    assert.equal(harness.checkStarts(), 0);
+    assert.deepEqual(clone({ setup: game.setup, states: game.states }), before);
+    assert.ok(harness.alerts.some((message) => /not been approved for ranked play/.test(message)));
+  });
+
+  it("ranked pregame: a competitive-only setup cannot alter the setup or timing", async () => {
+    const harness = setupChangeHarness({
+      competitive: setupDoc({ id: "competitive", ranked: false, competitive: true }),
+    });
+    const game = harness.makeGame({ ranked: true });
+    const before = clone({ setup: game.setup, states: game.states });
+    await game.changeSetup("competitive");
+    assert.deepEqual(harness.reads, ["competitive"]);
+    assert.equal(harness.writes.length, 0);
+    assert.equal(harness.broadcasts.length, 0);
+    assert.deepEqual(clone({ setup: game.setup, states: game.states }), before);
+    assert.ok(harness.alerts.some((message) => /not been approved for ranked play/.test(message)));
+  });
+
+  it("ranked pregame: a setup approved for both ranked and competitive play is allowed", async () => {
+    const harness = setupChangeHarness({
+      both: setupDoc({ id: "both", name: "Both Modes", ranked: true, competitive: true }),
+    });
+    const game = harness.makeGame({ ranked: true });
+    await game.changeSetup("both");
+    assert.deepEqual(harness.writes, [["setup-change-game", "both"]]);
+    assert.equal(game.setup.id, "both");
+    assert.ok(harness.broadcasts.some(([event, data]) => event === "setup" && data.id === "both"));
+    assert.equal(harness.alerts.some((message) => /cannot be used/.test(message)), false);
+  });
+
+  it("ranked pregame: a ranked-approved setup replaces the setup", async () => {
+    const harness = setupChangeHarness({ "approved-ranked": setupDoc() });
+    const game = harness.makeGame({ ranked: true });
+    await game.changeSetup("approved-ranked");
+    assert.deepEqual(harness.reads, ["approved-ranked"]);
+    assert.deepEqual(harness.writes, [["setup-change-game", "approved-ranked"]]);
+    assert.equal(harness.checkStarts(), 1);
+    assert.equal(game.setup.id, "approved-ranked");
+    assert.deepEqual(clone(game.setup.roles), [{ Villager: 4, Mafioso: 1 }]);
+    // The approved setup declares no fixed lengths, so standard timing holds.
+    assert.deepEqual(game.states, [
+      { name: "Day", length: defaults.Day },
+      { name: "Night", length: defaults.Night },
+    ]);
+    assert.ok(harness.broadcasts.some(([event, data]) => event === "setup" && data.id === "approved-ranked"));
+    assert.ok(harness.alerts.some((message) => message === "The setup has been changed to Approved Ranked."));
+  });
+
+  it("ranked pregame: socket changeSetup delegates an approved ranked setup", async () => {
+    const changed = [];
+    const game = {
+      started: false,
+      hostId: "host",
+      canChangeSetup: () => true,
+      changeSetup: (setupId) => changed.push(setupId),
+    };
+    const handlers = playerSocketHandlers(game);
+    handlers.changeSetup("approved-ranked");
+    assert.deepEqual(changed, ["approved-ranked"]);
+    assert.equal(typeof handlers.suggestSetup, "function");
+  });
+
   it("unrestricted pregame retains setup customization eligibility", () => {
     const methods = vm.runInNewContext(`({${slice(gameSource, "  canChangeSetup() {", "  async changeSetup(setupID) {")}})`);
     assert.equal(methods.canChangeSetup.call({ ranked: false, competitive: false, started: false, finished: false }), true);

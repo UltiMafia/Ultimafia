@@ -734,6 +734,22 @@ module.exports = class Player {
       }
     });
 
+    socket.on("suggestSetup", (setupId) => {
+      try {
+        setupId = String(setupId);
+
+        if (!Utils.validProp(setupId)) return;
+
+        if (this.game.started || this.game.finished) {
+          return;
+        }
+
+        this.game.suggestSetup(setupId, this);
+      } catch (e) {
+        logger.error(e);
+      }
+    });
+
     socket.on("slurDetected", () => {
       this.sendAlert(
         "Warning: Your message contains inappropriate language. Please revise your message without using offensive terms."

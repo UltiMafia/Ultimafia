@@ -10,6 +10,8 @@ module.exports = class Message {
     this.meeting = info.meeting;
     this.isServer = info.isServer;
     this.extraStyle = info.extraStyle;
+    // Setup a player suggested for the lobby: { setupId, setupName }.
+    this.setupSuggestion = info.setupSuggestion;
     this.recipients = info.recipients;
     this.tags = info.tags;
     this.prefix = info.prefix;
@@ -190,6 +192,7 @@ module.exports = class Message {
       tags: version.tags,
       textEffect: textEffect || undefined,
       replyTo: version.replyTo || undefined,
+      setupSuggestion: version.setupSuggestion || undefined,
     };
   }
 };

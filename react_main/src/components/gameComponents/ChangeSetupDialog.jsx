@@ -15,16 +15,16 @@ import {
   ListItem,
   ListItemText,
   ListItemButton,
-  IconButton,
   CircularProgress,
   Alert,
 } from "@mui/material";
 import axios from "axios";
-import { GameContext, UserContext } from "../../Contexts";
+import { GameContext } from "../../Contexts";
 import Setup from "../Setup";
 import { getSetupBackgroundColor } from "../../pages/Play/LobbyBrowser/gameRowColors.js";
 import changeling from "images/roles/cult/changeling-vivid.png";
 import { useDismissOnBack } from "../../hooks/useDismissOnBack";
+import { useIsPhoneDevice } from "../../hooks/useIsPhoneDevice";
 
 export default function ChangeSetupDialog({
   open,
@@ -32,9 +32,12 @@ export default function ChangeSetupDialog({
   gameType,
   currentSetup,
   onSetupChange,
+  mode = "change",
 }) {
-  const user = useContext(UserContext);
   const game = useContext(GameContext);
+  const isPhoneDevice = useIsPhoneDevice();
+  const isSuggest = mode === "suggest";
+  const isRanked = Boolean(game.options?.ranked);
   const [setups, setSetups] = useState([]);
   const [loading, setLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -42,8 +45,6 @@ export default function ChangeSetupDialog({
   const [error, setError] = useState(null);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
-
-  useDismissOnBack(open, onClose);
 
   const numPlayers = Object.values(game.players).filter(
     (player) => !player.left
@@ -53,7 +54,7 @@ export default function ChangeSetupDialog({
     if (open) {
       loadSetups();
     }
-  }, [open, gameType, numPlayers, page]);
+  }, [open, gameType, numPlayers, page, isRanked]);
 
   useEffect(() => {
     if (open) {
@@ -74,7 +75,8 @@ export default function ChangeSetupDialog({
         gameType: gameType,
         page: page.toString(),
         query: searchQuery,
-        option: "popular", // Default to popular setups
+        // Ranked lobbies can only switch to ranked-approved setups.
+        option: isRanked ? "ranked" : "popular",
         minSlots: numPlayers,
       });
 
@@ -112,14 +114,7 @@ export default function ChangeSetupDialog({
     onClose();
   };
 
-  const canChangeSetup = () => {
-    // Check if the game is in pregame state and user is host
-    return true; // The actual validation is done on the backend
-  };
-
-  if (!canChangeSetup()) {
-    return null;
-  }
+  useDismissOnBack(open, handleClose);
 
   return (
     <Dialog
@@ -127,10 +122,13 @@ export default function ChangeSetupDialog({
       onClose={handleClose}
       maxWidth="md"
       fullWidth
+      fullScreen={isPhoneDevice}
       PaperProps={{
-        sx: {
-          maxHeight: "80vh",
-        },
+        sx: isPhoneDevice
+          ? undefined
+          : {
+              maxHeight: "80vh",
+            },
       }}
     >
       <Box
@@ -160,7 +158,7 @@ export default function ChangeSetupDialog({
             wordBreak: "break-word",
           }}
         >
-          Change Setup
+          {isSuggest ? "Suggest a Setup" : "Change Setup"}
         </DialogTitle>
       </Box>
 
@@ -186,8 +184,22 @@ export default function ChangeSetupDialog({
 
           <Box>
             <Typography variant="subtitle2" gutterBottom>
-              Select New Setup ({gameType})
+              {`${isSuggest ? "Find a Setup" : "Select New Setup"} (${gameType}${
+                isRanked ? ", Ranked" : ""
+              })`}
             </Typography>
+
+            {isSuggest && (
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                data-testid="setup-suggest-hint"
+                sx={{ display: "block", mb: 1.5 }}
+              >
+                Your suggestion is posted in the lobby chat, where the host can
+                switch to it with one click.
+              </Typography>
+            )}
 
             <TextField
               fullWidth
@@ -223,20 +235,11 @@ export default function ChangeSetupDialog({
               ) : (
                 <List dense>
                   {setups.map((setup) => (
-                    <ListItem
-                      key={setup.id}
-                      disablePadding
-                      secondaryAction={
-                        selectedSetup?.id === setup.id && (
-                          <Typography variant="caption" color="primary">
-                            Selected
-                          </Typography>
-                        )
-                      }
-                    >
+                    <ListItem key={setup.id} disablePadding>
                       <ListItemButton
                         onClick={() => handleSetupSelect(setup)}
                         selected={selectedSetup?.id === setup.id}
+                        data-testid="setup-browser-row"
                         sx={{
                           "&.Mui-selected": {
                             backgroundColor: "action.selected",
@@ -248,6 +251,8 @@ export default function ChangeSetupDialog({
                             <Stack
                               direction="row"
                               spacing={1}
+                              useFlexGap
+                              flexWrap="wrap"
                               alignItems="center"
                             >
                               <Typography variant="body1" fontWeight="medium">
@@ -259,6 +264,16 @@ export default function ChangeSetupDialog({
                               >
                                 ({setup.total} players)
                               </Typography>
+                              {selectedSetup?.id === setup.id && (
+                                <Typography
+                                  variant="caption"
+                                  color="primary"
+                                  fontWeight="bold"
+                                  data-testid="setup-browser-selected"
+                                >
+                                  Selected
+                                </Typography>
+                              )}
                             </Stack>
                           }
                           secondary={
@@ -304,14 +319,21 @@ export default function ChangeSetupDialog({
         </Stack>
       </DialogContent>
 
-      <DialogActions>
-        <Button onClick={handleClose}>Cancel</Button>
+      <DialogActions sx={{ gap: 1, px: 2, pb: 2 }}>
+        <Button
+          onClick={handleClose}
+          sx={{ flex: isPhoneDevice ? 1 : undefined }}
+        >
+          Cancel
+        </Button>
         <Button
           onClick={handleConfirm}
           variant="contained"
           disabled={!selectedSetup}
+          data-testid="setup-browser-confirm"
+          sx={{ flex: isPhoneDevice ? 1 : undefined }}
         >
-          Change Setup
+          {isSuggest ? "Suggest Setup" : "Change Setup"}
         </Button>
       </DialogActions>
     </Dialog>
