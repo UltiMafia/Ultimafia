@@ -33,6 +33,7 @@ const isDev = params.get("dev") === "1";
 const light = params.get("light") === "1";
 const initialPanel = params.get("panel") || "chat";
 const fixtureGameType = params.get("gameType") || "Mafia";
+const bounceTeams = Number(params.get("bounceTeams")) || 0;
 const isNonMafia = fixtureGameType !== "Mafia";
 
 const mode = light ? "light" : "dark";
@@ -272,7 +273,7 @@ function Fixture() {
       ranked,
       competitive,
       spectating: true,
-      gameTypeOptions: {},
+      gameTypeOptions: bounceTeams ? { teams: bounceTeams } : {},
     },
     history: started
       ? { currentState: 0, states: { "-1": pregameState, 0: dayState } }

@@ -141,6 +141,38 @@ router.get("/featuredSetup", async function (req, res) {
   }
 });
 
+const DEFAULT_MAX_SLOTS = 50;
+
+function parseSlotParam(value, { allowZero = false } = {}) {
+  if (value === undefined || value === null) {
+    return { provided: false, value: null, valid: true };
+  }
+  if (Array.isArray(value)) {
+    return { provided: true, value: null, valid: false };
+  }
+  if (typeof value === "number") {
+    if (!Number.isSafeInteger(value) || value < 0 || (!allowZero && value === 0)) {
+      return { provided: true, value: null, valid: false };
+    }
+    return { provided: true, value: value === 0 ? null : value, valid: true };
+  }
+  if (typeof value !== "string") {
+    return { provided: true, value: null, valid: false };
+  }
+  const trimmed = value.trim();
+  if (trimmed === "") {
+    return { provided: false, value: null, valid: true };
+  }
+  if (!/^\d+$/.test(trimmed)) {
+    return { provided: true, value: null, valid: false };
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || (!allowZero && parsed === 0)) {
+    return { provided: true, value: null, valid: false };
+  }
+  return { provided: true, value: parsed === 0 ? null : parsed, valid: true };
+}
+
 router.get("/search", async function (req, res) {
   res.setHeader("Content-Type", "application/json");
   try {
@@ -148,8 +180,6 @@ router.get("/search", async function (req, res) {
 
     var userId = await routeUtils.verifyLoggedIn(req, true);
     var gameType = String(req.query.gameType);
-    var minSlots = req.query.minSlots ? parseInt(req.query.minSlots) : null;
-    var maxSlots = req.query.maxSlots ? parseInt(req.query.maxSlots) : null;
     var pageSize = 7;
     var start = ((Number(req.query.page) || 1) - 1) * pageSize;
 
@@ -158,22 +188,54 @@ router.get("/search", async function (req, res) {
       return;
     }
 
+    const parsedMin = parseSlotParam(req.query.minSlots, { allowZero: true });
+    const parsedMax = parseSlotParam(req.query.maxSlots, { allowZero: true });
+    const parsedPlayerCount = parseSlotParam(req.query.playerCount);
+
+    if (!parsedMin.valid || !parsedMax.valid || !parsedPlayerCount.valid) {
+      res.send({ setups: [], pages: 0 });
+      return;
+    }
+
+    let minSlots = parsedMin.value;
+    let maxSlots = parsedMax.value;
+    const playerCount = parsedPlayerCount.value;
+
+    if (playerCount !== null) {
+      minSlots = minSlots !== null ? Math.max(minSlots, playerCount) : playerCount;
+      maxSlots = maxSlots !== null ? Math.min(maxSlots, playerCount) : playerCount;
+    }
+
+    if (minSlots !== null && maxSlots !== null && minSlots > maxSlots) {
+      res.send({ setups: [], pages: 0 });
+      return;
+    }
+
     const search = {};
     search.gameType = gameType;
     search.creator = { $exists: true };
 
-    if (minSlots || maxSlots) {
+    if (minSlots !== null || maxSlots !== null) {
       search.total = {};
-      if (minSlots) {
+      if (minSlots !== null) {
         search.total.$gte = minSlots;
       }
-      if (maxSlots) {
+      if (maxSlots !== null) {
         search.total.$lte = maxSlots;
       }
     }
 
     const sort = {};
     const sortBy = (req.query.sortBy || "").toLowerCase();
+    const hasExactSlotFilter =
+      playerCount !== null ||
+      (minSlots !== null && maxSlots !== null && minSlots === maxSlots);
+    const hasNarrowedRangeFilter =
+      minSlots !== null &&
+      maxSlots !== null &&
+      (minSlots > 1 || maxSlots < DEFAULT_MAX_SLOTS);
+    const preferPlayedSort =
+      !sortBy && (hasExactSlotFilter || hasNarrowedRangeFilter);
 
     if (req.query.query) {
       search["$or"] = [
@@ -198,18 +260,18 @@ router.get("/search", async function (req, res) {
           switch (option.toLowerCase()) {
             case "featured":
               search.featured = true;
-              if (!sortBy) sort._id = -1;
+              if (!sortBy && !preferPlayedSort) sort._id = -1;
               break;
             case "popular":
               if (!sortBy) sort.played = -1;
               break;
             case "ranked":
               search.ranked = true;
-              if (!sortBy) sort._id = -1;
+              if (!sortBy && !preferPlayedSort) sort._id = -1;
               break;
             case "competitive":
               search.competitive = true;
-              if (!sortBy) sort._id = -1;
+              if (!sortBy && !preferPlayedSort) sort._id = -1;
               break;
             case "favorites":
               const favSetupsIds = (
@@ -218,10 +280,10 @@ router.get("/search", async function (req, res) {
                 }).select("favSetups")
               )?.favSetups?.map((e) => e._id);
               search._id = { $in: favSetupsIds };
-              if (!sortBy) sort._id = -1;
+              if (!sortBy && !preferPlayedSort) sort._id = -1;
               break;
             case "yours":
-              if (!sortBy) sort._id = -1;
+              if (!sortBy && !preferPlayedSort) sort._id = -1;
               search.creator = new mongoose.Types.ObjectId(sessionUserId);
               break;
             default:
@@ -230,6 +292,11 @@ router.get("/search", async function (req, res) {
           return true;
         })
       );
+    }
+
+    if (preferPlayedSort) {
+      sort.played = -1;
+      sort._id = -1;
     }
 
     if (sortBy) {
