@@ -441,6 +441,71 @@ async function main() {
         applied
       );
 
+      if (name === "desktop") {
+        const leaveRadius = async () =>
+          page.evaluate(() => {
+            const btn = [...document.querySelectorAll("button")].find(
+              (b) => b.textContent.trim() === "Leave"
+            );
+            if (!btn) return { found: false };
+            const s = getComputedStyle(btn);
+            return {
+              found: true,
+              isLastButton: btn.classList.contains("MuiButtonGroup-lastButton"),
+              tl: s.borderTopLeftRadius,
+              tr: s.borderTopRightRadius,
+              br: s.borderBottomRightRadius,
+              bl: s.borderBottomLeftRadius,
+            };
+          });
+
+        // With buttons beside Leave, Leave joins them on the left.
+        await open("role=host");
+        let lr = await leaveRadius();
+        check(
+          lr.found &&
+            lr.isLastButton &&
+            lr.tl === "0px" &&
+            lr.bl === "0px" &&
+            lr.tr !== "0px" &&
+            lr.br !== "0px",
+          "desktop: Leave button flattens left corners beside Change Setup",
+          lr
+        );
+
+        await open("role=host&dev=1");
+        lr = await leaveRadius();
+        check(
+          lr.found &&
+            lr.isLastButton &&
+            lr.tl === "0px" &&
+            lr.bl === "0px" &&
+            lr.tr !== "0px" &&
+            lr.br !== "0px",
+          "desktop: Leave button flattens left corners beside Fill and Change Setup",
+          lr
+        );
+
+        // When preceding buttons disappear, Leave keeps rounded corners on all sides.
+        for (const [label, query] of [
+          ["started game", "role=host&started=1"],
+          ["competitive pregame", "role=host&competitive=1"],
+          ["spectator pregame", "role=player&spectator=1"],
+        ]) {
+          await open(query);
+          lr = await leaveRadius();
+          check(
+            lr.found &&
+              !lr.isLastButton &&
+              lr.tl !== "0px" &&
+              lr.tl === lr.tr &&
+              lr.bl === lr.br,
+            `desktop: Leave button keeps rounded left corners in ${label}`,
+            lr
+          );
+        }
+      }
+
       check(errors.length === 0, `${name}: no page errors`, errors);
       await context.close();
     }

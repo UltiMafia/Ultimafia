@@ -9,6 +9,19 @@ function isHostOfGame(game) {
   return Boolean(selfPlayer && selfPlayer.userId === game.hostId);
 }
 
+export function canUsePregameSetupActions(game) {
+  const selfPlayer = game.self ? game.players?.[game.self] : null;
+  return (
+    game.gameType === "Mafia" &&
+    !game.review &&
+    !game.finished &&
+    !game.options?.competitive &&
+    game.history?.currentState === -1 &&
+    !game.isSpectator &&
+    Boolean(selfPlayer && !selfPlayer.left)
+  );
+}
+
 // Pregame lobby control: the host opens the setup browser to change the setup,
 // everyone else opens it to suggest one to the lobby.
 export default function PregameSetupActions({
@@ -20,17 +33,7 @@ export default function PregameSetupActions({
   const theme = useTheme();
   const [dialogOpen, setDialogOpen] = useState(false);
 
-  const selfPlayer = game.self ? game.players?.[game.self] : null;
-  const canUse =
-    game.gameType === "Mafia" &&
-    !game.review &&
-    !game.finished &&
-    !game.options?.competitive &&
-    game.history?.currentState === -1 &&
-    !game.isSpectator &&
-    Boolean(selfPlayer && !selfPlayer.left);
-
-  if (!canUse) return null;
+  if (!canUsePregameSetupActions(game)) return null;
 
   const isHost = isHostOfGame(game);
   const mode = isHost ? "change" : "suggest";
