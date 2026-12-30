@@ -239,6 +239,8 @@ module.exports = class Game {
     // refresh takes it over instead of leaving and joining again.
     this.spectatorReconnectGraceMs = 10000;
     this.devControls = { timerScale: 1, seed: null, forcedRoles: {} };
+    // Per-user recent successful setup suggestion timestamps (rolling window).
+    this.setupSuggestionTimes = new Map();
   }
 
   runDevControl(command, args) {
@@ -5380,6 +5382,21 @@ module.exports = class Game {
       player.sendAlert(`The setup has not been approved for ranked play.`);
       return;
     }
+
+    const userId = player.user?.id || player.userId || player.id;
+    const now = Date.now();
+    const windowStart = now - constants.setupSuggestionRateWindowMs;
+    const recentSuggestions = (
+      this.setupSuggestionTimes.get(userId) || []
+    ).filter((time) => time > windowStart);
+    if (recentSuggestions.length >= constants.setupSuggestionRateLimit) {
+      player.sendAlert(
+        `You can only suggest ${constants.setupSuggestionRateLimit} setups per minute.`
+      );
+      return;
+    }
+    recentSuggestions.push(now);
+    this.setupSuggestionTimes.set(userId, recentSuggestions);
 
     const message = new Message({
       content: `${player.name} suggested the setup: ${setup.name} (${setup.total} players)`,

@@ -420,6 +420,41 @@ describe("Setup change and setup suggestions", function () {
       ).to.equal(true);
     });
 
+    it("limits each player to three setup suggestions per minute", async function () {
+      const setup = await createSetup({ name: "Rate Limited", ranked: true });
+      const { game, alice } = await makeLobby({ total: 4, seated: 3 });
+      const alicePlayer = game.players.array()[1];
+      const suggestionCount = () =>
+        received(alice, "message").filter((message) => message.setupSuggestion)
+          .length;
+
+      for (let i = 0; i < 3; i++) {
+        await game.suggestSetup(setup.id, alicePlayer);
+      }
+      expect(suggestionCount()).to.equal(3);
+
+      await game.suggestSetup(setup.id, alicePlayer);
+      expect(suggestionCount()).to.equal(3);
+      expect(
+        received(alice, "message").some((message) =>
+          /only suggest 3 setups per minute/.test(message.content)
+        )
+      ).to.equal(true);
+
+      // The limit is per player: another player can still suggest.
+      await game.suggestSetup(setup.id, game.players.array()[2]);
+      expect(suggestionCount()).to.equal(4);
+
+      // Once the rolling minute passes, the original player can suggest again.
+      const key = alice.id;
+      game.setupSuggestionTimes.set(
+        key,
+        game.setupSuggestionTimes.get(key).map((time) => time - 60 * 1000 - 1)
+      );
+      await game.suggestSetup(setup.id, alicePlayer);
+      expect(suggestionCount()).to.equal(5);
+    });
+
     it("does not broadcast suggestions in competitive or started games", async function () {
       const setup = await createSetup({ name: "Any Setup" });
       const { game, alice } = await makeLobby();
