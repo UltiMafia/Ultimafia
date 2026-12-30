@@ -101,11 +101,7 @@ module.exports = class EvilVotingInfo extends Information {
     if (this.mainInfo == "No majority vote") {
       return true;
     }
-    if (this.isTrue()) {
-      return false;
-    } else {
-      return true;
-    }
+    return !this.isTrue();
   }
   isFavorable() {
     if (this.mainInfo == "No majority vote") {

@@ -62,13 +62,6 @@ module.exports = class CompareAlignmentInfo extends Information {
     }
     return false;
   }
-  isFalse() {
-    if (this.isTrue()) {
-      return false;
-    } else {
-      return true;
-    }
-  }
   isFavorable() {
     if (this.mainInfo == "match in alignment") {
       return true;

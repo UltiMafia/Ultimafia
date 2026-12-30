@@ -61,13 +61,6 @@ module.exports = class RoleInfo extends Information {
       return false;
     }
   }
-  isFalse() {
-    if (this.trueRole != this.mainInfo) {
-      return true;
-    } else {
-      return false;
-    }
-  }
   isFavorable() {
     if (
       this.game.getRoleAlignment(this.targetRole) ==

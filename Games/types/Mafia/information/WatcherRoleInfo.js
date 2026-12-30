@@ -115,13 +115,6 @@ module.exports = class WatcherRoleInfo extends Information {
     }
     return true;
   }
-  isFalse() {
-    if (this.isTrue()) {
-      return false;
-    } else {
-      return true;
-    }
-  }
   isFavorable() {
     if (!this.watcherInfo.isFavorable()) {
       return false;

@@ -51,13 +51,6 @@ module.exports = class TrackerInfo extends Information {
     }
     return true;
   }
-  isFalse() {
-    if (this.isTrue()) {
-      return false;
-    } else {
-      return true;
-    }
-  }
   isFavorable() {
     if (this.mainInfo.length > 0) {
       return false;

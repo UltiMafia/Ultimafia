@@ -67,13 +67,6 @@ module.exports = class TwoNotRolesInfo extends Information {
       return false;
     }
   }
-  isFalse() {
-    if (this.isTrue()) {
-      return false;
-    } else {
-      return true;
-    }
-  }
   isFavorable() {
     for (let role of this.mainInfo) {
       if (this.game.getRoleAlignment(role.split(" (")[0]) == "Village") {

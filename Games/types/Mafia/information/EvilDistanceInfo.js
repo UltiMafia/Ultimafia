@@ -113,13 +113,6 @@ module.exports = class EvilDistanceInfo extends Information {
       }
     }
   }
-  isFalse() {
-    if (this.isTrue()) {
-      return false;
-    } else {
-      return true;
-    }
-  }
   isFavorable() {
     if (this.mainInfo == 0) {
       return true;

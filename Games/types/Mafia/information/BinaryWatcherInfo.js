@@ -62,13 +62,6 @@ module.exports = class BinaryTrackerInfo extends Information {
       return false;
     }
   }
-  isFalse() {
-    if (this.isTrue()) {
-      return false;
-    } else {
-      return true;
-    }
-  }
   isFavorable() {
     if (this.mainInfo == "not visited by anybody") {
       return true;

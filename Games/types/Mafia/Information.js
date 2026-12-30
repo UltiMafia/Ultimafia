@@ -85,7 +85,7 @@ module.exports = class MafiaInformation {
     return true;
   }
   isFalse() {
-    return false;
+    return !this.isTrue();
   }
   isFavorable() {
     return false;

@@ -64,13 +64,6 @@ module.exports = class IsOneOfTargetsDemonInfo extends Information {
     }
     return false;
   }
-  isFalse() {
-    if (this.isTrue()) {
-      return false;
-    } else {
-      return true;
-    }
-  }
   isFavorable() {
     if (this.mainInfo == "No") {
       return true;

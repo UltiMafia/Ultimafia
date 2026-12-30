@@ -126,13 +126,6 @@ module.exports = class ExcessRolesInfo extends Information {
     }
     return true;
   }
-  isFalse() {
-    if (!this.isTrue()) {
-      return true;
-    } else {
-      return false;
-    }
-  }
   isFavorable() {
     return true;
   }
