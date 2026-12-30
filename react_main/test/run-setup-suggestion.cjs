@@ -322,6 +322,84 @@ async function main() {
         `${name}: dialog closes after suggesting`
       );
 
+      // Player-count search on a ranked 3-player lobby validates lobby minimum,
+      // defaults to server popularity sort, supports explicit sort override, and clears cleanly.
+      await open("role=player&panel=info");
+      await page.getByRole("button", { name: "Suggest Setup" }).first().click();
+      await page.waitForSelector('[data-testid="setup-browser-player-count"]');
+      await page.waitForTimeout(300);
+      const countInput = page.getByTestId("setup-browser-player-count");
+      const beforeInvalid = await page.evaluate(() => window.__searchQueries.length);
+      await countInput.fill("2");
+      await page.waitForTimeout(350);
+      const invalidHelper = await page.evaluate(() =>
+        document.body.innerText.includes("At least 3 players")
+      );
+      const afterInvalid = await page.evaluate(() => window.__searchQueries);
+      check(
+        invalidHelper && afterInvalid.length === beforeInvalid,
+        `${name}: player count below seated players is rejected without searching`,
+        { invalidHelper, beforeInvalid, afterLength: afterInvalid.length }
+      );
+      await countInput.fill("10");
+      await page.waitForTimeout(400);
+      const afterExact = await page.evaluate(() => window.__searchQueries);
+      const exactQuery = afterExact[afterExact.length - 1] || "";
+      const defaultSortText = await page
+        .getByRole("combobox", { name: /Sort by/ })
+        .innerText();
+      check(
+        afterExact.length > beforeInvalid &&
+          /[?&]option=ranked/.test(exactQuery) &&
+          /[?&]playerCount=10/.test(exactQuery) &&
+          /[?&]minSlots=10/.test(exactQuery) &&
+          /[?&]maxSlots=10/.test(exactQuery) &&
+          !/[?&]sortBy=/.test(exactQuery) &&
+          defaultSortText.includes("Most played"),
+        `${name}: exact player count search uses ranked filter and default popularity sort`,
+        { exactQuery, defaultSortText }
+      );
+      await page.getByRole("combobox", { name: /Sort by/ }).click();
+      await page.locator('[role="option"]').filter({ hasText: "Newest" }).click();
+      await page.waitForTimeout(350);
+      const afterSort = await page.evaluate(() => window.__searchQueries);
+      const sortQuery = afterSort[afterSort.length - 1] || "";
+      check(
+        /[?&]playerCount=10/.test(sortQuery) && /[?&]sortBy=newest/.test(sortQuery),
+        `${name}: explicit sort selection overrides default popularity sort`,
+        sortQuery
+      );
+      await page.getByTestId("setup-browser-player-count-clear").click();
+      await page.waitForTimeout(350);
+      const afterClear = await page.evaluate(() => window.__searchQueries);
+      const clearQuery = afterClear[afterClear.length - 1] || "";
+      check(
+        /[?&]minSlots=3/.test(clearQuery) &&
+          !/[?&]playerCount=/.test(clearQuery) &&
+          !/[?&]maxSlots=/.test(clearQuery),
+        `${name}: clearing player count restores lobby minimum search`,
+        clearQuery
+      );
+
+      // Bounce lobbies enforce the team count minimum on player-count searches.
+      await open("role=host&ranked=0&panel=info&gameType=Bounce&bounceTeams=4");
+      await page.getByRole("button", { name: "Change Setup" }).first().click();
+      await page.waitForSelector('[data-testid="setup-browser-player-count"]');
+      await page.waitForTimeout(300);
+      const bounceCountInput = page.getByTestId("setup-browser-player-count");
+      const bounceBefore = await page.evaluate(() => window.__searchQueries.length);
+      await bounceCountInput.fill("3");
+      await page.waitForTimeout(350);
+      const bounceAfter = await page.evaluate(() => window.__searchQueries.length);
+      const bounceHelper = await page.evaluate(() =>
+        document.body.innerText.includes("At least 4 players")
+      );
+      check(
+        bounceHelper && bounceAfter === bounceBefore,
+        `${name}: Bounce lobby enforces team count minimum`,
+        { bounceHelper, bounceBefore, bounceAfter }
+      );
+
       // Unranked lobbies browse popular setups instead.
       await open("role=player&ranked=0&panel=info");
       await page.getByRole("button", { name: "Suggest Setup" }).first().click();
@@ -419,6 +497,10 @@ async function main() {
       await page.waitForSelector(".MuiDialog-paper");
       await page.waitForTimeout(350);
       const chessSearches = await page.evaluate(() => window.__searchQueries);
+      const chessCountState = await page.evaluate(() => {
+        const input = document.querySelector('[data-testid="setup-browser-player-count"]');
+        return input ? { disabled: input.disabled, value: input.value } : null;
+      });
       check(
         chessSearches.length > 0 &&
           chessSearches.every(
@@ -426,9 +508,12 @@ async function main() {
               /gameType=Chess/.test(q) &&
               /minSlots=2/.test(q) &&
               /maxSlots=2/.test(q)
-          ),
+          ) &&
+          chessCountState &&
+          chessCountState.disabled &&
+          chessCountState.value === "2",
         `${name}: fixed-size setup browser requests exact player count`,
-        chessSearches
+        { chessSearches, chessCountState }
       );
 
       // The host gets Change Setup in the top bar and the link on the message.

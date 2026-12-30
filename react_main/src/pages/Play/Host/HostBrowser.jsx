@@ -19,6 +19,8 @@ import {
   Button,
   Divider,
   FormControl,
+  IconButton,
+  InputAdornment,
   InputLabel,
   ListItemButton,
   ListItemIcon,
@@ -35,6 +37,21 @@ import {
 import GameIcon from "components/GameIcon";
 import { ActiveGameTypes, DisabledGameTypes } from "Constants";
 
+function validatePlayerCount(raw, minAllowed, maxAllowed) {
+  const trimmed = raw.trim();
+  if (trimmed === "") {
+    return { value: null, error: null };
+  }
+  if (!/^\d+$/.test(trimmed)) {
+    return { value: null, error: "Enter a whole number" };
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed < minAllowed || parsed > maxAllowed) {
+    return { value: null, error: `Enter ${minAllowed}–${maxAllowed}` };
+  }
+  return { value: parsed, error: null };
+}
+
 export default function HostBrowser(props) {
   const defaultGameType = "Mafia";
   const defaultNavLabel = "Popular";
@@ -46,6 +63,7 @@ export default function HostBrowser(props) {
   const [pageCount, setPageCount] = useState(1);
   const [setups, setSetups] = useState([]);
   const isMountedRef = useRef(true);
+  const requestIdRef = useRef(0);
 
   const isPhoneDevice = useIsPhoneDevice();
   const errorAlert = useErrorAlert();
@@ -54,6 +72,18 @@ export default function HostBrowser(props) {
 
   const minSlots = 1;
   const maxSlots = 50;
+
+  const defaultFilters = {
+    page: 1,
+    option: defaultNavLabel,
+    query: "",
+    minSlots: minSlots,
+    maxSlots: maxSlots,
+    playerCount: "",
+    sortBy: "",
+    creatorId: "",
+    creatorName: "",
+  };
 
   const params = new URLSearchParams(location.search);
   const preSelectedDeck = params.get("deck");
@@ -81,17 +111,18 @@ export default function HostBrowser(props) {
         }
         case "ChangeGame": {
           return {
+            ...defaultFilters,
             gameType: action.value,
-            page: 1,
-            option: defaultNavLabel,
-            query: "",
           };
         }
         case "ChangeMinSlots": {
-          return { ...state, minSlots: action.value };
+          return { ...state, page: 1, minSlots: action.value };
         }
         case "ChangeMaxSlots": {
-          return { ...state, maxSlots: action.value };
+          return { ...state, page: 1, maxSlots: action.value };
+        }
+        case "ChangePlayerCount": {
+          return { ...state, page: 1, playerCount: action.value };
         }
         case "ChangeSortBy": {
           return { ...state, page: 1, sortBy: action.value };
@@ -104,19 +135,21 @@ export default function HostBrowser(props) {
             creatorName: action.value?.name ?? "",
           };
         }
+        default:
+          return state;
       }
     },
-    {
-      page: 1,
-      option: defaultNavLabel,
-      query: "",
-      minSlots: minSlots,
-      maxSlots: maxSlots,
-      sortBy: "",
-      creatorId: "",
-      creatorName: "",
-    }
+    defaultFilters
   );
+
+  const { value: parsedPlayerCount, error: playerCountError } =
+    validatePlayerCount(filters.playerCount, minSlots, maxSlots);
+  const isPlayerCountInvalid = Boolean(playerCountError);
+  const hasExactPlayerCount = filters.playerCount.trim() !== "";
+  const hasRangeFilter =
+    !hasExactPlayerCount &&
+    (filters.minSlots > minSlots || filters.maxSlots < maxSlots);
+  const hasPlayerCountFilter = parsedPlayerCount !== null || hasRangeFilter;
 
   const requestedGameType =
     params.get("game") || localStorage.getItem("gameType") || defaultGameType;
@@ -138,13 +171,16 @@ export default function HostBrowser(props) {
   };
 
   useEffect(() => {
+    if (isPlayerCountInvalid) {
+      return;
+    }
     const timeout = window.setTimeout(() => {
       getSetupList(filters);
     }, 100);
     return () => {
       window.clearTimeout(timeout);
     };
-  }, [filters, gameType]);
+  }, [filters, gameType, isPlayerCountInvalid]);
 
   // Cleanup on unmount
   useEffect(() => {
@@ -153,16 +189,54 @@ export default function HostBrowser(props) {
     };
   }, []);
 
-  function getSetupList(filters) {
+  function getSetupList(currentFilters) {
+    const { value: exactCount, error: countError } = validatePlayerCount(
+      currentFilters.playerCount,
+      minSlots,
+      maxSlots
+    );
+    if (countError) {
+      return;
+    }
+
+    const requestId = ++requestIdRef.current;
+    const searchParams = new URLSearchParams({
+      gameType: gameType,
+      page: String(currentFilters.page),
+      option: currentFilters.option,
+      query: currentFilters.query,
+      creatorId: currentFilters.creatorId,
+      creatorName: currentFilters.creatorName,
+    });
+
+    const isFilteredByCount =
+      exactCount !== null ||
+      currentFilters.minSlots > minSlots ||
+      currentFilters.maxSlots < maxSlots;
+
+    if (exactCount !== null) {
+      searchParams.set("playerCount", String(exactCount));
+      searchParams.set("minSlots", String(exactCount));
+      searchParams.set("maxSlots", String(exactCount));
+    } else {
+      if (currentFilters.minSlots > minSlots) {
+        searchParams.set("minSlots", String(currentFilters.minSlots));
+      }
+      if (currentFilters.maxSlots < maxSlots) {
+        searchParams.set("maxSlots", String(currentFilters.maxSlots));
+      }
+    }
+
+    if (currentFilters.sortBy) {
+      searchParams.set("sortBy", currentFilters.sortBy);
+    } else if (isFilteredByCount) {
+      searchParams.set("sortBy", "played");
+    }
+
     axios
-      .get(
-        `/api/setup/search?${new URLSearchParams({
-          gameType: gameType,
-          ...filters,
-        }).toString()}`
-      )
+      .get(`/api/setup/search?${searchParams.toString()}`)
       .then((res) => {
-        if (isMountedRef.current) {
+        if (isMountedRef.current && requestId === requestIdRef.current) {
           setSetups(res.data.setups);
           setPageCount(res.data.pages);
         }
@@ -196,8 +270,15 @@ export default function HostBrowser(props) {
   }
 
   function onMinSlotsChange(e) {
+    const raw = e.target.value;
+    if (raw === "") {
+      dispatchFilters({ type: "ChangeMinSlots", value: minSlots });
+      return;
+    }
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return;
     let value = clamp(
-      e.target.value,
+      Math.trunc(parsed),
       minSlots,
       Math.min(filters.maxSlots, maxSlots)
     );
@@ -205,8 +286,15 @@ export default function HostBrowser(props) {
   }
 
   function onMaxSlotsChange(e) {
+    const raw = e.target.value;
+    if (raw === "") {
+      dispatchFilters({ type: "ChangeMaxSlots", value: maxSlots });
+      return;
+    }
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return;
     let value = clamp(
-      e.target.value,
+      Math.trunc(parsed),
       Math.max(filters.minSlots, minSlots),
       maxSlots
     );
@@ -214,7 +302,10 @@ export default function HostBrowser(props) {
   }
 
   const sortByOptions = [
-    { value: "", label: "Default" },
+    {
+      value: "",
+      label: hasPlayerCountFilter ? "Default (Most played)" : "Default",
+    },
     { value: "newest", label: "Newest" },
     { value: "oldest", label: "Oldest" },
     { value: "updated", label: "Most recently updated" },
@@ -326,9 +417,10 @@ export default function HostBrowser(props) {
               display: "grid",
               gridTemplateColumns: {
                 xs: "repeat(2, minmax(0, 1fr))",
-                md: "repeat(3, minmax(0, 1fr))",
+                md: "repeat(4, minmax(0, 1fr))",
               },
               gap: 1,
+              alignItems: "start",
             }}
           >
             {isPhoneDevice && (
@@ -369,6 +461,7 @@ export default function HostBrowser(props) {
               size="small"
               value={filters.minSlots}
               onChange={onMinSlotsChange}
+              disabled={hasExactPlayerCount}
               slotProps={{
                 htmlInput: {
                   min: minSlots,
@@ -383,12 +476,66 @@ export default function HostBrowser(props) {
               size="small"
               value={filters.maxSlots}
               onChange={onMaxSlotsChange}
+              disabled={hasExactPlayerCount}
               slotProps={{
                 htmlInput: {
                   min: Math.max(filters.minSlots, minSlots),
                   max: maxSlots,
                   step: 1,
                 },
+              }}
+            />
+            <TextField
+              label="Players"
+              type="number"
+              size="small"
+              placeholder="Exact count"
+              value={filters.playerCount}
+              onChange={(e) =>
+                dispatchFilters({
+                  type: "ChangePlayerCount",
+                  value: e.target.value,
+                })
+              }
+              error={isPlayerCountInvalid}
+              helperText={playerCountError || undefined}
+              sx={{
+                gridColumn: { xs: "1 / -1", md: "auto" },
+              }}
+              slotProps={{
+                htmlInput: {
+                  min: minSlots,
+                  max: maxSlots,
+                  step: 1,
+                  "data-testid": "host-player-count",
+                },
+                input:
+                  filters.playerCount !== ""
+                    ? {
+                        endAdornment: (
+                          <InputAdornment position="end">
+                            <IconButton
+                              size="small"
+                              aria-label="Clear player count"
+                              data-testid="host-player-count-clear"
+                              onClick={() =>
+                                dispatchFilters({
+                                  type: "ChangePlayerCount",
+                                  value: "",
+                                })
+                              }
+                              edge="end"
+                            >
+                              <i
+                                className="fas fa-times"
+                                style={{ fontSize: "12px" }}
+                                aria-hidden="true"
+                              />
+                            </IconButton>
+                          </InputAdornment>
+                        ),
+                      }
+                    : undefined,
               }}
             />
             <Box
@@ -415,11 +562,15 @@ export default function HostBrowser(props) {
                 size="small"
                 sx={{ width: { xs: "100%", md: 220 }, flexShrink: 0 }}
               >
-                <InputLabel id="host-sort-by-label">Sort by</InputLabel>
+                <InputLabel id="host-sort-by-label" shrink>
+                  Sort by
+                </InputLabel>
                 <Select
                   labelId="host-sort-by-label"
                   value={filters.sortBy ?? ""}
                   label="Sort by"
+                  displayEmpty
+                  notched
                   onChange={(e) =>
                     dispatchFilters({ type: "ChangeSortBy", value: e.target.value })
                   }

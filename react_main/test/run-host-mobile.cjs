@@ -23,8 +23,28 @@ const setups = {
       count: null,
       closed: false,
       total: 7,
+      played: 50,
+      createdOrder: 3,
       favorite: false,
-      ranked: false,
+      ranked: true,
+      competitive: false,
+      gameSettings: {},
+      creator: { id: "test-user", name: "TestUser", avatar: false },
+    },
+    {
+      id: "setup-popular-7",
+      name: "Seven Popular",
+      gameType: "Mafia",
+      roles: JSON.stringify([
+        { Cop: 1, Doctor: 1, Villager: 3, Godfather: 1, Mafioso: 1 },
+      ]),
+      count: null,
+      closed: false,
+      total: 7,
+      played: 400,
+      createdOrder: 1,
+      favorite: false,
+      ranked: true,
       competitive: false,
       gameSettings: {},
       creator: { id: "test-user", name: "TestUser", avatar: false },
@@ -48,8 +68,10 @@ const setups = {
       count: null,
       closed: false,
       total: 13,
+      played: 150,
+      createdOrder: 2,
       favorite: true,
-      ranked: false,
+      ranked: true,
       competitive: false,
       gameSettings: {},
       creator: { id: "test-user", name: "TestUser", avatar: false },
@@ -64,6 +86,8 @@ const setups = {
       count: null,
       closed: false,
       total: 4,
+      played: 10,
+      createdOrder: 1,
       favorite: false,
       ranked: false,
       competitive: false,
@@ -98,14 +122,31 @@ async function main() {
     const pathname = decodeURIComponent(requestUrl.pathname);
     if (pathname === "/api/setup/search") {
       requests.push(requestUrl.pathname + requestUrl.search);
-      const gameType = requestUrl.searchParams.get("gameType") || "Mafia";
+      const sp = requestUrl.searchParams;
+      const gameType = sp.get("gameType") || "Mafia";
+      let list = (setups[gameType] || []).slice();
+      const option = (sp.get("option") || "").toLowerCase();
+      const sortBy = (sp.get("sortBy") || "").toLowerCase();
+      const playerCount = sp.get("playerCount") ? Number(sp.get("playerCount")) : null;
+      const minSlots = sp.get("minSlots") ? Number(sp.get("minSlots")) : null;
+      const maxSlots = sp.get("maxSlots") ? Number(sp.get("maxSlots")) : null;
+      if (option === "ranked") list = list.filter((s) => s.ranked);
+      if (playerCount !== null) list = list.filter((s) => s.total === playerCount);
+      if (minSlots !== null) list = list.filter((s) => s.total >= minSlots);
+      if (maxSlots !== null) list = list.filter((s) => s.total <= maxSlots);
+      const hasExact = playerCount !== null || (minSlots !== null && maxSlots !== null && minSlots === maxSlots);
+      if (sortBy === "newest") {
+        list.sort((a, b) => b.createdOrder - a.createdOrder);
+      } else if (sortBy === "played" || (!sortBy && (option === "popular" || hasExact))) {
+        list.sort((a, b) => b.played - a.played || b.createdOrder - a.createdOrder);
+      } else {
+        list.sort((a, b) => b.createdOrder - a.createdOrder);
+      }
       res.writeHead(200, {
         "Content-Type": "application/json",
         "Cache-Control": "no-store",
       });
-      return res.end(
-        JSON.stringify({ setups: setups[gameType] || [], pages: 1 })
-      );
+      return res.end(JSON.stringify({ setups: list, pages: 1 }));
     }
     if (pathname === "/api/user/searchName") {
       res.writeHead(200, {
@@ -196,6 +237,9 @@ async function main() {
           const maxLabel = [...document.querySelectorAll("label")].find(
             (el) => el.textContent === "Max slots"
           );
+          const playersLabel = [...document.querySelectorAll("label")].find(
+            (el) => el.textContent === "Players"
+          );
           const tablist = document.querySelector(".MuiTabs-scroller");
           const tablistRect = rect(tablist);
           const tabTexts = [...document.querySelectorAll('[role="tab"]')].map(
@@ -225,6 +269,7 @@ async function main() {
             gameControl: rect(gameControl),
             minControl: rect(formControlFor(minLabel)),
             maxControl: rect(formControlFor(maxLabel)),
+            playersControl: rect(formControlFor(playersLabel)),
             sortControl: rect(sortControl),
             creatorControl: rect(creatorControl),
             minMaxSameRow: (() => {
@@ -261,6 +306,11 @@ async function main() {
             Math.abs(layout.minControl.w - layout.maxControl.w) < 1,
           `${label}: slot filters sit side by side`,
           { min: layout.minControl, max: layout.maxControl }
+        );
+        check(
+          layout.playersControl && layout.playersControl.h > 0,
+          `${label}: exact player count filter is visible`,
+          layout.playersControl
         );
         check(
           ["Yours", "Popular", "Favorites"].every(
@@ -401,6 +451,77 @@ async function main() {
             layout.tabTexts.every((tab) => tab.visible),
             `${label}: desktop shows every tab label`,
             layout.tabTexts.filter((tab) => !tab.visible)
+          );
+
+          // Verify player-count search defaults to most played even on Ranked,
+          // rejects invalid counts, preserves explicit sort overrides, and supports ranges.
+          await page.getByRole("tab", { name: "Ranked" }).click();
+          await page.waitForTimeout(250);
+          const beforeCountReq = requests.length;
+          const playersInput = page.getByTestId("host-player-count");
+          await playersInput.fill("0");
+          await page.waitForTimeout(250);
+          const invalidVisible = await page.getByText("Enter 1–50").isVisible();
+          check(
+            invalidVisible && requests.length === beforeCountReq,
+            `${label}: invalid exact player count is rejected without requesting`,
+            { invalidVisible, beforeCountReq, afterLen: requests.length }
+          );
+          await playersInput.fill("7");
+          await page.waitForTimeout(300);
+          const exactReq = requests[requests.length - 1] || "";
+          const exactOrder = await page.evaluate(() =>
+            [...document.querySelectorAll(".setup-row")].map((row) =>
+              row.textContent.includes("Seven Popular") ? "Seven Popular" : "Guns n Hookers"
+            )
+          );
+          const defaultSortText = await page
+            .getByRole("combobox", { name: /Sort by/ })
+            .innerText();
+          check(
+            exactReq.includes("option=Ranked") &&
+              exactReq.includes("playerCount=7") &&
+              exactReq.includes("minSlots=7") &&
+              exactReq.includes("maxSlots=7") &&
+              exactReq.includes("sortBy=played") &&
+              exactOrder.length === 2 &&
+              exactOrder[0] === "Seven Popular" &&
+              defaultSortText.includes("Most played"),
+            `${label}: ranked exact player count defaults to most played`,
+            { exactReq, exactOrder, defaultSortText }
+          );
+          await page.getByRole("combobox", { name: /Sort by/ }).click();
+          await page.locator('[role="option"]').filter({ hasText: "Newest" }).click();
+          await page.waitForTimeout(300);
+          const newestReq = requests[requests.length - 1] || "";
+          const newestOrder = await page.evaluate(() =>
+            [...document.querySelectorAll(".setup-row")].map((row) =>
+              row.textContent.includes("Seven Popular") ? "Seven Popular" : "Guns n Hookers"
+            )
+          );
+          check(
+            newestReq.includes("sortBy=newest") &&
+              newestOrder.length === 2 &&
+              newestOrder[0] === "Guns n Hookers",
+            `${label}: explicit sort overrides default popularity ordering`,
+            { newestReq, newestOrder }
+          );
+          // Reset sort to Default, clear exact count, and narrow Min slots.
+          await page.getByRole("combobox", { name: /Sort by/ }).click();
+          await page.locator('[role="option"]').filter({ hasText: /^Default/ }).click();
+          await page.getByTestId("host-player-count-clear").click();
+          await page.waitForTimeout(300);
+          const minInput = page.getByLabel("Min slots");
+          await minInput.fill("8");
+          await page.waitForTimeout(300);
+          const rangeReq = requests[requests.length - 1] || "";
+          check(
+            rangeReq.includes("minSlots=8") &&
+              !rangeReq.includes("maxSlots=") &&
+              !rangeReq.includes("playerCount=") &&
+              rangeReq.includes("sortBy=played"),
+            `${label}: narrowing Min slots defaults to played desc and omits default Max slots`,
+            rangeReq
           );
         }
 
