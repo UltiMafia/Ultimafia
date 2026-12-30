@@ -19,6 +19,13 @@ import { UserContext, SiteInfoContext } from "../Contexts";
 import { useErrorAlert } from "./Alerts";
 import AppealDialog from "./AppealDialog";
 import CasePanel from "./CasePanel";
+import {
+  getReportStatus,
+  getWarningActiveUntil,
+  isDismissedReport,
+  isWarningReport,
+  partitionRapSheetReports,
+} from "../utils/rapSheet";
 
 // Verdict icons mapping
 export const VERDICT_ICONS = {
@@ -81,25 +88,6 @@ function extractOffenseNumber(violationName) {
   return match ? parseInt(match[1]) : null;
 }
 
-function isWarningReport(report) {
-  return report.finalRuling?.warning === true;
-}
-
-function isDismissedReport(report) {
-  return (
-    (!report.finalRuling || !report.finalRuling.violationName) &&
-    !isWarningReport(report)
-  );
-}
-
-function isActiveViolation(report) {
-  if (isWarningReport(report) || isDismissedReport(report)) {
-    return false;
-  }
-  const status = report.violationTicket?.status;
-  return status === "active" || status === "permanent";
-}
-
 function VerdictIcon({ report, onClick }) {
   const isWarning = isWarningReport(report);
   const isDismissed = isDismissedReport(report);
@@ -150,6 +138,7 @@ function VerdictDialog({
   showRestrictedInfo,
   isSelfViewing,
   violationStatus,
+  activeUntil,
   statusLabel,
   statusColor,
   onAppealClick,
@@ -352,23 +341,22 @@ function VerdictDialog({
           )}
 
           {!isDismissed &&
-            report.violationTicket && (
+            ((isWarning && violationStatus) ||
+              (!isWarning && report.violationTicket)) && (
               <Box>
                 <Typography variant="caption" color="textSecondary">
-                  Violation Status
+                  {isWarning ? "Warning Status" : "Violation Status"}
                 </Typography>
                 <Typography variant="body2">
                   {violationStatus === "active" && "Active"}
                   {violationStatus === "expired" && "Expired"}
                   {violationStatus === "permanent" && "Permanent"}
                 </Typography>
-                {report.violationTicket.activeUntil &&
-                  report.violationTicket.activeUntil > 0 && (
-                    <Typography variant="caption" color="textSecondary">
-                      Active until:{" "}
-                      {new Date(report.violationTicket.activeUntil).toLocaleString()}
-                    </Typography>
-                  )}
+                {activeUntil > 0 && (
+                  <Typography variant="caption" color="textSecondary">
+                    Active until: {new Date(activeUntil).toLocaleString()}
+                  </Typography>
+                )}
               </Box>
             )}
 
@@ -444,8 +432,11 @@ export default function RapSheet({ userId }) {
   const panelStyle = { marginBottom: "16px" };
   const headingStyle = { marginBottom: "8px" };
 
-  const activeReports = reports.filter(isActiveViolation);
-  const inactiveReports = reports.filter((report) => !isActiveViolation(report));
+  const now = Date.now();
+  const { activeReports, inactiveReports } = partitionRapSheetReports(
+    reports,
+    now
+  );
   const tabReports = selectedTab === 0 ? activeReports : inactiveReports;
 
   const handleVerdictClick = (report) => {
@@ -503,17 +494,11 @@ export default function RapSheet({ userId }) {
           report={selectedVerdictReport}
           showRestrictedInfo={showRestrictedInfo}
           isSelfViewing={isSelfViewing}
-          violationStatus={
-            !selectedVerdictReport.finalRuling ||
-            !selectedVerdictReport.finalRuling.violationName
-              ? null
-              : selectedVerdictReport.violationTicket?.status === "active"
-              ? "active"
-              : selectedVerdictReport.violationTicket?.status === "expired"
-              ? "expired"
-              : selectedVerdictReport.violationTicket?.status === "permanent"
-              ? "permanent"
-              : null
+          violationStatus={getReportStatus(selectedVerdictReport, now)}
+          activeUntil={
+            isWarningReport(selectedVerdictReport)
+              ? getWarningActiveUntil(selectedVerdictReport)
+              : selectedVerdictReport.violationTicket?.activeUntil ?? null
           }
           statusLabel=""
           statusColor="default"
