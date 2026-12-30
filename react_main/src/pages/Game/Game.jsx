@@ -379,7 +379,9 @@ export default function Game(props) {
     };
   }
   const [loaded, setLoaded] = useState(false);
-  const [review, setReview] = useState(false);
+  const [review, setReview] = useState(() => Boolean(props.initialReview));
+  const reviewRef = useRef(review);
+  reviewRef.current = review;
   const [reviewProblem, setReviewProblem] = useState(null);
   const [reviewAttempt, setReviewAttempt] = useState(0);
   const [gameProblem, setGameProblem] = useState(null);
@@ -575,7 +577,11 @@ export default function Game(props) {
     signInFromGameRef.current = true;
     setSignInOpen(true);
   }, [active, needsSignIn, user.loaded, user.loggedIn, user.guest]);
-  useGameMembership(socket, gameId, sessionIdentityValid);
+  const onEnterReview = props.onEnterReview;
+  useEffect(() => {
+    if (review && onEnterReview) onEnterReview(gameId);
+  }, [review, onEnterReview, gameId]);
+  useGameMembership(socket, gameId, sessionIdentityValid && !review);
   // Socket handlers are created once and would otherwise capture the value of
   // `active` from when they were registered.
   const activeRef = useRef(active);
@@ -1047,7 +1053,7 @@ export default function Game(props) {
         }
       }
 
-      if (persistAfterAction) {
+      if (persistAfterAction && !reviewRef.current) {
         // Save data in localStorage for remembering it in future refreshes
         window.localStorage.setItem(
           "persistentGameData",
@@ -1068,6 +1074,9 @@ export default function Game(props) {
 
   // If a user refreshes, retain their persistent game data
   useEffect(() => {
+    // Reviews can be open alongside a retained live game; do not touch its
+    // saved predictions or pinned messages.
+    if (reviewRef.current) return;
     let _persistentGameData = window.localStorage.getItem("persistentGameData");
 
     if (_persistentGameData) {
@@ -8146,6 +8155,7 @@ export function Notes() {
   const gameId = game.gameId;
 
   useEffect(() => {
+    if (game.review) return;
     var notesData = window.localStorage.getItem("notesData");
 
     if (notesData) {
@@ -8159,6 +8169,7 @@ export function Notes() {
 
   function onNotesUpdate(_notes) {
     setNotes(_notes);
+    if (game.review) return;
     window.localStorage.setItem(
       "notesData",
       JSON.stringify({ game: gameId, notes: _notes })

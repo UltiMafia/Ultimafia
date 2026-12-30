@@ -253,7 +253,20 @@ function Main(props) {
     else root.setAttribute("data-bottom-inset", "page");
     return () => root.removeAttribute("data-bottom-inset");
   }, []);
-  const { inGame, hostedGameId, hostedGameSearch, leaveGameSession } = useHostedGameSession();
+  const {
+    inGame,
+    inReview,
+    resolvingGame,
+    hostedGameId,
+    hostedGameSearch,
+    leaveGameSession,
+    reviewGameId,
+    reviewGameSearch,
+    leaveReviewSession,
+    markHostedGameAsReview,
+  } = useHostedGameSession();
+  const routeGameId = gameIdAt(location.pathname);
+  const hostedGameActive = Boolean(inGame && !inReview && !resolvingGame && hostedGameId && hostedGameId === routeGameId);
   useSiteTitleRestore(inGame, location);
   const spectatorEntry = useSpectatorEntry(hostedGameId);
   // A lobby Join/Spectate click carries the requested role in navigation
@@ -380,17 +393,41 @@ function Main(props) {
     hostedGameId && !errorContent ? (
       <div
         className="game-session"
-        style={{ display: inGame ? undefined : "none" }}
+        style={{ display: hostedGameActive ? undefined : "none" }}
       >
         <Game
           key={hostedGameId}
           gameId={hostedGameId}
           joinSearch={hostedGameSearch}
           takeSpectatorEntry={spectatorEntry.take}
-          active={inGame}
-          membershipRequest={membershipRequest}
+          active={hostedGameActive}
+          membershipRequest={hostedGameActive ? membershipRequest : null}
           onLeave={leaveGameSession}
+          onEnterReview={markHostedGameAsReview}
         />
+      </div>
+    ) : null;
+
+  // Opening a finished game's review while seated in a live game mounts the
+  // review in its own slot so the live game stays connected and hidden.
+  const reviewSession =
+    reviewGameId && !errorContent ? (
+      <div className="game-session">
+        <Game
+          key={`review:${reviewGameId}`}
+          gameId={reviewGameId}
+          joinSearch={reviewGameSearch}
+          active={inReview}
+          initialReview
+          onLeave={leaveReviewSession}
+        />
+      </div>
+    ) : null;
+
+  const resolvingGameOverlay =
+    resolvingGame && !errorContent ? (
+      <div className="game-session">
+        <Loading />
       </div>
     ) : null;
 
@@ -419,9 +456,18 @@ function Main(props) {
                 unmounted on game pages (their state is kept). */}
             {!inGame && !errorContent && <FloatingDmWindow />}
             </DmWindowProvider>
-            <ViewActivityContext.Provider value={inGame}>
+            <ViewActivityContext.Provider value={hostedGameActive}>
               {gameSession}
             </ViewActivityContext.Provider>
+            {reviewSession && (
+              <ViewActivityContext.Provider value={inReview}>
+                {reviewSession}
+              </ViewActivityContext.Provider>
+            )}
+            {resolvingGameOverlay}
+            {inReview && !errorContent && hostedGameId && hostedGameId !== reviewGameId && (
+              <InGameWarning overGame />
+            )}
             <AlertList />
             <ConnectionBanner />
             <RemoteBackendBanner />
@@ -582,7 +628,7 @@ export function Header({ setShowAnnouncementTemporarily }) {
   );
 }
 
-export function InGameWarning() {
+export function InGameWarning({ overGame = false }) {
   const { width } = useContext(SiteSidebarContext);
   const user = useContext(UserContext);
   const errorAlert = useErrorAlert();
@@ -643,13 +689,14 @@ export function InGameWarning() {
     <>
       {isPhoneDevice ? (
         // In the page flow, so it takes its own space at the end of the
-        // scrolling column and never covers the last row.
+        // scrolling column and never covers the last row. Over a review, fix
+        // it to the bottom edge so the seated player can return in one tap.
         user.inGame !== null && (
           <Box
             sx={{
-              position: "sticky",
+              position: overGame ? "fixed" : "sticky",
               bottom: 0,
-              mt: "auto !important",
+              ...(overGame ? { left: 0, right: 0, p: 1 } : { mt: "auto !important" }),
               zIndex: "snackbar",
             }}
           >
@@ -661,8 +708,8 @@ export function InGameWarning() {
           open={user.inGame !== null}
           anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
           sx={{
-            ml: `${width} !important`,
-            maxWidth: `calc(100vw - ${width} - 48px)`,
+            ml: `${overGame ? "0px" : width} !important`,
+            maxWidth: overGame ? "calc(100vw - 48px)" : `calc(100vw - ${width} - 48px)`,
           }}
         >
           {warning}
