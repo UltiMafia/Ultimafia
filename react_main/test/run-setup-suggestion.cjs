@@ -335,6 +335,84 @@ async function main() {
         unrankedSearches
       );
 
+      // Non-Mafia lobbies get the same Change Setup / Suggest Setup flow.
+      const nonMafiaQuery = "gameType=" + encodeURIComponent("Secret Dictator");
+      await open(`role=player&ranked=0&panel=info&${nonMafiaQuery}`);
+      box = await buttonBox("Suggest Setup");
+      check(
+        box.found && box.inside && box.topmost,
+        `${name}: Suggest Setup is available in non-Mafia games`,
+        box
+      );
+      await page.getByRole("button", { name: "Suggest Setup" }).first().click();
+      await page.waitForSelector('[data-testid="setup-suggest-hint"]');
+      await page.waitForTimeout(350);
+      const nonMafiaSearches = await page.evaluate(() => window.__searchQueries);
+      check(
+        nonMafiaSearches.length > 0 &&
+          nonMafiaSearches.every(
+            (q) =>
+              /gameType=Secret(?:\+|%20)Dictator/.test(q) &&
+              /option=popular/.test(q)
+          ),
+        `${name}: non-Mafia setup browser searches that game type`,
+        nonMafiaSearches
+      );
+      await page.getByRole("button", { name: /Ranked Snowball/ }).first().click();
+      await page.getByTestId("setup-browser-confirm").click();
+      await page.waitForTimeout(200);
+      sent = await page.evaluate(() => window.__sent);
+      check(
+        sent.length === 1 &&
+          sent[0][0] === "suggestSetup" &&
+          sent[0][1] === "setup-ranked-1",
+        `${name}: non-Mafia confirm sends the suggestion`,
+        sent
+      );
+
+      await open(`role=host&ranked=0&panel=info&${nonMafiaQuery}`);
+      check(
+        (await visibleButtonCount("Suggest Setup")) === 0,
+        `${name}: non-Mafia host has no Suggest Setup`
+      );
+      const nonMafiaHostBox = await buttonBox("Change Setup");
+      check(
+        nonMafiaHostBox.found && nonMafiaHostBox.inside && nonMafiaHostBox.topmost,
+        `${name}: non-Mafia host sees Change Setup`,
+        nonMafiaHostBox
+      );
+      if (name === "desktop") await shot("desktop-non-mafia-host.png");
+      await page.getByRole("button", { name: "Change Setup" }).first().click();
+      await page.waitForSelector(".MuiDialog-paper");
+      await page.waitForTimeout(350);
+      if (name === "desktop") await shot("desktop-non-mafia-host-dialog.png");
+      const nonMafiaHostSearches = await page.evaluate(() => window.__searchQueries);
+      check(
+        nonMafiaHostSearches.length > 0 &&
+          nonMafiaHostSearches.every(
+            (q) => /gameType=Secret(?:\+|%20)Dictator/.test(q)
+          ),
+        `${name}: non-Mafia host dialog searches that game type`,
+        nonMafiaHostSearches
+      );
+      await page.getByRole("button", { name: /Ranked Mafia Madness/ }).first().click();
+      await page.getByTestId("setup-browser-confirm").click();
+      await page.waitForTimeout(200);
+      sent = await page.evaluate(() => window.__sent);
+      check(
+        sent.length === 1 &&
+          sent[0][0] === "changeSetup" &&
+          sent[0][1] === "setup-ranked-2",
+        `${name}: non-Mafia host confirm sends changeSetup`,
+        sent
+      );
+
+      await open(`role=host&started=1&panel=info&${nonMafiaQuery}`);
+      check(
+        (await visibleButtonCount("Change Setup")) === 0,
+        `${name}: started non-Mafia game hides Change Setup`
+      );
+
       // The host gets Change Setup in the top bar and the link on the message.
       await open("role=host&panel=info");
       check((await visibleButtonCount("Suggest Setup")) === 0, `${name}: host has no Suggest Setup`);
@@ -489,6 +567,10 @@ async function main() {
         // When preceding buttons disappear, Leave keeps rounded corners on all sides.
         for (const [label, query] of [
           ["started game", "role=host&started=1"],
+          [
+            "started non-Mafia game",
+            "role=host&started=1&gameType=Secret%20Dictator",
+          ],
           ["competitive pregame", "role=host&competitive=1"],
           ["spectator pregame", "role=player&spectator=1"],
         ]) {

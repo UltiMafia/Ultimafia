@@ -107,6 +107,13 @@ export function getModifiedRoleBadgeClass(modifierCount) {
 
 export const RequiredTotalForStats = 1;
 
+// Mirrors constants.fixedPlayerTotals on the server: these game types only
+// accept setups with this exact player count.
+export const FixedPlayerTotals = {
+  Battleship: 2,
+  Chess: 2,
+};
+
 // Fallback for the rated-games threshold. The server is authoritative and sends
 // it as `skillRating.required` on the profile and `filters.minRatedGames` on the
 // Hall of Fame; keep this in sync with MIN_RATED_GAMES in modules/skillRating.js.

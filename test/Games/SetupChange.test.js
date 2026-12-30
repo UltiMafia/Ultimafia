@@ -5,6 +5,10 @@ const db = require("../../db/db");
 const models = require("../../db/models");
 const redis = require("../../modules/redis");
 const Game = require("../../Games/types/Mafia/Game");
+const SecretDictatorGame = require("../../Games/types/SecretDictator/Game");
+const WackyWordsGame = require("../../Games/types/WackyWords/Game");
+const SpotItGame = require("../../Games/types/SpotIt/Game");
+const ChessGame = require("../../Games/types/Chess/Game");
 const User = require("../../Games/core/User");
 const Socket = require("../../lib/sockets").TestSocket;
 const constants = require("../../data/constants");
@@ -48,28 +52,41 @@ async function createSetup(fields = {}) {
 describe("Setup change and setup suggestions", function () {
   const games = [];
 
-  async function makeLobby({ total = 3, seated = 2 } = {}) {
+  function stateLengthsFor(gameType) {
+    const states = constants.configurableStates[gameType] || {};
+    return Object.fromEntries(
+      Object.entries(states).map(([name, limits]) => [name, limits.default])
+    );
+  }
+
+  async function makeLobby({
+    total = 3,
+    seated = 2,
+    GameClass = Game,
+    gameType = "Mafia",
+    setup = {
+      id: "base-setup",
+      name: "Base Setup",
+      gameType,
+      total,
+      roles: [{ Villager: total - 1, Mafioso: 1 }],
+    },
+    stateLengths = stateLengthsFor(gameType),
+    settings = {},
+  } = {}) {
     const users = [makeUser("Host"), makeUser("Alice"), makeUser("Bob")];
     const host = users[0];
-    const game = new Game({
+    const game = new GameClass({
       id: shortid.generate(),
       hostId: host.id,
       settings: {
-        setup: {
-          id: "base-setup",
-          name: "Base Setup",
-          gameType: "Mafia",
-          total,
-          roles: [{ Villager: total - 1, Mafioso: 1 }],
-        },
-        stateLengths: {
-          Day: constants.configurableStates.Mafia.Day.default,
-          Night: constants.configurableStates.Mafia.Night.default,
-        },
+        setup,
+        stateLengths,
         pregameWaitLength: 1,
         private: true,
         ranked: false,
         competitive: false,
+        ...settings,
       },
       isTest: true,
     });
@@ -174,6 +191,163 @@ describe("Setup change and setup suggestions", function () {
           /cannot be changed in competitive games/.test(message.content)
         )
       ).to.equal(true);
+    });
+  });
+
+  describe("non-Mafia games", function () {
+    function secretDictatorRoles(liberals) {
+      return JSON.stringify([
+        { "Liberal:": liberals, "Fascist:": 1, "Dictator:": 1 },
+      ]);
+    }
+
+    it("lets the host switch to a setup for another game type", async function () {
+      const setup = await createSetup({
+        name: "Five Player SD",
+        gameType: "Secret Dictator",
+        total: 5,
+        roles: secretDictatorRoles(3),
+      });
+      const { game, alice } = await makeLobby({
+        GameClass: SecretDictatorGame,
+        gameType: "Secret Dictator",
+        setup: {
+          id: "base-sd",
+          name: "Base SD",
+          gameType: "Secret Dictator",
+          total: 3,
+          roles: secretDictatorRoles(1),
+        },
+      });
+
+      await game.changeSetup(setup.id);
+
+      expect(game.setup.id).to.equal(setup.id);
+      expect(game.setup.name).to.equal("Five Player SD");
+      expect(game.setup.gameType).to.equal("Secret Dictator");
+      expect(game.setup.roles).to.deep.equal([
+        { "Liberal:": 3, "Fascist:": 1, "Dictator:": 1 },
+      ]);
+      expect(received(alice, "setup").some((info) => info.id === setup.id)).to.equal(true);
+      await waitFor(async () => {
+        const info = await redis.getGameInfo(game.id);
+        return (
+          info.settings.setup === setup.id &&
+          Number(info.settings.total) === 5
+        );
+      });
+    });
+
+    it("refreshes cached setup flags in Spot It and Wacky Words", async function () {
+      const spotIt = await makeLobby({
+        GameClass: SpotItGame,
+        gameType: "Spot It",
+        setup: {
+          id: "base-spotit",
+          name: "The Tower",
+          gameType: "Spot It",
+          total: 3,
+          roles: [{ "Steeplejack:": 3 }],
+        },
+      });
+      expect(spotIt.game.isWell).to.equal(false);
+      const well = await createSetup({
+        name: "The Well",
+        gameType: "Spot It",
+        total: 3,
+        roles: JSON.stringify([{ "Welldigger:": 3 }]),
+      });
+      await spotIt.game.changeSetup(well.id);
+      expect(spotIt.game.isWell).to.equal(true);
+
+      const wacky = await makeLobby({
+        GameClass: WackyWordsGame,
+        gameType: "Wacky Words",
+        setup: {
+          id: "base-ww",
+          name: "Alien",
+          gameType: "Wacky Words",
+          total: 3,
+          roles: [{ "Alien:": 1, "Player:": 2 }],
+        },
+      });
+      expect(Boolean(wacky.game.hasAlien)).to.equal(true);
+      expect(Boolean(wacky.game.hasGambler)).to.equal(false);
+      const gambler = await createSetup({
+        name: "Gambler Host",
+        gameType: "Wacky Words",
+        total: 3,
+        roles: JSON.stringify([{ "Gambler:": 1, "Host:": 1, "Player:": 1 }]),
+      });
+      await wacky.game.changeSetup(gambler.id);
+      expect(Boolean(wacky.game.hasAlien)).to.equal(false);
+      expect(Boolean(wacky.game.hasGambler)).to.equal(true);
+      expect(Boolean(wacky.game.hasHost)).to.equal(true);
+    });
+
+    it("rejects setups with the wrong player count for fixed-size games", async function () {
+      const { game, host } = await makeLobby({
+        GameClass: ChessGame,
+        gameType: "Chess",
+        total: 2,
+        seated: 1,
+        setup: {
+          id: "base-chess",
+          name: "Chess",
+          gameType: "Chess",
+          total: 2,
+          roles: [{ "Grandmaster:": 2 }],
+        },
+      });
+      const wrong = await createSetup({
+        name: "Three Player Chess",
+        gameType: "Chess",
+        total: 3,
+        roles: JSON.stringify([{ "Grandmaster:": 3 }]),
+      });
+
+      await game.changeSetup(wrong.id);
+
+      expect(game.setup.id).to.equal("base-chess");
+      expect(
+        received(host, "message").some((message) =>
+          /Chess only supports 2-player setups/.test(message.content)
+        )
+      ).to.equal(true);
+    });
+
+    it("lets players suggest setups in another game type", async function () {
+      const setup = await createSetup({
+        name: "Suggested SD",
+        gameType: "Secret Dictator",
+        total: 5,
+        roles: secretDictatorRoles(3),
+      });
+      const { game, host, alice } = await makeLobby({
+        GameClass: SecretDictatorGame,
+        gameType: "Secret Dictator",
+        setup: {
+          id: "base-sd",
+          name: "Base SD",
+          gameType: "Secret Dictator",
+          total: 5,
+          roles: secretDictatorRoles(3),
+        },
+      });
+
+      alice.socket.sendToServer("suggestSetup", setup.id);
+
+      await waitFor(() =>
+        received(host, "message").some((message) => message.setupSuggestion)
+      );
+      const suggestion = received(host, "message").find(
+        (message) => message.setupSuggestion
+      );
+      expect(suggestion.content).to.equal(
+        "Alice suggested the setup: Suggested SD (5 players)"
+      );
+      await game.changeSetup(suggestion.setupSuggestion.setupId);
+      expect(game.setup.id).to.equal(setup.id);
     });
   });
 

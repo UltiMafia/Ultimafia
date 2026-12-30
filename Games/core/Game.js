@@ -5365,6 +5365,17 @@ module.exports = class Game {
       return;
     }
 
+    const fixedPlayerTotal = constants.fixedPlayerTotals?.[this.type];
+    if (
+      fixedPlayerTotal != null &&
+      Number(setup.total) !== fixedPlayerTotal
+    ) {
+      player.sendAlert(
+        `${this.type} only supports ${fixedPlayerTotal}-player setups.`
+      );
+      return;
+    }
+
     if (this.ranked && !setup.ranked) {
       player.sendAlert(`The setup has not been approved for ranked play.`);
       return;
@@ -5437,6 +5448,17 @@ module.exports = class Game {
         );
         return;
       }
+      const fixedPlayerTotal = constants.fixedPlayerTotals?.[this.type];
+      if (
+        fixedPlayerTotal != null &&
+        Number(setup.total) !== fixedPlayerTotal
+      ) {
+        this.sendAlert(
+          `${this.type} only supports ${fixedPlayerTotal}-player setups.`,
+          this.players.filter((p) => p.user.id == this.hostId)
+        );
+        return;
+      }
       if (this.ranked && !setup.ranked) {
         this.sendAlert(
           `The setup has not been approved for ranked play.`,
@@ -5486,11 +5508,9 @@ module.exports = class Game {
       } else if (this.type == "Liars Dice") {
         this.hasHost = this.setup.roles[0]["Host:"];
       } else if (this.type == "Wacky Words") {
-        this.hasAlien = this.setup.roles[0]["Alien:"];
-        this.hasNeighbor = this.setup.roles[0]["Neighbor:"];
-        this.hasGovernor = this.setup.roles[0]["Governor:"];
-        this.hasGambler = this.setup.roles[0]["Gambler:"];
-        this.hasHost = this.setup.roles[0]["Host:"];
+        this.applySetupFlags();
+      } else if (this.type == "Spot It") {
+        this.isWell = this.setup.roles[0]["Welldigger:"] > 0;
       } else if (this.type == "Draw It") {
         // TODO Wave 8 verify: Draw It currently has no host/optional-role flags
         // to mirror; setup-time flags (if any) would be wired here. Settings
@@ -5499,7 +5519,7 @@ module.exports = class Game {
 
       this.sendAlert(`The setup has been changed to ${this.setup.name}.`);
       // Set game in progress in redis db
-      redis.setGameSetup(this.id, setupID);
+      redis.setGameSetup(this.id, setupID, this.setup.total);
       this.broadcast("setup", this.getSetupInfo());
       this.checkGameStart();
     } else {
