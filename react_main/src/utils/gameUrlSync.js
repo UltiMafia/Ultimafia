@@ -17,3 +17,26 @@ export function gameUrlTarget({ routeGameId, gameId, isSpectator }) {
 
   return `/game/${gameId}${isSpectator ? "?spectate=true" : ""}`;
 }
+
+// /api/game/:id/info returns a saved MongoDB record (endTime set, no live
+// status) once a game has been retired from Redis.
+export function isArchivedGameInfo(data) {
+  return Boolean(data && data.endTime && !data.status);
+}
+
+// Decide whether a route transition to `routeGameId` should open in the
+// separate review slot while leaving `hostedGameId` mounted and connected.
+export function shouldProbeGameRoute({
+  routeGameId,
+  hostedGameId,
+  hostedIsReview,
+  reviewGameId,
+  isReviewState,
+}) {
+  if (!routeGameId) return false;
+  if (isReviewState) return false;
+  if (!hostedGameId || hostedIsReview) return false;
+  if (routeGameId === hostedGameId) return false;
+  if (routeGameId === reviewGameId) return false;
+  return true;
+}

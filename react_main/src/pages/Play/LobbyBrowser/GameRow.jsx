@@ -103,7 +103,9 @@ export const GameStatus = (props) => {
       ? { requestedMembership: "player" }
       : buttonText === "Spectate"
         ? { requestedMembership: "spectator" }
-        : undefined;
+        : buttonText === "Review"
+          ? { review: true }
+          : undefined;
   const tutorialGate = useRankedTutorialGate(() =>
     membershipState
       ? navigate(buttonUrl, { state: membershipState })
