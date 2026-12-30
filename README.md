@@ -1,154 +1,118 @@
 # UltiMafia
 
-This is the source code powering [UltiMafia.com](https://ultimafia.com), a website built to provide online chat mafia to all.
+Source code for [UltiMafia.com](https://ultimafia.com), the de facto successor
+to EpicMafia and a website for playing chat Mafia online in the browser, with
+real-time gameplay over WebSockets. Alongside hundreds of Mafia roles, it
+offers over a dozen minigames and user-created setups, where players choose
+the roles and settings for their own games.
 
-## Table of Contents
+## Quick start
 
-WIP
+**Prerequisites:** Git, Node.js 22.17.0, Docker Desktop running, and a
+Firebase project (required for login).
 
-## Setup
-
-It is recommended to set some kind of alias to shorten your docker compose commands, like so:
-
-```
-alias d="docker compose -f docker-compose-core.yml -f docker-compose-dev.yml"
-
-# From here
-```
-
-**New contributors:**
-
-- **Local setup (your computer, no Codespaces):** [Local Setup Guide](/docs/setup-local-guide.md)
-- **GitHub Codespaces:** [EZ setup guide](/docs/setup-EZ-guide.md)
-- **Frontend against a live backend:** [Remote backend guide](/docs/setup-remote-backend.md)
-
-If you have any questions or concerns please feel free to ask in our [Discord server](https://discord.gg/C5WMFpYRHQ).
-
-### Prerequisites
-
-Before building your developer environment locally, you will need the following set up:
-
-- Git, Node.js 22.17.0, and Docker Desktop (see the [Local Setup Guide](/docs/setup-local-guide.md))
-- Firebase
-
-### Install and Build
-
-For a full walkthrough aimed at beginners, use the [Local Setup Guide](/docs/setup-local-guide.md).
-
-For an automated script (Mac/Linux / Codespaces), use the `totalsetup.sh` script in the root project directory:
+Follow the [Local Setup Guide](docs/setup-local-guide.md) for the full
+walkthrough, including Firebase. The short version for a returning contributor:
 
 ```bash
-$ bash totalsetup.sh
-```
+cp docs/server_env .env
+cp docs/client_env react_main/.env
+# Edit both .env files with your Firebase API keys (see the guide)
 
-If you want to perform your setup manually, follow these setups:
+npm install
+cd react_main && npm install && cd ..
 
-0. Load the default development environment ENV files
-
-   ```bash
-   $ cp ./docs/client_env ./react_main/.env
-   $ cp ./docs/server_env ./.env
-   ```
-
-1. Install NVM, node, npm, and backend dependencies
-
-   ```bash
-   $ curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.7/install.sh | bash
-   $ source ~/nvm/nvm.sh
-   $ nvm install 22.17.0
-   $ nvm use 22.17.0
-   $ nvm alias default 22.17.0
-   $ npm install
-   ```
-
-2. Download front-end dependencies and build
-
-   ```bash
-   $ cd react_main
-   $ npm install
-   $ bash build.sh
-   $ cd ..
-   ```
-
-3. Build and deploy the containers using the dev docker compose
-   ```bash
-   $ docker compose -f docker-compose-core.yml -f docker-compose-dev.yml up -d
-   ```
-   Use `docker compose -f docker-compose-core.yml -f docker-compose-dev.yml build` if you wish to build without running.
-
-There is a clean-up script you can run from the root project directory to remove this checkout's build output (`node_modules`, `react_main/node_modules`, `react_main/build_public`):
-
-```bash
-$ bash cleanup.sh --dry-run   # show what would be deleted
-$ bash cleanup.sh             # confirm, then delete
-```
-
-It is scoped to this directory: it does not stop containers, remove images, or touch Docker volumes or the tracked `package-lock.json` files. If you also want to clear Docker's own leftovers, `bash cleanup.sh --docker-garbage` removes dangling images and unused anonymous volumes only — named volumes such as `ultimafia_mongodb` are never candidates.
-
-**NOTE**: do NOT use `sudo` when running any scripts or commands unless you are sure you know what you're doing. Running `sudo` is linked to many issues including permission problems.
-
-### Running and Stopping
-
-Prefer Docker Compose as described in the [Local Setup Guide](/docs/setup-local-guide.md):
-
-```bash
 docker compose -f docker-compose-core.yml -f docker-compose-dev.yml up -d
 ```
 
-The site will be accessible at **http://localhost:3001**. Use `localhost` (not `127.0.0.1`) so Firebase Auth works. First-time login: **http://localhost:3001/auth/login**.
+Open the site at the host you authorized in Firebase (**Authentication →
+Settings → Authorized domains**). If you followed the guide, that is
+`localhost` (Firebase allows it by default; `127.0.0.1` is not authorized), so:
+**http://localhost:3001**: first-time login: http://localhost:3001/auth/login
 
-If you ran `totalsetup.sh`, the project may already be running. To stop Compose:
+Do not run scripts or commands with `sudo`; it causes permission problems.
 
-```bash
-docker compose -f docker-compose-core.yml -f docker-compose-dev.yml down
+Alternatives:
+
+- **GitHub Codespaces (beginners):** [EZ setup guide](docs/setup-EZ-guide.md)
+- **Frontend against a live backend:** [Remote backend guide](docs/setup-remote-backend.md)
+- **Automated setup (Mac/Linux/Codespaces):** `bash totalsetup.sh`
+
+Questions: ask in the [Discord server](https://discord.gg/C5WMFpYRHQ).
+Troubleshooting: [Local Setup Guide: Troubleshooting](docs/setup-local-guide.md#troubleshooting).
+
+## Tech stack
+
+- **Backend:** Node.js 22.17.0, Express, PM2 (3 processes: games, www, chat)
+- **Frontend:** React 17, Rsbuild, Material-UI, D3.js (in `react_main/`)
+- **Database:** MongoDB 8.0 (Mongoose ODM), Redis 8.0 (sessions, game state, pub/sub)
+- **Auth:** Firebase Auth + Passport.js (Discord, Google, Twitch, Steam)
+- **Containerization:** Docker Compose
+
+## Project structure
+
+```
+Games/        # Game engine
+  core/       # Core classes: Game, Player, Role, Meeting, Action, Card, Effect, Item
+  types/      # Game types other than Mafia (Mafia is under core/types/Mafia/)
+routes/       # Express API endpoints
+modules/      # Server modules (chat, redis, competitive, session, logging)
+lib/          # Utilities (sockets, Translator, Utils)
+db/           # MongoDB connection, Mongoose schemas, models
+data/         # Game data (roles, modifiers, constants, Achievements)
+react_main/   # Frontend React app
+test/         # Mocha tests
+docs/         # Setup guides, role creation guide, game mechanics docs
 ```
 
-### Troubleshooting
+See `AGENTS.md` for the full layout, game event flow, and contribution
+conventions for agents and contributors.
 
-#### 1. Site Does Not Load
+## Everyday commands
 
-If you are able to briefly see a loading graphic when attempting to enter the site before a blank screen, it is most likely due to a bug for the dev environment in which the launch screen will not load unless you are logged in.
+```bash
+# Start / stop / logs (dev environment)
+docker compose -f docker-compose-core.yml -f docker-compose-dev.yml up -d
+docker compose -f docker-compose-core.yml -f docker-compose-dev.yml down
+docker compose -f docker-compose-core.yml -f docker-compose-dev.yml logs --tail=30
 
-To fix this:
+# Backend tests
+npm test
 
-1. Go to http://localhost:3001/auth/login
-2. Sign-up with a new account. If you have already created an account in the past for your local build, you may use the same one to login instead.
+# Frontend (in react_main/)
+npm start       # Rsbuild dev server (port 3001)
+npm run build   # Production build
+npm run lint    # ESLint
+```
 
-Once you log in, you should be redirected to the lobby page and the site should function properly.
+To remove build output from a checkout, see [Cleaning up a checkout](docs/cleanup.md).
 
-More local troubleshooting is in the [Local Setup Guide](/docs/setup-local-guide.md#troubleshooting).
+## Documentation
+
+- **Setup:** [Local](docs/setup-local-guide.md) ·
+  [Codespaces](docs/setup-EZ-guide.md) ·
+  [Remote backend](docs/setup-remote-backend.md) ·
+  [Beginner guide](docs/setup-beginner-guide.md) ·
+  [Bot games](docs/setup-bot-games.md) ·
+  [Production](docs/setup-prod-instructions.md)
+- **Roles and games:** [Role Creation Guide](docs/guide-role-creation.md) ·
+  [Role Icon Guide](docs/guide-role-icons.md) ·
+  [Core game mechanics](docs/info-core-game-mechanics.md) ·
+  [Creating a new game](docs/info-create-new-game.md)
+- **Reference:** [Sign in with Apple notifications](docs/apple-sign-in-notifications.md)
 
 ## Contributing
 
-1. Fork the repository
-2. Make your changes to your forked repository
-3. Open a pull request on the master branch of this repository
-4. Perform a final test on the main site after merge into master
+1. Fork the repository and make your changes.
+2. Run the tests (`npm test`) and check the site locally.
+3. Open a pull request targeted at the `master` branch.
 
-## Running the site on codespaces
+## License and credits
 
-### If you are a beginner, please follow [the easy setup guide](/docs/setup-EZ-guide.md) and ask in [Discord](https://discord.gg/C5WMFpYRHQ) if you are stuck at any step.
+Based on code by r3ndd from
+[this repository](https://github.com/r3ndd/BeyondMafia-Integration), used under
+the Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International
+license (see `LICENSE`). It has been changed and is not affiliated with the
+creator or the website that uses the original repository's code.
 
-## Role and game creation
-
-- [Role Creation Guide](/docs/guide-role-creation.md)
-- [Role Icon Guide](/docs/guide-role-icons.md)
-
-This site is based on the code provided by r3ndd from [this repository](https://github.com/r3ndd/BeyondMafia-Integration) and is used under the Creative Commons license (Attribution-NonCommercial-ShareAlike 4.0 International). It has been changed and is not affiliated with the creator or the website that uses the original repository's code.
-
-## Additional Credits
-
-Music is by Fred, check out his youtube [@fredthemontymole](https://www.youtube.com/@fredthemontymole)
-
-## Sign in with Apple notifications
-
-Apple sends account events to `POST /api/auth/apple/notifications` (set this
-URL under the App ID's Sign in with Apple configuration in the Apple Developer
-portal). The signed payload is checked against Apple's keys, `iss`, `exp`, and
-`APPLE_SIWA_AUDIENCE` (see `docs/server_env`).
-
-- `email-enabled` / `email-disabled`: stores `appleEmailForwarding` on the user.
-- `consent-revoked`: revokes Firebase refresh tokens, clears site sessions, sets `appleConsentRevoked`.
-- `account-delete`: same as above, sets `appleAccountDeleted` and logs for moderator follow-up. No data is deleted.
-
-Apple does not send password or Apple ID email changes.
+Music is by Fred: [@fredthemontymole](https://www.youtube.com/@fredthemontymole).
