@@ -7,7 +7,37 @@ on:
       - master
 
 jobs:
+  # Detects markdown-only changes so the test job below can be skipped for
+  # them. Keep this in step with unit-test.yml.
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      docs: ${{ steps.filter.outputs.docs }}
+      non_docs: ${{ steps.filter.outputs.non_docs }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v4
+        id: filter
+        with:
+          base: ${{ github.ref }}
+          predicate-quantifier: 'some-with-excludes'
+          filters: |
+            docs:
+              - '*.md'
+              - '**/*.md'
+            non_docs:
+              - '**'
+              - '!*.md'
+              - '!**/*.md'
+
   push:
+    needs: changes
+    # Run unless every changed file is markdown. If change detection fails,
+    # run anyway so detection errors fail safe into the full test suite.
+    if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.non_docs == 'true' || needs.changes.outputs.docs != 'true') }}
     runs-on: ubuntu-latest
     services:
       redis:
