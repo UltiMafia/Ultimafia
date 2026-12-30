@@ -510,7 +510,7 @@ router.get("/:id/profile", async function (req, res) {
       .populate({
         path: "games",
         select:
-          "id setup lobby endTime private broken ranked competitive spectating anonymousGame users players winners -_id",
+          "id type setup lobby endTime private broken ranked competitive spectating anonymousGame users players winners winnersInfo -_id",
         ...(reqUserId ? {} : { match: publicProfileGameFilter }),
         populate: {
           path: "setup",
@@ -643,7 +643,7 @@ router.get("/:id/profile", async function (req, res) {
       .populate({
         path: "game",
         select:
-          "id setup lobby endTime private broken ranked competitive spectating anonymousGame users players winners -_id",
+          "id type setup lobby endTime private broken ranked competitive spectating anonymousGame users players winners winnersInfo -_id",
         ...(reqUserId ? {} : { match: publicProfileGameFilter }),
         populate: {
           path: "setup",

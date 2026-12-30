@@ -429,8 +429,6 @@ function GameHistory({ roundInfo, canManageCompetitive, reloadRoundInfo }) {
                     <GameRow
                       game={gameCompletion.game}
                       lobby={"Competitive"}
-                      showGameTypeIcon
-                      showGameState
                     />
                     {canManageCompetitive && (
                       <PointsAdjustmentForm

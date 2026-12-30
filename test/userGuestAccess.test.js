@@ -192,7 +192,9 @@ describe("guest access to public profiles and families", function () {
       await game("guestpage-game-broken", 400, { broken: true }),
       await game("guestpage-game-testing", 300, { lobby: "Testing" }),
     ];
-    const publicGame = await game("guestpage-game-public", 100);
+    const publicGame = await game("guestpage-game-public", 100, {
+      winnersInfo: { groups: ["Village"], players: [] },
+    });
     await models.User.updateOne(
       { _id: target._id },
       { $set: { games: [...hiddenGames, publicGame].map((g) => g._id) } }
@@ -200,7 +202,9 @@ describe("guest access to public profiles and families", function () {
     const privateArchived = await game("guestpage-game-archived-private", 50, {
       private: true,
     });
-    const publicArchived = await game("guestpage-game-archived-public", 40);
+    const publicArchived = await game("guestpage-game-archived-public", 40, {
+      winnersInfo: { groups: ["Mafia"], players: [] },
+    });
     await models.ArchivedGame.create([
       {
         user: target._id,
@@ -224,6 +228,12 @@ describe("guest access to public profiles and families", function () {
     expect(profile.body.archivedGames.map((g) => g.id)).to.deep.equal([
       publicArchived.id,
     ]);
+    // The recent-games rows print who won, so the profile carries the winner.
+    expect(profile.body.games[0].winnersInfo.groups).to.deep.equal(["Village"]);
+    expect(profile.body.archivedGames[0].winnersInfo.groups).to.deep.equal([
+      "Mafia",
+    ]);
+    expect(profile.body.games[0].type).to.equal("Mafia");
     expect(profile.body.totalGames).to.equal(2);
     expect(profile.body.maxGamesPage).to.equal(1);
 

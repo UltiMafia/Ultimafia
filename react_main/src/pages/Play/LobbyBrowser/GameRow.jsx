@@ -6,9 +6,8 @@ import axios from "axios";
 
 import "css/shiny.css";
 import { Link } from "react-router-dom";
-import { PlayerCount } from "./PlayerCount";
 import { UserContext, SiteInfoContext } from "Contexts";
-import { filterProfanity } from "components/Basic";
+import { filterProfanity, Time } from "components/Basic";
 import { useErrorAlert } from "components/Alerts";
 import Setup from "components/Setup";
 import HostGameDialogue from "components/HostGameDialogue";
@@ -20,21 +19,57 @@ import {
   Stack,
   Tooltip,
   Typography,
+  useTheme,
 } from "@mui/material";
-import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
 import { getRowColor, getSetupBackgroundColor } from "./gameRowColors.js";
-import StateIcon from "components/StateIcon";
+import { getGameMode, getGameOutcome, GAME_MODE_LABELS } from "./gameOutcome.js";
 import { ScheduledCountdown } from "components/ScheduledCountdown";
 import { guestAtLimit } from "../../../utils/guest";
 import { welcomeUrlFor } from "../../../utils/authReturn";
 
+// Width of the right-hand column that holds the Join/Spectate button, or the
+// outcome and age of a finished game.
+const ACTION_COLUMN_WIDTH = { xs: "84px", sm: "104px" };
+
+// The mode above the lobby name. It has to read at a glance in place of the
+// ranked/competitive hearts, so it keeps their colours.
+function getModeColor(theme, mode) {
+  const dark = theme.palette.mode === "dark";
+  if (mode === "competitive") {
+    return dark ? "var(--gold-heart-color)" : "#8A5A00";
+  } else if (mode === "ranked") {
+    return dark ? "rgb(226, 59, 59)" : "#B20B0B";
+  } else {
+    return theme.palette.text.secondary;
+  }
+}
+
+// Outcome colours follow the winner flags the postgame state icon used to
+// show: blue town, black mafia, purple cult, yellow independent.
+function getOutcomeColor(theme, tone) {
+  const dark = theme.palette.mode === "dark";
+  switch (tone) {
+    case "town":
+      return dark ? "#66adff" : "#2A60E9";
+    case "mafia":
+      return dark ? "#f1f1f1" : "#111111";
+    case "cult":
+      return dark ? "#c07be0" : "#8E24AA";
+    case "independent":
+      return dark ? "#c7ce48" : "#8A6D00";
+    case "none":
+      return theme.palette.text.secondary;
+    default:
+      return theme.palette.text.primary;
+  }
+}
+
 export const GameStatus = (props) => {
+  const theme = useTheme();
   const navigate = useNavigate();
   const user = useContext(UserContext);
   const startSpectating = useContext(StartSpectating);
   const onSpectate = (event) => startSpectating?.(event, props.game.id, user.id);
-  const isPhoneDevice = useIsPhoneDevice();
-  const showGameState = props.showGameState;
 
   // Testing lobby games are only listed for Developers/Owners, and the
   // server lets them review those games even when locked.
@@ -112,6 +147,56 @@ export const GameStatus = (props) => {
       : navigate(buttonUrl)
   );
 
+  const columnSx = {
+    width: ACTION_COLUMN_WIDTH,
+    flexShrink: 0,
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "center",
+    justifyContent: "center",
+    textAlign: "center",
+  };
+
+  // A finished game swaps the action button for the result, so who won is
+  // written out instead of hidden in the colour of a state icon.
+  if (props.game.status === "Finished") {
+    const outcome = getGameOutcome(props.game);
+
+    return (
+      <Box sx={columnSx}>
+        <Link
+          to={buttonUrl}
+          aria-label={`Review game ${props.game.id}`}
+          style={{ textDecoration: "none" }}
+        >
+          <Typography
+            variant="caption"
+            sx={{
+              display: "block",
+              fontWeight: 700,
+              lineHeight: 1.3,
+              color: getOutcomeColor(theme, outcome?.tone),
+              "&:hover": { textDecoration: "underline" },
+            }}
+          >
+            {outcome ? outcome.label : "Review"}
+          </Typography>
+        </Link>
+        <Typography
+          variant="caption"
+          sx={{ display: "block", lineHeight: 1.3, color: "text.secondary" }}
+        >
+          <Time
+            abbreviate
+            minSec
+            millisec={Date.now() - props.game.endTime}
+            suffix={" ago"}
+          />
+        </Typography>
+      </Box>
+    );
+  }
+
   const GameButton = (
     <Button
       component={Link}
@@ -149,10 +234,10 @@ export const GameStatus = (props) => {
     </Button>
   );
 
-  const gameButtonWrapped = (
-    <Box sx={{ width: "100px" }}>
+  return (
+    <Box sx={columnSx}>
       {canShowGameButton && (
-        <Stack spacing={0.5}>
+        <Stack spacing={0.5} sx={{ width: "100%" }}>
           {(!isFullOpenGame || requiresAccount) && GameButton}
           {spectateButton}
         </Stack>
@@ -181,55 +266,10 @@ export const GameStatus = (props) => {
       </div>
     </Box>
   );
-
-  return (
-    <Stack
-      direction="row"
-      spacing={1}
-      sx={{
-        ml: 1,
-        alignItems: "center",
-      }}
-    >
-      {/* LOBBY ICON GOES HERE */}
-      {/* <Box sx={{
-        height: "60px",
-        width: "60px",
-      }}>
-      </Box> */}
-      {showGameState && !isPhoneDevice && (
-        <StateIcon
-          stateName={props.game.gameState || "Postgame"}
-          winnerGroups={props.game.winnersInfo?.groups || []}
-        />
-      )}
-      <Stack
-        direction="column"
-        sx={{
-          gap: { xs: 0.5, sm: 1 },
-          alignItems: "stretch",
-          justifyContent: "center",
-          alignSelf: "stretch",
-          ml: 1,
-          mr: 0.5,
-        }}
-      >
-        <PlayerCount
-          game={props.game}
-          gameId={props.game.id}
-          anonymousGame={props.game.anonymousGame}
-          status={props.game.status}
-          numSlotsTaken={props.game.players}
-          spectatingAllowed={props.game.spectating}
-          spectatorCount={props.game.spectatorCount}
-        />
-        {gameButtonWrapped}
-      </Stack>
-    </Stack>
-  );
 };
 
 export const GameRow = (props) => {
+  const theme = useTheme();
   const user = useContext(UserContext);
   const siteInfo = useContext(SiteInfoContext);
   const errorAlert = useErrorAlert();
@@ -249,10 +289,9 @@ export const GameRow = (props) => {
       })
       .catch(errorAlert);
   }
-  const showGameState = props.showGameState;
-  const showGameTypeIcon = props.showGameTypeIcon;
   const showRedoButton = !props.small && props.game.status === "Finished";
   const lobbyName = props.game.lobbyName;
+  const gameMode = getGameMode(props.game);
 
   if (!props.game.setup) return <></>;
 
@@ -278,138 +317,119 @@ export const GameRow = (props) => {
         }}
         key={props.game.id}
       >
-        <GameStatus
-          small={props?.small}
-          game={props.game}
-          status={props.status}
-          showGameTypeIcon={showGameTypeIcon}
-          showGameState={showGameState}
-        />
         <Stack
           direction="column"
           sx={{
             minWidth: 0,
             flex: "1 1",
+            gap: 0.25,
           }}
         >
           {showLobbyName && (
-            <Stack
-              direction="row"
-              sx={{
-                alignItems: "center",
-              }}
-            >
-              {/* game option indicators go HERE */}
+            <Stack direction="column" sx={{ minWidth: 0 }}>
               <Stack
                 direction="row"
-                spacing={0.5}
+                spacing={0.75}
                 sx={{
                   alignItems: "center",
+                  minWidth: 0,
                 }}
               >
-                {props.game.ranked && (
-                  <Tooltip title="ranked">
-                    <i
-                      className="fas fa-heart"
-                      style={{
-                        fontSize: "1rem",
-                        color: "rgb(226, 59, 59)",
-                      }}
-                    />
-                  </Tooltip>
-                )}
-                {props.game.competitive && (
-                  <Tooltip title="competitive">
-                    <i
-                      className="fas fa-heart"
-                      style={{
-                        fontSize: "1rem",
-                        color: "var(--gold-heart-color)",
-                      }}
-                    />
-                  </Tooltip>
-                )}
+                <Typography
+                  variant="caption"
+                  sx={{
+                    flexShrink: 0,
+                    fontWeight: 700,
+                    letterSpacing: "0.05em",
+                    lineHeight: 1.2,
+                    textTransform: "uppercase",
+                    color: getModeColor(theme, gameMode),
+                  }}
+                >
+                  {GAME_MODE_LABELS[gameMode]}
+                </Typography>
                 {props.game.anonymousGame && (
                   <Tooltip title="Anonymous game">
                     <i
                       className="fas fa-theater-masks"
                       style={{
-                        fontSize: "1rem",
+                        fontSize: "0.9rem",
                       }}
                     />
                   </Tooltip>
                 )}
+                {props.game.scheduled && props.game.status === "Open" && (
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    icon={<i className="far fa-clock" />}
+                    label={
+                      <ScheduledCountdown
+                        scheduled={props.game.scheduled}
+                        prefix="Starts in "
+                      />
+                    }
+                    sx={{ flexShrink: 0 }}
+                  />
+                )}
+                {(showRedoButton || canBreakGame) && (
+                  <Stack
+                    direction="row"
+                    spacing={0}
+                    sx={{
+                      marginLeft: "auto",
+                      alignItems: "center",
+                    }}
+                  >
+                    {canBreakGame && (
+                      <Tooltip title="Break game">
+                        <IconButton
+                          size="small"
+                          onClick={onBreakGameClick}
+                          sx={{ color: "text.secondary" }}
+                          aria-label="Break game"
+                        >
+                          <i
+                            className="fas fa-car-crash"
+                            style={{ fontSize: "1rem" }}
+                          />
+                        </IconButton>
+                      </Tooltip>
+                    )}
+                    {showRedoButton && (
+                      <IconButton
+                        size="small"
+                        color="primary"
+                        onClick={() => setIshostGameDialogueOpen(true)}
+                        aria-label="Rehost"
+                      >
+                        <i
+                          className="rehost fas fa-redo"
+                          style={{ fontSize: "1rem" }}
+                          title="Rehost"
+                        />
+                      </IconButton>
+                    )}
+                  </Stack>
+                )}
               </Stack>
               <Box
                 sx={{
-                  ml: 0.5,
-                  flexShrink: "1",
+                  minWidth: 0,
                   overflowX: "hidden",
                 }}
               >
                 <Typography
                   noWrap
-                  variant="caption"
-                  style={{
+                  variant="body2"
+                  sx={{
+                    lineHeight: 1.3,
                     wordBreak: "break-word",
                   }}
                 >
                   {filterProfanity(lobbyName, user.settings)}
                 </Typography>
               </Box>
-              {props.game.scheduled && props.game.status === "Open" && (
-                <Chip
-                  size="small"
-                  variant="outlined"
-                  icon={<i className="far fa-clock" />}
-                  label={
-                    <ScheduledCountdown
-                      scheduled={props.game.scheduled}
-                      prefix="Starts in "
-                    />
-                  }
-                  sx={{ ml: 0.5, flexShrink: 0 }}
-                />
-              )}
-              {(showRedoButton || canBreakGame) && (
-                <Stack
-                  direction="row"
-                  spacing={0}
-                  sx={{
-                    marginLeft: "auto",
-                    alignItems: "center",
-                  }}
-                >
-                  {canBreakGame && (
-                    <Tooltip title="Break game">
-                      <IconButton
-                        size="small"
-                        onClick={onBreakGameClick}
-                        sx={{ color: "text.secondary" }}
-                        aria-label="Break game"
-                      >
-                        <i
-                          className="fas fa-car-crash"
-                          style={{ fontSize: "1rem" }}
-                        />
-                      </IconButton>
-                    </Tooltip>
-                  )}
-                  {showRedoButton && (
-                    <IconButton
-                      size="small"
-                      color="primary"
-                      onClick={() => setIshostGameDialogueOpen(true)}
-                    >
-                      <i
-                        className="rehost fas fa-redo"
-                        style={{ fontSize: "1rem" }}
-                        title="Rehost"
-                      />
-                    </IconButton>
-                  )}
-                </Stack>
-              )}
             </Stack>
           )}
           <Setup
@@ -418,6 +438,7 @@ export const GameRow = (props) => {
             backgroundColor={getSetupBackgroundColor(props.game, true)}
           />
         </Stack>
+        <GameStatus game={props.game} />
       </Stack>
     </div>
   );

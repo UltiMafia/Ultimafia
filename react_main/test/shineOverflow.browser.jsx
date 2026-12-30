@@ -123,12 +123,7 @@ function Fixture() {
             </div>
             <div style={{ display: "flex", marginTop: "16px", minWidth: 0 }}>
               <div style={{ minWidth: "16px", background: "gold", flexShrink: 0 }} />
-              <GameRow
-                game={game}
-                showLobbyName
-                showGameTypeIcon
-                showGameState
-              />
+              <GameRow game={game} showLobbyName />
             </div>
           </div>
         </div>

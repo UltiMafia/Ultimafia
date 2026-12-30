@@ -470,7 +470,7 @@ module.exports = {
   maxStrategyTitleLength: 80,
   maxStrategyContentLength: 4000,
 
-  lobbyPageSize: 10,
+  lobbyPageSize: 5,
   modActionPageSize: 7,
   newestUsersPageSize: 7,
 
