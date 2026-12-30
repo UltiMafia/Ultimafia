@@ -5342,6 +5342,7 @@ module.exports = class Game {
 
   async suggestSetup(setupID, player) {
     if (!player) return;
+    if (player.left || this.players[player.id] !== player) return;
 
     if (this.canSuggestSetup() != true) {
       player.sendAlert(`A setup cannot be suggested right now.`);
@@ -5349,6 +5350,13 @@ module.exports = class Game {
     }
 
     let setup = setupID ? await models.Setup.findOne({ id: setupID }) : null;
+
+    // The lookup yields; the lobby can start, fill, or lose this player.
+    if (this.canSuggestSetup() != true) {
+      player.sendAlert(`A setup cannot be suggested right now.`);
+      return;
+    }
+    if (player.left || this.players[player.id] !== player) return;
 
     if (!setup || !setup.total) {
       player.sendAlert(`Setup not found.`);
@@ -5378,20 +5386,40 @@ module.exports = class Game {
       return;
     }
 
+    if (
+      this.type === "Bounce" &&
+      this.teams >= 2 &&
+      Number(setup.total) < this.teams
+    ) {
+      player.sendAlert(
+        `Bounce with ${this.teams} teams needs a setup with at least ${this.teams} players.`
+      );
+      return;
+    }
+
     if (this.ranked && !setup.ranked) {
       player.sendAlert(`The setup has not been approved for ranked play.`);
       return;
     }
 
-    const userId = player.user?.id || player.userId || player.id;
+    const userId = this.seatAccountId(player);
     const now = Date.now();
     const windowStart = now - constants.setupSuggestionRateWindowMs;
     const recentSuggestions = (
       this.setupSuggestionTimes.get(userId) || []
     ).filter((time) => time > windowStart);
     if (recentSuggestions.length >= constants.setupSuggestionRateLimit) {
+      const retryAfterSeconds = Math.max(
+        1,
+        Math.ceil(
+          (recentSuggestions[0] +
+            constants.setupSuggestionRateWindowMs -
+            now) /
+            1000
+        )
+      );
       player.sendAlert(
-        `You can only suggest ${constants.setupSuggestionRateLimit} setups per minute.`
+        `You can only suggest ${constants.setupSuggestionRateLimit} setups per minute. Try again in ${retryAfterSeconds}s.`
       );
       return;
     }
@@ -5476,6 +5504,17 @@ module.exports = class Game {
         );
         return;
       }
+      if (
+        this.type === "Bounce" &&
+        this.teams >= 2 &&
+        Number(setup.total) < this.teams
+      ) {
+        this.sendAlert(
+          `Bounce with ${this.teams} teams needs a setup with at least ${this.teams} players.`,
+          this.players.filter((p) => p.user.id == this.hostId)
+        );
+        return;
+      }
       if (this.ranked && !setup.ranked) {
         this.sendAlert(
           `The setup has not been approved for ranked play.`,
@@ -5527,7 +5566,7 @@ module.exports = class Game {
       } else if (this.type == "Wacky Words") {
         this.applySetupFlags();
       } else if (this.type == "Spot It") {
-        this.isWell = this.setup.roles[0]["Welldigger:"] > 0;
+        this.isWell = this.setup.roles?.[0]?.["Welldigger:"] > 0;
       } else if (this.type == "Draw It") {
         // TODO Wave 8 verify: Draw It currently has no host/optional-role flags
         // to mirror; setup-time flags (if any) would be wired here. Settings

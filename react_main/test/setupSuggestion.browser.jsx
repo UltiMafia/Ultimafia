@@ -57,6 +57,10 @@ const secretDictatorRoles = {
   Dictator: { name: "Dictator", alignment: "Fascists", description: [], tags: [] },
 };
 
+const chessRoles = {
+  Grandmaster: { name: "Grandmaster", alignment: "Town", description: [], tags: [] },
+};
+
 const user = {
   id: viewerRole === "host" ? "host-user" : "alice-user",
   name: viewerRole === "host" ? "SmodT" : "Alice",
@@ -79,12 +83,17 @@ const siteInfo = {
   alerts: [],
   showAlert() {},
   hideAllAlerts() {},
-  rolesRaw: { Mafia: mafiaRoles, "Secret Dictator": secretDictatorRoles },
+  rolesRaw: {
+    Mafia: mafiaRoles,
+    "Secret Dictator": secretDictatorRoles,
+    Chess: chessRoles,
+  },
   roles: {
     Mafia: Object.values(mafiaRoles),
     "Secret Dictator": Object.values(secretDictatorRoles),
+    Chess: Object.values(chessRoles),
   },
-  modifiers: { Mafia: [], "Secret Dictator": [] },
+  modifiers: { Mafia: [], "Secret Dictator": [], Chess: [] },
 };
 
 const host = {
@@ -116,6 +125,18 @@ const bob = {
 };
 
 function makeSetup(id, name, extraRoles = {}) {
+  if (fixtureGameType === "Chess") {
+    return {
+      id,
+      name,
+      gameType: fixtureGameType,
+      closed: false,
+      roles: [{ Grandmaster: 2 }],
+      total: 2,
+      ranked,
+      competitive: false,
+    };
+  }
   if (isNonMafia) {
     return {
       id,
@@ -263,7 +284,10 @@ function Fixture() {
     hostId: host.userId,
     isSpectator,
     isParticipant: !isSpectator,
-    players: { [host.id]: host, [alice.id]: alice, [bob.id]: bob },
+    players:
+      fixtureGameType === "Chess"
+        ? { [host.id]: host, [alice.id]: alice }
+        : { [host.id]: host, [alice.id]: alice, [bob.id]: bob },
     spectators: [],
     settings: user.settings,
     speechFilters: {},

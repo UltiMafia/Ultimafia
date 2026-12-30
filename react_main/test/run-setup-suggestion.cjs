@@ -97,11 +97,11 @@ async function main() {
         await page.waitForTimeout(250);
       };
       const shot = async (filename) => {
-        if (!shots) return;
-        // Keep hover tooltips out of the screenshots.
+        // Keep hover tooltips/popovers away from whatever is under the pointer
+        // after a layout change, even when screenshots are not being saved.
         await page.mouse.move(2, vp.height - 2);
         await page.waitForTimeout(350);
-        await page.screenshot({ path: path.join(shots, filename) });
+        if (shots) await page.screenshot({ path: path.join(shots, filename) });
       };
       const buttonBox = async (label) =>
         page.evaluate((label) => {
@@ -385,7 +385,7 @@ async function main() {
       await page.getByRole("button", { name: "Change Setup" }).first().click();
       await page.waitForSelector(".MuiDialog-paper");
       await page.waitForTimeout(350);
-      if (name === "desktop") await shot("desktop-non-mafia-host-dialog.png");
+      await shot(`${name}-non-mafia-host-dialog.png`);
       const nonMafiaHostSearches = await page.evaluate(() => window.__searchQueries);
       check(
         nonMafiaHostSearches.length > 0 &&
@@ -411,6 +411,24 @@ async function main() {
       check(
         (await visibleButtonCount("Change Setup")) === 0,
         `${name}: started non-Mafia game hides Change Setup`
+      );
+
+      // Fixed-player-total games only browse setups with that exact size.
+      await open("role=host&ranked=0&panel=info&gameType=Chess");
+      await page.getByRole("button", { name: "Change Setup" }).first().click();
+      await page.waitForSelector(".MuiDialog-paper");
+      await page.waitForTimeout(350);
+      const chessSearches = await page.evaluate(() => window.__searchQueries);
+      check(
+        chessSearches.length > 0 &&
+          chessSearches.every(
+            (q) =>
+              /gameType=Chess/.test(q) &&
+              /minSlots=2/.test(q) &&
+              /maxSlots=2/.test(q)
+          ),
+        `${name}: fixed-size setup browser requests exact player count`,
+        chessSearches
       );
 
       // The host gets Change Setup in the top bar and the link on the message.

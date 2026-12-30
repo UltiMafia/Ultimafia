@@ -72,15 +72,23 @@ export default function ChangeSetupDialog({
     setError(null);
 
     try {
+      const fixedPlayerTotal = FixedPlayerTotals[gameType];
+      const bounceTeams =
+        gameType === "Bounce"
+          ? Number(game.options?.gameTypeOptions?.teams) || 0
+          : 0;
       const params = new URLSearchParams({
         gameType: gameType,
         page: page.toString(),
         query: searchQuery,
         // Ranked lobbies can only switch to ranked-approved setups.
         option: isRanked ? "ranked" : "popular",
-        minSlots: numPlayers,
+        minSlots: Math.max(
+          numPlayers,
+          fixedPlayerTotal ?? 0,
+          bounceTeams >= 2 ? bounceTeams : 0
+        ),
       });
-      const fixedPlayerTotal = FixedPlayerTotals[gameType];
       if (fixedPlayerTotal != null) {
         params.set("maxSlots", fixedPlayerTotal);
       }

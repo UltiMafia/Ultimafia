@@ -9,6 +9,7 @@ const SecretDictatorGame = require("../../Games/types/SecretDictator/Game");
 const WackyWordsGame = require("../../Games/types/WackyWords/Game");
 const SpotItGame = require("../../Games/types/SpotIt/Game");
 const ChessGame = require("../../Games/types/Chess/Game");
+const BounceGame = require("../../Games/types/Bounce/Game");
 const User = require("../../Games/core/User");
 const Socket = require("../../lib/sockets").TestSocket;
 const constants = require("../../data/constants");
@@ -259,6 +260,14 @@ describe("Setup change and setup suggestions", function () {
       });
       await spotIt.game.changeSetup(well.id);
       expect(spotIt.game.isWell).to.equal(true);
+      const tower = await createSetup({
+        name: "Tower Again",
+        gameType: "Spot It",
+        total: 3,
+        roles: JSON.stringify([{ "Steeplejack:": 3 }]),
+      });
+      await spotIt.game.changeSetup(tower.id);
+      expect(spotIt.game.isWell).to.equal(false);
 
       const wacky = await makeLobby({
         GameClass: WackyWordsGame,
@@ -283,6 +292,18 @@ describe("Setup change and setup suggestions", function () {
       expect(Boolean(wacky.game.hasAlien)).to.equal(false);
       expect(Boolean(wacky.game.hasGambler)).to.equal(true);
       expect(Boolean(wacky.game.hasHost)).to.equal(true);
+      const neighbor = await createSetup({
+        name: "Neighbor Host",
+        gameType: "Wacky Words",
+        total: 3,
+        roles: JSON.stringify([{ "Neighbor:": 1, "Host:": 1, "Player:": 1 }]),
+      });
+      await wacky.game.changeSetup(neighbor.id);
+      expect(Boolean(wacky.game.hasAlien)).to.equal(false);
+      expect(Boolean(wacky.game.hasGambler)).to.equal(false);
+      expect(Boolean(wacky.game.hasGovernor)).to.equal(false);
+      expect(Boolean(wacky.game.hasNeighbor)).to.equal(true);
+      expect(Boolean(wacky.game.hasHost)).to.equal(false);
     });
 
     it("rejects setups with the wrong player count for fixed-size games", async function () {
@@ -312,6 +333,84 @@ describe("Setup change and setup suggestions", function () {
       expect(
         received(host, "message").some((message) =>
           /Chess only supports 2-player setups/.test(message.content)
+        )
+      ).to.equal(true);
+    });
+
+    it("rejects wrong-size suggestions for fixed-size games", async function () {
+      const { game, host } = await makeLobby({
+        GameClass: ChessGame,
+        gameType: "Chess",
+        total: 2,
+        seated: 1,
+        setup: {
+          id: "base-chess",
+          name: "Chess",
+          gameType: "Chess",
+          total: 2,
+          roles: [{ "Grandmaster:": 2 }],
+        },
+      });
+      const wrong = await createSetup({
+        name: "Three Player Chess",
+        gameType: "Chess",
+        total: 3,
+        roles: JSON.stringify([{ "Grandmaster:": 3 }]),
+      });
+
+      await game.suggestSetup(wrong.id, game.players.array()[0]);
+
+      expect(
+        received(host, "message").some((message) =>
+          /Chess only supports 2-player setups/.test(message.content)
+        )
+      ).to.equal(true);
+      expect(
+        received(host, "message").some((message) => message.setupSuggestion)
+      ).to.equal(false);
+    });
+
+    it("rejects Bounce setups too small for the lobby's team count", async function () {
+      const { game, host, alice } = await makeLobby({
+        GameClass: BounceGame,
+        gameType: "Bounce",
+        total: 3,
+        seated: 2,
+        setup: {
+          id: "base-bounce",
+          name: "Three Bounce",
+          gameType: "Bounce",
+          total: 3,
+          roles: [{ "Bouncer:": 3 }],
+        },
+        settings: { teams: 3 },
+      });
+      const tooSmall = await createSetup({
+        name: "Two Bounce",
+        gameType: "Bounce",
+        total: 2,
+        roles: JSON.stringify([{ "Bouncer:": 2 }]),
+      });
+
+      await game.changeSetup(tooSmall.id);
+      expect(game.setup.id).to.equal("base-bounce");
+      expect(
+        received(host, "message").some((message) =>
+          /Bounce with 3 teams needs a setup with at least 3 players/.test(
+            message.content
+          )
+        )
+      ).to.equal(true);
+
+      const before = received(alice, "message").length;
+      await game.suggestSetup(tooSmall.id, game.players.array()[1]);
+      const added = received(alice, "message").slice(before);
+      expect(added.some((message) => message.setupSuggestion)).to.equal(false);
+      expect(
+        added.some((message) =>
+          /Bounce with 3 teams needs a setup with at least 3 players/.test(
+            message.content
+          )
         )
       ).to.equal(true);
     });
@@ -436,8 +535,10 @@ describe("Setup change and setup suggestions", function () {
       await game.suggestSetup(setup.id, alicePlayer);
       expect(suggestionCount()).to.equal(3);
       expect(
-        received(alice, "message").some((message) =>
-          /only suggest 3 setups per minute/.test(message.content)
+        received(alice, "message").some(
+          (message) =>
+            /only suggest 3 setups per minute/.test(message.content) &&
+            /Try again in \d+s/.test(message.content)
         )
       ).to.equal(true);
 
@@ -445,14 +546,42 @@ describe("Setup change and setup suggestions", function () {
       await game.suggestSetup(setup.id, game.players.array()[2]);
       expect(suggestionCount()).to.equal(4);
 
-      // Once the rolling minute passes, the original player can suggest again.
+      // The window is rolling: only the oldest of Alice's 3 suggestions expires.
       const key = alice.id;
-      game.setupSuggestionTimes.set(
-        key,
-        game.setupSuggestionTimes.get(key).map((time) => time - 60 * 1000 - 1)
-      );
+      const times = game.setupSuggestionTimes.get(key);
+      times[0] -= 60 * 1000 + 1;
       await game.suggestSetup(setup.id, alicePlayer);
       expect(suggestionCount()).to.equal(5);
+
+      // The other two are still inside the minute, so a fifth is blocked.
+      await game.suggestSetup(setup.id, alicePlayer);
+      expect(suggestionCount()).to.equal(5);
+    });
+
+    it("re-checks lobby state after loading a suggested setup", async function () {
+      const setup = await createSetup({ name: "Slow Lookup", ranked: true });
+      const { game, alice } = await makeLobby();
+      const alicePlayer = game.players.array()[1];
+      const originalFindOne = models.Setup.findOne;
+      models.Setup.findOne = async (query) => {
+        const result = await originalFindOne.call(models.Setup, query);
+        game.started = true;
+        return result;
+      };
+      try {
+        await game.suggestSetup(setup.id, alicePlayer);
+      } finally {
+        models.Setup.findOne = originalFindOne;
+      }
+
+      expect(
+        received(alice, "message").some((message) => message.setupSuggestion)
+      ).to.equal(false);
+      expect(
+        received(alice, "message").some((message) =>
+          /cannot be suggested right now/.test(message.content)
+        )
+      ).to.equal(true);
     });
 
     it("does not broadcast suggestions in competitive or started games", async function () {
