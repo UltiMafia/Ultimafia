@@ -965,17 +965,13 @@ async function inGame(userId) {
 }
 
 // The account can keep its seat for postgame chat after play has ended.
+// Postgame is still membership: the warning and Leave controls must remain.
 async function getActiveGameId(userId) {
   const gameId = await inGame(userId);
   if (!gameId) return null;
 
-  const [status, state] = await client.mgetAsync([
-    `game:${gameId}:status`,
-    `game:${gameId}:gameState`,
-  ]);
-  return (status === "Open" || status === "In Progress") && state !== "Postgame"
-    ? gameId
-    : null;
+  const status = await client.getAsync(`game:${gameId}:status`);
+  return status === "Open" || status === "In Progress" ? gameId : null;
 }
 
 async function hostingScheduled(userId) {

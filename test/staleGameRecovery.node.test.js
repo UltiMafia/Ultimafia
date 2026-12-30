@@ -39,24 +39,22 @@ test("a leave request for an old warning does not touch the current game", async
   await leave("member", "old-game");
 });
 
-test("active membership follows the account pointer and excludes postgame before cleanup", async () => {
+test("membership follows the account pointer through postgame until cleanup", async () => {
   const membership = new Map([["member", "first"]]);
   const gameStatus = new Map([
     ["game:first:status", "Open"],
     ["game:second:status", "In Progress"],
-    ["game:second:gameState", "Day"],
+    ["game:second:gameState", "Postgame"],
   ]);
   const getActiveGameId = loadFunction("modules/redis.js", "getActiveGameId", "hostingScheduled", {
     inGame: async (id) => membership.get(id),
-    client: { mgetAsync: async (keys) => keys.map(key => gameStatus.get(key)) },
+    client: { getAsync: async (key) => gameStatus.get(key) },
   });
 
   assert.equal(await getActiveGameId("guest"), null);
   assert.equal(await getActiveGameId("member"), "first");
   membership.set("member", "second");
   assert.equal(await getActiveGameId("member"), "second");
-  gameStatus.set("game:second:gameState", "Postgame");
-  assert.equal(await getActiveGameId("member"), null);
   membership.set("member", "missing");
   assert.equal(await getActiveGameId("member"), null);
 });

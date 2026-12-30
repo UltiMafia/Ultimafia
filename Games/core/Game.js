@@ -1042,8 +1042,7 @@ module.exports = class Game {
       if (
         currentGame &&
         currentGame !== this.id &&
-        (await redis.gameExists(currentGame)) &&
-        !(spectate && (await redis.getGameState(currentGame)) === "Postgame")
+        (await redis.gameExists(currentGame))
       ) {
         user.send(
           "error",

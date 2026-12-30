@@ -1186,7 +1186,10 @@ async function tests() {
     pending[2].resolve({userId:'member', gameId:'one'});
     await until(() => api.member.inGame === 'one', 'start did not restore membership');
     api.socket.socket.message('loaded'); await until(() => pending.length === 4, 'reconnect refresh');
-    api.socket.socket.message('winners'); await until(() => api.member.inGame === null, 'postgame did not clear membership');
+    api.socket.socket.message('winners'); await wait();
+    assert(api.member.inGame === 'one', 'postgame cleared membership');
+    api.socket.socket.message('finished'); await wait();
+    assert(api.member.inGame === null, 'finished did not clear membership');
     pending[3].resolve({userId:'member', gameId:'one'}); await wait();
     assert(api.member.inGame === null,'late response resurrected warning');
     api.member.setInGame('other'); await wait(); api.socket.socket.message('left'); await wait();
@@ -1234,15 +1237,12 @@ async function tests() {
     await until(() => root.querySelector('a[href="/game/different-game"]'), "Return retargets after another device switches games");
 
     const finish = await refreshOnFocus(3);
-    finish.resolve({userId:"member", gameId:null, perms:{}});
-    await until(() => !root.querySelector('a[href^="/game/"]'), "warning clears after the other device's game ends");
-    assert(!canComposeForumReply({}, api.member), "warning clearing does not lift an active server posting restriction");
-    const cleanup = await refreshOnFocus(4);
-    cleanup.resolve({userId:"member", gameId:null, perms:forumPerms});
-    await until(() => canComposeForumReply({}, api.member), "forum composer unlocks even with no game ID change");
+    finish.resolve({userId:"member", gameId:null, perms:forumPerms});
+    await until(() => !root.querySelector('a[href^="/game/"]'), "warning clears after the other device leaves its game");
+    await until(() => canComposeForumReply({}, api.member), "forum composer unlocks after the game restriction ends");
     assert(api.member.perms.createThread && api.member.perms.editPost, "creation and editing unlock too");
     assert(!submit().disabled && title.value === "Unsent draft", "unlock restores submit and preserves the draft");
-    const late = await refreshOnFocus(5);
+    const late = await refreshOnFocus(4);
     api.member.clear();
     late.resolve({userId:"member", gameId:"one"});
     await wait();

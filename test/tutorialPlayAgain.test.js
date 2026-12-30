@@ -189,7 +189,7 @@ describe("Tutorial Play again", function () {
     expect(await redis.inGame(userId)).to.equal(r.body);
   });
 
-  it("still asks the player to leave a normal game first", async function () {
+  it("still asks the player to leave a normal game, including postgame, first", async function () {
     const other = `tutagain-normal${Date.now()}`;
     await redis.createGame(other, {
       type: "Mafia",
@@ -202,8 +202,14 @@ describe("Tutorial Play again", function () {
     });
     await redis.joinGame(userId, other, false, false);
 
-    const r = await startTutorial();
-    expect(r.statusCode).to.equal(409);
+    const live = await startTutorial();
+    expect(live.statusCode).to.equal(409);
+    expect(created).to.have.lengthOf(0);
+    expect(await redis.inGame(userId)).to.equal(other);
+
+    await redis.setGameState(other, "Postgame");
+    const postgame = await startTutorial();
+    expect(postgame.statusCode).to.equal(409);
     expect(created).to.have.lengthOf(0);
     expect(await redis.inGame(userId)).to.equal(other);
     await redis.deleteGame(other);
