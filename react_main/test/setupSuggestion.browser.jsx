@@ -1,7 +1,8 @@
 // Browser regression and screenshot fixture for pregame setup changes and
 // setup suggestions: the real lobby top bar, chat row, setup browser dialog
 // and entry button. ?role=host|player, ?ranked=0, ?apply=1 (suggestion already
-// applied), ?panel=chat|info|actions (phone initial tab), ?light=1.
+// applied), ?started=1 (game in progress), ?competitive=1, ?spectator=1, ?dev=1,
+// ?panel=chat|info|actions (phone initial tab), ?light=1.
 import React, { useState } from "react";
 import ReactDOM from "react-dom";
 import { BrowserRouter } from "react-router-dom";
@@ -25,6 +26,10 @@ const params = new URLSearchParams(window.location.search);
 const viewerRole = params.get("role") === "host" ? "host" : "player";
 const ranked = params.get("ranked") !== "0";
 const applySuggestion = params.get("apply") === "1";
+const started = params.get("started") === "1";
+const competitive = params.get("competitive") === "1";
+const isSpectator = params.get("spectator") === "1";
+const isDev = params.get("dev") === "1";
 const light = params.get("light") === "1";
 const initialPanel = params.get("panel") || "chat";
 
@@ -196,29 +201,45 @@ function Fixture() {
       suggestionMessage,
     ],
   };
+  const dayState = {
+    name: "Day 1",
+    meetings: {},
+    roles: {},
+    stateEvents: {},
+    obituaries: {},
+    extraInfo: {},
+    winners: null,
+    time: Date.now() - 10000,
+    dead: {},
+    exorcised: {},
+    alerts: [],
+  };
   const game = {
     gameId: "setup-suggestion-fixture",
     gameType: "Mafia",
     active: true,
     review: false,
     finished: false,
+    dev: isDev,
     socket,
     setup: currentSetup,
     options: {
       lobby: "Main",
       ranked,
-      competitive: false,
+      competitive,
       spectating: true,
       gameTypeOptions: {},
     },
-    history: { currentState: -1, states: { "-1": pregameState } },
-    stateViewing: -1,
+    history: started
+      ? { currentState: 0, states: { "-1": pregameState, 0: dayState } }
+      : { currentState: -1, states: { "-1": pregameState } },
+    stateViewing: started ? 0 : -1,
     updateStateViewing: () => {},
     updateHistory: () => {},
-    self: selfId,
+    self: isSpectator ? null : selfId,
     hostId: host.userId,
-    isSpectator: false,
-    isParticipant: true,
+    isSpectator,
+    isParticipant: !isSpectator,
     players: { [host.id]: host, [alice.id]: alice, [bob.id]: bob },
     spectators: [],
     settings: user.settings,

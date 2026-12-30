@@ -162,6 +162,7 @@ import { ChangeHeadPing } from "components/gameComponents/ChangeHeadPing";
 import RoleRevealModal from "components/gameComponents/RoleRevealModal";
 import PregameSetupActions, {
   SetupSuggestionAction,
+  canUsePregameSetupActions,
 } from "components/gameComponents/PregameSetupActions";
 import UrgencyOverlay from "./components/UrgencyOverlay";
 import ReadyCheckDialog from "./components/ReadyCheck";
@@ -2608,7 +2609,9 @@ export function TopBar({ forceShow = false, inInfoTab = false } = {}) {
         </Tooltip>
       )}
 
-      {!isPhoneLayout && <PregameSetupActions iconOnly />}
+      {!isPhoneLayout && canUsePregameSetupActions(game) && (
+        <PregameSetupActions iconOnly />
+      )}
 
       {!isPhoneLayout && (
         <Button
