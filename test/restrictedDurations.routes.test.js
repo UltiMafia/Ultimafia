@@ -236,6 +236,7 @@ function setupChangeHarness(docs = {}) {
           },
         },
       },
+      constants,
       redis: { setGameSetup: (gameId, setupId) => writes.push([gameId, setupId]) },
     }
   );

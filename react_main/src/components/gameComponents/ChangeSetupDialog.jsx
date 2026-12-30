@@ -20,9 +20,10 @@ import {
 } from "@mui/material";
 import axios from "axios";
 import { GameContext } from "../../Contexts";
+import { FixedPlayerTotals } from "../../Constants";
+import GameIcon from "components/GameIcon";
 import Setup from "../Setup";
 import { getSetupBackgroundColor } from "../../pages/Play/LobbyBrowser/gameRowColors.js";
-import changeling from "images/roles/cult/changeling-vivid.png";
 import { useDismissOnBack } from "../../hooks/useDismissOnBack";
 import { useIsPhoneDevice } from "../../hooks/useIsPhoneDevice";
 
@@ -71,14 +72,26 @@ export default function ChangeSetupDialog({
     setError(null);
 
     try {
+      const fixedPlayerTotal = FixedPlayerTotals[gameType];
+      const bounceTeams =
+        gameType === "Bounce"
+          ? Number(game.options?.gameTypeOptions?.teams) || 0
+          : 0;
       const params = new URLSearchParams({
         gameType: gameType,
         page: page.toString(),
         query: searchQuery,
         // Ranked lobbies can only switch to ranked-approved setups.
         option: isRanked ? "ranked" : "popular",
-        minSlots: numPlayers,
+        minSlots: Math.max(
+          numPlayers,
+          fixedPlayerTotal ?? 0,
+          bounceTeams >= 2 ? bounceTeams : 0
+        ),
       });
+      if (fixedPlayerTotal != null) {
+        params.set("maxSlots", fixedPlayerTotal);
+      }
 
       const response = await axios.get(
         `/api/setup/search?${params.toString()}`
@@ -140,13 +153,9 @@ export default function ChangeSetupDialog({
           flexWrap: "wrap",
         }}
       >
-        <img
-          src={changeling}
-          alt="changeling"
-          width="60"
-          height="60"
-          style={{ flexShrink: 0, imageRendering: "pixelated" }}
-        />
+        <Box sx={{ flexShrink: 0, display: "flex" }}>
+          <GameIcon gameType={gameType} size={60} />
+        </Box>
         <DialogTitle
           sx={{
             p: 0,

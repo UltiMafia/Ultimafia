@@ -428,6 +428,9 @@ module.exports = {
   msgSimilarAfterBlockWindowMs: 5000,
   voteSpamSumLimit: 15,
   voteSpamRateLimit: 10,
+  // Per-player lobby setup suggestion limit, counted over a rolling minute.
+  setupSuggestionRateLimit: 3,
+  setupSuggestionRateWindowMs: 60 * 1000,
   rankedCompetitiveTypingWpm: 130,
   rankedCompetitiveAvgWordLength: 3.9914985005289525,
   // Free non-whitespace chars after the last send (prep/paste is normal in game).

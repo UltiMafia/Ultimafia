@@ -12,7 +12,6 @@ function isHostOfGame(game) {
 export function canUsePregameSetupActions(game) {
   const selfPlayer = game.self ? game.players?.[game.self] : null;
   return (
-    game.gameType === "Mafia" &&
     !game.review &&
     !game.finished &&
     !game.options?.competitive &&

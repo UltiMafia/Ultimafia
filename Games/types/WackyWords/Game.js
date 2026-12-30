@@ -64,11 +64,53 @@ module.exports = class WackyWordsGame extends Game {
     this.isRankedChoice = options.settings.isRankedChoice;
     this.votesToPoints = options.settings.votesToPoints;
 
-    this.hasAlien = this.setup.roles[0]["Alien:"];
-    this.hasNeighbor = this.setup.roles[0]["Neighbor:"];
-    this.hasGovernor = this.setup.roles[0]["Governor:"];
-    this.hasGambler = this.setup.roles[0]["Gambler:"];
-    this.hasHost = this.setup.roles[0]["Host:"];
+    this.applySetupFlags();
+
+    this.currentRound = 0;
+    this.currentResponse = "";
+    this.speedUpMeeting = undefined;
+    this.shuffledQuestions = Random.randomizeArray(questionList);
+    this.secondPromptBank = this.shuffledQuestions;
+    this.promptMode = false;
+    this.responseNeighbor = {};
+    this.questionNeighbor = {};
+
+    // map from response to player
+    this.currentResponses = new ArrayHash();
+
+    this.responseHistory = [];
+    this.currentResponseHistory = [];
+
+    // hacky implementation
+    this.playerHasVoted = {};
+
+    this.events.on("state", (stateInfo) => {
+      if (stateInfo.name !== "Night" && stateInfo.name !== "Day") return;
+
+      if (this.speedUpMeeting) {
+        this.speedUpMeeting.finished = true;
+      }
+
+      this.speedUpMeeting = this.createMeeting(SpeedUpMeeting);
+      for (let player of this.players) {
+        this.speedUpMeeting.join(player);
+      }
+      this.speedUpMeeting.init();
+      for (let player of this.players) {
+        player.sendMeeting(this.speedUpMeeting);
+      }
+    });
+  }
+
+  // Re-read the mode-defining roles from this.setup. Called from the
+  // constructor and again when the host changes the setup in the lobby.
+  applySetupFlags() {
+    const roles = (this.setup && this.setup.roles && this.setup.roles[0]) || {};
+    this.hasAlien = roles["Alien:"];
+    this.hasNeighbor = roles["Neighbor:"];
+    this.hasGovernor = roles["Governor:"];
+    this.hasGambler = roles["Gambler:"];
+    this.hasHost = roles["Host:"];
     // cannot be both game modes
     let possible = [];
     if (this.hasAlien) {
@@ -109,41 +151,6 @@ module.exports = class WackyWordsGame extends Game {
     if (this.hasAlien || this.hasNeighbor) {
       this.hasHost = false;
     }
-
-    this.currentRound = 0;
-    this.currentResponse = "";
-    this.speedUpMeeting = undefined;
-    this.shuffledQuestions = Random.randomizeArray(questionList);
-    this.secondPromptBank = this.shuffledQuestions;
-    this.promptMode = false;
-    this.responseNeighbor = {};
-    this.questionNeighbor = {};
-
-    // map from response to player
-    this.currentResponses = new ArrayHash();
-
-    this.responseHistory = [];
-    this.currentResponseHistory = [];
-
-    // hacky implementation
-    this.playerHasVoted = {};
-
-    this.events.on("state", (stateInfo) => {
-      if (stateInfo.name !== "Night" && stateInfo.name !== "Day") return;
-
-      if (this.speedUpMeeting) {
-        this.speedUpMeeting.finished = true;
-      }
-
-      this.speedUpMeeting = this.createMeeting(SpeedUpMeeting);
-      for (let player of this.players) {
-        this.speedUpMeeting.join(player);
-      }
-      this.speedUpMeeting.init();
-      for (let player of this.players) {
-        player.sendMeeting(this.speedUpMeeting);
-      }
-    });
   }
 
   start() {

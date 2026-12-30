@@ -2,7 +2,7 @@
 // setup suggestions: the real lobby top bar, chat row, setup browser dialog
 // and entry button. ?role=host|player, ?ranked=0, ?apply=1 (suggestion already
 // applied), ?started=1 (game in progress), ?competitive=1, ?spectator=1, ?dev=1,
-// ?panel=chat|info|actions (phone initial tab), ?light=1.
+// ?gameType=Secret%20Dictator, ?panel=chat|info|actions (phone initial tab), ?light=1.
 import React, { useState } from "react";
 import ReactDOM from "react-dom";
 import { BrowserRouter } from "react-router-dom";
@@ -32,6 +32,8 @@ const isSpectator = params.get("spectator") === "1";
 const isDev = params.get("dev") === "1";
 const light = params.get("light") === "1";
 const initialPanel = params.get("panel") || "chat";
+const fixtureGameType = params.get("gameType") || "Mafia";
+const isNonMafia = fixtureGameType !== "Mafia";
 
 const mode = light ? "light" : "dark";
 document.documentElement.classList.add(`${mode}-mode`);
@@ -47,6 +49,16 @@ const mafiaRoles = {
   Mafioso: { name: "Mafioso", alignment: "Mafia", description: [], tags: [] },
   Godfather: { name: "Godfather", alignment: "Mafia", description: [], tags: [] },
   Hooker: { name: "Hooker", alignment: "Mafia", description: [], tags: [] },
+};
+
+const secretDictatorRoles = {
+  Liberal: { name: "Liberal", alignment: "Liberals", description: [], tags: [] },
+  Fascist: { name: "Fascist", alignment: "Fascists", description: [], tags: [] },
+  Dictator: { name: "Dictator", alignment: "Fascists", description: [], tags: [] },
+};
+
+const chessRoles = {
+  Grandmaster: { name: "Grandmaster", alignment: "Town", description: [], tags: [] },
 };
 
 const user = {
@@ -71,9 +83,17 @@ const siteInfo = {
   alerts: [],
   showAlert() {},
   hideAllAlerts() {},
-  rolesRaw: { Mafia: mafiaRoles },
-  roles: { Mafia: Object.values(mafiaRoles) },
-  modifiers: { Mafia: [] },
+  rolesRaw: {
+    Mafia: mafiaRoles,
+    "Secret Dictator": secretDictatorRoles,
+    Chess: chessRoles,
+  },
+  roles: {
+    Mafia: Object.values(mafiaRoles),
+    "Secret Dictator": Object.values(secretDictatorRoles),
+    Chess: Object.values(chessRoles),
+  },
+  modifiers: { Mafia: [], "Secret Dictator": [], Chess: [] },
 };
 
 const host = {
@@ -105,6 +125,30 @@ const bob = {
 };
 
 function makeSetup(id, name, extraRoles = {}) {
+  if (fixtureGameType === "Chess") {
+    return {
+      id,
+      name,
+      gameType: fixtureGameType,
+      closed: false,
+      roles: [{ Grandmaster: 2 }],
+      total: 2,
+      ranked,
+      competitive: false,
+    };
+  }
+  if (isNonMafia) {
+    return {
+      id,
+      name,
+      gameType: fixtureGameType,
+      closed: false,
+      roles: [{ Liberal: 3, Fascist: 1, Dictator: 1 }],
+      total: 5,
+      ranked,
+      competitive: false,
+    };
+  }
   return {
     id,
     name,
@@ -161,7 +205,7 @@ axios.defaults.adapter = (config) => {
 const suggestionMessage = {
   id: "setup-suggestion-1",
   senderId: "server",
-  content: "Bob suggested the setup: Ranked Snowball (10 players)",
+  content: `Bob suggested the setup: ${suggestedSetup.name} (${suggestedSetup.total} players)`,
   time: Date.now() - 20000,
   setupSuggestion: {
     setupId: suggestedSetup.id,
@@ -216,7 +260,7 @@ function Fixture() {
   };
   const game = {
     gameId: "setup-suggestion-fixture",
-    gameType: "Mafia",
+    gameType: fixtureGameType,
     active: true,
     review: false,
     finished: false,
@@ -224,7 +268,7 @@ function Fixture() {
     socket,
     setup: currentSetup,
     options: {
-      lobby: "Main",
+      lobby: isNonMafia ? "Games" : "Main",
       ranked,
       competitive,
       spectating: true,
@@ -240,7 +284,10 @@ function Fixture() {
     hostId: host.userId,
     isSpectator,
     isParticipant: !isSpectator,
-    players: { [host.id]: host, [alice.id]: alice, [bob.id]: bob },
+    players:
+      fixtureGameType === "Chess"
+        ? { [host.id]: host, [alice.id]: alice }
+        : { [host.id]: host, [alice.id]: alice, [bob.id]: bob },
     spectators: [],
     settings: user.settings,
     speechFilters: {},

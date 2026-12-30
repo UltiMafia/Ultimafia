@@ -1203,8 +1203,10 @@ async function updateGameSettings(gameId, patch) {
   }
 }
 
-function setGameSetup(gameId, setup) {
-  return updateGameSettings(gameId, { setup });
+function setGameSetup(gameId, setup, total) {
+  const patch = { setup };
+  if (total != null) patch.total = total;
+  return updateGameSettings(gameId, patch);
 }
 
 function setGameTypeOptions(gameId, gameTypeOptions) {
