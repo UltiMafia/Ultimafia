@@ -286,26 +286,55 @@ async function authenticateGame(request, token = "fixture-token", beforeAuth = i
   await until(() => native.sent.some(s => parseMessage(s)?.[0] === "join"), "game join");
   return { native, join: native.sent.map(parseMessage).find(([event]) => event === "join")[1] };
 }
+const pageTitles = {
+  "/play": "Play Mafia Online Free — UltiMafia",
+  "/profile": "Profile | UltiMafia",
+};
+function PageTitleSite({ path, delay }) {
+  useEffect(() => {
+    const apply = () => { document.title = pageTitles[path]; };
+    if (!delay) {
+      apply();
+      return;
+    }
+    const timeout = setTimeout(apply, delay);
+    return () => clearTimeout(timeout);
+  }, [path, delay]);
+  return null;
+}
 function PageTitleFixture() {
   const [hosted, setHosted] = useState(false);
-  const [onGamePage, setOnGamePage] = useState(false);
-  const [path, setPath] = useState("/play");
-  const [round, setRound] = useState(0);
-  useSiteTitleRestore(onGamePage, {
-    pathname: onGamePage ? "/game/fixture-game" : path,
+  const [page, setPage] = useState({ path: "/play", inGame: false, round: 0, delay: 0 });
+  useSiteTitleRestore(page.inGame, {
+    pathname: page.inGame ? "/game/fixture-game" : page.path,
     search: "",
   });
   useEffect(() => {
-    document.title = path === "/play"
-      ? "Play Mafia Online Free — UltiMafia"
-      : "Profile | UltiMafia";
-  }, [path]);
-  useEffect(() => {
-    api = { setHosted, setOnGamePage, setPath, setRound };
+    api = { setHosted, setPage: patch => setPage(current => ({ ...current, ...patch })) };
   });
-  return <ViewActivityContext.Provider value={onGamePage}>
-    {hosted && <ChangeHead title={`🔪 ${round} - Day`} />}
-  </ViewActivityContext.Provider>;
+  return <>
+    <PageTitleSite path={page.path} delay={page.delay} />
+    <ViewActivityContext.Provider value={page.inGame}>
+      {hosted && <ChangeHead title={`🔪 ${page.round} - Day`} />}
+    </ViewActivityContext.Provider>
+  </>;
+}
+
+function ReviewTitleFixture() {
+  const [active, setActive] = useState(true);
+  useEffect(() => { api = { setActive }; });
+  const reviewUser = {
+    ...user, loaded: true, loggedIn: true, id: "fixture-member",
+    settings: { hideRankedModal: true, hideCompetitiveModal: true },
+    refreshHearts: ignore, refreshGameMembership: ignore,
+    setInGame: ignore, refreshUser: ignore,
+    autoContrastColor: color => color,
+  };
+  return <UserContext.Provider value={reviewUser}>
+    <SiteInfoContext.Provider value={siteInfo}>
+      <Game gameId="fixture-game" active={active} joinSearch="" onLeave={ignore} />
+    </SiteInfoContext.Provider>
+  </UserContext.Provider>;
 }
 
 function MembershipFixture({ forum = false, chat = false }) {
@@ -341,9 +370,13 @@ function BackFixture() {
 
 const pending = [];
 let deferChatConnect = false;
+let reviewFixture = false;
 const originalAdapter = axios.defaults.adapter;
 axios.defaults.adapter = config => new Promise((resolve, reject) => {
   if (config.url === "/api/user/online") return resolve({data: {}, status: 200, headers: {}, config});
+  if (reviewFixture && config.url === "/api/game/fixture-game/info") {
+    return resolve({data: {endTime: 1, settings: {}}, status: 200, headers: {}, config});
+  }
   if (config.url === "/api/forums/board/fixture") {
     return resolve({data: {id:"fixture", name:"Forum", threads:[], pinnedThreads:[]}, status:200, headers:{}, config});
   }
@@ -1076,28 +1109,67 @@ async function tests() {
       mount(<PageTitleFixture />);
       await until(() => document.title === "Play Mafia Online Free — UltiMafia", "site title");
       api.setHosted(true);
-      api.setOnGamePage(true);
+      api.setPage({ inGame: true });
       await until(() => document.title === "🔪 0 - Day", "game title");
-      api.setRound(1);
+      api.setPage({ round: 1 });
       await until(() => document.title === "🔪 1 - Day", "active title update");
 
-      api.setPath("/profile");
-      api.setOnGamePage(false);
+      api.setPage({ path: "/profile", inGame: false });
       await until(() => document.title === "Profile | UltiMafia", "profile title");
-      api.setRound(2);
+      api.setPage({ round: 2 });
       await wait();
       assert(document.title === "Profile | UltiMafia", "hidden game title overwrote profile title");
 
-      api.setOnGamePage(true);
+      api.setPage({ inGame: true });
       await until(() => document.title === "🔪 2 - Day", "returned game title");
-      api.setOnGamePage(false);
+      api.setPage({ inGame: false });
       await until(() => document.title === "Profile | UltiMafia", "retained profile title did not return");
-      api.setRound(3);
+      api.setPage({ round: 3 });
       await wait();
       assert(document.title === "Profile | UltiMafia", "hidden game title overwrote restored profile title");
 
-      api.setPath("/play");
+      api.setPage({ path: "/play" });
       await until(() => document.title === "Play Mafia Online Free — UltiMafia", "new site page title");
+    } finally {
+      document.title = previousTitle;
+    }
+  });
+
+  await run("a retained review game restores its title and leaves the site title alone while hidden", async () => {
+    const previousTitle = document.title;
+    reviewFixture = true;
+    try {
+      restoreGameHistory = { state: window.history.state, url: window.location.href };
+      window.history.replaceState({ idx: 0, key: "review-title", usr: null }, "", "/game/fixture-game");
+      FakeSocket.all = [];
+      pending.length = 0;
+      mount(<BrowserRouter><ReviewTitleFixture /></BrowserRouter>);
+      await until(() => api && document.title === "Review Game fixture-game | UltiMafia", "review title");
+      api.setActive(false);
+      document.title = "Profile | UltiMafia";
+      await wait(80);
+      assert(document.title === "Profile | UltiMafia", "hidden review game overwrote the site title: " + document.title);
+      api.setActive(true);
+      await until(() => document.title === "Review Game fixture-game | UltiMafia", "returned review title");
+    } finally {
+      reviewFixture = false;
+      document.title = previousTitle;
+    }
+  });
+
+  await run("a page title set while the game covers it is restored and does not replace the game title", async () => {
+    const previousTitle = document.title;
+    try {
+      mount(<PageTitleFixture />);
+      await until(() => document.title === "Play Mafia Online Free — UltiMafia", "site title");
+      api.setHosted(true);
+      api.setPage({ path: "/profile", inGame: false, delay: 80 });
+      api.setPage({ inGame: true });
+      await until(() => document.title === "🔪 0 - Day", "game title");
+      await wait(140);
+      assert(document.title === "🔪 0 - Day", "hidden profile title replaced the active game title: " + document.title);
+      api.setPage({ inGame: false });
+      await until(() => document.title === "Profile | UltiMafia", "profile title did not restore");
     } finally {
       document.title = previousTitle;
     }

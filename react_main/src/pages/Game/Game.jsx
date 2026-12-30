@@ -66,6 +66,7 @@ import { NameWithAvatar } from "../User/UserWidgets";
 import { ClientSocket as Socket, subscribeSocketListeners } from "../../Socket";
 import { LatestRequest } from "../../lib/latestRequest.js";
 import { useViewActive, ViewNavigate } from "../../hooks/useViewActivity";
+import { useRegisterGameTitle } from "../../hooks/useGameTitle";
 import { gameConnect, guestAtLimit, isGuestLimitError, isGuestLimitMessage } from "../../utils/guest";
 import { welcomeRedirectTarget, welcomeUrlFor } from "../../utils/authReturn";
 import { useSpeechFilterShortcut } from "../../hooks/useSpeechFilterShortcut";
@@ -1241,11 +1242,15 @@ export default function Game(props) {
     }
   }, [review]);
 
+  const reviewTitle = review ? `Review Game ${gameId} | UltiMafia` : null;
+  useRegisterGameTitle(reviewTitle, Boolean(reviewTitle) && active);
+  useEffect(() => {
+    if (reviewTitle && active) document.title = reviewTitle;
+  }, [reviewTitle, active]);
+
   useEffect(() => {
     if (!review) return;
     function loadReview() {
-      document.title = `Review Game ${gameId} | UltiMafia`;
-
       axios
         .get(`/api/game/${gameId}/review/data`, { signal: request.signal })
         .then((res) => {
