@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { Helmet } from "react-helmet";
+import { useViewActive } from "hooks/useViewActivity";
 
 export default function ChangeHead({ title, duration }) {
+  const active = useViewActive();
   const [alive, setAlive] = useState(true);
 
   useEffect(() => {
@@ -16,7 +18,7 @@ export default function ChangeHead({ title, duration }) {
     }
   }, [title]);
 
-  if (!alive) {
+  if (!active || !alive) {
     return null;
   }
 

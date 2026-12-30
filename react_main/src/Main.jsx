@@ -50,6 +50,7 @@ import ViewOverlayBoundary from "./components/ViewOverlayBoundary";
 import { AppLocationContext, ViewActivityContext, ViewNavigate } from "./hooks/useViewActivity";
 import { useAppViewport } from "./hooks/useAppViewport";
 import { gameIdAt, useHostedGameSession } from "./hooks/useHostedGameSession";
+import { useSiteTitleRestore } from "./hooks/useSiteTitleRestore";
 import { StartSpectating, useSpectatorEntry } from "./hooks/useSpectatorEntry";
 import { browserReservesBottomSafeArea } from "./utils/platform";
 import "css/main.css";
@@ -253,6 +254,7 @@ function Main(props) {
     return () => root.removeAttribute("data-bottom-inset");
   }, []);
   const { inGame, hostedGameId, hostedGameSearch, leaveGameSession } = useHostedGameSession();
+  useSiteTitleRestore(inGame, location);
   const spectatorEntry = useSpectatorEntry(hostedGameId);
   // A lobby Join/Spectate click carries the requested role in navigation
   // state. The mounted Game applies it over its existing socket.
