@@ -29,7 +29,6 @@ export function useGameMembership(socket, gameId, enabled = true) {
           refreshHearts();
         }
       };
-      scoped.on("winners", clearMatching);
       scoped.on("finished", clearMatching);
       scoped.on("left", clearMatching);
     });

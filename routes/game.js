@@ -103,25 +103,18 @@ async function userCanPlayCompetitive(userId) {
   return competitiveFortune.checkFortune(user.points);
 }
 
-// The Redis seat disappears before the account's permissions are restored.
-// Serialize manual and automatic leaves through the end of that cleanup.
-async function leaveCurrentGame(userId, gameId, postgameOnly) {
+// Multiple tabs can request the same manual leave.
+async function leaveCurrentGame(userId, gameId) {
+  if (!gameId) return;
   while (pendingLeaves.has(userId)) {
     await pendingLeaves.get(userId);
-    const current = await redis.inGame(userId);
-    if (current !== gameId) return current;
+    if ((await redis.inGame(userId)) !== gameId) return;
   }
-  if (!gameId) return redis.inGame(userId);
 
   const leaving = (async () => {
-    if (postgameOnly) {
-      if (!(await redis.gameExists(gameId))) return redis.leaveGame(userId, gameId);
-      if ((await redis.getGameState(gameId)) !== "Postgame") return;
-    }
     try {
       await gameLoadBalancer.leaveGame(userId, gameId);
     } catch (error) {
-      if (postgameOnly) throw error;
       await redis.leaveGame(userId, gameId);
     }
   })();
@@ -131,7 +124,18 @@ async function leaveCurrentGame(userId, gameId, postgameOnly) {
   } finally {
     pendingLeaves.delete(userId);
   }
-  return redis.inGame(userId);
+}
+
+// A game the account still belongs to, including postgame, blocks another
+// seat. A missing game is stale state to clear; it is not membership.
+async function blockingGame(userId) {
+  const gameId = await redis.inGame(userId);
+  if (!gameId) return null;
+  if (!(await redis.gameExists(gameId))) {
+    await redis.leaveGame(userId, gameId);
+    return null;
+  }
+  return gameId;
 }
 
 router.get("/membership", async function (req, res) {
@@ -163,7 +167,7 @@ router.post("/leave", async function (req, res) {
       return errors.badRequest(res, "Invalid game ID.");
     }
     const gameId = expectedGameId ?? (await redis.inGame(userId));
-    await leaveCurrentGame(userId, gameId, false);
+    await leaveCurrentGame(userId, gameId);
 
     res.sendStatus(200);
   } catch (e) {
@@ -816,9 +820,6 @@ async function connectGameRoute(req, res) {
     if (!type || isNaN(port)) {
       return errors.serverError(res, "Could not load game. Please refresh and try again.");
     }
-    if (req.method === "POST" && !botMode && !isSpectating && !userInThisGame) {
-      await leaveCurrentGame(userId, currentGameId, true);
-    }
     const token = await redis.createAuthToken(userId, {
       ip,
       fingerprint: joinFingerprint,
@@ -1456,7 +1457,7 @@ router.post("/host", async function (req, res) {
     lobbyName = lobbyName.substring(0, 50);
 
     try {
-      if (!scheduled && (await leaveCurrentGame(userId, await redis.inGame(userId), true))) {
+      if (!scheduled && (await blockingGame(userId))) {
         errors.conflict(res, "You must leave your current game before creating a new one.");
         redis.unsetCreatingGame(userId);
         return;
