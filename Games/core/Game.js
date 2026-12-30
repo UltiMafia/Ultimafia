@@ -5332,10 +5332,61 @@ module.exports = class Game {
     //return true;
   }
 
+  canSuggestSetup() {
+    if (this.competitive == true) return false;
+    if (this.started == true) return false;
+    if (this.finished == true) return false;
+    return true;
+  }
+
+  async suggestSetup(setupID, player) {
+    if (!player) return;
+
+    if (this.canSuggestSetup() != true) {
+      player.sendAlert(`A setup cannot be suggested right now.`);
+      return;
+    }
+
+    let setup = setupID ? await models.Setup.findOne({ id: setupID }) : null;
+
+    if (!setup || !setup.total) {
+      player.sendAlert(`Setup not found.`);
+      return;
+    }
+
+    if (setup.gameType != this.type) {
+      player.sendAlert(`The setup must be a ${this.type} setup.`);
+      return;
+    }
+
+    if (setup.total < this.players.length) {
+      player.sendAlert(
+        `The setup must have at least ${this.players.length} players.`
+      );
+      return;
+    }
+
+    if (this.ranked && !setup.ranked) {
+      player.sendAlert(`The setup has not been approved for ranked play.`);
+      return;
+    }
+
+    const message = new Message({
+      content: `${player.name} suggested the setup: ${setup.name} (${setup.total} players)`,
+      game: this,
+      isServer: true,
+      setupSuggestion: {
+        setupId: setup.id || setupID,
+        setupName: setup.name,
+      },
+    });
+    message.send();
+  }
+
   canChangeSetup() {
-    if (this.ranked == true || this.competitive == true) {
+    if (this.competitive == true) {
       this.sendAlert(
-        `The setup cannot be changed in ranked games.`,
+        `The setup cannot be changed in competitive games.`,
         this.players.filter((p) => p.user.id == this.hostId)
       );
       return false;
@@ -5383,6 +5434,13 @@ module.exports = class Game {
       if (setup.gameType != this.type) {
         this.sendAlert(
           `The setup must be a ${this.type} setup.`,
+          this.players.filter((p) => p.user.id == this.hostId)
+        );
+        return;
+      }
+      if (this.ranked && !setup.ranked) {
+        this.sendAlert(
+          `The setup has not been approved for ranked play.`,
           this.players.filter((p) => p.user.id == this.hostId)
         );
         return;
