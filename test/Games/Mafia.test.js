@@ -2420,6 +2420,64 @@ describe("Games/Mafia", function () {
     });
   });
 
+  describe("Haunted Mask", function () {
+    // The extra Mafia member keeps the game going after the attacker dies.
+    async function attackHolder(attackerRole) {
+      await db.promise;
+      await redis.client.flushdbAsync();
+      const lineup = { [attackerRole]: 1, Mafioso: 1, Cop: 1, Villager: 1, Doctor: 1, Tracker: 1 };
+      const game = await makeGame({ total: 6, roles: [lineup] }, 60000);
+      const roles = getRoles(game);
+      const { [attackerRole]: Attacker, Mafioso, Cop, Villager, Doctor, Tracker } = roles;
+      game.clearTimers();
+      Cop.holdItem("Haunted Mask");
+
+      function vote(player, name, selection) {
+        const meeting = game.getMeetingByName(name);
+        meeting.vote(meeting.members[player.id], selection);
+        expect(meeting.votes[player.id], name).to.equal(selection);
+      }
+
+      vote(Attacker, "Mafia Kill", Cop.id);
+      vote(Mafioso, "Mafia Kill", Cop.id);
+      if (attackerRole === "Disguiser") vote(Attacker, "Steal Identity", "No");
+      else vote(Attacker, "Learn Role", Villager.id);
+      vote(Cop, "Investigate", Attacker.id);
+      vote(Doctor, "Save", "*");
+      vote(Tracker, "Track", Attacker.id);
+      if (game.getStateName() === "Night" && !game.finished) game.gotoNextState();
+      game.clearTimers();
+
+      expect(game.finished).to.not.equal(true);
+      expect(game.swaps).to.have.lengthOf(1);
+      expect(Cop.alive).to.equal(false);
+      expect(Cop.connectionAccountId).to.equal(Attacker.user.id);
+      expect(Attacker.connectionAccountId).to.equal(Cop.user.id);
+      return { game, Attacker, Cop };
+    }
+
+    function reportAccounts(game, report) {
+      return Object.values(game.history.states)
+        .flatMap((state) => state.alerts)
+        .filter((alert) => alert.content?.includes(report))
+        .flatMap((alert) => alert.recipients.map((r) => r.connectionAccountId));
+    }
+
+    it("sends the holder's pending report to the holder after the swap", async function () {
+      const { game, Cop } = await attackHolder("Disguiser");
+      expect(
+        reportAccounts(game, "After investigating, you learn that")
+      ).to.deep.equal([Cop.user.id]);
+    });
+
+    it("sends the attacker's pending report to the attacker after the swap", async function () {
+      const { game, Attacker } = await attackHolder("Stalker");
+      expect(reportAccounts(game, "'s Role is Villager")).to.deep.equal([
+        Attacker.user.id,
+      ]);
+    });
+  });
+
   describe("Templar", function () {
     it("should veg a Templar who does not vote in the Templar Meeting", async function () {
       await db.promise;

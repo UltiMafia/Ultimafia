@@ -133,9 +133,12 @@ module.exports = class HauntedMask extends Item {
 };
 
 function stealIdentity(target) {
+  const holder = this.player;
   if (!this.game.swaps) this.game.swaps = [];
 
   target.queueAlert(":anon: Someone has stolen your identity!");
-  this.game.swaps.unshift([this.player, target]);
-  this.player.swapIdentity(target);
+  this.game.swaps.unshift([holder, target]);
+  holder.swapIdentity(target);
+  this.game.redirectPendingReports(holder, target);
+  this.game.redirectPendingReports(target, holder);
 }
