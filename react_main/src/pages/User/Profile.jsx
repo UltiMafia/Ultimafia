@@ -297,7 +297,6 @@ export default function Profile() {
   const [friendRequests, setFriendRequests] = useState([]);
   const [stats, setStats] = useState();
   /** All finished games in DB (any mode); from GET /api/user/:id/profile `totalGames`. */
-  const [profileTotalGames, setProfileTotalGames] = useState(0);
   const [groups, setGroups] = useState([]);
   const [showStatsModal, setShowStatsModal] = useState(false);
   const [ratingsTab, setRatingsTab] = useState("wins");
@@ -386,7 +385,6 @@ export default function Profile() {
       setProfileLoaded(false);
       setProfileProblemState(null);
       setCanonicalUserId(null);
-      setProfileTotalGames(0);
       setStockInfo(null);
       setSkillRating(null);
       setRatingHistory({ points: [], current: null, minRatedGames: null });
@@ -407,7 +405,6 @@ export default function Profile() {
           const resolvedId = res.data.id;
           setCanonicalUserId(resolvedId);
           setProfileLoaded(true);
-          setProfileTotalGames(res.data.totalGames ?? 0);
           setName(res.data.name);
           setProfileGuest(res.data.guest === true);
           setAvatar(res.data.avatar);
@@ -1959,15 +1956,6 @@ export default function Profile() {
                 <div className="box-panel ratings" style={panelStyle}>
                   <Typography variant="h3" sx={headingStyle}>
                     Mafia Ratings
-                    <Typography component="span" variant="body2" sx={{ opacity: 0.5, ml: 1 }}>
-                      {profileTotalGames.toLocaleString()} total games
-                      {totalGames !== profileTotalGames ? (
-                        <>
-                          {" "}
-                          · {totalGames} in this view
-                        </>
-                      ) : null}
-                    </Typography>
                   </Typography>
                   <ToggleButtonGroup
                     size="small"
