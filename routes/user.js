@@ -24,6 +24,7 @@ const errors = require("../lib/errors");
 const { emailTakenByOther, planEmailSync } = require("../modules/accountEmail");
 const { recordUserEvidence } = require("../modules/userEvidence");
 const { guestSignupsEnabled } = require("../modules/siteSettings");
+const { canReviewGame } = require("../modules/gameReviewAccess");
 const stockMarket = require("../lib/StockMarket");
 const skillRatingModule = require("../modules/skillRating");
 const blocks = require("../modules/blocks");
@@ -569,7 +570,7 @@ router.get("/:id/profile", async function (req, res) {
       .populate({
         path: "games",
         select:
-          "id setup lobby endTime private broken ranked competitive spectating anonymousGame users players winners -_id",
+          "id setup lobby endTime private broken ranked competitive spectating anonymousGame users players winners playerIdMap -_id",
         ...(reqUserId ? {} : { match: publicProfileGameFilter }),
         populate: {
           path: "setup",
@@ -651,8 +652,9 @@ router.get("/:id/profile", async function (req, res) {
           won = game.winners.includes(game.players[userIdx]);
         }
       }
-      const { users, players, winners, ...rest } = game;
-      return { ...rest, won };
+      const reviewable = canReviewGame(game, reqUserId);
+      const { users, players, winners, playerIdMap, ...rest } = game;
+      return { ...rest, won, reviewable };
     });
 
     const totalSetups = await models.Setup.countDocuments({
@@ -683,7 +685,7 @@ router.get("/:id/profile", async function (req, res) {
       .populate({
         path: "game",
         select:
-          "id setup lobby endTime private broken ranked competitive spectating anonymousGame users players winners -_id",
+          "id setup lobby endTime private broken ranked competitive spectating anonymousGame users players winners playerIdMap -_id",
         ...(reqUserId ? {} : { match: publicProfileGameFilter }),
         populate: {
           path: "setup",
@@ -708,10 +710,12 @@ router.get("/:id/profile", async function (req, res) {
             won = game.winners.includes(game.players[userIdx]);
           }
         }
-        const { users, players, winners, ...rest } = game;
+        const reviewable = canReviewGame(game, reqUserId);
+        const { users, players, winners, playerIdMap, ...rest } = game;
         return {
           ...rest,
           won,
+          reviewable,
           description: item.description,
           status: "Finished",
         };
@@ -1460,7 +1464,7 @@ router.get("/:id/games", async function (req, res) {
         .skip(skip)
         .limit(pageSize)
         .select(
-          "id setup lobby endTime private broken ranked competitive spectating anonymousGame status users players winners"
+          "id setup lobby endTime private broken ranked competitive spectating anonymousGame status users players winners playerIdMap"
         )
         .populate({
           path: "setup",
@@ -1479,8 +1483,9 @@ router.get("/:id/games", async function (req, res) {
             won = game.winners.includes(game.players[userIdx]);
           }
         }
-        const { users, players, winners, ...rest } = game;
-        return { ...rest, won, status: game.status || "Finished" };
+        const reviewable = canReviewGame(game, reqUserId);
+        const { users, players, winners, playerIdMap, ...rest } = game;
+        return { ...rest, won, status: game.status || "Finished", reviewable };
       });
     }
 

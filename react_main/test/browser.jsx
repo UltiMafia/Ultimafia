@@ -926,6 +926,9 @@ async function tests() {
       [{ players: 10 }, false, ["Spectate"]],
       [{ players: 10, private: true }, false, []],
       [{ status: "Finished", players: 10 }, false, ["Review"]],
+      [{ status: "Finished", players: 10, private: true, reviewable: true }, true, ["Review"]],
+      [{ status: "Finished", players: 10, private: true, reviewable: false }, true, []],
+      [{ status: "Finished", players: 10, private: true, reviewable: true }, false, []],
     ];
     for (const [patch, loggedIn, expected] of cases) {
       mount(<MemoryRouter><UserContext.Provider value={{ ...user, loggedIn }}><SiteInfoContext.Provider value={siteInfo}>
@@ -935,6 +938,9 @@ async function tests() {
       const buttons = [...root.querySelectorAll("a")].filter(el => el.getAttribute("href")?.startsWith("/game/"));
       assert(JSON.stringify(buttons.map(el => el.textContent)) === JSON.stringify(expected),
         "wrong lobby controls: " + JSON.stringify({ patch, loggedIn, actual: buttons.map(el => el.textContent) }));
+      const locks = root.querySelectorAll('i[title="Private"]');
+      assert(locks.length === (patch.private ? 1 : 0),
+        "wrong private lock indication: " + JSON.stringify({ patch, locks: locks.length }));
     }
   });
 
