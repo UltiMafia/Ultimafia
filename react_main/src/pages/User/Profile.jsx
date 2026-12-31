@@ -1985,11 +1985,21 @@ export default function Profile() {
                         textTransform: "none",
                         border: "1px solid",
                         borderColor: "divider",
-                        color: "text.secondary",
+                        // Match the panel heading on custom profile backgrounds
+                        // (MUI text.* colors are resolved against the theme, not
+                        // the user's panel color).
+                        color: panelTextStyle.color || "text.secondary",
+                      },
+                      "& .MuiToggleButton-root:hover": {
+                        color: panelTextStyle.color || "text.primary",
                       },
                       "& .MuiToggleButton-root.Mui-selected": {
                         backgroundColor: "action.selected",
-                        color: "text.primary",
+                        color: panelTextStyle.color || "text.primary",
+                      },
+                      "& .MuiToggleButton-root.Mui-selected:hover": {
+                        backgroundColor: "action.selected",
+                        color: panelTextStyle.color || "text.primary",
                       },
                     }}
                   >
