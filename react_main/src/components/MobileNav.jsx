@@ -1,5 +1,5 @@
 import UiIcon from "components/ui/UiIcon";
-import React, { useContext } from "react";
+import React, { useContext, useRef } from "react";
 import { Link, useLocation } from "react-router-dom";
 import {
   BottomNavigation,
@@ -9,6 +9,7 @@ import {
 
 import { UserContext } from "../Contexts";
 import { canSeeSiteLink, siteLink } from "../lib/siteNavigation";
+import { usePublishedHeight } from "../hooks/usePublishedHeight";
 
 // Primary sections for the phone bottom bar. Play and Host are the everyday
 // actions; Forums and Profile round it out. Fame and Learn are occasional
@@ -43,6 +44,8 @@ function buildTabs(user) {
 export function MobileNav() {
   const user = useContext(UserContext);
   const location = useLocation();
+  const paperRef = useRef(null);
+  usePublishedHeight(paperRef, "--mobile-nav-height");
 
   const tabs = buildTabs(user);
 
@@ -60,6 +63,7 @@ export function MobileNav() {
 
   return (
     <Paper
+      ref={paperRef}
       className="mobile-nav"
       elevation={8}
       square

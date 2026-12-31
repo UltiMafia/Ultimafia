@@ -10,7 +10,7 @@
   background-image: var(--site-background-image);
 }
 
-.game a {
+.game a:not(.MuiButtonBase-root) {
   color: var(--theme-color-light);
 }
 
