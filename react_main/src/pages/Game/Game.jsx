@@ -2261,6 +2261,7 @@ export default function Game(props) {
       setSpectators: setSpectators,
       readyCheckInfo: readyCheckInfo,
       kudos: review ? null : kudos,
+      overGameWarning: props.overGameWarning,
     };
 
     const isUrgent = voteKickUrgency || (readyCheckInfo.active && !readyCheckInfo.readyPlayers[self]);
@@ -2827,6 +2828,7 @@ export function MobileLayout({
         {hideInfoTab && <TopBar forceShow />}
         <MobileMenu />
       </Stack>
+      {game.overGameWarning}
       <Paper elevation={3}>
         <Divider orientation="horizontal" />
         <BottomNavigation

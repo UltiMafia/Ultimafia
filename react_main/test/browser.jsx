@@ -22,7 +22,7 @@ import { ClientSocket, parseMessage, stringifyMessage, subscribeSocketListeners 
 import { useAppViewport } from "../src/hooks/useAppViewport";
 import LobbyBrowser from "../src/pages/Play/LobbyBrowser/LobbyBrowser";
 import { GameRow } from "../src/pages/Play/LobbyBrowser/GameRow";
-import Game, { GameTypeContext, SettingsMenu, TextMeetingLayout, useSettingsReducer } from "../src/pages/Game/Game";
+import Game, { GameTypeContext, MobileLayout, SettingsMenu, TextMeetingLayout, useSettingsReducer } from "../src/pages/Game/Game";
 import RoleMarkerToggle from "../src/pages/Game/components/RoleMarkerToggle";
 import { DEFAULT_MAPS } from "../src/shared/bounceMaps";
 import Chat from "../src/pages/Chat/Chat";
@@ -349,11 +349,27 @@ function MembershipFixture({ forum = false, chat = false }) {
   </SiteInfoContext.Provider>;
 }
 function OverGameWarningFixture() {
+  const [settings, updateSettings] = useSettingsReducer();
+  const game = {
+    selectedPanel: "chat",
+    setSelectedPanel: ignore,
+    settings,
+    updateSettings,
+    overGameWarning: <InGameWarning inFlow />,
+  };
   return <MemoryRouter initialEntries={["/game/review"]}>
     <UserContext.Provider value={{ ...user, loggedIn: true, id: "fixture-member", inGame: "live-game", refreshGameMembership: ignore }}>
       <SiteInfoContext.Provider value={siteInfo}>
-        <InGameWarning overGame />
-        <div data-testid="game-tab-bar" style={{ position: "fixed", left: 0, right: 0, bottom: 0, height: 57, background: "black" }} />
+        <GameContext.Provider value={game}>
+          <div className="game" style={{ display: "flex", flexDirection: "column", height: "100vh" }}>
+            <MobileLayout
+              outerLeftContent={<span>players</span>}
+              centerContent={<span>review</span>}
+              innerRightContent={<span>actions</span>}
+              additionalInfoContent={<span>info</span>}
+            />
+          </div>
+        </GameContext.Provider>
       </SiteInfoContext.Provider>
     </UserContext.Provider>
   </MemoryRouter>;
@@ -1214,7 +1230,7 @@ async function tests() {
     mount(<OverGameWarningFixture />);
     await until(() => root.querySelector('[role="alert"]'), "warning rendered");
     const warning = root.querySelector('[role="alert"]').getBoundingClientRect();
-    const bar = root.querySelector('[data-testid="game-tab-bar"]').getBoundingClientRect();
+    const bar = root.querySelector('.MuiBottomNavigation-root').getBoundingClientRect();
     assert(warning.bottom <= bar.top, `warning overlaps the game tabs: ${warning.bottom} > ${bar.top}`);
     assert(warning.bottom > bar.top - 40, `warning is not near the tab bar: ${warning.bottom}`);
   });

@@ -410,6 +410,8 @@ function Main(props) {
 
   // Opening a finished game's review while seated in a live game mounts the
   // review in its own slot so the live game stays connected and hidden.
+  const showReviewWarning =
+    inReview && !errorContent && hostedGameId && hostedGameId !== reviewGameId;
   const reviewSession =
     reviewGameId && !errorContent ? (
       <div className="game-session">
@@ -420,6 +422,9 @@ function Main(props) {
           active={inReview}
           initialReview
           onLeave={leaveReviewSession}
+          overGameWarning={
+            isPhoneDevice && showReviewWarning ? <InGameWarning inFlow /> : null
+          }
         />
       </div>
     ) : null;
@@ -465,7 +470,7 @@ function Main(props) {
               </ViewActivityContext.Provider>
             )}
             {resolvingGameOverlay}
-            {inReview && !errorContent && hostedGameId && hostedGameId !== reviewGameId && (
+            {!isPhoneDevice && showReviewWarning && (
               <InGameWarning overGame />
             )}
             <AlertList />
@@ -628,7 +633,7 @@ export function Header({ setShowAnnouncementTemporarily }) {
   );
 }
 
-export function InGameWarning({ overGame = false }) {
+export function InGameWarning({ overGame = false, inFlow = false }) {
   const { width } = useContext(SiteSidebarContext);
   const user = useContext(UserContext);
   const errorAlert = useErrorAlert();
@@ -688,18 +693,15 @@ export function InGameWarning({ overGame = false }) {
   return (
     <>
       {isPhoneDevice ? (
-        // In the page flow, so it takes its own space at the end of the
-        // scrolling column and never covers the last row. Over a review, fix
-        // it to the bottom edge so the seated player can return in one tap,
-        // lifted above the game's 56px tab bar and its 1px divider.
+        // On site pages the warning takes its own space at the end of the
+        // scrolling column and never covers the last row. Inside a review,
+        // MobileLayout renders it in the game column above the tab bar.
         user.inGame !== null && (
           <Box
             sx={{
-              position: overGame ? "fixed" : "sticky",
-              bottom: overGame
-                ? "calc(57px + var(--app-bottom, 0px))"
-                : 0,
-              ...(overGame ? { left: 0, right: 0, p: 1 } : { mt: "auto !important" }),
+              ...(inFlow
+                ? { flexShrink: 0, p: 1 }
+                : { position: "sticky", bottom: 0, mt: "auto !important" }),
               zIndex: "snackbar",
             }}
           >
