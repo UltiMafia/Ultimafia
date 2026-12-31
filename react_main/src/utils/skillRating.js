@@ -8,7 +8,7 @@ import unratedIcon from "images/tiers/unrated.png";
 
 export const DEFAULT_MU = 25;
 export const DEFAULT_SIGMA = 25 / 3;
-export const RANK_SIGMA_MULTIPLIER = 1.5;
+export const RANK_SIGMA_MULTIPLIER = 0.5;
 
 export const TIER_ICONS = {
   Master: masterIcon,

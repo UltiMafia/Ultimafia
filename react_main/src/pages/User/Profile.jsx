@@ -2069,7 +2069,7 @@ export default function Profile() {
                                 )}
                               </Stack>
                               
-                              <Tooltip title="μ − 1.5σ">
+                              <Tooltip title="μ − 0.5σ">
                                 <Typography variant="body2" color="text.primary" sx={{ fontWeight: 600 }}>
                                   Ranking Score:{" "}
                                   <span style={{ fontSize: "1.1rem", fontWeight: 800, color: goldColor }}>
@@ -2078,7 +2078,7 @@ export default function Profile() {
                                 </Typography>
                               </Tooltip>
                               <Typography variant="caption" color="text.secondary" sx={{ display: "block", lineHeight: 1.2 }}>
-                                μ − 1.5σ
+                                μ − 0.5σ
                                 {isInactiveDecayed ? " · Rating decayed while inactive" : ""}
                               </Typography>
                               

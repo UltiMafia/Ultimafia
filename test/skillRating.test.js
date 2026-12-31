@@ -52,10 +52,10 @@ describe("modules/skillRating", function () {
       rating.uncertainty.should.equal(25.0 / 3.0);
     });
 
-    it("should compute the ranking score at 1.5 sigma below mu", function () {
+    it("should compute the ranking score at 0.5 sigma below mu", function () {
       const rating = new AspectSkillRating(25.0, 8.333333333333334);
-      rating.getRank().should.be.closeTo(12.5, 0.0001);
-      RANK_SIGMA_MULTIPLIER.should.equal(1.5);
+      rating.getRank().should.be.closeTo(20.833333, 0.0001);
+      RANK_SIGMA_MULTIPLIER.should.equal(0.5);
     });
   });
 
@@ -271,7 +271,7 @@ describe("modules/skillRating", function () {
   });
 
   describe("computeStandings", function () {
-    it("gates on MIN_RATED_GAMES and ranks by mu - 1.5 sigma", function () {
+    it("gates on MIN_RATED_GAMES and ranks by mu - 0.5 sigma", function () {
       const users = [
         {
           id: "under",
@@ -283,13 +283,13 @@ describe("modules/skillRating", function () {
         },
         {
           id: "risky",
-          skillRating: { mu: 35, sigma: 6, gamesPlayed: MIN_RATED_GAMES },
+          skillRating: { mu: 31, sigma: 6, gamesPlayed: MIN_RATED_GAMES },
         },
       ];
       const standings = computeStandings(users, 1_800_000_000_000);
       standings.map((entry) => entry.userId).should.deep.equal(["steady", "risky"]);
-      standings[0].conservativeRank.should.be.closeTo(29, 1e-9);
-      standings[1].conservativeRank.should.be.closeTo(26, 1e-9);
+      standings[0].conservativeRank.should.be.closeTo(31, 1e-9);
+      standings[1].conservativeRank.should.be.closeTo(28, 1e-9);
       standings[0].rank.should.equal(1);
       standings[1].rank.should.equal(2);
       standings[0].tier.should.equal("Master");

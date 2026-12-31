@@ -69,7 +69,7 @@ function getColumns(category, compact) {
         { label: "Rank", sortKey: null },
         { label: "User", sortKey: "username" },
         { label: "Tier", sortKey: "skillTier" },
-        { label: "Ranking Score", sortKey: "skillRating", tooltip: "μ − 1.5σ" },
+        { label: "Ranking Score", sortKey: "skillRating", tooltip: "μ − 0.5σ" },
         { label: "Rating (μ)", sortKey: "skillMu" },
         { label: "Uncertainty (σ)", sortKey: "skillSigma" },
         { label: "Matches", sortKey: "skillGamesPlayed" },
@@ -296,7 +296,7 @@ function SkillRatingAboutContent({ minRatedGames = MIN_RATED_GAMES }) {
         </li>
       </Box>
       <Typography variant="body2" sx={{ mb: 1 }}>
-        <strong>Ranking Score:</strong> Standings are sorted by your ranking score, calculated as <code>μ − 1.5 × σ</code> (one-and-a-half standard deviations below your skill estimate). This penalizes high uncertainty so newer players must play more matches to climb, while rewarding steady performance.
+        <strong>Ranking Score:</strong> Standings are sorted by your ranking score, calculated as <code>μ − 0.5 × σ</code> (half a standard deviation below your skill estimate). This penalizes high uncertainty so newer players must play more matches to climb, while rewarding steady performance.
       </Typography>
       <Typography variant="body2" sx={{ mb: 1 }}>
         <strong>Inactivity Decay:</strong> After 30 days without a rated match, your skill estimate gradually reverts toward 25.0 with a 90-day half-life and your uncertainty (σ) grows back toward the prior. You can also view your rating trajectory and decay on the rating history graph on your profile.

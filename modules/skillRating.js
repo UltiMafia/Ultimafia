@@ -25,10 +25,12 @@ const BETA = 18.0;
 const DYNAMICS_FACTOR = 0.02;
 const SIGMA_MIN_SQ = 0.01;
 
-// Leaderboard score is mu - RANK_CONSERVATISM * sigma. Under the new model
+// Leaderboard score is mu - RANK_SIGMA_MULTIPLIER * sigma. Under this model
 // sigma shrinks slowly, so the old 3-sigma penalty mostly ranked players by
-// games played and scored worse against future results than a mild penalty.
-const RANK_SIGMA_MULTIPLIER = 1.5;
+// games played and scored worse against future results. On held-out games a
+// half-sigma penalty ties ranking by mu while still breaking ties against
+// high-uncertainty players.
+const RANK_SIGMA_MULTIPLIER = 0.5;
 
 // Inactivity decay: after 30 days without a rated game, mu mean-reverts
 // toward the 25 prior and sigma recovers toward its initial 8.33 uncertainty,

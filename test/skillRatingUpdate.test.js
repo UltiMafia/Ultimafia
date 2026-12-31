@@ -117,7 +117,7 @@ describe("modules/skillRating - persistence", function () {
       const set = op.updateOne.update.$set;
       set["skillRating.lastRatedAt"].should.equal(game.endTime);
       set["skillRating.conservativeRank"].should.be.closeTo(
-        set["skillRating.mu"] - 1.5 * set["skillRating.sigma"],
+        set["skillRating.mu"] - 0.5 * set["skillRating.sigma"],
         1e-9
       );
       op.updateOne.update.$inc["skillRating.gamesPlayed"].should.equal(1);
