@@ -97,11 +97,13 @@ describe("Fixed Night Length", function () {
       gameSettings: { "Fixed Night Length": 2 },
     });
 
-    await waitFor(() => "Night 2" in timers);
-    timers["Night 1"].should.equal(120000);
-    timers["Day 1"].should.equal(600000);
-    timers["Night 2"].should.equal(120000);
-
-    stop(game);
+    try {
+      await waitFor(() => "Night 2" in timers);
+      timers["Night 1"].should.equal(120000);
+      timers["Day 1"].should.equal(600000);
+      timers["Night 2"].should.equal(120000);
+    } finally {
+      stop(game);
+    }
   });
 });
