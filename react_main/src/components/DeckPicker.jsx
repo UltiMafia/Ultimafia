@@ -75,6 +75,14 @@ export default function DeckPicker({
         onChange={handleInputChange}
         onFocus={() => setOpen(true)}
         onClick={() => setOpen(true)}
+        onKeyDown={(e) => {
+          // Focus stays in this field while the list is open, so the popover
+          // never sees the key itself.
+          if (e.key === "Escape" && open) {
+            e.stopPropagation();
+            setOpen(false);
+          }
+        }}
         disabled={disabled}
         placeholder={placeholder}
         label={label}
@@ -87,6 +95,7 @@ export default function DeckPicker({
         onClose={() => setOpen(false)}
         disableAutoFocus
         disableEnforceFocus
+        disableRestoreFocus
         anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
         slotProps={{
           paper: {
