@@ -31,6 +31,8 @@ import { InGameContext } from "../src/Contexts";
 import { InGameWarning } from "../src/Main";
 import DmButton from "../src/components/dms/DmButton";
 import { DmWindowProvider } from "../src/components/dms/DmWindowContext";
+import { MobileNav } from "../src/components/MobileNav";
+import TutorialOverlay from "../src/components/TutorialOverlay";
 import { canComposeForumReply } from "../src/pages/Community/Forums/forumReplyComposer.mjs";
 import Board from "../src/pages/Community/Forums/Board";
 import "../src/css/main.css";
@@ -368,6 +370,51 @@ function OverGameWarningFixture() {
               innerRightContent={<span>actions</span>}
               additionalInfoContent={<span>info</span>}
             />
+          </div>
+        </GameContext.Provider>
+      </SiteInfoContext.Provider>
+    </UserContext.Provider>
+  </MemoryRouter>;
+}
+function MobileNavHeightFixture() {
+  return <MemoryRouter initialEntries={["/play"]}>
+    <UserContext.Provider value={{ ...user, loggedIn: true }}>
+      <MobileNav />
+    </UserContext.Provider>
+  </MemoryRouter>;
+}
+function TutorialOverlayFixture() {
+  const [settings, updateSettings] = useSettingsReducer();
+  const socketRef = useRef(null);
+  if (!socketRef.current) {
+    socketRef.current = {
+      on(event, callback) {
+        if (event === "tutorial") callback({ text: "Tutorial step", canContinue: false });
+        return callback;
+      },
+      off() {},
+      send() {},
+    };
+  }
+  const game = {
+    selectedPanel: "chat",
+    setSelectedPanel: ignore,
+    settings,
+    updateSettings,
+    overGameWarning: null,
+  };
+  return <MemoryRouter initialEntries={["/game/review"]}>
+    <UserContext.Provider value={{ ...user, loggedIn: true, id: "fixture-member", inGame: "live-game", refreshGameMembership: ignore }}>
+      <SiteInfoContext.Provider value={siteInfo}>
+        <GameContext.Provider value={game}>
+          <div className="game" style={{ display: "flex", flexDirection: "column", height: "100vh" }}>
+            <MobileLayout
+              outerLeftContent={<span>players</span>}
+              centerContent={<span>review</span>}
+              innerRightContent={<span>actions</span>}
+              additionalInfoContent={<span>info</span>}
+            />
+            <TutorialOverlay socket={socketRef.current} />
           </div>
         </GameContext.Provider>
       </SiteInfoContext.Provider>
@@ -1233,6 +1280,33 @@ async function tests() {
     const bar = root.querySelector('.MuiBottomNavigation-root').getBoundingClientRect();
     assert(warning.bottom <= bar.top, `warning overlaps the game tabs: ${warning.bottom} > ${bar.top}`);
     assert(warning.bottom > bar.top - 40, `warning is not near the tab bar: ${warning.bottom}`);
+  });
+
+  await run("phone mobile nav publishes its measured height for floating windows", async () => {
+    mount(<MobileNavHeightFixture />);
+    await until(() => root.querySelector(".mobile-nav"), "mobile nav rendered");
+    const nav = root.querySelector(".mobile-nav").getBoundingClientRect();
+    const published = parseFloat(
+      getComputedStyle(document.documentElement).getPropertyValue("--mobile-nav-height")
+    );
+    assert(Number.isFinite(published), "mobile nav height was not published");
+    assert(Math.abs(published - nav.height) < 0.5, `published ${published} differs from ${nav.height}`);
+  });
+
+  await run("phone tutorial overlay clears the measured game tab bar", async () => {
+    localStorage.removeItem("tutorialBoxPos");
+    mount(<TutorialOverlayFixture />);
+    await until(() => root.querySelector('[data-testid="tutorial-overlay"]'), "tutorial overlay rendered");
+    const overlay = root.querySelector('[data-testid="tutorial-overlay"]').getBoundingClientRect();
+    const game = root.querySelector(".game");
+    const paper = root.querySelector(".MuiBottomNavigation-root").parentElement.getBoundingClientRect();
+    const published = parseFloat(getComputedStyle(game).getPropertyValue("--game-tab-bar-height"));
+    assert(Math.abs(published - paper.height) < 0.5, `published ${published} differs from ${paper.height}`);
+    const expectedBottom = window.innerHeight - paper.height - 16;
+    assert(
+      Math.abs(overlay.bottom - expectedBottom) < 1,
+      `tutorial overlay bottom ${overlay.bottom} is not ${expectedBottom} (above the tab bar)`
+    );
   });
 
   await run("account membership reconciles another device's join, switch and finish", async () => {

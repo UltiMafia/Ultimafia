@@ -92,7 +92,7 @@ export default function FloatingDmWindow() {
   const placed = pos
     ? { left: pos.x, top: pos.y }
     : isPhone
-    ? { right: 8, bottom: "calc(72px + env(safe-area-inset-bottom))" }
+    ? { right: 8, bottom: "calc(var(--mobile-nav-height, 0px) + 16px)" }
     : { right: 24, bottom: 24 };
 
   // Title bar: drag handle with the view's own content on the left (title,

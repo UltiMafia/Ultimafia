@@ -191,7 +191,10 @@ export default function TutorialOverlay({ socket }) {
     : {
         left: "50%",
         transform: "translateX(-50%)",
-        bottom: { xs: "calc(72px + env(safe-area-inset-bottom))", md: 24 },
+        bottom: {
+          xs: "calc(var(--game-tab-bar-height, 0px) + 16px + var(--bottom-safe-area, 0px))",
+          md: 24,
+        },
       };
 
   return (

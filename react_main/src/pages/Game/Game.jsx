@@ -103,6 +103,7 @@ import StateSwitcher from "../../components/gameComponents/StateSwitcher";
 import { randomizeMeetingTargetsWithSeed } from "../../utilsFolder";
 import { hyphenDelimit } from "../../utils";
 import { useIsPhoneDevice } from "../../hooks/useIsPhoneDevice";
+import { usePublishedHeight } from "../../hooks/usePublishedHeight";
 import { pregameSeatAction } from "shared/pregameSeatAction";
 import { useLongPress } from "../../hooks/useLongPress.jsx";
 import { WindowedTranscript } from "./components/WindowedTranscript";
@@ -2735,6 +2736,10 @@ function MobileMenu() {
   return <SideMenu scrollable title="Settings" content={menuContent} />;
 }
 
+function gameRootFor(element) {
+  return element.closest(".game");
+}
+
 export function MobileLayout({
   outerLeftNavigationProps = {
     label: "Players",
@@ -2758,6 +2763,8 @@ export function MobileLayout({
 }) {
   const game = useContext(GameContext);
   const isPhoneDevice = useIsPhoneDevice();
+  const tabBarRef = useRef(null);
+  usePublishedHeight(tabBarRef, "--game-tab-bar-height", gameRootFor, isPhoneDevice);
 
   if (!isPhoneDevice) {
     // Mobile only
@@ -2829,7 +2836,7 @@ export function MobileLayout({
         <MobileMenu />
       </Stack>
       {game.overGameWarning}
-      <Paper elevation={3}>
+      <Paper ref={tabBarRef} elevation={3}>
         <Divider orientation="horizontal" />
         <BottomNavigation
           showLabels
