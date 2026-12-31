@@ -865,6 +865,9 @@ async function tests() {
       const buttons = [...root.querySelectorAll("a")].filter(el => el.getAttribute("href")?.startsWith("/game/"));
       assert(JSON.stringify(buttons.map(el => el.textContent)) === JSON.stringify(expected),
         "wrong lobby controls: " + JSON.stringify({ patch, loggedIn, actual: buttons.map(el => el.textContent) }));
+      const locks = root.querySelectorAll('i[title="Private"]');
+      assert(locks.length === (patch.private ? 1 : 0),
+        "wrong private lock indication: " + JSON.stringify({ patch, locks: locks.length }));
     }
   });
 

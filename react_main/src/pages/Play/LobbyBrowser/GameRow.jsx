@@ -179,15 +179,13 @@ export const GameStatus = (props) => {
             title="Broken"
           />
         )}
-        {props.game.private &&
-          !isReviewableTestingGame &&
-          !isReviewablePrivateGame && (
-            <i
-              className="fas fa-lock"
-              style={{ fontSize: "24px", cursor: "not-allowed" }}
-              title="Private"
-            />
-          )}
+        {props.game.private && !isReviewableTestingGame && (
+          <i
+            className="fas fa-lock"
+            style={{ fontSize: "24px", cursor: "not-allowed" }}
+            title="Private"
+          />
+        )}
       </div>
     </Box>
   );
