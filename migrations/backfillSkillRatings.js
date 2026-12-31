@@ -78,13 +78,25 @@ async function loadMergedRecords(archivePath) {
     .lean();
 
   const setupObjectIds = [];
-  for (const game of mongoGames) {
+  const mongoSetupKey = (game) => {
+    if (game.setupId) return String(game.setupId);
+    const raw = game.setup;
     if (
-      typeof game.setup === "string" &&
-      /^[0-9a-fA-F]{24}$/.test(game.setup)
+      raw &&
+      typeof raw === "object" &&
+      raw._bsontype !== "ObjectId" &&
+      typeof raw.id === "string"
     ) {
-      setupObjectIds.push(game.setup);
+      return raw.id;
     }
+    if (raw == null) return "";
+    if (typeof raw === "string") return raw;
+    if (typeof raw.toHexString === "function") return raw.toHexString();
+    return String(raw);
+  };
+  for (const game of mongoGames) {
+    const key = mongoSetupKey(game);
+    if (/^[0-9a-fA-F]{24}$/.test(key)) setupObjectIds.push(key);
   }
   const setupIdByObjectId = new Map();
   if (setupObjectIds.length > 0) {
@@ -99,9 +111,8 @@ async function loadMergedRecords(archivePath) {
   const merged = new Map();
   for (const game of mongoGames) {
     if (!game.id) continue;
-    const setupId =
-      setupIdByObjectId.get(String(game.setup)) ||
-      (typeof game.setup === "string" ? game.setup : "");
+    const rawSetupKey = mongoSetupKey(game);
+    const setupId = setupIdByObjectId.get(rawSetupKey) || rawSetupKey;
     merged.set(game.id, { ...game, setupId });
   }
   for (const record of archiveRecords) {

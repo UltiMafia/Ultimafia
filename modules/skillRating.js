@@ -188,14 +188,31 @@ function parseObjectField(value) {
   return typeof value === "object" ? value : {};
 }
 
+function idString(value) {
+  if (value == null) return "";
+  if (typeof value === "string") return value;
+  if (typeof value.toHexString === "function") return value.toHexString();
+  if (typeof value === "object" && value._bsontype === "ObjectId") {
+    return String(value);
+  }
+  if (typeof value === "object" && value.id) return idString(value.id);
+  if (typeof value === "object" && value._id) return idString(value._id);
+  return String(value);
+}
+
 function resolveSetupId(game, options = {}) {
   if (options.setupId) return String(options.setupId);
   if (game.setupId) return String(game.setupId);
-  if (game.setup && typeof game.setup === "object") {
-    return String(game.setup.id || game.setup._id || "");
+  const raw = game.setup;
+  if (
+    raw &&
+    typeof raw === "object" &&
+    raw._bsontype !== "ObjectId" &&
+    typeof raw.id === "string"
+  ) {
+    return raw.id;
   }
-  if (typeof game.setup === "string") return game.setup;
-  return "";
+  return idString(raw);
 }
 
 // Turn a stored game document (live Mongo doc or archived export record) into
@@ -636,19 +653,24 @@ async function applyFactionObservations(observations, sign = 1) {
   );
 }
 
-async function resolveGameSetupId(game) {
+async function resolveGameSetupId(game, options = {}) {
+  if (options.setupId) return String(options.setupId);
   if (game.setupId) return String(game.setupId);
-  if (game.setup && typeof game.setup === "object") {
-    return String(game.setup.id || game.setup._id || "");
+  const raw = game.setup;
+  if (
+    raw &&
+    typeof raw === "object" &&
+    raw._bsontype !== "ObjectId" &&
+    typeof raw.id === "string"
+  ) {
+    return raw.id;
   }
-  if (typeof game.setup === "string") {
-    if (/^[0-9a-fA-F]{24}$/.test(game.setup)) {
-      const setup = await models.Setup.findById(game.setup).select("id").lean();
-      if (setup) return String(setup.id);
-    }
-    return game.setup;
+  const candidate = idString(raw);
+  if (/^[0-9a-fA-F]{24}$/.test(candidate)) {
+    const setup = await models.Setup.findById(candidate).select("id").lean();
+    if (setup) return String(setup.id);
   }
-  return "";
+  return candidate;
 }
 
 const DEFAULT_CONFIG = Object.freeze({
@@ -681,7 +703,7 @@ async function updateGameRatings(game, options = {}) {
     return;
   }
 
-  const setupId = await resolveGameSetupId(game);
+  const setupId = await resolveGameSetupId(game, options);
   const contest = buildContest(game, { setupId });
   if (!contest) return;
 
