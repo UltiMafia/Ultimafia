@@ -1280,6 +1280,12 @@ async function tests() {
     const bar = root.querySelector('.MuiBottomNavigation-root').getBoundingClientRect();
     assert(warning.bottom <= bar.top, `warning overlaps the game tabs: ${warning.bottom} > ${bar.top}`);
     assert(warning.bottom > bar.top - 40, `warning is not near the tab bar: ${warning.bottom}`);
+    const returnButton = root.querySelector('[role="alert"] a[href="/game/live-game"]');
+    const leaveButton = [...root.querySelectorAll('[role="alert"] button')].find(button => button.textContent === "Leave");
+    assert(
+      getComputedStyle(returnButton).color === getComputedStyle(leaveButton).color,
+      `Return link color ${getComputedStyle(returnButton).color} differs from Leave ${getComputedStyle(leaveButton).color}`
+    );
   });
 
   await run("phone mobile nav publishes its measured height for floating windows", async () => {
