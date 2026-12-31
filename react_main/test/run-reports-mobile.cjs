@@ -108,6 +108,8 @@ const baseline = process.env.BASELINE === "1";
           const dialog = page.getByRole("dialog");
           await dialog.getByRole("heading", { name: "Insufficient Participation (ISP) (2nd Offense)" }).waitFor();
           assert.equal(await dialog.getByText("Reported By", { exact: true }).isVisible(), true);
+          const reportIdLink = dialog.getByRole("link", { name: "report-complete-1", exact: true });
+          assert.equal(await reportIdLink.getAttribute("href"), "/policy/moderation/reports/report-complete-1");
           const reporterAvatar = dialog.locator('[href="/user/reporter1"] img.avatar-img');
           await reporterAvatar.waitFor();
           assert.match(await reporterAvatar.getAttribute("src"), /^\/uploads\/reporter1_avatar\.webp/);
@@ -170,6 +172,15 @@ const baseline = process.env.BASELINE === "1";
       console.log(`PASS ${baseline ? "baseline capture" : "reports"} ${palette} ${width}`);
       await page.close();
     }
+
+    const noPermsPage = await browser.newPage({ viewport: { width: 390, height: 900 } });
+    await noPermsPage.goto(`http://127.0.0.1:${server.address().port}/rapsheet?perms=none`);
+    await noPermsPage.locator(".verdict-item").first().click();
+    const noPermsDialog = noPermsPage.getByRole("dialog");
+    await noPermsDialog.getByText("Report ID", { exact: true }).waitFor();
+    await noPermsDialog.getByText("report-complete-1", { exact: true }).waitFor();
+    assert.equal(await noPermsDialog.getByRole("link", { name: "report-complete-1", exact: true }).count(), 0);
+    console.log("PASS reports no-permission");
   } finally {
     await browser.close();
     await new Promise((resolve) => server.close(resolve));
