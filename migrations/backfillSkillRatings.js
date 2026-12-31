@@ -273,7 +273,7 @@ async function backfillSkillRatings(options = {}) {
   const historyDocs = historyEntries.filter((entry) =>
     existingUserIds.has(entry.userId)
   );
-  const elapsedSeconds = ((Date.now() - startedAt) / 1000).toFixed(1);
+  const elapsedSeconds = Math.max(0, (Date.now() - startedAt) / 1000).toFixed(1);
   log(
     `Replay complete in ${elapsedSeconds}s: rated ${ratedGames} games, skipped ${skippedGames}, ` +
       `${existingState.size} players updated, ${historyDocs.length} rating-history points, ` +

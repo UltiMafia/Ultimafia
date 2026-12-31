@@ -111,7 +111,7 @@ describe("migrations/backfillSkillRatings", function () {
   });
 
   after(function () {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
   it("replays the archive into users, history, faction stats and game deltas", async function () {
