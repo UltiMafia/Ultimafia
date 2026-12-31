@@ -147,6 +147,42 @@ describe("Spectator transcript review HTTP round trip", () => {
     expect(body).to.equal("Game not found");
   });
 
+  it("lets a player who finished a private game review it", async () => {
+    const { game, saved } = makeGame(true);
+    await game.endPostgame();
+    const stored = {
+      ...saved(),
+      private: true,
+      players: ["seat-1"],
+      users: [{ id: "private-player", settings: {} }],
+      playerIdMap: JSON.stringify({ "private-player": "seat-1" }),
+      spectators: [],
+      spectatorsUsers: [],
+      spectatorIdMap: "{}",
+    };
+    const { status, body } = await review(stored, "private-player");
+    expect(status).to.equal(200);
+    expect(body.history).to.equal(stored.history);
+  });
+
+  it("keeps private games hidden from other signed-in viewers", async () => {
+    const { game, saved } = makeGame(true);
+    await game.endPostgame();
+    const stored = {
+      ...saved(),
+      private: true,
+      players: ["seat-1"],
+      users: [{ id: "private-player", settings: {} }],
+      playerIdMap: JSON.stringify({ "private-player": "seat-1" }),
+      spectators: [],
+      spectatorsUsers: [],
+      spectatorIdMap: "{}",
+    };
+    const { status, body } = await review(stored, "outsider");
+    expect(status).to.equal(404);
+    expect(body).to.equal("Game not found");
+  });
+
   it("keeps Testing lobby reviews hidden from guests", async () => {
     const { game, saved } = makeGame(true);
     await game.endPostgame();

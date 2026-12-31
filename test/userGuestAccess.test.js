@@ -238,6 +238,83 @@ describe("guest access to public profiles and families", function () {
     ]);
   });
 
+  it("marks private profile games reviewable only for players who were in them", async function () {
+    const owner = await makeUser("guestpage-private-owner");
+    const viewer = await makeUser("guestpage-private-viewer");
+    const outsider = await makeUser("guestpage-private-outsider");
+    const playerIdMap = JSON.stringify({
+      [owner.id]: "p1",
+      [viewer.id]: "p2",
+    });
+    const game = await models.Game.create({
+      id: "guestpage-game-private-participant",
+      type: "Mafia",
+      lobby: "Main",
+      endTime: 200,
+      private: true,
+      users: [owner._id, viewer._id],
+      players: ["p1", "p2"],
+      winners: [],
+      playerIdMap,
+    });
+    const archivedGame = await models.Game.create({
+      id: "guestpage-game-private-archived-participant",
+      type: "Mafia",
+      lobby: "Main",
+      endTime: 100,
+      private: true,
+      users: [owner._id, viewer._id],
+      players: ["p1", "p2"],
+      winners: [],
+      playerIdMap,
+    });
+    await models.ArchivedGame.create({
+      user: owner._id,
+      game: archivedGame._id,
+      description: "guestpage-private",
+    });
+    await models.User.updateOne(
+      { _id: owner._id },
+      { $set: { games: [game._id] } }
+    );
+
+    const participantProfile = await call(userRouter, "get", "/:id/profile", {
+      params: { id: owner.id },
+      session: { user: { id: viewer.id } },
+    });
+    expect(participantProfile.statusCode).to.equal(200);
+    const participantGame = participantProfile.body.games.find((row) => row.id === game.id);
+    expect(participantGame.reviewable).to.equal(true);
+    expect(participantGame).not.to.have.property("playerIdMap");
+    const participantArchived = participantProfile.body.archivedGames.find((row) => row.id === archivedGame.id);
+    expect(participantArchived.reviewable).to.equal(true);
+    expect(participantArchived).not.to.have.property("playerIdMap");
+
+    const participantGames = await call(userRouter, "get", "/:id/games", {
+      params: { id: owner.id },
+      session: { user: { id: viewer.id } },
+    });
+    expect(participantGames.statusCode).to.equal(200);
+    const participantRow = participantGames.body.games.find((row) => row.id === game.id);
+    expect(participantRow.reviewable).to.equal(true);
+    expect(participantRow).not.to.have.property("playerIdMap");
+
+    const outsiderProfile = await call(userRouter, "get", "/:id/profile", {
+      params: { id: owner.id },
+      session: { user: { id: outsider.id } },
+    });
+    expect(outsiderProfile.statusCode).to.equal(200);
+    expect(outsiderProfile.body.games.find((row) => row.id === game.id).reviewable).to.equal(false);
+    expect(outsiderProfile.body.archivedGames.find((row) => row.id === archivedGame.id).reviewable).to.equal(false);
+
+    const outsiderGames = await call(userRouter, "get", "/:id/games", {
+      params: { id: owner.id },
+      session: { user: { id: outsider.id } },
+    });
+    expect(outsiderGames.statusCode).to.equal(200);
+    expect(outsiderGames.body.games.find((row) => row.id === game.id).reviewable).to.equal(false);
+  });
+
   it("returns a family page to a signed-out visitor without member controls", async function () {
     const leader = await makeUser("guestpage-leader");
     const family = await models.Family.create({

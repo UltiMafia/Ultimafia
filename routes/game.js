@@ -13,6 +13,7 @@ const competitiveFortune = require("../modules/competitiveFortune");
 const rehost = require("../modules/rehost");
 const { defaultLobbyName, isCustomLobbyName } = require("../modules/lobbyName");
 const { reviewPlayerSettings } = require("../modules/reviewPlayerSettings");
+const { canReviewGame } = require("../modules/gameReviewAccess");
 const blocks = require("../modules/blocks");
 const logger = require("../modules/logging")(".");
 const router = express.Router();
@@ -446,7 +447,11 @@ router.get("/list", async function (req, res) {
             // Map snapshots belong to the game and its authorized review.
             // The public lobby list also contains private games.
             if (row.type === "Bounce") delete row.gameTypeOptions;
-            return { ...row, status: "Finished" };
+            return {
+              ...row,
+              status: "Finished",
+              reviewable: canReviewGame(row, userId),
+            };
           }),
           games.map((game) => game.id)
         )

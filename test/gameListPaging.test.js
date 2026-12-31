@@ -25,6 +25,7 @@ const constants = require("../data/constants");
 const models = require("../db/models");
 const redis = require("../modules/redis");
 const routeUtils = require("../routes/utils");
+const blocks = require("../modules/blocks");
 const { finishedSkip, dedupeById } = require("../routes/gameListPaging");
 const router = require("../routes/game");
 
@@ -155,6 +156,18 @@ describe("GET /api/game/list paging", function () {
     return res.body.map((g) => g.id);
   }
 
+  async function getRows(query) {
+    const res = {
+      body: null,
+      setHeader() {},
+      send(body) {
+        this.body = body;
+      },
+    };
+    await handler({ query: { list: "finished", lobby: "Main", page: "1", ...query } }, res);
+    return res.body;
+  }
+
   it("returns different finished games on pages 1, 2 and 3", async function () {
     // The client sends the endTime of its last row as `last`; with live games
     // on page 1 that is 0, which used to make every page repeat page 1.
@@ -177,6 +190,49 @@ describe("GET /api/game/list paging", function () {
     p1.length.should.equal(PAGE);
     new Set(p1).size.should.equal(PAGE);
     p1.filter((id) => id === "f1").length.should.equal(1);
+  });
+
+  it("marks a private finished game reviewable only for its seated player", async function () {
+    finishedDocs.splice(0, finishedDocs.length,
+      {
+        id: "private-mine",
+        lobby: "Main",
+        endTime: 900,
+        private: true,
+        playerIdMap: JSON.stringify({ "player-one": "seat-1" }),
+      },
+      {
+        id: "private-other",
+        lobby: "Main",
+        endTime: 800,
+        private: true,
+        playerIdMap: JSON.stringify({ "someone-else": "seat-1" }),
+      },
+      { id: "public-game", lobby: "Main", endTime: 700, private: false }
+    );
+    const originalVerifyLoggedIn = routeUtils.verifyLoggedIn;
+    const originalGameBlockedIds = blocks.gameBlockedIds;
+    try {
+      blocks.gameBlockedIds = async () => new Set();
+      routeUtils.verifyLoggedIn = async () => "player-one";
+      let rows = await getRows({});
+      rows.find((row) => row.id === "private-mine").reviewable.should.equal(true);
+      rows.find((row) => row.id === "private-other").reviewable.should.equal(false);
+      rows.find((row) => row.id === "public-game").reviewable.should.equal(true);
+
+      routeUtils.verifyLoggedIn = async () => "observer";
+      rows = await getRows({});
+      rows.find((row) => row.id === "private-mine").reviewable.should.equal(false);
+      rows.find((row) => row.id === "public-game").reviewable.should.equal(true);
+
+      routeUtils.verifyLoggedIn = async () => null;
+      rows = await getRows({});
+      rows.find((row) => row.id === "private-mine").reviewable.should.equal(false);
+      rows.find((row) => row.id === "public-game").reviewable.should.equal(true);
+    } finally {
+      routeUtils.verifyLoggedIn = originalVerifyLoggedIn;
+      blocks.gameBlockedIds = originalGameBlockedIds;
+    }
   });
 
   it("does not list a finished game that is also live", async function () {

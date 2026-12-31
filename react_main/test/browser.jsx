@@ -853,6 +853,9 @@ async function tests() {
       [{ players: 10 }, false, ["Spectate"]],
       [{ players: 10, private: true }, false, []],
       [{ status: "Finished", players: 10 }, false, ["Review"]],
+      [{ status: "Finished", players: 10, private: true, reviewable: true }, true, ["Review"]],
+      [{ status: "Finished", players: 10, private: true, reviewable: false }, true, []],
+      [{ status: "Finished", players: 10, private: true, reviewable: true }, false, []],
     ];
     for (const [patch, loggedIn, expected] of cases) {
       mount(<MemoryRouter><UserContext.Provider value={{ ...user, loggedIn }}><SiteInfoContext.Provider value={siteInfo}>

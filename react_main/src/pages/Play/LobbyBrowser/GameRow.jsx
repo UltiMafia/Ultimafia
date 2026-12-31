@@ -40,6 +40,12 @@ export const GameStatus = (props) => {
   // server lets them review those games even when locked.
   const isReviewableTestingGame =
     props.game.lobby === "Testing" && props.game.status === "Finished";
+  // Private games are reviewable only by players who held a seat; the server
+  // marks those rows `reviewable` for the current viewer.
+  const isReviewablePrivateGame =
+    props.game.private &&
+    user.loggedIn &&
+    props.game.reviewable === true;
   // Player capacity limits joining, not spectating. Keep the spectator action
   // available while a full lobby waits for its ready check.
   const isFullOpenGame =
@@ -49,7 +55,9 @@ export const GameStatus = (props) => {
 
   const canShowGameButton =
     !props.game.broken &&
-    (!props.game.private || isReviewableTestingGame);
+    (!props.game.private ||
+      isReviewableTestingGame ||
+      isReviewablePrivateGame);
 
   let buttonUrl, buttonText, buttonVariant, buttonColor, buttonDisabled;
   const requiresAccount = props.game.competitive && (!user.loggedIn || user.guest);
@@ -171,13 +179,15 @@ export const GameStatus = (props) => {
             title="Broken"
           />
         )}
-        {props.game.private && !isReviewableTestingGame && (
-          <i
-            className="fas fa-lock"
-            style={{ fontSize: "24px", cursor: "not-allowed" }}
-            title="Private"
-          />
-        )}
+        {props.game.private &&
+          !isReviewableTestingGame &&
+          !isReviewablePrivateGame && (
+            <i
+              className="fas fa-lock"
+              style={{ fontSize: "24px", cursor: "not-allowed" }}
+              title="Private"
+            />
+          )}
       </div>
     </Box>
   );
