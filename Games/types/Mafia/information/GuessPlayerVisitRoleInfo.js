@@ -112,13 +112,6 @@ module.exports = class GuessPlayerVisitRoleInfo extends Information {
       return false;
     }
   }
-  isFalse() {
-    if (this.isTrue()) {
-      return false;
-    } else {
-      return true;
-    }
-  }
   isFavorable() {
     let correctCount = 0;
     let visits = this.getVisits(this.target, true);

@@ -130,13 +130,6 @@ module.exports = class WatcherInfo extends Information {
     }
     return true;
   }
-  isFalse() {
-    if (this.isTrue()) {
-      return false;
-    } else {
-      return true;
-    }
-  }
   isFavorable() {
     let badVisits = this.getKillVictims();
 

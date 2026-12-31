@@ -69,13 +69,6 @@ module.exports = class ModifierInfo extends Information {
       return false;
     }
   }
-  isFalse() {
-    if (this.trueModifier != this.mainInfo) {
-      return true;
-    } else {
-      return false;
-    }
-  }
   isFavorable() {
     if (this.mainInfo == "") {
       return true;

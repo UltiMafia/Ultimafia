@@ -125,13 +125,6 @@ module.exports = class DirectionToEvilInfo extends Information {
       return false;
     }
   }
-  isFalse() {
-    if (this.isTrue()) {
-      return false;
-    } else {
-      return true;
-    }
-  }
   isFavorable() {
     return true;
   }

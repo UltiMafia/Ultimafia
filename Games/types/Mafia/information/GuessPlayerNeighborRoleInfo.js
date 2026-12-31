@@ -114,13 +114,6 @@ module.exports = class GuessPlayerNeighborRoleInfo extends Information {
       return false;
     }
   }
-  isFalse() {
-    if (this.isTrue()) {
-      return false;
-    } else {
-      return true;
-    }
-  }
   isFavorable() {
     let correctCount = 0;
     let alive = this.game.alivePlayers();

@@ -63,13 +63,6 @@ module.exports = class MournerInfo extends Information {
       return false;
     }
   }
-  isFalse() {
-    if (this.isTrue()) {
-      return false;
-    } else {
-      return true;
-    }
-  }
   isFavorable() {
     if (
       this.mainInfo ==

@@ -127,6 +127,6 @@ module.exports = class PenguinInfo extends Information {
     this.mainInfo.makeFavorable();
   }
   makeUnfavorable() {
-    this.mainInfo.makeFavorable();
+    this.mainInfo.makeUnfavorable();
   }
 };

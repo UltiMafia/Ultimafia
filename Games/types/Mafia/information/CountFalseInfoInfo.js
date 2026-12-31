@@ -48,13 +48,6 @@ module.exports = class CountFalseInfoInfo extends Information {
       return false;
     }
   }
-  isFalse() {
-    if (this.isTrue()) {
-      return false;
-    } else {
-      return true;
-    }
-  }
   isFavorable() {
     if (this.mainInfo == 0) {
       return true;

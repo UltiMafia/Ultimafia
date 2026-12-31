@@ -46,13 +46,6 @@ module.exports = class AlignmentInfo extends Information {
       return false;
     }
   }
-  isFalse() {
-    if (this.target.faction != this.mainInfo) {
-      return true;
-    } else {
-      return false;
-    }
-  }
   isFavorable() {
     if (this.mainInfo != this.creator.faction) {
       return false;

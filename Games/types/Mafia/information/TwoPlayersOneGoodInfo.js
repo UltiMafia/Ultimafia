@@ -82,13 +82,6 @@ module.exports = class TwoPlayersOneGoodInfo extends Information {
     }
     return false;
   }
-  isFalse() {
-    if (this.isTrue()) {
-      return false;
-    } else {
-      return true;
-    }
-  }
   isFavorable() {
     return true;
   }

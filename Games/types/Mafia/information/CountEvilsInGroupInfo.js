@@ -55,13 +55,6 @@ module.exports = class CountEvilsInGroupInfo extends Information {
       return false;
     }
   }
-  isFalse() {
-    if (this.isTrue()) {
-      return false;
-    } else {
-      return true;
-    }
-  }
   isUnfavorable() {
     let players = this.group;
     let totalEvilCount = this.game.players.filter((p) => p.isAppearanceEvil(p));

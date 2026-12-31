@@ -54,13 +54,6 @@ module.exports = class EvilDeadCountInfo extends Information {
       return false;
     }
   }
-  isFalse() {
-    if (this.isTrue()) {
-      return false;
-    } else {
-      return true;
-    }
-  }
   isUnfavorable() {
     let players = this.game.deadPlayers();
     let totalEvilCount = this.game.players.filter((p) => p.isAppearanceEvil(p));

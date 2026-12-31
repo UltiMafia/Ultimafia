@@ -78,12 +78,6 @@ module.exports = class NeighborAlignmentInfo extends Information {
     }
     return false;
   }
-  isFalse() {
-    if (this.isTrue()) {
-      return false;
-    }
-    return true;
-  }
   isFavorable() {
     if (this.mainInfo == 0) {
       return true;

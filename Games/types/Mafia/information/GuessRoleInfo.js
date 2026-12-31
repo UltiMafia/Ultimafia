@@ -105,13 +105,6 @@ module.exports = class GuessRoleInfo extends Information {
       return false;
     }
   }
-  isFalse() {
-    if (this.isTrue()) {
-      return false;
-    } else {
-      return true;
-    }
-  }
   isFavorable() {
     let correctCount = 0;
     for (let x = 0; x < this.target.length; x++) {

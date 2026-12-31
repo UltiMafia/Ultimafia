@@ -70,13 +70,6 @@ module.exports = class VisitsAndReportsInfo extends Information {
     }
     return true;
   }
-  isFalse() {
-    if (this.isTrue()) {
-      return false;
-    } else {
-      return true;
-    }
-  }
   isFavorable() {
     if (this.mainInfo <= 0) {
       return true;

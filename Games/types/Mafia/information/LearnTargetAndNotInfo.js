@@ -54,13 +54,6 @@ module.exports = class LearnTargetAndNotInfo extends Information {
       return false;
     }
   }
-  isFalse() {
-    if (this.isTrue()) {
-      return false;
-    } else {
-      return true;
-    }
-  }
   isFavorable() {
     return true;
   }

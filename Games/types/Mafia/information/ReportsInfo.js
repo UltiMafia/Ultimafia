@@ -56,13 +56,6 @@ module.exports = class ReportsInfo extends Information {
     }
     return true;
   }
-  isFalse() {
-    if (this.isTrue()) {
-      return false;
-    } else {
-      return true;
-    }
-  }
   isFavorable() {
     if (this.mainInfo.length <= 0) {
       return true;
