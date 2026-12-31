@@ -120,7 +120,7 @@ async function main() {
       family: null,
       stockInfo: null,
       settings: {},
-      skillRating: { gamesPlayed: 0, required: 25, tier: null, rank: null },
+      skillRating: { gamesPlayed: 0, required: 50, tier: null, rank: null },
     };
     browser = await chromium.launch({
       headless: true,
@@ -144,6 +144,17 @@ async function main() {
         });
       if (requestUrl.pathname === "/api/user/fake-me/friends")
         return route.fulfill({ status: 200, contentType: "application/json", body: "[]" });
+      if (requestUrl.pathname === "/api/user/fake-me/rating-history")
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            userId: "fake-me",
+            minRatedGames: 50,
+            points: [],
+            current: null,
+          }),
+        });
       if (requestUrl.hostname === "127.0.0.1") return route.continue();
       return route.abort();
     });
