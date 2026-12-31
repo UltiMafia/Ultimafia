@@ -112,6 +112,64 @@ const ReportDialog = lazy(() => import("../../components/ReportDialog"));
 const PieChart = lazy(() =>
   import("./PieChart").then((m) => ({ default: m.PieChart }))
 );
+const RatingHistoryChart = lazy(() =>
+  import("./RatingHistoryChart").then((m) => ({
+    default: m.RatingHistoryChart,
+  }))
+);
+
+const INACTIVITY_DECAY_MS = 30 * 24 * 60 * 60 * 1000;
+
+function SkillRatingHistoryCard({
+  points,
+  current,
+  gamesPlayed,
+  ratedGamesRequired,
+}) {
+  const isProvisional =
+    typeof gamesPlayed === "number" && gamesPlayed < ratedGamesRequired;
+
+  return (
+    <Paper
+      variant="outlined"
+      sx={{
+        p: 1.5,
+        borderRadius: 2,
+        backgroundColor: "background.paper",
+      }}
+    >
+      <Stack
+        direction="row"
+        alignItems="baseline"
+        justifyContent="space-between"
+        spacing={1}
+        sx={{ mb: 0.5, flexWrap: "wrap" }}
+      >
+        <Typography
+          variant="subtitle2"
+          sx={{ fontWeight: 700, color: "text.secondary" }}
+        >
+          Skill Rating History
+        </Typography>
+        {isProvisional && (
+          <Typography variant="caption" color="text.secondary">
+            Provisional: {gamesPlayed}/{ratedGamesRequired} rated games
+          </Typography>
+        )}
+      </Stack>
+      <Suspense fallback={null}>
+        <RatingHistoryChart points={points} current={current} />
+      </Suspense>
+      <Typography
+        variant="caption"
+        color="text.secondary"
+        sx={{ display: "block", mt: 0.5 }}
+      >
+        Estimated skill (μ) over time with ±σ uncertainty band; dashed baseline at 25.
+      </Typography>
+    </Paper>
+  );
+}
 
 function FavoritedRolesPanel({
   favoriteRoles = [],
@@ -192,6 +250,11 @@ export default function Profile() {
   const [bannerExt, setBannerExt] = useState("webp");
   const [profileBackground, setProfileBackground] = useState(false);
   const [skillRating, setSkillRating] = useState(null);
+  const [ratingHistory, setRatingHistory] = useState({
+    points: [],
+    current: null,
+    minRatedGames: null,
+  });
   const [bio, setBio] = useState("");
   const [oldBio, setOldBio] = useState();
   const [editingBio, setEditingBio] = useState(false);
@@ -234,7 +297,6 @@ export default function Profile() {
   const [friendRequests, setFriendRequests] = useState([]);
   const [stats, setStats] = useState();
   /** All finished games in DB (any mode); from GET /api/user/:id/profile `totalGames`. */
-  const [profileTotalGames, setProfileTotalGames] = useState(0);
   const [groups, setGroups] = useState([]);
   const [showStatsModal, setShowStatsModal] = useState(false);
   const [ratingsTab, setRatingsTab] = useState("wins");
@@ -323,8 +385,9 @@ export default function Profile() {
       setProfileLoaded(false);
       setProfileProblemState(null);
       setCanonicalUserId(null);
-      setProfileTotalGames(0);
       setStockInfo(null);
+      setSkillRating(null);
+      setRatingHistory({ points: [], current: null, minRatedGames: null });
 
       const controller = new AbortController();
 
@@ -342,7 +405,6 @@ export default function Profile() {
           const resolvedId = res.data.id;
           setCanonicalUserId(resolvedId);
           setProfileLoaded(true);
-          setProfileTotalGames(res.data.totalGames ?? 0);
           setName(res.data.name);
           setProfileGuest(res.data.guest === true);
           setAvatar(res.data.avatar);
@@ -417,6 +479,22 @@ export default function Profile() {
           setSkillRating(res.data.skillRating || null);
           setFriendsPage(1);
           loadFriends(resolvedId, "", 1);
+
+          if (!res.data.settings?.hideStatistics) {
+            axios
+              .get(`/api/user/${encodeURIComponent(resolvedId)}/rating-history`, {
+                signal: controller.signal,
+              })
+              .then((histRes) => {
+                const histData = histRes.data || {};
+                setRatingHistory({
+                  points: Array.isArray(histData.points) ? histData.points : [],
+                  current: histData.current || null,
+                  minRatedGames: histData.minRatedGames ?? null,
+                });
+              })
+              .catch(() => {});
+          }
 
           // Load current user's family info if viewing another user's profile
           const isSelf = user.loggedIn && resolvedId === user.id;
@@ -1053,7 +1131,19 @@ export default function Profile() {
   var hasAnyStats = false;
 
   const ratedGames = skillRating?.gamesPlayed ?? 0;
-  const ratedGamesRequired = skillRating?.required ?? MIN_RATED_GAMES;
+  const ratedGamesRequired =
+    skillRating?.required ?? ratingHistory.minRatedGames ?? MIN_RATED_GAMES;
+  const historyGamesPlayed =
+    skillRating?.gamesPlayed ?? ratingHistory.current?.gamesPlayed;
+  const hasRatingHistory =
+    !settings.hideStatistics && ratingHistory.points.length >= 2;
+  const isInactiveDecayed =
+    Number.isFinite(skillRating?.lastRatedAt) &&
+    Date.now() - skillRating.lastRatedAt > INACTIVITY_DECAY_MS;
+  const rankingScore =
+    skillRating?.conservativeRank != null
+      ? Number(skillRating.conservativeRank).toFixed(2)
+      : getConservativeRank(skillRating?.mu, skillRating?.sigma);
 
   if (stats && stats["Mafia"] && stats["Mafia"].all) {
     hasAnyStats = getTotalGames(stats["Mafia"].all) >= RequiredTotalForStats;
@@ -1866,15 +1956,6 @@ export default function Profile() {
                 <div className="box-panel ratings" style={panelStyle}>
                   <Typography variant="h3" sx={headingStyle}>
                     Mafia Ratings
-                    <Typography component="span" variant="body2" sx={{ opacity: 0.5, ml: 1 }}>
-                      {profileTotalGames.toLocaleString()} total games
-                      {totalGames !== profileTotalGames ? (
-                        <>
-                          {" "}
-                          · {totalGames} in this view
-                        </>
-                      ) : null}
-                    </Typography>
                   </Typography>
                   <ToggleButtonGroup
                     size="small"
@@ -1892,11 +1973,21 @@ export default function Profile() {
                         textTransform: "none",
                         border: "1px solid",
                         borderColor: "divider",
-                        color: "text.secondary",
+                        // Match the panel heading on custom profile backgrounds
+                        // (MUI text.* colors are resolved against the theme, not
+                        // the user's panel color).
+                        color: panelTextStyle.color || "text.secondary",
+                      },
+                      "& .MuiToggleButton-root:hover": {
+                        color: panelTextStyle.color || "text.primary",
                       },
                       "& .MuiToggleButton-root.Mui-selected": {
                         backgroundColor: "action.selected",
-                        color: "text.primary",
+                        color: panelTextStyle.color || "text.primary",
+                      },
+                      "& .MuiToggleButton-root.Mui-selected:hover": {
+                        backgroundColor: "action.selected",
+                        color: panelTextStyle.color || "text.primary",
                       },
                     }}
                   >
@@ -1976,10 +2067,17 @@ export default function Profile() {
                                 )}
                               </Stack>
                               
-                              <Typography variant="body2" color="text.primary" sx={{ fontWeight: 600 }}>
-                                Conservative Rank: <span style={{ fontSize: "1.1rem", fontWeight: 800, color: goldColor }}>
-                                  {getConservativeRank(skillRating.mu, skillRating.sigma)}
-                                </span>
+                              <Tooltip title="μ − 0.5σ">
+                                <Typography variant="body2" color="text.primary" sx={{ fontWeight: 600 }}>
+                                  Ranking Score:{" "}
+                                  <span style={{ fontSize: "1.1rem", fontWeight: 800, color: goldColor }}>
+                                    {rankingScore}
+                                  </span>
+                                </Typography>
+                              </Tooltip>
+                              <Typography variant="caption" color="text.secondary" sx={{ display: "block", lineHeight: 1.2 }}>
+                                μ − 0.5σ
+                                {isInactiveDecayed ? " · Rating decayed while inactive" : ""}
                               </Typography>
                               
                               <Divider sx={{ my: 0.5 }} />
@@ -1990,7 +2088,7 @@ export default function Profile() {
                                     Rating (μ)
                                   </Typography>
                                   <Typography variant="body2" sx={{ fontWeight: "bold" }}>
-                                    {parseFloat((skillRating.mu || 25).toFixed(2))}
+                                    {parseFloat((skillRating.mu ?? 25).toFixed(2))}
                                   </Typography>
                                 </Grid>
                                 <Grid item xs={6}>
@@ -1998,7 +2096,7 @@ export default function Profile() {
                                     Uncertainty (σ)
                                   </Typography>
                                   <Typography variant="body2" sx={{ fontWeight: "bold" }}>
-                                    {parseFloat((skillRating.sigma || 8.33).toFixed(2))}
+                                    {parseFloat((skillRating.sigma ?? 8.33).toFixed(2))}
                                   </Typography>
                                 </Grid>
                                 <Grid item xs={12}>
@@ -2025,6 +2123,15 @@ export default function Profile() {
                             </Typography>
                           </Paper>
                         ) : null}
+
+                        {statsBucket === "ranked" && hasRatingHistory && (
+                          <SkillRatingHistoryCard
+                            points={ratingHistory.points}
+                            current={ratingHistory.current}
+                            gamesPlayed={historyGamesPlayed}
+                            ratedGamesRequired={ratedGamesRequired}
+                          />
+                        )}
                       </Stack>
 
                       <Box sx={{ mt: 2, display: "flex", justifyContent: "center" }}>
@@ -2046,8 +2153,35 @@ export default function Profile() {
                       )}
                     </>
                   )}
+                  {totalGames < RequiredTotalForStats &&
+                    statsBucket === "ranked" &&
+                    hasRatingHistory && (
+                      <Box sx={{ px: 1, py: 1 }}>
+                        <SkillRatingHistoryCard
+                          points={ratingHistory.points}
+                          current={ratingHistory.current}
+                          gamesPlayed={historyGamesPlayed}
+                          ratedGamesRequired={ratedGamesRequired}
+                        />
+                      </Box>
+                    )}
                 </div>
               )}
+            {!hasAnyStats && hasRatingHistory && (
+              <div className="box-panel ratings" style={panelStyle}>
+                <Typography variant="h3" sx={headingStyle}>
+                  Skill Rating History
+                </Typography>
+                <Stack spacing={1} sx={{ px: 1, py: 1 }}>
+                  <SkillRatingHistoryCard
+                    points={ratingHistory.points}
+                    current={ratingHistory.current}
+                    gamesPlayed={historyGamesPlayed}
+                    ratedGamesRequired={ratedGamesRequired}
+                  />
+                </Stack>
+              </div>
+            )}
             {isSelf && pendingConfirmationTrades.length > 0 && (
               <PendingTradeConfirmations
                 trades={pendingConfirmationTrades}

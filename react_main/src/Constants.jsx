@@ -117,7 +117,7 @@ export const FixedPlayerTotals = {
 // Fallback for the rated-games threshold. The server is authoritative and sends
 // it as `skillRating.required` on the profile and `filters.minRatedGames` on the
 // Hall of Fame; keep this in sync with MIN_RATED_GAMES in modules/skillRating.js.
-export const MIN_RATED_GAMES = 25;
+export const MIN_RATED_GAMES = 50;
 
 export const COMPETITIVE_FORTUNE_REQUIREMENT_URL =
   "/api/competitive/fortuneRequirement";

@@ -24,6 +24,7 @@ import { useSheet } from "./Sheet";
 import { useAppLocation, useViewActive } from "../hooks/useViewActivity";
 import { LatestRequest } from "../lib/latestRequest.js";
 import { activateOnEnterOrSpace } from "../utils/keyboard";
+import { RANK_SIGMA_MULTIPLIER } from "utils/skillRating";
 
 export function PopoverContent({ title, content, page = null, icon = <></>, subTitle = <></> }) {
   let wrappedTitle = (
@@ -941,7 +942,9 @@ export function parseGamePopover(game) {
 
     const userRatingChange = game.skillRatingChanges?.find(c => c.userId === userId);
     if (userRatingChange) {
-      const rankDelta = userRatingChange.muDelta - 3 * userRatingChange.sigmaDelta;
+      const rankDelta =
+        userRatingChange.muDelta -
+        RANK_SIGMA_MULTIPLIER * userRatingChange.sigmaDelta;
       const isPositive = rankDelta >= 0;
       const formattedDelta = (isPositive ? "+" : "") + rankDelta.toFixed(2);
       trophies.push(

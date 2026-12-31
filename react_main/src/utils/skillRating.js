@@ -8,6 +8,7 @@ import unratedIcon from "images/tiers/unrated.png";
 
 export const DEFAULT_MU = 25;
 export const DEFAULT_SIGMA = 25 / 3;
+export const RANK_SIGMA_MULTIPLIER = 0.5;
 
 export const TIER_ICONS = {
   Master: masterIcon,
@@ -20,5 +21,8 @@ export const TIER_ICONS = {
 };
 
 export function getConservativeRank(mu, sigma, decimals = 2) {
-  return ((mu || DEFAULT_MU) - 3 * (sigma || DEFAULT_SIGMA)).toFixed(decimals);
+  return (
+    (mu ?? DEFAULT_MU) -
+    RANK_SIGMA_MULTIPLIER * (sigma ?? DEFAULT_SIGMA)
+  ).toFixed(decimals);
 }

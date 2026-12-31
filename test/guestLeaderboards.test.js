@@ -20,7 +20,7 @@ describe("Guest leaderboard eligibility", function () {
       playedGame: true,
       karma: 987654321,
       stats: { Mafia: { all: { wins: { count: 5, total: 10 } } } },
-      skillRating: { mu: 35, sigma: 2, gamesPlayed: 25, conservativeRank: 29 },
+      skillRating: { mu: 35, sigma: 2, gamesPlayed: 50, conservativeRank: 32 },
     });
   });
 

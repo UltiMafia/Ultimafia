@@ -6349,6 +6349,12 @@ module.exports = class Game {
     let kudosCoins = {};
 
     try {
+      // A full archive backfill rewrites all rating state; pause rated-game
+      // finalization until it finishes so the game is rated against the new
+      // state instead of racing the rebuild.
+      if (this.ranked || this.competitive) {
+        await skillRating.waitForRatingBackfillUnlock();
+      }
       if (this.tutorialSettings) {
         // Tutorials never count: no Game record, stats, ratings, hearts,
         // coins or playedGame. Only tutorialCompleted is set (at game end).
@@ -6475,7 +6481,9 @@ module.exports = class Game {
 
         if (countsForRankings) {
           try {
-            await skillRating.updateGameRatings(gameDocument);
+            await skillRating.updateGameRatings(gameDocument, {
+              setupId: this.setup?.id,
+            });
           } catch (err) {
             logger.error(
               `Failed to update skill ratings for game ${this.id}: ${err.message}`

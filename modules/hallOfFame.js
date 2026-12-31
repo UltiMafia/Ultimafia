@@ -6,7 +6,7 @@ const {
   getTotalObtainableStamps,
 } = require("../shared/scrapbook");
 const skillRating = require("./skillRating");
-const { DEFAULT_MU, DEFAULT_SIGMA, MIN_RATED_GAMES } = skillRating;
+const { MIN_RATED_GAMES } = skillRating;
 
 const TOTAL_OBTAINABLE_STAMPS = getTotalObtainableStamps(roleData);
 
@@ -261,15 +261,13 @@ async function buildRows() {
 
   const { scrapbookDataByUser, scrapbookTotal } = scrapbookData;
 
-  const activeRanks = [];
-  for (const user of users) {
-    if (user.skillRating && user.skillRating.gamesPlayed >= MIN_RATED_GAMES) {
-      const mu = user.skillRating.mu ?? DEFAULT_MU;
-      const sigma = user.skillRating.sigma ?? DEFAULT_SIGMA;
-      activeRanks.push(mu - 3.0 * sigma);
-    }
-  }
-  activeRanks.sort((a, b) => a - b);
+  // Effective (inactivity-decayed) standings, shared with the profile route so
+  // the leaderboard and profile always agree on rank and tier.
+  const now = Date.now();
+  const standings = skillRating.computeStandings(users, now);
+  const standingByUserId = new Map(
+    standings.map((standing) => [standing.userId, standing])
+  );
 
   const rows = users.map((user) => {
     const winsLosses = getWinsLosses(user.stats);
@@ -281,12 +279,17 @@ async function buildRows() {
       scrapbookCount: 0,
     };
 
-    const mu = user.skillRating?.mu ?? DEFAULT_MU;
-    const sigma = user.skillRating?.sigma ?? DEFAULT_SIGMA;
-    const gamesPlayed = user.skillRating?.gamesPlayed ?? 0;
-    const conservativeRank = mu - 3.0 * sigma;
-    const isRated = gamesPlayed >= MIN_RATED_GAMES;
-    const tier = isRated ? skillRating.getTier(conservativeRank, activeRanks) : "Unranked";
+    const effective = skillRating.getEffectiveSkillRating(
+      user.skillRating || {},
+      now
+    );
+    const mu = effective.mu;
+    const sigma = effective.sigma;
+    const gamesPlayed = effective.gamesPlayed;
+    const conservativeRank = effective.conservativeRank;
+    const standing = standingByUserId.get(user.id);
+    const isRated = Boolean(standing);
+    const tier = isRated ? standing.tier : "Unranked";
 
     return {
       userId: user.id,
@@ -319,6 +322,7 @@ async function buildRows() {
       skillMu: isRated ? roundMetric(mu, 4) : null,
       skillSigma: isRated ? roundMetric(sigma, 4) : null,
       skillTier: tier,
+      skillRank: standing ? standing.rank : null,
       skillGamesPlayed: gamesPlayed,
     };
   });
@@ -354,7 +358,16 @@ function assignRanks(rows, category, sortBy, sortDirection) {
   );
   return sortedRows.map((row, index) => ({
     ...row,
-    rank: index + 1,
+    position: index + 1,
+    // The rating board uses the shared standings rank (including its tie
+    // policy and hidden-statistics population) so a profile and the default
+    // leaderboard always show the same rank. Pagination slices by list
+    // position; it never renumbers ranks. Other categories keep their sort
+    // position as rank.
+    rank:
+      category === "skillRating" && row.skillRank != null
+        ? row.skillRank
+        : index + 1,
   }));
 }
 
@@ -372,6 +385,7 @@ function buildResponseRows(rows) {
       avatar: row.avatar,
       vanityUrl: row.vanityUrl,
       rank: row.rank,
+      position: row.position ?? row.rank,
       trophies: row.trophies,
       trophyScore: row.trophyScore,
       wins: hideStats ? null : row.wins,
@@ -427,7 +441,7 @@ async function getLeaderboard({
     "hof",
     // Bump when the shape or filtering of a row changes, so a deploy does not
     // serve pre-change pages out of the 5 minute cache.
-    "v2",
+    "v4",
     category,
     timeRange,
     safeMinGames,
@@ -442,8 +456,10 @@ async function getLeaderboard({
     const parsed = JSON.parse(cached);
     if (userId) {
       parsed.myRank = parsed.rankByUserId?.[userId] || null;
+      parsed.myPosition = parsed.positionByUserId?.[userId] || null;
     }
     delete parsed.rankByUserId;
+    delete parsed.positionByUserId;
     return parsed;
   }
 
@@ -456,8 +472,10 @@ async function getLeaderboard({
   const pageRows = rankedRows.slice(pageStart, pageStart + safePageSize);
 
   const rankByUserId = {};
+  const positionByUserId = {};
   for (const row of rankedRows) {
     rankByUserId[row.userId] = row.rank;
+    positionByUserId[row.userId] = row.position;
   }
 
   const response = {
@@ -503,13 +521,16 @@ async function getLeaderboard({
       tieBreakers: CATEGORY_DEFINITIONS[category].tieBreakers,
     },
     myRank: userId ? rankByUserId[userId] || null : null,
+    myPosition: userId ? positionByUserId[userId] || null : null,
     rankByUserId,
+    positionByUserId,
   };
 
   await redis.client.setAsync(cacheKey, JSON.stringify(response));
   await redis.client.expire(cacheKey, 300);
 
   delete response.rankByUserId;
+  delete response.positionByUserId;
   return response;
 }
 

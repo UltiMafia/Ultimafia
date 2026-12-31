@@ -69,7 +69,7 @@ function getColumns(category, compact) {
         { label: "Rank", sortKey: null },
         { label: "User", sortKey: "username" },
         { label: "Tier", sortKey: "skillTier" },
-        { label: "Conservative Rank", sortKey: "skillRating" },
+        { label: "Ranking Score", sortKey: "skillRating", tooltip: "μ − 0.5σ" },
         { label: "Rating (μ)", sortKey: "skillMu" },
         { label: "Uncertainty (σ)", sortKey: "skillSigma" },
         { label: "Matches", sortKey: "skillGamesPlayed" },
@@ -122,7 +122,7 @@ function renderMobileMetric(user, category) {
           {TIER_ICONS[user.skillTier] && (
             <img className="pixel-art" src={TIER_ICONS[user.skillTier]} alt={user.skillTier} style={{ width: 16, height: 16 }} />
           )}
-          <span>{user.skillTier} ({user.skillRating})</span>
+          <span>{user.skillTier} (Score: {user.skillRating})</span>
         </Stack>
       );
   }
@@ -285,7 +285,7 @@ function SkillRatingAboutContent({ minRatedGames = MIN_RATED_GAMES }) {
   return (
     <>
       <Typography variant="body2" sx={{ mb: 1 }}>
-        Our leaderboard uses a custom team-summing variant of <strong>OpenSkill</strong>, a Bayesian rating algorithm. It models player skill using two values:
+        Our leaderboard uses a faction-aware team variant of <strong>OpenSkill</strong>, a Bayesian rating algorithm calibrated with a faction-imbalance prior so match outcomes are weighted by each alignment's expected odds. It models player skill using two values:
       </Typography>
       <Box component="ul" sx={{ pl: 2, mt: 0, mb: 1, '& li': { mb: 0.5 } }}>
         <li>
@@ -296,10 +296,13 @@ function SkillRatingAboutContent({ minRatedGames = MIN_RATED_GAMES }) {
         </li>
       </Box>
       <Typography variant="body2" sx={{ mb: 1 }}>
-        <strong>Conservative Rank:</strong> Standings are sorted by your conservative rank, calculated as <code>μ - 3 × σ</code>. This represents a statistical lower bound, guaranteeing your true skill is at least this high with 99% confidence. This ensures that new players with high uncertainty must play more games to earn a high position on the leaderboard.
+        <strong>Ranking Score:</strong> Standings are sorted by your ranking score, calculated as <code>μ − 0.5 × σ</code> (half a standard deviation below your skill estimate). This penalizes high uncertainty so newer players must play more matches to climb, while rewarding steady performance.
       </Typography>
       <Typography variant="body2" sx={{ mb: 1 }}>
-        <strong>Percentile Tiers:</strong> Players with at least {minRatedGames} rated matches are placed into competitive tiers based on their conservative rank percentiles:
+        <strong>Inactivity Decay:</strong> After 30 days without a rated match, your skill estimate gradually reverts toward 25.0 with a 90-day half-life and your uncertainty (σ) grows back toward the prior. You can also view your rating trajectory and decay on the rating history graph on your profile.
+      </Typography>
+      <Typography variant="body2" sx={{ mb: 1 }}>
+        <strong>Percentile Tiers:</strong> Players with at least {minRatedGames} rated matches are placed into competitive tiers based on their ranking score percentiles:
       </Typography>
       <Box component="ul" sx={{ pl: 0, mt: 0, mb: 1, listStyle: 'none', '& li': { display: 'flex', alignItems: 'center', mb: 0.5, gap: 1 } }}>
         <li>
@@ -437,9 +440,10 @@ export default function HallOfFame() {
   }
 
   function handleJumpToMyRank() {
-    if (!data?.myRank) return;
+    const position = data?.myPosition || data?.myRank;
+    if (!position) return;
     updateParams({
-      page: Math.ceil(data.myRank / pageSize),
+      page: Math.ceil(position / pageSize),
     });
   }
 

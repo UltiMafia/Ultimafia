@@ -192,7 +192,7 @@ function Miniprofile(props) {
       {!hasDefaultPronouns && <div className="pronouns">({pronouns})</div>}
       {/* Gate on `tier`, not on the object: an unrated player still gets a
           skillRating payload, but it carries only the progress counter -- reading
-          mu/sigma off it would render "(CR: NaN)". */}
+          mu/sigma off it would render "(Score: NaN)". */}
       {user.skillRating?.tier && !user.settings?.hideStatistics && (
         <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mt: 1, mb: 1, justifyContent: "center" }}>
           {TIER_ICONS[user.skillRating.tier] && (
@@ -207,7 +207,7 @@ function Miniprofile(props) {
             {user.skillRating.tier} {user.skillRating.rank ? `#${user.skillRating.rank}` : ""}
           </Typography>
           <Typography variant="caption" color="text.secondary">
-            (CR: {getConservativeRank(user.skillRating.mu, user.skillRating.sigma, 1)})
+            (Score: {getConservativeRank(user.skillRating.mu, user.skillRating.sigma, 1)})
           </Typography>
         </Stack>
       )}
