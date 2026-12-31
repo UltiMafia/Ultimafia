@@ -6044,7 +6044,7 @@ const roleData = {
       tags: ["Event"],
       description: [
         "If this Event occurs, all players are Frustrated for 1 day.",
-        "Frustrated players cannot be condemned by majority vote. A non-zero minority vote will kill a frustrated player.",
+        "Frustrated players cannot be condemned by majority vote. In the Village vote, a player dies instead if they receive votes but receive fewer than every other player who received votes, even if they are Unkillable. At least two players must receive votes. Ties for lowest do not kill. Vote weight counts.",
       ],
       nightOrder: [["Make Frustrated", PRIORITY_EFFECT_GIVER_DEFAULT]],
     },
