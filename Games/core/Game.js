@@ -6475,7 +6475,9 @@ module.exports = class Game {
 
         if (countsForRankings) {
           try {
-            await skillRating.updateGameRatings(gameDocument);
+            await skillRating.updateGameRatings(gameDocument, {
+              setupId: this.setup?.id,
+            });
           } catch (err) {
             logger.error(
               `Failed to update skill ratings for game ${this.id}: ${err.message}`

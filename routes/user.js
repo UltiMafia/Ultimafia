@@ -27,7 +27,7 @@ const { guestSignupsEnabled } = require("../modules/siteSettings");
 const stockMarket = require("../lib/StockMarket");
 const skillRatingModule = require("../modules/skillRating");
 const blocks = require("../modules/blocks");
-const { DEFAULT_MU, DEFAULT_SIGMA, MIN_RATED_GAMES } = skillRatingModule;
+const { MIN_RATED_GAMES } = skillRatingModule;
 const router = express.Router();
 
 /** Keep in sync with `isRetroThemeForcedByCalendar` in react_main/src/utils/holidayThemes.js */
@@ -447,6 +447,65 @@ router.post("/online", async function (req, res) {
   }
 });
 
+router.get("/:id/rating-history", async function (req, res) {
+  res.setHeader("Content-Type", "application/json");
+  try {
+    const userId = await resolveUserId(String(req.params.id));
+    if (!userId) {
+      res.status(404).send("User not found.");
+      return;
+    }
+    const user = await models.User.findOne({ id: userId, deleted: false })
+      .select("id settings skillRating -_id")
+      .lean();
+    if (!user) {
+      res.status(404).send("User not found.");
+      return;
+    }
+    if (user.settings?.hideStatistics) {
+      res.send({
+        userId,
+        minRatedGames: MIN_RATED_GAMES,
+        points: [],
+        current: null,
+      });
+      return;
+    }
+    const points = await models.SkillRatingHistory.find({ userId })
+      .select("endTime mu sigma conservativeRank muDelta -_id")
+      .sort({ endTime: 1 })
+      .lean();
+    const effective = skillRatingModule.getEffectiveSkillRating(
+      user.skillRating || {}
+    );
+    const round = (value) => Number(Number(value || 0).toFixed(4));
+    res.send({
+      userId,
+      minRatedGames: MIN_RATED_GAMES,
+      points: points.map((point) => ({
+        t: point.endTime,
+        mu: round(point.mu),
+        sigma: round(point.sigma),
+        r: round(point.conservativeRank),
+        d: round(point.muDelta),
+      })),
+      current:
+        points.length > 0
+          ? {
+              mu: round(effective.mu),
+              sigma: round(effective.sigma),
+              r: round(effective.conservativeRank),
+              t: Date.now(),
+              gamesPlayed: effective.gamesPlayed,
+            }
+          : null,
+    });
+  } catch (e) {
+    logger.error(e);
+    errors.serverError(res, "Could not load rating history.");
+  }
+});
+
 router.get("/:id/profile", async function (req, res) {
   res.setHeader("Content-Type", "application/json");
   try {
@@ -530,56 +589,37 @@ router.get("/:id/profile", async function (req, res) {
 
     user = user.toJSON();
 
-    if (!user.skillRating) {
-      user.skillRating = {
-        mu: DEFAULT_MU,
-        sigma: DEFAULT_SIGMA,
-        gamesPlayed: 0
-      };
-    }
-
-    const ratedGames = user.skillRating.gamesPlayed ?? 0;
+    const rawSkillRating = user.skillRating || {
+      mu: skillRatingModule.DEFAULT_MU,
+      sigma: skillRatingModule.DEFAULT_SIGMA,
+      gamesPlayed: 0,
+      lastRatedAt: 0,
+    };
+    const ratedGames = rawSkillRating.gamesPlayed ?? 0;
 
     if (user.settings?.hideStatistics) {
       // Previously this whole block was skipped for hidden-statistics users, so
       // their raw mu/sigma/conservativeRank shipped to every client regardless.
       delete user.skillRating;
     } else if (ratedGames >= MIN_RATED_GAMES) {
-      const userMu = user.skillRating.mu ?? DEFAULT_MU;
-      const userSigma = user.skillRating.sigma ?? DEFAULT_SIGMA;
-      const userRankScore = user.skillRating.conservativeRank ?? (userMu - 3.0 * userSigma);
-
-      // Population must match modules/hallOfFame.js buildRows, or the tier shown
-      // here disagrees with the tier shown on the leaderboard for the same player.
-      const ratedPopulation = {
-        "skillRating.gamesPlayed": { $gte: MIN_RATED_GAMES },
-        deleted: { $ne: true },
-        playedGame: true,
-      };
-
-      const [totalRatedCount, higherRankCount, lowerRankCount] = await Promise.all([
-        models.User.countDocuments(ratedPopulation),
-        models.User.countDocuments({
-          ...ratedPopulation,
-          "skillRating.conservativeRank": { $gt: userRankScore }
-        }),
-        models.User.countDocuments({
-          ...ratedPopulation,
-          "skillRating.conservativeRank": { $lt: userRankScore }
-        })
+      // Ratings decay while inactive, so the displayed mu/sigma and the
+      // leaderboard rank/tier must all be computed from the same effective
+      // standings as modules/hallOfFame.js, not from stored conservativeRank.
+      const [standings, effective] = await Promise.all([
+        skillRatingModule.getRatedStandings(),
+        Promise.resolve(skillRatingModule.getEffectiveSkillRating(rawSkillRating)),
       ]);
-
-      user.skillRating.rank = higherRankCount + 1;
-      user.skillRating.required = MIN_RATED_GAMES;
-
-      const percentile = totalRatedCount > 1 ? (lowerRankCount / (totalRatedCount - 1)) * 100 : 100;
-
-      if (percentile >= 98) user.skillRating.tier = "Master";
-      else if (percentile >= 90) user.skillRating.tier = "Diamond";
-      else if (percentile >= 75) user.skillRating.tier = "Platinum";
-      else if (percentile >= 50) user.skillRating.tier = "Gold";
-      else if (percentile >= 20) user.skillRating.tier = "Silver";
-      else user.skillRating.tier = "Bronze";
+      const standing = standings.find((entry) => entry.userId === userId);
+      user.skillRating = {
+        mu: effective.mu,
+        sigma: effective.sigma,
+        conservativeRank: effective.conservativeRank,
+        gamesPlayed: ratedGames,
+        required: MIN_RATED_GAMES,
+        rank: standing?.rank ?? null,
+        tier: standing?.tier ?? "Unranked",
+        lastRatedAt: effective.lastRatedAt || null,
+      };
     } else {
       // Not rated yet: send the progress counter and nothing else. The client must
       // not substitute the profile's total game count here -- that counts every

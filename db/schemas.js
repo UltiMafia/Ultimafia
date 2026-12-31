@@ -309,6 +309,8 @@ var schemas = {
       sigma: { type: Number, default: 25.0 / 3.0 },
       gamesPlayed: { type: Number, default: 0, index: true },
       conservativeRank: { type: Number, default: 0, index: true },
+      // Epoch ms when the last rated game finished; drives inactivity decay.
+      lastRatedAt: { type: Number, default: 0 },
     },
     deleted: { type: Boolean, default: false },
     banned: { type: Boolean, default: false },
@@ -835,6 +837,35 @@ var schemas = {
     downVotes: { type: Number, default: 0 },
     controversialScore: { type: Number, default: 0, index: true },
   }),
+  // Faction-balance counts used by the hierarchical empirical-Bayes prior:
+  // setup -> faction sizes -> global. One row per canonical faction match-up
+  // per scope; the rating module updates these atomically after each game.
+  FactionStat: new mongoose.Schema({
+    scope: { type: String, required: true },
+    factionA: { type: String, required: true },
+    factionB: { type: String, required: true },
+    setupId: { type: String, default: "" },
+    sizeA: { type: Number, default: 0 },
+    sizeB: { type: Number, default: 0 },
+    wins: { type: Number, default: 0 },
+    games: { type: Number, default: 0 },
+  }).index(
+    { scope: 1, factionA: 1, factionB: 1, setupId: 1, sizeA: 1, sizeB: 1 },
+    { unique: true }
+  ),
+  // One rating snapshot per player per rated game, for the profile history graph.
+  SkillRatingHistory: new mongoose.Schema({
+    userId: { type: String, required: true },
+    gameId: { type: String, required: true },
+    endTime: { type: Number, required: true },
+    mu: { type: Number, required: true },
+    sigma: { type: Number, required: true },
+    conservativeRank: { type: Number, required: true },
+    muDelta: { type: Number, default: 0 },
+    sigmaDelta: { type: Number, default: 0 },
+  })
+    .index({ userId: 1, endTime: 1 })
+    .index({ userId: 1, gameId: 1 }, { unique: true }),
   Comment: new mongoose.Schema({
     id: { type: String, index: true },
     author: { type: mongoose.Schema.Types.ObjectId, ref: "User" },

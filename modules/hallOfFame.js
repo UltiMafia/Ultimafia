@@ -6,7 +6,7 @@ const {
   getTotalObtainableStamps,
 } = require("../shared/scrapbook");
 const skillRating = require("./skillRating");
-const { DEFAULT_MU, DEFAULT_SIGMA, MIN_RATED_GAMES } = skillRating;
+const { MIN_RATED_GAMES } = skillRating;
 
 const TOTAL_OBTAINABLE_STAMPS = getTotalObtainableStamps(roleData);
 
@@ -261,15 +261,13 @@ async function buildRows() {
 
   const { scrapbookDataByUser, scrapbookTotal } = scrapbookData;
 
-  const activeRanks = [];
-  for (const user of users) {
-    if (user.skillRating && user.skillRating.gamesPlayed >= MIN_RATED_GAMES) {
-      const mu = user.skillRating.mu ?? DEFAULT_MU;
-      const sigma = user.skillRating.sigma ?? DEFAULT_SIGMA;
-      activeRanks.push(mu - 3.0 * sigma);
-    }
-  }
-  activeRanks.sort((a, b) => a - b);
+  // Effective (inactivity-decayed) standings, shared with the profile route so
+  // the leaderboard and profile always agree on rank and tier.
+  const now = Date.now();
+  const standings = skillRating.computeStandings(users, now);
+  const standingByUserId = new Map(
+    standings.map((standing) => [standing.userId, standing])
+  );
 
   const rows = users.map((user) => {
     const winsLosses = getWinsLosses(user.stats);
@@ -281,12 +279,17 @@ async function buildRows() {
       scrapbookCount: 0,
     };
 
-    const mu = user.skillRating?.mu ?? DEFAULT_MU;
-    const sigma = user.skillRating?.sigma ?? DEFAULT_SIGMA;
-    const gamesPlayed = user.skillRating?.gamesPlayed ?? 0;
-    const conservativeRank = mu - 3.0 * sigma;
-    const isRated = gamesPlayed >= MIN_RATED_GAMES;
-    const tier = isRated ? skillRating.getTier(conservativeRank, activeRanks) : "Unranked";
+    const effective = skillRating.getEffectiveSkillRating(
+      user.skillRating || {},
+      now
+    );
+    const mu = effective.mu;
+    const sigma = effective.sigma;
+    const gamesPlayed = effective.gamesPlayed;
+    const conservativeRank = effective.conservativeRank;
+    const standing = standingByUserId.get(user.id);
+    const isRated = Boolean(standing);
+    const tier = isRated ? standing.tier : "Unranked";
 
     return {
       userId: user.id,
@@ -427,7 +430,7 @@ async function getLeaderboard({
     "hof",
     // Bump when the shape or filtering of a row changes, so a deploy does not
     // serve pre-change pages out of the 5 minute cache.
-    "v2",
+    "v3",
     category,
     timeRange,
     safeMinGames,
