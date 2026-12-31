@@ -18,6 +18,8 @@ const {
   conservativeRankOf,
   computeStandings,
   DEFAULT_CONFIG,
+  acquireRatingBackfillLock,
+  releaseRatingBackfillLock,
 } = skillRating;
 
 function parseArgs(argv) {
@@ -55,6 +57,26 @@ function readArchiveRecords(file) {
     .map((line) => JSON.parse(line));
 }
 
+function effectiveEndTime(record) {
+  const end = Number(record && record.endTime);
+  if (Number.isFinite(end) && end > 0) return end;
+  return Number(record && record.startTime) || 0;
+}
+
+// Replay in completion order. Eligibility still uses startTime (RATING_EPOCH),
+// but results and decay are timestamped by endTime, so an earlier-started game
+// that finished later must be applied later. Deterministic tie-breakers keep
+// overlapping endTimes stable across runs.
+function sortReplayRecords(records) {
+  return [...records].sort((a, b) => {
+    const endDiff = effectiveEndTime(a) - effectiveEndTime(b);
+    if (endDiff !== 0) return endDiff;
+    const startDiff = (Number(a.startTime) || 0) - (Number(b.startTime) || 0);
+    if (startDiff !== 0) return startDiff;
+    return String(a.id).localeCompare(String(b.id));
+  });
+}
+
 async function chunkedBulkWrite(model, ops, chunkSize, ordered = false) {
   for (let i = 0; i < ops.length; i += chunkSize) {
     await model.bulkWrite(ops.slice(i, i + chunkSize), { ordered });
@@ -76,6 +98,24 @@ async function loadMergedRecords(archivePath) {
       "id type startTime endTime ranked competitive broken hadBots setup skillRefunded playerIdMap playerAlignmentMap winners players"
     )
     .lean();
+
+  // Refunds are durable independently of game-document retention so an archive
+  // backfill can never restore a game a moderator refunded.
+  const refundedGameIds = new Set();
+  const storedRefunds = await models.SkillRatingRefund.find({})
+    .select("gameId -_id")
+    .lean();
+  for (const row of storedRefunds || []) {
+    if (row && row.gameId) refundedGameIds.add(String(row.gameId));
+  }
+  for (const game of mongoGames) {
+    if (game.skillRefunded && game.id) refundedGameIds.add(String(game.id));
+  }
+  for (const record of archiveRecords) {
+    if (record && record.skillRefunded && record.id) {
+      refundedGameIds.add(String(record.id));
+    }
+  }
 
   const setupObjectIds = [];
   const mongoSetupKey = (game) => {
@@ -113,7 +153,12 @@ async function loadMergedRecords(archivePath) {
     if (!game.id) continue;
     const rawSetupKey = mongoSetupKey(game);
     const setupId = setupIdByObjectId.get(rawSetupKey) || rawSetupKey;
-    merged.set(game.id, { ...game, setupId });
+    merged.set(game.id, {
+      ...game,
+      setupId,
+      skillRefunded:
+        game.skillRefunded === true || refundedGameIds.has(String(game.id)),
+    });
   }
   for (const record of archiveRecords) {
     if (!record || !record.id) continue;
@@ -121,9 +166,11 @@ async function loadMergedRecords(archivePath) {
     merged.set(record.id, {
       ...existing,
       ...record,
-      // A game refunded on the site must stay refunded even if the archive
-      // still contains it.
-      skillRefunded: existing?.skillRefunded === true,
+      // Preserve refunds from either input source, not only Mongo.
+      skillRefunded:
+        existing?.skillRefunded === true ||
+        record.skillRefunded === true ||
+        refundedGameIds.has(String(record.id)),
     });
   }
 
@@ -131,6 +178,7 @@ async function loadMergedRecords(archivePath) {
     archiveCount: archiveRecords.length,
     mongoGameCount: mongoGames.length,
     mongoGameIds: new Set(mongoGames.map((game) => game.id).filter(Boolean)),
+    refundedGameIds,
     merged,
   };
 }
@@ -138,234 +186,292 @@ async function loadMergedRecords(archivePath) {
 async function backfillSkillRatings(options = {}) {
   const { archive = null, dryRun = false, log = console.log } = options;
   const startedAt = Date.now();
-  const {
-    archiveCount,
-    mongoGameCount,
-    mongoGameIds,
-    merged,
-  } = await loadMergedRecords(archive);
-
-  const candidates = [];
-  for (const record of merged.values()) {
-    if (!(record.ranked || record.competitive)) continue;
-    if (record.type && record.type !== "Mafia") continue;
-    if (record.broken || record.hadBots || record.skillRefunded) continue;
-    if ((Number(record.startTime) || 0) < RATING_EPOCH) continue;
-    candidates.push(record);
-  }
-  candidates.sort((a, b) => {
-    const timeDiff = (Number(a.startTime) || 0) - (Number(b.startTime) || 0);
-    if (timeDiff !== 0) return timeDiff;
-    return String(a.id).localeCompare(String(b.id));
-  });
-
-  const existingUserIds = new Set(
-    (
-      await models.User.find({}, { id: 1, _id: 0 }).select("id").lean()
-    ).map((user) => user.id)
-  );
-
-  log(
-    `Merged ${merged.size} candidate records (${archiveCount} archive + ${mongoGameCount} Mongo ranked/competitive); ` +
-      `${candidates.length} are in the rated window (>= ${new Date(
-        RATING_EPOCH
-      ).toISOString()}).`
-  );
-
-  const prior = new FactionPrior();
-  const state = new Map();
-  const historyEntries = [];
-  const changesByGameId = new Map();
-  let ratedGames = 0;
-  let skippedGames = 0;
-
-  for (let index = 0; index < candidates.length; index += 1) {
-    const record = candidates[index];
-    const contest = buildContest(record, { setupId: record.setupId });
-    if (!contest) {
-      skippedGames += 1;
-      continue;
-    }
-
-    const preGame = {};
-    for (const group of contest.members) {
-      for (const userId of group) {
-        const stored = state.get(userId) || {
-          mu: DEFAULT_MU,
-          sigma: DEFAULT_SIGMA,
-          lastRatedAt: 0,
-          gamesPlayed: 0,
-        };
-        const elapsed =
-          stored.lastRatedAt > 0
-            ? (Number(record.endTime) || 0) - stored.lastRatedAt
-            : 0;
-        const decayed = decaySkillRating(stored.mu, stored.sigma, elapsed);
-        preGame[userId] = new AspectSkillRating(decayed.mu, decayed.sigma);
-      }
-    }
-
-    const updated = rateContest(contest, preGame, prior, DEFAULT_CONFIG);
-    const changes = [];
-    const endTime = Number(record.endTime) || Number(record.startTime) || 0;
-    for (const group of contest.members) {
-      for (const userId of group) {
-        const before = preGame[userId];
-        const after = updated[userId];
-        const stored = state.get(userId) || {
-          mu: DEFAULT_MU,
-          sigma: DEFAULT_SIGMA,
-          lastRatedAt: 0,
-          gamesPlayed: 0,
-        };
-        const muDelta = after.rating - before.rating;
-        const sigmaDelta = after.uncertainty - before.uncertainty;
-        state.set(userId, {
-          mu: after.rating,
-          sigma: after.uncertainty,
-          lastRatedAt: endTime,
-          gamesPlayed: stored.gamesPlayed + 1,
-        });
-        changes.push({ userId, muDelta, sigmaDelta });
-        historyEntries.push({
-          userId,
-          gameId: record.id,
-          endTime,
-          mu: after.rating,
-          sigma: after.uncertainty,
-          conservativeRank: after.getRank(),
-          muDelta,
-          sigmaDelta,
-        });
-      }
-    }
-    prior.applyObservations(buildObservations(contest));
-    if (mongoGameIds.has(record.id)) changesByGameId.set(record.id, changes);
-    ratedGames += 1;
-    if (ratedGames % 1000 === 0) {
-      log(`  rated ${ratedGames} games (${index + 1}/${candidates.length})...`);
-    }
-  }
-
-  const existingState = new Map(
-    Array.from(state.entries()).filter(([userId]) => existingUserIds.has(userId))
-  );
-  const standingsNow = computeStandings(
-    Array.from(existingState.entries()).map(([id, stored]) => ({
-      id,
-      skillRating: {
-        mu: stored.mu,
-        sigma: stored.sigma,
-        gamesPlayed: stored.gamesPlayed,
-        lastRatedAt: stored.lastRatedAt,
-      },
-    })),
-    Date.now()
-  );
-  const ratingThresholdCounts = {};
-  for (const threshold of [25, MIN_RATED_GAMES, 75, 100]) {
-    ratingThresholdCounts[threshold] = Array.from(existingState.values()).filter(
-      (stored) => stored.gamesPlayed >= threshold
-    ).length;
-  }
-
-  const factionRows = prior.rows();
-  const historyDocs = historyEntries.filter((entry) =>
-    existingUserIds.has(entry.userId)
-  );
-  const elapsedSeconds = Math.max(0, (Date.now() - startedAt) / 1000).toFixed(1);
-  log(
-    `Replay complete in ${elapsedSeconds}s: rated ${ratedGames} games, skipped ${skippedGames}, ` +
-      `${existingState.size} players updated, ${historyDocs.length} rating-history points, ` +
-      `${factionRows.length} faction-stat rows.`
-  );
-  log(`Players by games-played threshold: ${JSON.stringify(ratingThresholdCounts)}`);
-  log("Current top 10 (effective ratings with inactivity decay):");
-  for (const entry of standingsNow.slice(0, 10)) {
+  let backfillLocked = false;
+  if (!dryRun) {
+    await acquireRatingBackfillLock();
+    backfillLocked = true;
     log(
-      `  #${entry.rank} ${entry.userId} mu=${entry.mu.toFixed(2)} sigma=${entry.sigma.toFixed(
-        2
-      )} score=${entry.conservativeRank.toFixed(2)} (${entry.tier}) games=${entry.gamesPlayed}`
+      "Acquired skill-rating backfill lock; live rated-game finalization and moderator refunds will wait."
     );
   }
 
-  if (dryRun) {
-    log("Dry run: no database writes performed.");
+  try {
+    const {
+      archiveCount,
+      mongoGameCount,
+      mongoGameIds,
+      refundedGameIds,
+      merged,
+    } = await loadMergedRecords(archive);
+
+    const candidates = [];
+    for (const record of merged.values()) {
+      if (!(record.ranked || record.competitive)) continue;
+      if (record.type && record.type !== "Mafia") continue;
+      if (
+        record.broken ||
+        record.hadBots ||
+        record.skillRefunded ||
+        refundedGameIds.has(String(record.id))
+      ) {
+        continue;
+      }
+      // Eligibility is based on startTime; replay order uses endTime below.
+      if ((Number(record.startTime) || 0) < RATING_EPOCH) continue;
+      candidates.push(record);
+    }
+    const orderedCandidates = sortReplayRecords(candidates);
+
+    const existingUserIds = new Set(
+      (
+        await models.User.find({}, { id: 1, _id: 0 }).select("id").lean()
+      ).map((user) => user.id)
+    );
+
+    log(
+      `Merged ${merged.size} candidate records (${archiveCount} archive + ${mongoGameCount} Mongo ranked/competitive); ` +
+        `${orderedCandidates.length} are in the rated window (>= ${new Date(
+          RATING_EPOCH
+        ).toISOString()}).`
+    );
+
+    const prior = new FactionPrior();
+    const state = new Map();
+    const historyEntries = [];
+    const changesByGameId = new Map();
+    let ratedGames = 0;
+    let skippedGames = 0;
+
+    for (let index = 0; index < orderedCandidates.length; index += 1) {
+      const record = orderedCandidates[index];
+      const contest = buildContest(record, { setupId: record.setupId });
+      if (!contest) {
+        skippedGames += 1;
+        continue;
+      }
+
+      const endTime = effectiveEndTime(record);
+      const preGame = {};
+      for (const group of contest.members) {
+        for (const userId of group) {
+          const stored = state.get(userId) || {
+            mu: DEFAULT_MU,
+            sigma: DEFAULT_SIGMA,
+            lastRatedAt: 0,
+            gamesPlayed: 0,
+          };
+          const elapsed =
+            stored.lastRatedAt > 0 ? endTime - stored.lastRatedAt : 0;
+          const decayed = decaySkillRating(stored.mu, stored.sigma, elapsed);
+          preGame[userId] = new AspectSkillRating(decayed.mu, decayed.sigma);
+        }
+      }
+
+      const updated = rateContest(contest, preGame, prior, DEFAULT_CONFIG);
+      const changes = [];
+      for (const group of contest.members) {
+        for (const userId of group) {
+          const before = preGame[userId];
+          const after = updated[userId];
+          const stored = state.get(userId) || {
+            mu: DEFAULT_MU,
+            sigma: DEFAULT_SIGMA,
+            lastRatedAt: 0,
+            gamesPlayed: 0,
+          };
+          const muDelta = after.rating - before.rating;
+          const sigmaDelta = after.uncertainty - before.uncertainty;
+          state.set(userId, {
+            mu: after.rating,
+            sigma: after.uncertainty,
+            lastRatedAt: endTime,
+            gamesPlayed: stored.gamesPlayed + 1,
+          });
+          changes.push({ userId, muDelta, sigmaDelta });
+          historyEntries.push({
+            userId,
+            gameId: record.id,
+            endTime,
+            mu: after.rating,
+            sigma: after.uncertainty,
+            conservativeRank: after.getRank(),
+            muDelta,
+            sigmaDelta,
+          });
+        }
+      }
+      const observations = buildObservations(contest);
+      prior.applyObservations(observations);
+      if (mongoGameIds.has(record.id)) {
+        changesByGameId.set(record.id, { changes, observations });
+      }
+      ratedGames += 1;
+      if (ratedGames % 1000 === 0) {
+        log(`  rated ${ratedGames} games (${index + 1}/${orderedCandidates.length})...`);
+      }
+    }
+
+    const existingState = new Map(
+      Array.from(state.entries()).filter(([userId]) =>
+        existingUserIds.has(userId)
+      )
+    );
+    const standingsNow = computeStandings(
+      Array.from(existingState.entries()).map(([id, stored]) => ({
+        id,
+        skillRating: {
+          mu: stored.mu,
+          sigma: stored.sigma,
+          gamesPlayed: stored.gamesPlayed,
+          lastRatedAt: stored.lastRatedAt,
+        },
+      })),
+      Date.now()
+    );
+    const ratingThresholdCounts = {};
+    for (const threshold of [25, MIN_RATED_GAMES, 75, 100]) {
+      ratingThresholdCounts[threshold] = Array.from(
+        existingState.values()
+      ).filter((stored) => stored.gamesPlayed >= threshold).length;
+    }
+
+    const factionRows = prior.rows();
+    const historyDocs = historyEntries.filter((entry) =>
+      existingUserIds.has(entry.userId)
+    );
+    const elapsedSeconds = Math.max(0, (Date.now() - startedAt) / 1000).toFixed(1);
+    log(
+      `Replay complete in ${elapsedSeconds}s: rated ${ratedGames} games, skipped ${skippedGames}, ` +
+        `${existingState.size} players updated, ${historyDocs.length} rating-history points, ` +
+        `${factionRows.length} faction-stat rows.`
+    );
+    log(
+      `Players by games-played threshold: ${JSON.stringify(
+        ratingThresholdCounts
+      )}`
+    );
+    log("Current top 10 (effective ratings with inactivity decay):");
+    for (const entry of standingsNow.slice(0, 10)) {
+      log(
+        `  #${entry.rank} ${entry.userId} mu=${entry.mu.toFixed(2)} sigma=${entry.sigma.toFixed(
+          2
+        )} score=${entry.conservativeRank.toFixed(2)} (${entry.tier}) games=${
+          entry.gamesPlayed
+        }`
+      );
+    }
+
+    if (dryRun) {
+      log("Dry run: no database writes performed.");
+      return {
+        dryRun: true,
+        ratedGames,
+        skippedGames,
+        players: existingState.size,
+        historyPoints: historyDocs.length,
+        factionRows: factionRows.length,
+      };
+    }
+
+    log("Writing rating state to MongoDB...");
+    const defaultRank = conservativeRankOf(DEFAULT_MU, DEFAULT_SIGMA);
+    await models.User.updateMany(
+      {},
+      {
+        $set: {
+          "skillRating.mu": DEFAULT_MU,
+          "skillRating.sigma": DEFAULT_SIGMA,
+          "skillRating.gamesPlayed": 0,
+          "skillRating.conservativeRank": defaultRank,
+          "skillRating.lastRatedAt": 0,
+        },
+      }
+    );
+    const userOps = Array.from(existingState.entries()).map(([userId, stored]) => ({
+      updateOne: {
+        filter: { id: userId },
+        update: {
+          $set: {
+            "skillRating.mu": stored.mu,
+            "skillRating.sigma": stored.sigma,
+            "skillRating.gamesPlayed": stored.gamesPlayed,
+            "skillRating.conservativeRank": conservativeRankOf(
+              stored.mu,
+              stored.sigma
+            ),
+            "skillRating.lastRatedAt": stored.lastRatedAt,
+          },
+        },
+      },
+    }));
+    await chunkedBulkWrite(models.User, userOps, 500);
+
+    await models.SkillRatingHistory.deleteMany({});
+    await chunkedInsertMany(models.SkillRatingHistory, historyDocs, 1000);
+    await models.FactionStat.deleteMany({});
+    if (factionRows.length > 0) {
+      await models.FactionStat.insertMany(factionRows);
+    }
+
+    const refundOps = Array.from(refundedGameIds).map((gameId) => ({
+      updateOne: {
+        filter: { gameId },
+        update: {
+          $setOnInsert: { gameId, refundedAt: Date.now() },
+        },
+        upsert: true,
+      },
+    }));
+    if (refundOps.length > 0) {
+      await chunkedBulkWrite(models.SkillRatingRefund, refundOps, 500);
+    }
+
+    // Clear stale deltas/observations produced by the old algorithm, then
+    // attach the new values to the games whose documents are still in Mongo.
+    await models.Game.updateMany(
+      {},
+      {
+        $set: {
+          skillRatingChanges: [],
+          skillRatingFactionObservations: [],
+        },
+      }
+    );
+    const gameOps = Array.from(changesByGameId.entries()).map(
+      ([gameId, entry]) => ({
+        updateOne: {
+          filter: { id: gameId },
+          update: {
+            $set: {
+              skillRatingChanges: entry.changes,
+              skillRatingFactionObservations: entry.observations,
+            },
+          },
+        },
+      })
+    );
+    await chunkedBulkWrite(models.Game, gameOps, 500);
+    log(
+      `Updated ${userOps.length} users, ${historyDocs.length} history points, ` +
+        `${factionRows.length} faction rows, ${gameOps.length} game delta records, ` +
+        `${refundOps.length} persisted refunds.`
+    );
     return {
-      dryRun: true,
+      dryRun: false,
       ratedGames,
       skippedGames,
       players: existingState.size,
       historyPoints: historyDocs.length,
       factionRows: factionRows.length,
+      gamesWithChanges: gameOps.length,
+      persistedRefunds: refundOps.length,
     };
-  }
-
-  log("Writing rating state to MongoDB...");
-  const defaultRank = conservativeRankOf(DEFAULT_MU, DEFAULT_SIGMA);
-  await models.User.updateMany(
-    {},
-    {
-      $set: {
-        "skillRating.mu": DEFAULT_MU,
-        "skillRating.sigma": DEFAULT_SIGMA,
-        "skillRating.gamesPlayed": 0,
-        "skillRating.conservativeRank": defaultRank,
-        "skillRating.lastRatedAt": 0,
-      },
+  } finally {
+    if (backfillLocked) {
+      await releaseRatingBackfillLock();
+      log("Released skill-rating backfill lock.");
     }
-  );
-  const userOps = Array.from(existingState.entries()).map(([userId, stored]) => ({
-    updateOne: {
-      filter: { id: userId },
-      update: {
-        $set: {
-          "skillRating.mu": stored.mu,
-          "skillRating.sigma": stored.sigma,
-          "skillRating.gamesPlayed": stored.gamesPlayed,
-          "skillRating.conservativeRank": conservativeRankOf(
-            stored.mu,
-            stored.sigma
-          ),
-          "skillRating.lastRatedAt": stored.lastRatedAt,
-        },
-      },
-    },
-  }));
-  await chunkedBulkWrite(models.User, userOps, 500);
-
-  await models.SkillRatingHistory.deleteMany({});
-  await chunkedInsertMany(models.SkillRatingHistory, historyDocs, 1000);
-  await models.FactionStat.deleteMany({});
-  if (factionRows.length > 0) {
-    await models.FactionStat.insertMany(factionRows);
   }
-
-  // Clear stale deltas produced by the old algorithm, then attach the new
-  // deltas to the games whose documents are still in Mongo.
-  await models.Game.updateMany({}, { $set: { skillRatingChanges: [] } });
-  const gameOps = Array.from(changesByGameId.entries()).map(
-    ([gameId, changes]) => ({
-      updateOne: {
-        filter: { id: gameId },
-        update: { $set: { skillRatingChanges: changes } },
-      },
-    })
-  );
-  await chunkedBulkWrite(models.Game, gameOps, 500);
-  log(
-    `Updated ${userOps.length} users, ${historyDocs.length} history points, ` +
-      `${factionRows.length} faction rows, ${gameOps.length} game delta records.`
-  );
-  return {
-    dryRun: false,
-    ratedGames,
-    skippedGames,
-    players: existingState.size,
-    historyPoints: historyDocs.length,
-    factionRows: factionRows.length,
-    gamesWithChanges: gameOps.length,
-  };
 }
 
 async function main() {
@@ -395,4 +501,10 @@ if (require.main === module) {
   });
 }
 
-module.exports = { backfillSkillRatings, parseArgs, readArchiveRecords };
+module.exports = {
+  backfillSkillRatings,
+  parseArgs,
+  readArchiveRecords,
+  sortReplayRecords,
+  effectiveEndTime,
+};

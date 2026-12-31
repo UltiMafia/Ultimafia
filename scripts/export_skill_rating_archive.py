@@ -83,6 +83,7 @@ def export_games(db_path, output_path, include_all_lobbies=True):
             "endTime": int(end_time),
             "ranked": bool(game.get("ranked")),
             "competitive": bool(game.get("competitive")),
+            "skillRefunded": bool(game.get("skillRefunded")),
             "setupId": str(setup_id or ""),
             "playerIdMap": player_id_map,
             "playerAlignmentMap": alignment_map,

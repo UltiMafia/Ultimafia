@@ -296,6 +296,25 @@ describe("modules/skillRating", function () {
       standings[1].tier.should.equal("Bronze");
     });
 
+    it("excludes hidden-statistics players from the ranking population", function () {
+      const users = [
+        {
+          id: "hidden",
+          settings: { hideStatistics: true },
+          skillRating: { mu: 50, sigma: 1, gamesPlayed: MIN_RATED_GAMES },
+        },
+        {
+          id: "visible",
+          settings: { hideStatistics: false },
+          skillRating: { mu: 30, sigma: 2, gamesPlayed: MIN_RATED_GAMES },
+        },
+      ];
+      const standings = computeStandings(users, 1_800_000_000_000);
+      standings.map((entry) => entry.userId).should.deep.equal(["visible"]);
+      standings[0].rank.should.equal(1);
+      standings[0].tier.should.equal("Master");
+    });
+
     it("gives tied scores the same rank and percentile", function () {
       const users = ["a", "b", "c"].map((id, index) => ({
         id,

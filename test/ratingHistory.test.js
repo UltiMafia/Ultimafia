@@ -127,6 +127,47 @@ describe("rating history and decayed profile ratings", function () {
     expect(res.body.skillRating.lastRatedAt).to.be.a("number");
   });
 
+  it("reports profile rank from the same visible population as the leaderboard", async function () {
+    await models.User.create({
+      id: "ratingtest-hidden-high",
+      name: "ratingtest-hidden-high",
+      deleted: false,
+      playedGame: true,
+      settings: { hideStatistics: true },
+      skillRating: {
+        mu: 50,
+        sigma: 1,
+        gamesPlayed: 60,
+        conservativeRank: 49.5,
+        lastRatedAt: now,
+      },
+    });
+    await models.User.create({
+      id: "ratingtest-visible",
+      name: "ratingtest-visible",
+      deleted: false,
+      playedGame: true,
+      skillRating: {
+        mu: 30,
+        sigma: 2,
+        gamesPlayed: 60,
+        conservativeRank: 29,
+        lastRatedAt: now,
+      },
+    });
+
+    const profile = await call(userRouter, "get", "/:id/profile", {
+      params: { id: "ratingtest-visible" },
+    });
+    expect(profile.body.skillRating.rank).to.equal(1);
+    expect(profile.body.skillRating.tier).to.equal("Master");
+
+    const hidden = await call(userRouter, "get", "/:id/profile", {
+      params: { id: "ratingtest-hidden-high" },
+    });
+    expect(hidden.body.skillRating).to.equal(undefined);
+  });
+
   it("returns sorted rating history points and the current effective rating", async function () {
     await models.User.create({
       id: "ratingtest-history",

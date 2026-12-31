@@ -169,6 +169,35 @@ describe("modules/hallOfFame - rated-games barrier", function () {
     filters[0].should.not.have.property("guest");
   });
 
+  it("uses the shared visible population and tie policy for rating ranks", async function () {
+    useUsers([
+      mockUser("hiddenTop", MIN_RATED_GAMES, { mu: 40, sigma: 1, settings: { hideStatistics: true } }),
+      mockUser("tiedA", MIN_RATED_GAMES, { mu: 30, sigma: 2 }),
+      mockUser("tiedB", MIN_RATED_GAMES, { mu: 30, sigma: 2 }),
+      mockUser("lower", MIN_RATED_GAMES, { mu: 20, sigma: 2 }),
+    ]);
+
+    const result = await board();
+    result.total.should.equal(3);
+    const byId = Object.fromEntries(result.users.map((u) => [u.userId, u]));
+    // Hidden players are not in the population, so the best visible player is #1.
+    byId.tiedA.rank.should.equal(1);
+    byId.tiedB.rank.should.equal(1);
+    byId.lower.rank.should.equal(3);
+    should.equal(byId.hiddenTop, undefined);
+
+    // Pagination still uses the sorted list position, separate from tied rank.
+    const withUser = await hallOfFame.getLeaderboard({
+      category: "skillRating",
+      page: 1,
+      pageSize: 10,
+      userId: "tiedB",
+    });
+    withUser.myRank.should.equal(1);
+    withUser.myPosition.should.equal(2);
+    withUser.users.find((u) => u.userId === "tiedB").position.should.equal(2);
+  });
+
   it("leaves players who hide their statistics off the rating leaderboard", async function () {
     useUsers([
       mockUser("open", MIN_RATED_GAMES, { mu: 30, sigma: 2 }),

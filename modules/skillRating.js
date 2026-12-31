@@ -1,4 +1,5 @@
 const models = require("../db/models");
+const { getSiteSetting, setSiteSetting } = require("./siteSettings");
 
 const DEFAULT_MU = 25.0;
 const DEFAULT_SIGMA = DEFAULT_MU / 3.0;
@@ -49,6 +50,15 @@ const PRIOR_K_SIZE = 100;
 const PRIOR_K_GLOBAL = 4;
 
 const PRIOR_SCOPES = ["global", "size", "setup"];
+
+// While a full archive backfill is running it reads a snapshot and rewrites all
+// rating-derived collections. Live rated-game finalization and moderator
+// refunds wait on this lock so a concurrently finishing game cannot be erased
+// by the rebuild. A stale lock (crashed migration) expires automatically.
+const RATING_BACKFILL_LOCK_KEY = "skillRatingBackfill";
+const RATING_BACKFILL_LOCK_TTL_MS = 30 * 60 * 1000;
+const RATING_BACKFILL_WAIT_TIMEOUT_MS = 15 * 60 * 1000;
+const RATING_BACKFILL_WAIT_POLL_MS = 200;
 
 class AspectSkillRating {
   constructor(rating = DEFAULT_MU, uncertainty = DEFAULT_SIGMA) {
@@ -118,6 +128,60 @@ function tierForPercentile(percentile) {
   return "Bronze";
 }
 
+function backfillLockTimestamp(value) {
+  if (!value) return 0;
+  if (typeof value === "number") return value;
+  if (typeof value === "object") return Number(value.lockedAt || 0);
+  return 0;
+}
+
+function isRatingBackfillStorageReady() {
+  try {
+    return models.SiteSetting?.db?.readyState === 1;
+  } catch (err) {
+    return false;
+  }
+}
+
+async function isRatingBackfillLocked(now = Date.now()) {
+  // Unit tests that stub the DB out entirely must not block game loops on a
+  // buffered query; in production the connection is always ready.
+  if (!isRatingBackfillStorageReady()) return false;
+  const value = await getSiteSetting(RATING_BACKFILL_LOCK_KEY, null);
+  const lockedAt = backfillLockTimestamp(value);
+  return lockedAt > 0 && now - lockedAt < RATING_BACKFILL_LOCK_TTL_MS;
+}
+
+async function acquireRatingBackfillLock() {
+  if (await isRatingBackfillLocked()) {
+    throw new Error("A skill rating backfill is already running.");
+  }
+  await setSiteSetting(
+    RATING_BACKFILL_LOCK_KEY,
+    { lockedAt: Date.now() },
+    null
+  );
+}
+
+async function releaseRatingBackfillLock() {
+  await setSiteSetting(RATING_BACKFILL_LOCK_KEY, null, null);
+}
+
+// Returns true when the caller had to wait for a running backfill to finish.
+async function waitForRatingBackfillUnlock(options = {}) {
+  const pollMs = options.pollMs || RATING_BACKFILL_WAIT_POLL_MS;
+  const timeoutMs = options.timeoutMs || RATING_BACKFILL_WAIT_TIMEOUT_MS;
+  if (!(await isRatingBackfillLocked())) return false;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
+    if (!(await isRatingBackfillLocked())) return true;
+  }
+  throw new Error(
+    "Timed out waiting for the skill rating backfill to release its lock."
+  );
+}
+
 // Build the ranked list of players with a displayed rating from user-like
 // objects ({ id, skillRating }). Returns entries sorted best-first, each with
 // { userId, mu, sigma, conservativeRank, rank, percentile, tier,
@@ -127,6 +191,7 @@ function computeStandings(users, now = Date.now()) {
   for (const user of users || []) {
     if (!user || !user.skillRating) continue;
     if ((user.skillRating.gamesPlayed ?? 0) < MIN_RATED_GAMES) continue;
+    if (user.settings?.hideStatistics) continue;
     const effective = getEffectiveSkillRating(user.skillRating, now);
     entries.push({
       userId: user.id,
@@ -168,9 +233,10 @@ async function getRatedStandings(now = Date.now()) {
   const users = await models.User.find({
     deleted: { $ne: true },
     playedGame: true,
+    "settings.hideStatistics": { $ne: true },
     "skillRating.gamesPlayed": { $gte: MIN_RATED_GAMES },
   })
-    .select("id skillRating")
+    .select("id skillRating settings.hideStatistics")
     .lean();
   return computeStandings(users, now);
 }
@@ -633,9 +699,11 @@ async function loadFactionPrior() {
   return new FactionPrior(rows);
 }
 
-async function applyFactionObservations(observations, sign = 1) {
+async function applyFactionObservations(observations, sign = 1, options = {}) {
   const increments = priorIncrementsForObservations(observations);
   if (increments.length === 0) return;
+  const upsert =
+    options.upsert !== undefined ? options.upsert : sign > 0;
   await models.FactionStat.bulkWrite(
     increments.map((row) => ({
       updateOne: {
@@ -650,7 +718,7 @@ async function applyFactionObservations(observations, sign = 1) {
         update: {
           $inc: { wins: sign * row.wins, games: sign * row.games },
         },
-        upsert: true,
+        upsert,
       },
     }))
   );
@@ -701,9 +769,27 @@ function expectedScoreTwoTeams(team1, team2, config = DEFAULT_CONFIG) {
 
 async function updateGameRatings(game, options = {}) {
   if (!game) return;
+  if (!(game.ranked || game.competitive)) return;
   if (game.skillRefunded) return;
+  if (game.hadBots) return;
   if (game.skillRatingChanges && game.skillRatingChanges.length > 0) {
     return;
+  }
+
+  const waitedForBackfill = await waitForRatingBackfillUnlock();
+  if (waitedForBackfill && game._id) {
+    const current = await models.Game.findById(game._id)
+      .select("skillRatingChanges skillRefunded")
+      .lean();
+    if (current) {
+      if (current.skillRefunded) return;
+      if (
+        current.skillRatingChanges &&
+        current.skillRatingChanges.length > 0
+      ) {
+        return;
+      }
+    }
   }
 
   const setupId = await resolveGameSetupId(game, options);
@@ -792,29 +878,86 @@ async function updateGameRatings(game, options = {}) {
   if (historyOps.length > 0) {
     await models.SkillRatingHistory.bulkWrite(historyOps);
   }
-  await applyFactionObservations(buildObservations(contest), 1);
+  const observations = buildObservations(contest);
+  await applyFactionObservations(observations, 1);
 
   await models.Game.updateOne(
     { _id: game._id },
-    { $set: { skillRatingChanges: ratingChanges } }
+    {
+      $set: {
+        skillRatingChanges: ratingChanges,
+        skillRatingFactionObservations: observations,
+      },
+    }
   ).exec();
   game.skillRatingChanges = ratingChanges;
+  game.skillRatingFactionObservations = observations;
   return ratingChanges;
 }
 
 // Rollback is mu-only by design: sigma shrinks multiplicatively, and adding
 // an old absolute delta back onto a since-shrunk sigma over-corrects. The
 // history snapshot for the refunded game is removed; faction prior counts are
-// decremented so future games do not keep using the refunded result.
+// decremented only when the game recorded the observations it actually added
+// (legacy games rated before this system have none and must not be decremented).
+// The refunded game ID is persisted independently of Game document retention so
+// future archive backfills never re-rate it.
+async function recordSkillRatingRefund(gameId) {
+  if (!gameId) return;
+  await models.SkillRatingRefund.updateOne(
+    { gameId },
+    { $setOnInsert: { gameId, refundedAt: Date.now() } },
+    { upsert: true }
+  ).exec();
+}
+
 async function refundGameRatings(game) {
-  if (!game || game.skillRefunded) return;
+  if (!game) return;
+  if (game.id) await recordSkillRatingRefund(game.id);
+  if (game.skillRefunded) return;
   if (!game.skillRatingChanges || game.skillRatingChanges.length === 0) return;
+
+  const waitedForBackfill = await waitForRatingBackfillUnlock();
+  if (waitedForBackfill && game._id) {
+    const current = await models.Game.findById(game._id)
+      .select(
+        "id skillRefunded skillRatingChanges skillRatingFactionObservations"
+      )
+      .lean();
+    if (current) {
+      Object.assign(game, current);
+      if (game.skillRefunded) return;
+      if (
+        !game.skillRatingChanges ||
+        game.skillRatingChanges.length === 0
+      ) {
+        return;
+      }
+    }
+  }
 
   const changeUserIds = game.skillRatingChanges.map((change) => change.userId);
   const users = await models.User.find({ id: { $in: changeUserIds } })
     .select("id skillRating")
     .lean();
   const userMap = new Map(users.map((user) => [user.id, user]));
+
+  if (game.id) {
+    await models.SkillRatingHistory.deleteMany({ gameId: game.id });
+  }
+
+  // The refunded game may have been a player's most recent rated game, so
+  // restore lastRatedAt from the latest remaining history snapshot.
+  const latestByUser = new Map();
+  if (typeof models.SkillRatingHistory.aggregate === "function") {
+    const latestRows = await models.SkillRatingHistory.aggregate([
+      { $match: { userId: { $in: changeUserIds } } },
+      { $group: { _id: "$userId", lastRatedAt: { $max: "$endTime" } } },
+    ]);
+    for (const row of latestRows || []) {
+      latestByUser.set(row._id, Number(row.lastRatedAt) || 0);
+    }
+  }
 
   const bulkOps = [];
   for (const change of game.skillRatingChanges) {
@@ -838,6 +981,7 @@ async function refundGameRatings(game) {
               currentSigma
             ),
             "skillRating.gamesPlayed": newGamesPlayed,
+            "skillRating.lastRatedAt": latestByUser.get(change.userId) || 0,
           },
         },
       },
@@ -845,19 +989,11 @@ async function refundGameRatings(game) {
   }
   if (bulkOps.length > 0) await models.User.bulkWrite(bulkOps);
 
-  try {
-    const setupId = await resolveGameSetupId(game);
-    const contest = buildContest(game, { setupId });
-    if (contest) {
-      await applyFactionObservations(buildObservations(contest), -1);
-    }
-  } catch (err) {
-    // Refund must still succeed if the game lacks enough data to rebuild its
-    // contest; prior counts drift by at most this one game.
-  }
-
-  if (game.id) {
-    await models.SkillRatingHistory.deleteMany({ gameId: game.id });
+  const appliedObservations = Array.isArray(game.skillRatingFactionObservations)
+    ? game.skillRatingFactionObservations
+    : [];
+  if (appliedObservations.length > 0) {
+    await applyFactionObservations(appliedObservations, -1, { upsert: false });
   }
 
   await models.Game.updateOne(
@@ -918,6 +1054,12 @@ module.exports = {
   getEffectiveSkillRating,
   computeStandings,
   getRatedStandings,
+  RATING_BACKFILL_LOCK_KEY,
+  isRatingBackfillLocked,
+  acquireRatingBackfillLock,
+  releaseRatingBackfillLock,
+  waitForRatingBackfillUnlock,
+  recordSkillRatingRefund,
   buildContest,
   buildObservations,
   priorIncrementsForObservations,

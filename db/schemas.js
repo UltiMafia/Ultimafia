@@ -546,6 +546,19 @@ var schemas = {
         sigmaDelta: { type: Number },
       },
     ],
+    // Faction-prior observations this game actually applied. Refunds reverse
+    // only these; legacy games rated before the prior existed have none.
+    skillRatingFactionObservations: [
+      {
+        _id: false,
+        setupId: { type: String, default: "" },
+        factionA: { type: String },
+        factionB: { type: String },
+        sizeA: { type: Number },
+        sizeB: { type: Number },
+        factionAWon: { type: Boolean },
+      },
+    ],
     skillRefunded: { type: Boolean, default: false },
   })
     // Finished game lists sort by endTime and use _id to break ties.
@@ -866,6 +879,12 @@ var schemas = {
   })
     .index({ userId: 1, endTime: 1 })
     .index({ userId: 1, gameId: 1 }, { unique: true }),
+  // Refunded game IDs kept independently of Game document retention, so a
+  // later archive backfill cannot re-rate a game a moderator refunded.
+  SkillRatingRefund: new mongoose.Schema({
+    gameId: { type: String, required: true, unique: true, index: true },
+    refundedAt: { type: Number, default: Date.now },
+  }),
   Comment: new mongoose.Schema({
     id: { type: String, index: true },
     author: { type: mongoose.Schema.Types.ObjectId, ref: "User" },

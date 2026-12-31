@@ -5,8 +5,11 @@ const os = require("os");
 const path = require("path");
 const db = require("../db/db");
 const models = require("../db/models");
-const { RATING_EPOCH, MIN_RATED_GAMES } = require("../modules/skillRating");
-const { backfillSkillRatings } = require("../migrations/backfillSkillRatings");
+const { RATING_EPOCH } = require("../modules/skillRating");
+const {
+  backfillSkillRatings,
+  sortReplayRecords,
+} = require("../migrations/backfillSkillRatings");
 
 describe("migrations/backfillSkillRatings", function () {
   this.timeout(20000);
@@ -72,6 +75,20 @@ describe("migrations/backfillSkillRatings", function () {
         winners: ["p1", "p2"],
         players: ["p1", "p2", "p3", "p4"],
       },
+      {
+        // Refund flag supplied by input: must stay excluded and persisted.
+        id: "bf-game-archive-refunded",
+        type: "Mafia",
+        startTime: RATING_EPOCH + 360_000,
+        endTime: RATING_EPOCH + 420_000,
+        ranked: true,
+        setupId: "bf-setup",
+        playerIdMap,
+        playerAlignmentMap: alignment,
+        winners: ["p1", "p2"],
+        players: ["p1", "p2", "p3", "p4"],
+        skillRefunded: true,
+      },
     ];
     fs.writeFileSync(archivePath, lines.map((line) => JSON.stringify(line)).join("\n") + "\n");
   });
@@ -101,6 +118,8 @@ describe("migrations/backfillSkillRatings", function () {
       startTime: 1,
       skillRatingChanges: [{ userId: "stale", muDelta: 99, sigmaDelta: 0 }],
     });
+    await models.SkillRatingRefund.deleteMany({});
+    await models.SiteSetting.deleteMany({ key: "skillRatingBackfill" });
   });
 
   afterEach(async function () {
@@ -108,6 +127,8 @@ describe("migrations/backfillSkillRatings", function () {
     await models.Game.deleteMany({ id: /^bf-/ });
     await models.SkillRatingHistory.deleteMany({});
     await models.FactionStat.deleteMany({});
+    await models.SkillRatingRefund.deleteMany({});
+    await models.SiteSetting.deleteMany({ key: "skillRatingBackfill" });
   });
 
   after(function () {
@@ -115,13 +136,14 @@ describe("migrations/backfillSkillRatings", function () {
   });
 
   it("replays the archive into users, history, faction stats and game deltas", async function () {
-    // Dry run leaves storage untouched.
+    // Dry run leaves storage untouched and does not take the backfill lock.
     const dry = await backfillSkillRatings({ archive: archivePath, dryRun: true, log: () => {} });
     expect(dry.ratedGames).to.equal(2);
     expect(dry.skippedGames).to.equal(1);
     expect(dry.players).to.equal(4);
     expect(await models.SkillRatingHistory.countDocuments({})).to.equal(0);
     expect((await models.User.findOne({ id: "bf-u1" })).skillRating.gamesPlayed).to.equal(0);
+    expect(await models.SiteSetting.findOne({ key: "skillRatingBackfill" }).lean()).to.equal(null);
 
     const result = await backfillSkillRatings({ archive: archivePath, dryRun: false, log: () => {} });
     expect(result.ratedGames).to.equal(2);
@@ -130,6 +152,10 @@ describe("migrations/backfillSkillRatings", function () {
     expect(result.historyPoints).to.equal(8);
     expect(result.factionRows).to.equal(3); // global, size, setup
     expect(result.gamesWithChanges).to.equal(1);
+    expect(result.persistedRefunds).to.equal(1);
+    // Lock must be released after the write completes.
+    const lock = await models.SiteSetting.findOne({ key: "skillRatingBackfill" }).lean();
+    expect(lock.value).to.equal(null);
 
     for (const id of ["bf-u1", "bf-u2", "bf-u3", "bf-u4"]) {
       const user = await models.User.findOne({ id }).lean();
@@ -151,7 +177,38 @@ describe("migrations/backfillSkillRatings", function () {
 
     const updatedGame = await models.Game.findOne({ id: "bf-game-1" }).lean();
     expect(updatedGame.skillRatingChanges).to.have.lengthOf(4);
+    expect(updatedGame.skillRatingFactionObservations).to.have.lengthOf(1);
+    expect(updatedGame.skillRatingFactionObservations[0].factionA).to.equal("Mafia");
     const staleGame = await models.Game.findOne({ id: "bf-stale-game" }).lean();
     expect(staleGame.skillRatingChanges).to.deep.equal([]);
+    expect(staleGame.skillRatingFactionObservations).to.deep.equal([]);
+    const refund = await models.SkillRatingRefund.findOne({ gameId: "bf-game-archive-refunded" }).lean();
+    expect(refund).to.not.equal(null);
+  });
+
+  it("keeps a game refunded even after its MongoDB record expires", async function () {
+    await models.SkillRatingRefund.create({ gameId: "bf-game-1" });
+    await models.Game.deleteOne({ id: "bf-game-1" });
+
+    const result = await backfillSkillRatings({ archive: archivePath, dryRun: false, log: () => {} });
+    expect(result.ratedGames).to.equal(1); // only bf-game-2
+    expect(result.gamesWithChanges).to.equal(0);
+    expect(await models.SkillRatingHistory.countDocuments({ gameId: "bf-game-1" })).to.equal(0);
+    expect(await models.SkillRatingRefund.findOne({ gameId: "bf-game-1" }).lean()).to.not.equal(null);
+  });
+
+  it("orders overlapping games by completion time with deterministic ties", function () {
+    const ordered = sortReplayRecords([
+      { id: "early-start-late-end", startTime: 100, endTime: 400 },
+      { id: "later-start-early-end", startTime: 200, endTime: 300 },
+      { id: "tie-start-50", startTime: 50, endTime: 300 },
+      { id: "tie-start-200", startTime: 200, endTime: 300 },
+    ]);
+    expect(ordered.map((record) => record.id)).to.deep.equal([
+      "tie-start-50",
+      "later-start-early-end",
+      "tie-start-200",
+      "early-start-late-end",
+    ]);
   });
 });

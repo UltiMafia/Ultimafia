@@ -30,12 +30,15 @@ Ultimafia's leaderboard rating is a faction-aware variant of OpenSkill
   the effective rating shown at read time: for 30 days there is no decay, then
   `mu` mean-reverts toward 25 and `sigma` recovers toward 8.333 with a 90-day
   half-life. Playing at least once a month costs nothing.
-- The leaderboard ranks players with at least `MIN_RATED_GAMES = 50` rated
-  games by `mu - 0.5 * sigma` (a mild uncertainty penalty). `mu - 3 * sigma`
-  was ranking mostly by games played because `sigma` contracts slowly under
-  `beta = 18`.
-- Tiers are percentile bands of that ranking score (Master top 2%, Diamond next
-  8%, Platinum next 15%, Gold next 25%, Silver next 30%, Bronze bottom 20%).
+- Profiles and the leaderboard share one ranking population: non-deleted
+  players with at least `MIN_RATED_GAMES = 50` rated games and statistics not
+  hidden. Players are ranked by `mu - 0.5 * sigma` (a mild uncertainty penalty)
+  with equal scores sharing a rank (1, 1, 3); pagination only slices the sorted
+  rows and never renumbers ranks. `mu - 3 * sigma` was ranking mostly by games
+  played because `sigma` contracts slowly under `beta = 18`.
+- Tiers are percentile bands of that ranking score over the same population
+  (Master top 2%, Diamond next 8%, Platinum next 15%, Gold next 25%, Silver
+  next 30%, Bronze bottom 20%).
 - Profile responses expose the effective (decayed) `mu`, `sigma`,
   `conservativeRank`, rank, tier and `lastRatedAt`. `GET
   /api/user/:id/rating-history` returns post-game snapshots
@@ -90,8 +93,8 @@ games. Only a compact metadata export is needed for ratings.
    into the backend container or its mounted checkout).
 
 3. Preview, then run the backfill replay (it resets all users' ratings and
-   rebuilds them chronologically from the archive + any MongoDB games in the
-   rated window):
+   rebuilds them chronologically by game completion time from the archive +
+   any MongoDB games in the rated window):
 
    ```bash
    node migrations/backfillSkillRatings.js \
@@ -100,15 +103,33 @@ games. Only a compact metadata export is needed for ratings.
        --archive=/path/to/skill-rating-archive.jsonl.gz
    ```
 
-   The script is idempotent and rebuilds `SkillRatingHistory`,
-   `FactionStat`, and the `skillRatingChanges` deltas attached to game
-   documents still present in MongoDB. Archived games that are not in MongoDB
-   still contribute to ratings and rating history; full game documents are not
-   imported (game review pages are unaffected). The replay processes only
-   games with `startTime >= 2026-04-22T04:00:00Z` and takes a couple of seconds
-   for the full archive.
+   The real (non-dry-run) backfill first acquires the `skillRatingBackfill`
+   `SiteSetting` lock. While it is held, rated-game finalization
+   (`_doEndPostgame`), live rating updates and moderator refunds wait instead
+   of racing the snapshot: any game that finishes after the snapshot is taken
+   is applied after the rebuild completes against the new state, and any game
+   already in the snapshot is not applied twice. The script keeps the lock
+   through the snapshot read, replay and all MongoDB writes, then releases it
+   in a `finally` block (a stale lock from a crashed run expires after 30
+   minutes). Do not start a second backfill while one is running. The dry run
+   reads the snapshot without taking the lock because it does not write.
+
+   The script is idempotent and rebuilds `SkillRatingHistory`, `FactionStat`,
+   and the `skillRatingChanges` / `skillRatingFactionObservations` attached to
+   game documents still present in MongoDB. Archived games that are not in
+   MongoDB still contribute to ratings and rating history; full game documents
+   are not imported (game review pages are unaffected). Eligibility uses
+   `startTime >= 2026-04-22T04:00:00Z`; replay and decay use completion time
+   (`endTime`, with deterministic tie-breakers) so overlapping games are
+   applied in the order they finished. Refunded game IDs are stored durably in
+   `SkillRatingRefund` independently of MongoDB game expiration, so later
+   backfills skip refunded games even after their game document is gone.
 
 4. Live games update ratings through `modules/skillRating.js` using the same
-   algorithm, loading/updating `FactionStat` counts in MongoDB after each game.
-   Moderator refunds reverse the `mu` delta, decrement the faction counts and
-   remove that game's history point.
+   algorithm, loading/updating `FactionStat` counts in MongoDB after each game,
+   and record the exact faction observations they applied on the game document.
+   Moderator refunds reverse the `mu` delta, decrement only those recorded
+   observations (legacy games without recorded observations are not
+   decremented), remove that game's history point, restore `lastRatedAt` from
+   the latest remaining rated game, and persist the refunded game ID in
+   `SkillRatingRefund`.

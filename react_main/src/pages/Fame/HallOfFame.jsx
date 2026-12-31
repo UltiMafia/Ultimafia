@@ -440,9 +440,10 @@ export default function HallOfFame() {
   }
 
   function handleJumpToMyRank() {
-    if (!data?.myRank) return;
+    const position = data?.myPosition || data?.myRank;
+    if (!position) return;
     updateParams({
-      page: Math.ceil(data.myRank / pageSize),
+      page: Math.ceil(position / pageSize),
     });
   }
 
