@@ -690,12 +690,15 @@ export function InGameWarning({ overGame = false }) {
       {isPhoneDevice ? (
         // In the page flow, so it takes its own space at the end of the
         // scrolling column and never covers the last row. Over a review, fix
-        // it to the bottom edge so the seated player can return in one tap.
+        // it to the bottom edge so the seated player can return in one tap,
+        // lifted above the game's 56px tab bar and its 1px divider.
         user.inGame !== null && (
           <Box
             sx={{
               position: overGame ? "fixed" : "sticky",
-              bottom: 0,
+              bottom: overGame
+                ? "calc(57px + var(--app-bottom, 0px))"
+                : 0,
               ...(overGame ? { left: 0, right: 0, p: 1 } : { mt: "auto !important" }),
               zIndex: "snackbar",
             }}

@@ -348,6 +348,16 @@ function MembershipFixture({ forum = false, chat = false }) {
     </UserProvider>
   </SiteInfoContext.Provider>;
 }
+function OverGameWarningFixture() {
+  return <MemoryRouter initialEntries={["/game/review"]}>
+    <UserContext.Provider value={{ ...user, loggedIn: true, id: "fixture-member", inGame: "live-game", refreshGameMembership: ignore }}>
+      <SiteInfoContext.Provider value={siteInfo}>
+        <InGameWarning overGame />
+        <div data-testid="game-tab-bar" style={{ position: "fixed", left: 0, right: 0, bottom: 0, height: 57, background: "black" }} />
+      </SiteInfoContext.Provider>
+    </UserContext.Provider>
+  </MemoryRouter>;
+}
 function LobbyFixture() {
   const [active, setActive] = useState(true);
   useEffect(() => { api = { setActive }; });
@@ -1198,6 +1208,15 @@ async function tests() {
     pending[4].resolve(session); await until(() => api.member.inGame === null,'absent membership not cleared');
     api.member.setInGame('one'); await wait(); api.member.clear(); await wait();
     assert(api.member.inGame === null,'logout warning remains');
+  });
+
+  await run("phone review warning sits above the game tab bar", async () => {
+    mount(<OverGameWarningFixture />);
+    await until(() => root.querySelector('[role="alert"]'), "warning rendered");
+    const warning = root.querySelector('[role="alert"]').getBoundingClientRect();
+    const bar = root.querySelector('[data-testid="game-tab-bar"]').getBoundingClientRect();
+    assert(warning.bottom <= bar.top, `warning overlaps the game tabs: ${warning.bottom} > ${bar.top}`);
+    assert(warning.bottom > bar.top - 40, `warning is not near the tab bar: ${warning.bottom}`);
   });
 
   await run("account membership reconciles another device's join, switch and finish", async () => {
