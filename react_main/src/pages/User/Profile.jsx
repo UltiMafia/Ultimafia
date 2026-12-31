@@ -2155,6 +2155,18 @@ export default function Profile() {
                       )}
                     </>
                   )}
+                  {totalGames < RequiredTotalForStats &&
+                    statsBucket === "ranked" &&
+                    hasRatingHistory && (
+                      <Box sx={{ px: 1, py: 1 }}>
+                        <SkillRatingHistoryCard
+                          points={ratingHistory.points}
+                          current={ratingHistory.current}
+                          gamesPlayed={historyGamesPlayed}
+                          ratedGamesRequired={ratedGamesRequired}
+                        />
+                      </Box>
+                    )}
                 </div>
               )}
             {!hasAnyStats && hasRatingHistory && (

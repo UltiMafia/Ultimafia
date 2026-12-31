@@ -231,6 +231,9 @@ function buildContest(game, options = {}) {
   const playerIdMap = parseObjectField(game.playerIdMap);
   const alignment = parseObjectField(game.playerAlignmentMap);
   const winners = new Set(Array.isArray(game.winners) ? game.winners : []);
+  if (game.winnersInfo && Array.isArray(game.winnersInfo.players)) {
+    for (const winnerId of game.winnersInfo.players) winners.add(winnerId);
+  }
   const userIds = Object.keys(playerIdMap);
   if (userIds.length === 0 || winners.size === 0) return null;
 
