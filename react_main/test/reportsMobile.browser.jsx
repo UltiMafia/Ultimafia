@@ -7,10 +7,12 @@ import { getSiteTheme } from "../src/constants/themes";
 import { SiteInfoContext, UserContext } from "../src/Contexts";
 import Moderation from "../src/pages/Policy/Moderation";
 import Reports from "../src/pages/Policy/Reports";
+import RapSheet from "../src/components/RapSheet";
 import "../src/css/main.css";
 import "../src/css/user.css";
 
 const palette = new URLSearchParams(window.location.search).get("palette") === "light" ? "light" : "dark";
+const canViewReports = new URLSearchParams(window.location.search).get("perms") !== "none";
 document.documentElement.classList.add(`${palette}-mode`);
 const reports = [
   {
@@ -103,7 +105,7 @@ axios.post = async (url, body) => {
     },
   };
 };
-const user = { id: "staff", name: "Staff", loaded: true, loggedIn: true, settings: {}, perms: { viewModActions: true }, autoContrastColor: (color) => color };
+const user = { id: "staff", name: "Staff", loaded: true, loggedIn: true, settings: {}, perms: canViewReports ? { viewModActions: true } : {}, autoContrastColor: (color) => color };
 const site = { roles: {}, emojis: {}, emotes: {}, stickers: {}, showAlert: (message) => window.__reportsFixture.alerts.push(message) };
 ReactDOM.render(
   <ThemeProvider theme={getSiteTheme(null, palette)} defaultMode={palette}>
@@ -114,6 +116,7 @@ ReactDOM.render(
           <Route path="reports" element={<Reports basePath="/policy/moderation" />} />
           <Route path="reports/:reportId" element={<Reports basePath="/policy/moderation" />} />
         </Route>
+        <Route path="/rapsheet" element={<RapSheet userId="reported1" />} />
       </Routes></main></BrowserRouter>
     </UserContext.Provider></SiteInfoContext.Provider>
   </ThemeProvider>, document.getElementById("root")

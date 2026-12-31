@@ -136,6 +136,7 @@ function VerdictDialog({
   onClose,
   report,
   showRestrictedInfo,
+  canViewReport,
   isSelfViewing,
   violationStatus,
   activeUntil,
@@ -172,7 +173,22 @@ function VerdictDialog({
                 Report ID
               </Typography>
               <Typography variant="body2" sx={{ fontFamily: "monospace" }}>
-                {report.id}
+                {canViewReport ? (
+                  <Link
+                    to={`/policy/moderation/reports/${report.id}`}
+                    onClick={onClose}
+                    sx={{
+                      color: "primary.main",
+                      textDecoration: "underline",
+                      textUnderlineOffset: "2px",
+                      overflowWrap: "anywhere",
+                    }}
+                  >
+                    {report.id}
+                  </Link>
+                ) : (
+                  report.id
+                )}
               </Typography>
             </Box>
           )}
@@ -397,6 +413,7 @@ export default function RapSheet({ userId }) {
   const isSelfViewing = user.id === userId;
   const isMod = user.perms?.seeModPanel;
   const showRestrictedInfo = isMod || !isSelfViewing;
+  const canViewReport = Boolean(user.perms?.viewModActions);
 
   const loadReports = async () => {
     if (!userId) return;
@@ -493,6 +510,7 @@ export default function RapSheet({ userId }) {
           }}
           report={selectedVerdictReport}
           showRestrictedInfo={showRestrictedInfo}
+          canViewReport={canViewReport}
           isSelfViewing={isSelfViewing}
           violationStatus={getReportStatus(selectedVerdictReport, now)}
           activeUntil={
