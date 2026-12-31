@@ -110,6 +110,6 @@ module.exports = class PlayerRoleRelationInfo extends Information {
     this.mainInfo.makeFavorable();
   }
   makeUnfavorable() {
-    this.mainInfo.Unfavorable();
+    this.mainInfo.makeUnfavorable();
   }
 };
