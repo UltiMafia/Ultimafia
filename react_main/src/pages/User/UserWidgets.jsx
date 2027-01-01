@@ -977,12 +977,17 @@ export function OnlineStatus({ status, lastActive, inGame }) {
     <Box
       className={`status-icon ${displayedStatus}`}
       aria-hidden="true"
-      sx={{
-        position: "relative",
+      // .status-icon sets the 8px size of the inline dots and wins over sx
+      // in the built stylesheet, so size this one inline.
+      style={{
         width: onlineStatusIconSize,
         height: onlineStatusIconSize,
+      }}
+      sx={{
+        position: "relative",
         borderRadius: "50%",
         border: "4px var(--scheme-color) solid",
+        boxSizing: "border-box",
       }}
     >
       {caption && (
