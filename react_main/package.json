@@ -79,6 +79,7 @@
     "test:banned:browser": "rsbuild build --config rsbuild.banned-test.config.ts && node test/run-banned.cjs",
     "test:page-loading:browser": "rsbuild build --config rsbuild.page-loading-test.config.ts && node test/run-page-loading.cjs",
     "test:profile-own-route:browser": "rsbuild build --config rsbuild.profile-own-route-test.config.ts && node test/run-profile-own-route.cjs",
+    "test:online-status:browser": "rsbuild build --config rsbuild.online-status-test.config.ts && node test/run-online-status.cjs",
     "test:guest-page-access:browser": "rsbuild build --config rsbuild.guest-page-access-test.config.ts && node test/run-guest-page-access.cjs",
     "test:mod-commands:browser": "rsbuild build --config rsbuild.mod-commands-test.config.ts && node test/run-mod-commands.cjs",
     "test:moderation-tabs:browser": "rsbuild build --config rsbuild.moderation-tabs-test.config.ts && node test/run-moderation-tabs.cjs",
