@@ -3,22 +3,19 @@
 import React from "react";
 import ReactDOM from "react-dom";
 import { BrowserRouter } from "react-router-dom";
-import { CssBaseline, ThemeProvider } from "@mui/material";
+import { createTheme, CssBaseline, ThemeProvider } from "@mui/material";
 import ProfileTrophies from "../src/pages/User/ProfileTrophies";
 import { GameRow } from "../src/pages/Play/LobbyBrowser/GameRow";
 import { SheetProvider } from "../src/components/Sheet";
-import { getSiteTheme } from "../src/constants/themes";
 import { SiteInfoContext, UserContext } from "../src/Contexts";
 import "../src/css/main.css";
 import "../src/css/user.css";
 
-const params = new URLSearchParams(location.search);
-const mobile = params.get("mobile") === "1";
-const palette = params.get("palette") === "light" ? "light" : "dark";
-document.documentElement.classList.add(`${palette}-mode`);
-document.documentElement.setAttribute(`data-${palette}`, "");
-window.localStorage.removeItem("mui-mode");
-const theme = getSiteTheme(null, palette);
+const mobile = new URLSearchParams(location.search).get("mobile") === "1";
+const theme = createTheme({
+  palette: { mode: "dark" },
+  breakpoints: { values: { xs: 0, sm: 600, md: 900, lg: 1200, xl: 1536 } },
+});
 const user = {
   id: "me",
   name: "Tester",
@@ -142,8 +139,8 @@ function Fixture() {
 
 ReactDOM.render(
   <BrowserRouter>
-    <ThemeProvider theme={theme} defaultMode={palette} noSsr>
-      <CssBaseline enableColorScheme />
+    <ThemeProvider theme={theme}>
+      <CssBaseline />
       <UserContext.Provider value={user}>
         <SiteInfoContext.Provider value={siteInfo}>
           <SheetProvider>

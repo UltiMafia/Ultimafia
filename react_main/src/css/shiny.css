@@ -27,26 +27,6 @@
   overflow-x: clip;
 }
 
-/* Competitive rows keep their black-and-gold surface even in light mode. */
-.light-mode .competitive-game-row {
-  --scheme-color: #181a1b;
-  --scheme-color-sec: #1f2123;
-  --scheme-color-background: #3b3b3b;
-  --scheme-color-text: #ffffff;
-  --scheme-color-border: #404548;
-  --scheme-color-code: #3d3d3d;
-  --mui-palette-background-paper: #121212;
-  --mui-palette-background-default: #121212;
-  --mui-palette-text-primary: rgba(255, 255, 255, 0.87);
-  --mui-palette-text-secondary: rgba(255, 255, 255, 0.6);
-  --mui-palette-divider: rgba(255, 255, 255, 0.12);
-  --mui-palette-primary-main: #efbf04;
-  --mui-palette-primary-mainChannel: 239 191 4;
-  --mui-palette-primary-dark: #d4a704;
-  --mui-palette-primary-contrastText: rgba(0, 0, 0, 0.87);
-  color: #ffffff;
-}
-
 .shiny {
   /*   positioning */
   position: absolute;

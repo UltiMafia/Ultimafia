@@ -53,8 +53,6 @@
 }
 
 .player-count {
-  --player-count-fill-mix: 35%;
-
   display: inline-block;
   position: relative;
   width: 100px;
@@ -62,7 +60,6 @@
   border-radius: 4px;
   cursor: pointer;
 
-  color: var(--scheme-color-text);
   font-size: 20px;
   text-align: center;
 }
@@ -77,19 +74,15 @@
   width: 100%;
   overflow: hidden;
 
-  color: var(--mui-palette-primary-main);
-  border: 1px solid var(--mui-palette-divider);
+  color: #0064b4;
+  border: 1px solid rgba(12, 12, 12, 0.15);
   border-radius: 4px;
 
-  background-color: var(--scheme-color-sec);
+  background-color: rgba(211, 211, 211, 0.15);
 }
 
 .player-count progress::-moz-progress-bar {
-  background: color-mix(
-    in srgb,
-    var(--mui-palette-primary-main) var(--player-count-fill-mix),
-    transparent
-  );
+  background: #0064b4;
 }
 
 .player-count progress::-webkit-progress-bar {
@@ -97,19 +90,7 @@
 }
 
 .player-count progress::-webkit-progress-value {
-  background: color-mix(
-    in srgb,
-    var(--mui-palette-primary-main) var(--player-count-fill-mix),
-    transparent
-  );
-}
-
-.player-count-content {
-  position: relative;
-  z-index: 1;
-  height: 100%;
-  color: var(--scheme-color-text);
-  pointer-events: none;
+  background: #0064b4;
 }
 
 .join .row .player-circle {

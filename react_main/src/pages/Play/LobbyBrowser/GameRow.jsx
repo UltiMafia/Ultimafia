@@ -20,7 +20,6 @@ import {
   Stack,
   Tooltip,
   Typography,
-  useTheme,
 } from "@mui/material";
 import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
 import { getRowColor, getSetupBackgroundColor } from "./gameRowColors.js";
@@ -239,7 +238,6 @@ export const GameStatus = (props) => {
 };
 
 export const GameRow = (props) => {
-  const theme = useTheme();
   const user = useContext(UserContext);
   const siteInfo = useContext(SiteInfoContext);
   const errorAlert = useErrorAlert();
@@ -267,10 +265,7 @@ export const GameRow = (props) => {
   if (!props.game.setup) return <></>;
 
   return (
-    <div
-      className={`shiny-container${props.game.competitive ? " competitive-game-row" : ""}`}
-      style={{ minWidth: "0px" }}
-    >
+    <div className="shiny-container" style={{ minWidth: "0px" }}>
       {props.game.competitive && <i className="shiny" />}
       {ishostGameDialogueOpen !== null && (
         <HostGameDialogue
@@ -287,11 +282,7 @@ export const GameRow = (props) => {
           p: { xs: 0.5, sm: 1 },
           width: "100%",
           alignItems: "center",
-          background: getRowColor(
-            props.game,
-            false,
-            theme.palette.mode === "light"
-          ),
+          background: getRowColor(props.game, false),
         }}
         key={props.game.id}
       >
@@ -432,15 +423,7 @@ export const GameRow = (props) => {
           <Setup
             setup={props.game.setup}
             key={props.game.setup.id}
-            backgroundColor={
-              props.game.competitive
-                ? "rgba(0, 0, 0, 0.4)"
-                : getSetupBackgroundColor(
-                    props.game,
-                    true,
-                    theme.palette.mode === "light"
-                  )
-            }
+            backgroundColor={getSetupBackgroundColor(props.game, true)}
           />
         </Stack>
       </Stack>

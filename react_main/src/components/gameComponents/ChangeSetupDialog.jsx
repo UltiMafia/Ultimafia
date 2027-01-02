@@ -23,7 +23,6 @@ import {
   InputLabel,
   MenuItem,
   Select,
-  useTheme,
 } from "@mui/material";
 import axios from "axios";
 import { GameContext } from "../../Contexts";
@@ -74,7 +73,6 @@ export default function ChangeSetupDialog({
   onSetupChange,
   mode = "change",
 }) {
-  const theme = useTheme();
   const game = useContext(GameContext);
   const isPhoneDevice = useIsPhoneDevice();
   const isSuggest = mode === "suggest";
@@ -304,11 +302,7 @@ export default function ChangeSetupDialog({
               <Paper
                 sx={{
                   p: 1,
-                  backgroundColor: getSetupBackgroundColor(
-                    {},
-                    false,
-                    theme.palette.mode === "light"
-                  ),
+                  backgroundColor: getSetupBackgroundColor({}, false),
                 }}
               >
                 <Setup setup={currentSetup} />

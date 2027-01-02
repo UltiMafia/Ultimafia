@@ -26,7 +26,6 @@ export const PlayerCount = (props) => {
   const spectatorCount = props.spectatorCount || 0;
 
   const gameNotFinished = ["Open", "In Progress"].includes(status);
-  const barValue = lobbyBarValue(status, numSlotsTaken);
 
   const infoRef = useRef();
   const popoverProps = usePopover({
@@ -43,35 +42,6 @@ export const PlayerCount = (props) => {
   });
   const { popoverOpen, handleClick } = popoverProps;
 
-  const countContent = (
-    <>
-      {!gameNotFinished && (
-        <Typography>
-          <Time
-            abbreviate
-            minSec
-            millisec={Date.now() - game.endTime}
-            suffix={" ago"}
-          />
-        </Typography>
-      )}
-      {gameNotFinished && (
-        <Typography>
-          {numSlotsTaken}/{numSlotsTotal}
-        </Typography>
-      )}
-      {gameNotFinished && !spectatingAllowed && (
-        <i className="fas fa-eye-slash" />
-      )}
-      {gameNotFinished && spectatingAllowed && (
-        <>
-          <i className="fas fa-eye" />
-          <Typography>{spectatorCount}</Typography>
-        </>
-      )}
-    </>
-  );
-
   return (
     <>
       <InfoPopover {...popoverProps} title={`Game ${gameId}`} />
@@ -82,20 +52,46 @@ export const PlayerCount = (props) => {
         onClick={handleClick}
       >
         <progress
-          value={barValue}
+          value={lobbyBarValue(status, numSlotsTaken)}
           max={numSlotsTotal}
         />
         <Stack
           direction="row"
           spacing={0.5}
-          className="player-count-content"
           sx={{
+            position: "relative",
+            zIndex: 1,
+            height: "100%",
             p: 0.5,
             alignItems: "center",
             justifyContent: "center",
+            pointerEvents: "none",
           }}
         >
-          {countContent}
+          {!gameNotFinished && (
+            <Typography>
+              <Time
+                abbreviate
+                minSec
+                millisec={Date.now() - game.endTime}
+                suffix={" ago"}
+              />
+            </Typography>
+          )}
+          {gameNotFinished && (
+            <Typography>
+              {numSlotsTaken}/{numSlotsTotal}
+            </Typography>
+          )}
+          {gameNotFinished && !spectatingAllowed && (
+            <i className="fas fa-eye-slash" />
+          )}
+          {gameNotFinished && spectatingAllowed && (
+            <>
+              <i className="fas fa-eye" />
+              <Typography>{spectatorCount}</Typography>
+            </>
+          )}
         </Stack>
       </Box>
     </>

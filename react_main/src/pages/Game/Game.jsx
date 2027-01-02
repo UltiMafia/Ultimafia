@@ -2569,11 +2569,7 @@ export function TopBar({ forceShow = false, inInfoTab = false } = {}) {
   const setup = game.setup ? (
     <Setup
       setup={game.setup}
-      backgroundColor={getSetupBackgroundColor(
-        game.options,
-        false,
-        theme.palette.mode === "light"
-      )}
+      backgroundColor={getSetupBackgroundColor(game.options, false)}
       // The setup takes the width its roles need instead of stretching across
       // whatever the strip (or an empty bar) leaves, capped near the width the
       // old top bar gave it so a large setup cannot crowd out the strip.

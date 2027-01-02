@@ -1,11 +1,11 @@
 // Main is purposefully omitted from the lobby if statements because it can fall under either ranked or unranked
 
-export function getRowColor(game, hover, isLight = false) {
+export function getRowColor(game, hover) {
   if (hover) {
-    return isLight ? "rgba(0, 0, 0, 0.05)" : "rgba(255, 255, 255, 0.05)";
+    return "rgba(255, 255, 255, 0.05)";
   } else {
     if (game.competitive) {
-      return isLight ? "#0c0c0c" : "rgba(12, 12, 12, 0.6)";
+      return "rgba(12, 12, 12, 0.6)";
     } else if (game.ranked) {
       return "rgba(255, 130, 169, 0.15)";
     } else if (game.lobby === "Games") {
@@ -42,10 +42,10 @@ export function getRowStubColor(game) {
   }
 }
 
-export function getSetupBackgroundColor(game, hasTransparency, isLight = false) {
+export function getSetupBackgroundColor(game, hasTransparency) {
   const alpha = ".4";
   if (game.competitive) {
-    return isLight ? "rgba(0, 0, 0, 0.04)" : `rgba(0, 0, 0, ${alpha})`;
+    return `rgba(0, 0, 0, ${alpha})`;
   } else if (game.ranked) {
     return `rgba(255, 130, 169, ${alpha})`;
   } else if (game.lobby === "Games") {
