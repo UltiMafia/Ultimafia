@@ -27,9 +27,6 @@ export const PlayerCount = (props) => {
 
   const gameNotFinished = ["Open", "In Progress"].includes(status);
   const barValue = lobbyBarValue(status, numSlotsTaken);
-  const fillPercent = numSlotsTotal > 0
-    ? Math.min(100, Math.max(0, (barValue / numSlotsTotal) * 100))
-    : 0;
 
   const infoRef = useRef();
   const popoverProps = usePopover({
@@ -96,20 +93,6 @@ export const PlayerCount = (props) => {
             p: 0.5,
             alignItems: "center",
             justifyContent: "center",
-          }}
-        >
-          {countContent}
-        </Stack>
-        <Stack
-          direction="row"
-          spacing={0.5}
-          aria-hidden="true"
-          className="player-count-content player-count-content-filled"
-          sx={{
-            p: 0.5,
-            alignItems: "center",
-            justifyContent: "center",
-            clipPath: `inset(0 ${100 - fillPercent}% 0 0)`,
           }}
         >
           {countContent}

@@ -53,6 +53,8 @@
 }
 
 .player-count {
+  --player-count-fill-mix: 35%;
+
   display: inline-block;
   position: relative;
   width: 100px;
@@ -83,7 +85,11 @@
 }
 
 .player-count progress::-moz-progress-bar {
-  background: var(--mui-palette-primary-main);
+  background: color-mix(
+    in srgb,
+    var(--mui-palette-primary-main) var(--player-count-fill-mix),
+    transparent
+  );
 }
 
 .player-count progress::-webkit-progress-bar {
@@ -91,7 +97,11 @@
 }
 
 .player-count progress::-webkit-progress-value {
-  background: var(--mui-palette-primary-main);
+  background: color-mix(
+    in srgb,
+    var(--mui-palette-primary-main) var(--player-count-fill-mix),
+    transparent
+  );
 }
 
 .player-count-content {
@@ -100,16 +110,6 @@
   height: 100%;
   color: var(--scheme-color-text);
   pointer-events: none;
-}
-
-/* Paint the filled part of the progress bar's label in the primary contrast
-   color, clipped at the same boundary as the progress value. */
-.player-count-content-filled {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  height: 100%;
-  color: var(--mui-palette-primary-contrastText);
 }
 
 .join .row .player-circle {

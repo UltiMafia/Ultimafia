@@ -86,8 +86,7 @@ async function main() {
                 return color;
               };
               const counter = document.querySelector('[data-case="partial"] .player-count');
-              const base = counter.querySelector(".player-count-content:not(.player-count-content-filled)");
-              const filled = counter.querySelector(".player-count-content-filled");
+              const label = counter.querySelector(".player-count-content");
               const parse = (value) => value.match(/[\d.]+/g).slice(0, 4).map(Number);
               const luminance = (value) => {
                 const [r, g, b] = parse(value).slice(0, 3).map((n) => n / 255)
@@ -99,20 +98,27 @@ async function main() {
                 return (hi + 0.05) / (lo + 0.05);
               };
               const primary = resolved("--mui-palette-primary-main");
-              const primaryContrast = resolved("--mui-palette-primary-contrastText");
               const schemeText = resolved("--scheme-color-text");
               const schemeSec = resolved("--scheme-color-sec");
+              const mix = parseFloat(
+                getComputedStyle(counter).getPropertyValue("--player-count-fill-mix")
+              ) / 100;
+              const [pr, pg, pb] = parse(primary);
+              const [sr, sg, sb] = parse(schemeSec);
+              const fill = `rgb(${Math.round(pr * mix + sr * (1 - mix))}, ${Math.round(pg * mix + sg * (1 - mix))}, ${Math.round(pb * mix + sb * (1 - mix))})`;
+              const labelColor = getComputedStyle(label).color;
               return {
                 appearance: css.appearance,
                 background: css.backgroundColor,
                 color: css.color,
                 radius: css.borderRadius,
                 overflow: css.overflow,
-                expected: { primary, primaryContrast, schemeText, schemeSec },
-                baseColor: getComputedStyle(base).color,
-                filledColor: getComputedStyle(filled).color,
-                baseContrast: contrast(getComputedStyle(base).color, schemeSec),
-                filledContrast: contrast(getComputedStyle(filled).color, primary),
+                expected: { primary, schemeText, schemeSec },
+                labelColor,
+                mix,
+                fill,
+                trackContrast: contrast(labelColor, schemeSec),
+                fillContrast: contrast(labelColor, fill),
               };
             });
             assert.deepEqual(
@@ -132,14 +138,14 @@ async function main() {
               },
               `${label}: progress uses the scheme track and primary accent`,
             );
-            assert.equal(style.baseColor, style.expected.schemeText,
-              `${label}: unfilled label uses scheme text`);
-            assert.equal(style.filledColor, style.expected.primaryContrast,
-              `${label}: filled label uses primary contrast text`);
-            assert.ok(style.baseContrast >= 4.5,
-              `${label}: unfilled label contrast ${style.baseContrast.toFixed(2)}`);
-            assert.ok(style.filledContrast >= 4.5,
-              `${label}: filled label contrast ${style.filledContrast.toFixed(2)}`);
+            assert.equal(style.labelColor, style.expected.schemeText,
+              `${label}: label uses scheme text`);
+            assert.ok(style.mix > 0 && style.mix < 1,
+              `${label}: progress fill is a tint of the accent (${style.mix})`);
+            assert.ok(style.trackContrast >= 4.5,
+              `${label}: label contrast on track ${style.trackContrast.toFixed(2)}`);
+            assert.ok(style.fillContrast >= 4.5,
+              `${label}: label contrast on filled bar ${style.fillContrast.toFixed(2)}`);
             checks++;
             for (const [id, expected] of [
               ["finished", 0], ["finished-with-players", 0],
@@ -153,7 +159,7 @@ async function main() {
                 `lobby-count-${mode}-${engine}-${width}.png`) });
             }
             const labelText = id => page.locator(
-              `[data-case="${id}"] .player-count-content:not(.player-count-content-filled)`
+              `[data-case="${id}"] .player-count-content`
             ).innerText();
             for (const id of ["finished", "finished-with-players", "partial"]) {
               const box = page.locator(`[data-case="${id}"] .player-count`);
