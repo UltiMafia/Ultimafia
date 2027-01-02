@@ -2123,15 +2123,6 @@ export default function Profile() {
                             </Typography>
                           </Paper>
                         ) : null}
-
-                        {statsBucket === "ranked" && hasRatingHistory && (
-                          <SkillRatingHistoryCard
-                            points={ratingHistory.points}
-                            current={ratingHistory.current}
-                            gamesPlayed={historyGamesPlayed}
-                            ratedGamesRequired={ratedGamesRequired}
-                          />
-                        )}
                       </Stack>
 
                       <Box sx={{ mt: 2, display: "flex", justifyContent: "center" }}>
@@ -2149,6 +2140,16 @@ export default function Profile() {
                       {ratingsTab === "query" && (
                         <Box sx={{ mt: 2, borderTop: "1px solid", borderColor: "divider", pt: 2 }}>
                           <StatsQueryView stats={stats} statsBucket={statsBucket} />
+                          {statsBucket === "ranked" && hasRatingHistory && (
+                            <Box sx={{ mt: 2 }}>
+                              <SkillRatingHistoryCard
+                                points={ratingHistory.points}
+                                current={ratingHistory.current}
+                                gamesPlayed={historyGamesPlayed}
+                                ratedGamesRequired={ratedGamesRequired}
+                              />
+                            </Box>
+                          )}
                         </Box>
                       )}
                     </>
