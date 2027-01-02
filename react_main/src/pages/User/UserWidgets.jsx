@@ -21,6 +21,7 @@ import { useViewActive } from "hooks/useViewActivity";
 import { useAvatarImageUrl, AvatarPhoto } from "utils/avatarUrl";
 import { observeNameAnimation } from "utils/nameAnimationViewport";
 import { rememberGuestStatus, useGuestStatus } from "utils/guestDirectory";
+import { useAvatarShape } from "utils/avatarShapeDirectory";
 import { nameGlowStyle, applyNameGlowStyle } from "utils/nameGlowStyle";
 
 import santaDir from "images/holiday/santahat.png";
@@ -412,7 +413,9 @@ export function Avatar(props) {
   const deckProfile = props.deckProfile;
   const absoluteLeftAvatarPx = props.absoluteLeftAvatarPx;
   const ConnectFour = props.ConnectFour;
-  const isSquare = props.isSquare || false;
+  const knownSquare =
+    typeof props.isSquare === "boolean" ? props.isSquare : undefined;
+  const isSquare = useAvatarShape(id, knownSquare) === "square";
   const border = props.border || undefined;
   const onlineStatus = props.onlineStatus || null;
   const lastActive = props.lastActive;
