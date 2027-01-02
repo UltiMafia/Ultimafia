@@ -397,6 +397,9 @@ html[data-keyboard="open"] .game .meeting-tabs {
 }
 
 .game .message .content.dead {
+  /* Mask icons paint with currentColor, so keep it red even when a custom
+     text color is set inline; the gradient still paints the text itself. */
+  color: #bd4c4c !important;
   background: linear-gradient(to right, #bd4c4c, var(--mui-palette-text-primary)) !important;
   background-clip: text !important;
   -webkit-background-clip: text !important;
