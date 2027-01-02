@@ -408,6 +408,39 @@ router.get("/guest-flags", async function (req, res) {
   }
 });
 
+router.get("/avatar-shapes", async function (req, res) {
+  res.setHeader("Content-Type", "application/json");
+  try {
+    const raw = typeof req.query.ids === "string" ? req.query.ids : "";
+    const ids = [
+      ...new Set(
+        raw
+          .split(",")
+          .map((id) => id.trim())
+          .filter((id) => id.length > 0 && id.length <= 64)
+      ),
+    ].slice(0, 200);
+
+    if (ids.length === 0) {
+      res.send({ squares: [] });
+      return;
+    }
+
+    const squares = await models.User.find({
+      id: { $in: ids },
+      deleted: false,
+      "settings.avatarShape": "square",
+    })
+      .select("id -_id")
+      .lean();
+
+    res.send({ squares: squares.map((user) => user.id) });
+  } catch (e) {
+    logger.error(e);
+    res.send({ squares: [] });
+  }
+});
+
 router.get("/flagged", async function (req, res) {
   res.setHeader("Content-Type", "application/json");
   try {

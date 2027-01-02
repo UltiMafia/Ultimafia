@@ -741,7 +741,6 @@ export default function Competitive() {
                 id={user.id}
                 hasImage={user.avatar}
                 name={user.name}
-                isSquare
               />
               <Stack direction="column" spacing={0}>
                 <Typography>{user.name}</Typography>
