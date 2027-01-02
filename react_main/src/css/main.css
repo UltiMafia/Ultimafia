@@ -27,6 +27,7 @@
 .light-mode {
   --scheme-color: #fff;
   --scheme-color-sec: #f0f0f0;
+  --side-pane-control-background: var(--scheme-color-sec);
   --scheme-color-background: #e0e0e0;
   --scheme-color-text: black;
   --scheme-color-border: #c7c7c7;
@@ -45,6 +46,7 @@
 .dark-mode {
   --scheme-color: #181a1b;
   --scheme-color-sec: #1f2123;
+  --side-pane-control-background: var(--scheme-color-background);
   --scheme-color-background: #3b3b3b;
   --scheme-color-text: #ffffff;
   --scheme-color-border: #404548;
@@ -56,6 +58,7 @@
   html:not(.dark-mode) {
     --scheme-color: #ffffff;
     --scheme-color-sec: #f0f0f0;
+    --side-pane-control-background: var(--scheme-color-sec);
     --scheme-color-background: #f3f3f3;
     --scheme-color-text: #000000;
     --scheme-color-border: #c7c7c7;
@@ -75,6 +78,7 @@
   html:not(.light-mode) {
     --scheme-color: rgb(36, 36, 36);
     --scheme-color-sec: rgb(46, 46, 50);
+    --side-pane-control-background: var(--scheme-color-background);
     --scheme-color-background: #3b3b3b;
     --scheme-color-text: #ffffff;
     --scheme-color-border: #404548;

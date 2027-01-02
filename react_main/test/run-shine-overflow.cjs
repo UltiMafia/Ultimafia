@@ -75,19 +75,26 @@ async function main() {
       });
       assert.equal(
         colors.rowBg,
-        palette === "light" ? "rgba(0, 0, 0, 0.06)" : "rgba(12, 12, 12, 0.6)",
+        palette === "light" ? "rgb(12, 12, 12)" : "rgba(12, 12, 12, 0.6)",
         `${label}: competitive row background`,
       );
       assert.equal(
         colors.innerBg,
-        palette === "light" ? "rgba(0, 0, 0, 0.04)" : "rgba(0, 0, 0, 0.4)",
+        "rgba(0, 0, 0, 0.4)",
         `${label}: competitive setup background`,
       );
       assert.equal(
         colors.cardBg,
-        palette === "light" ? "rgb(255, 255, 255)" : "rgb(18, 18, 18)",
+        palette === "light" ? "rgb(18, 18, 18)" : "rgb(18, 18, 18)",
         `${label}: setup card stays on the scheme paper color`,
       );
+      if (palette === "light") {
+        assert.equal(
+          colors.rowColor,
+          "rgb(255, 255, 255)",
+          `${label}: competitive row uses light text on its dark surface`,
+        );
+      }
 
       const result = await page.evaluate(() => {
         const animations = document.getAnimations();

@@ -8055,7 +8055,7 @@ export function SpeechFilter() {
                   ...params.InputProps,
                   disableUnderline: true,
                   sx: {
-                    backgroundColor: "var(--scheme-color-sec)",
+                    backgroundColor: "var(--side-pane-control-background)",
                     color: "var(--scheme-color-text)",
                     px: 1,
                     borderRadius: "4px",

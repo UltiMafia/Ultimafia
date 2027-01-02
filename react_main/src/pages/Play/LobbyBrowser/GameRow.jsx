@@ -267,7 +267,10 @@ export const GameRow = (props) => {
   if (!props.game.setup) return <></>;
 
   return (
-    <div className="shiny-container" style={{ minWidth: "0px" }}>
+    <div
+      className={`shiny-container${props.game.competitive ? " competitive-game-row" : ""}`}
+      style={{ minWidth: "0px" }}
+    >
       {props.game.competitive && <i className="shiny" />}
       {ishostGameDialogueOpen !== null && (
         <HostGameDialogue
@@ -429,11 +432,15 @@ export const GameRow = (props) => {
           <Setup
             setup={props.game.setup}
             key={props.game.setup.id}
-            backgroundColor={getSetupBackgroundColor(
-              props.game,
-              true,
-              theme.palette.mode === "light"
-            )}
+            backgroundColor={
+              props.game.competitive
+                ? "rgba(0, 0, 0, 0.4)"
+                : getSetupBackgroundColor(
+                    props.game,
+                    true,
+                    theme.palette.mode === "light"
+                  )
+            }
           />
         </Stack>
       </Stack>

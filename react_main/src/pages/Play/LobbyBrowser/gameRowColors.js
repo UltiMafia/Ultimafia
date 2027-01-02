@@ -5,7 +5,7 @@ export function getRowColor(game, hover, isLight = false) {
     return isLight ? "rgba(0, 0, 0, 0.05)" : "rgba(255, 255, 255, 0.05)";
   } else {
     if (game.competitive) {
-      return isLight ? "rgba(0, 0, 0, 0.06)" : "rgba(12, 12, 12, 0.6)";
+      return isLight ? "#0c0c0c" : "rgba(12, 12, 12, 0.6)";
     } else if (game.ranked) {
       return "rgba(255, 130, 169, 0.15)";
     } else if (game.lobby === "Games") {
