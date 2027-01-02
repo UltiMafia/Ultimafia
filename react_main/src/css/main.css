@@ -26,7 +26,7 @@
 
 .light-mode {
   --scheme-color: #fff;
-  --scheme-color-sec: #bddadb;
+  --scheme-color-sec: #f0f0f0;
   --scheme-color-background: #e0e0e0;
   --scheme-color-text: black;
   --scheme-color-border: #c7c7c7;
@@ -55,7 +55,7 @@
 @media (prefers-color-scheme: light) {
   html:not(.dark-mode) {
     --scheme-color: #ffffff;
-    --scheme-color-sec: #bddadb;
+    --scheme-color-sec: #f0f0f0;
     --scheme-color-background: #f3f3f3;
     --scheme-color-text: #000000;
     --scheme-color-border: #c7c7c7;
