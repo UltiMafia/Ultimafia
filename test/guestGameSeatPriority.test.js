@@ -1,57 +1,45 @@
 const { expect } = require("chai");
-const fs = require("fs");
-const path = require("path");
 const { loadModule } = require("./helpers/vmModuleLoader");
-
-const root = path.resolve(__dirname, "..");
 
 const ArrayHash = loadModule("Games/core/ArrayHash.js", {});
 
 function loadGame(overrides = {}) {
-  const deps = Object.fromEntries(
-    [...fs.readFileSync(path.join(root, "Games/core/Game.js"), "utf8")
-      .matchAll(/require\("([^"\n]+)"\)/g)]
-      .map((m) => [m[1], {}])
-  );
-  Object.assign(
-    deps,
-    {
-      "../../modules/logging": () => ({ error() {}, warn() {}, info() {} }),
-      "../../modules/redis": { async joinGame() {}, async leaveGame() {} },
-      "../../modules/accountUnlink": { async getUnlinkedAccountIds() { return []; } },
-      "./Player": function () { return { init() {}, send() {} }; },
-      "../../modules/heartRefund": require("../modules/heartRefund"),
-      "./botPlayers": { isTestBotPlayer: () => false },
-      "../../data/constants": require("../data/constants"),
-      "../../routes/utils": {
-        async verifyPermission() {
-          return true;
+  const deps = {
+    "../../modules/logging": () => ({ error() {}, warn() {}, info() {} }),
+    "../../modules/redis": { async joinGame() {}, async leaveGame() {} },
+    "../../modules/accountUnlink": { async getUnlinkedAccountIds() { return []; } },
+    "./Player": function () { return { init() {}, send() {} }; },
+    "../../modules/heartRefund": require("../modules/heartRefund"),
+    "./botPlayers": { isTestBotPlayer: () => false },
+    "../../data/constants": require("../data/constants"),
+    "../../routes/utils": {
+      async verifyPermission() {
+        return true;
+      },
+    },
+    "../../db/models": {
+      User: {
+        findOne() {
+          return {
+            select() {
+              return {
+                async lean() {
+                  return { guestGamesPlayed: 0 };
+                },
+              };
+            },
+          };
         },
       },
-      "../../db/models": {
-        User: {
-          findOne() {
-            return {
-              select() {
-                return {
-                  async lean() {
-                    return { guestGamesPlayed: 0 };
-                  },
-                };
-              },
-            };
-          },
-        },
-        LeavePenalty: {
-          findOne() {
-            return { select: async () => null };
-          },
+      LeavePenalty: {
+        findOne() {
+          return { select: async () => null };
         },
       },
     },
-    overrides
-  );
-  return loadModule("Games/core/Game.js", deps);
+    ...overrides,
+  };
+  return loadModule("Games/core/Game.js", deps, { missing: "empty" });
 }
 
 function loadGameWithHistory(history, overrides = {}) {

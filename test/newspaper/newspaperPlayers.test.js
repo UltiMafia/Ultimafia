@@ -1,21 +1,13 @@
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 
-// react_main/src/utils/newspaperPlayers.js is a dependency-free ES module;
-// load it without a bundler.
-function load() {
-  const file = path.join(__dirname, "../../react_main/src/utils/newspaperPlayers.js");
-  const src = fs.readFileSync(file, "utf8").replace(/^export /gm, "");
-  const ctx = {};
-  vm.runInNewContext(`${src}\nthis.out = { newspaperPlayer, obituaryDeath };`, ctx);
-  return ctx.out;
-}
+let newspaperPlayer, obituaryDeath;
+before(async function () {
+  ({ newspaperPlayer, obituaryDeath } = await import(
+    "../../react_main/src/utils/newspaperPlayers.js"
+  ));
+});
 
 describe("Newspaper players", function () {
-  const { newspaperPlayer, obituaryDeath } = load();
-
   it("treats a missing avatar flag as no avatar (default noavi)", function () {
     const p = newspaperPlayer({ id: "p1", userId: "u1", name: "Ann" });
     assert.equal(p.avatar, false);

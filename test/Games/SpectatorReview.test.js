@@ -1,13 +1,9 @@
 const { expect } = require("chai");
-const fs = require("node:fs");
-const path = require("node:path");
 const mongoose = require("mongoose");
 const History = require("../../Games/core/History");
 const schemas = require("../../db/schemas");
 const express = require("express");
 const { loadModule } = require("../helpers/vmModuleLoader");
-
-const root = path.resolve(__dirname, "../..");
 
 const meeting = { id: "watch", name: "Spectator Meeting", speech: true, messages: [
   { id: "original", meetingId: "watch", senderId: "s1", content: "Spectator-only message", time: 5 },
@@ -28,10 +24,11 @@ function makeGame(withChat) {
     User: { findOne: () => ({ select: async () => ({ _id: new mongoose.Types.ObjectId() }) }) },
   };
   // Only these imports are relevant to the save; all other game services are inert.
-  const deps = Object.fromEntries([...fs.readFileSync(path.join(root, "Games/core/Game.js"), "utf8")
-    .matchAll(/require\("([^"\n]+)"\)/g)].map((match) => [match[1], {}]));
-  Object.assign(deps, { "../../db/models": models, "../../modules/logging": () => ({ error: e => errors.push(e) }) });
-  const Game = loadModule("Games/core/Game.js", deps);
+  const deps = {
+    "../../db/models": models,
+    "../../modules/logging": () => ({ error: e => errors.push(e) }),
+  };
+  const Game = loadModule("Games/core/Game.js", deps, { missing: "empty" });
   const game = Object.assign(Object.create(Game.prototype), {
     id: "finished-game", currentState: 0, setup: { id: "setup" },
     players: [], playersGone: {}, originalRoles: {},

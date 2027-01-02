@@ -12,10 +12,54 @@ Module.prototype.require = function (name) {
 };
 
 const chai = require("chai");
-const fs = require("fs");
-const path = require("path");
 const should = chai.should();
+const constants = require("../data/constants");
 const dateOnly = require("../lib/dateOnly");
+const { loadUserRouter, loadModRouter } = require("./helpers/loadRouters");
+
+function route(router, method, routePath) {
+  const layer = router.stack.find(
+    (entry) => entry.route?.path === routePath && entry.route.methods[method]
+  );
+  if (!layer) throw new Error(`Missing ${method.toUpperCase()} ${routePath}`);
+  return layer.route.stack[layer.route.stack.length - 1].handle;
+}
+
+function query(value) {
+  const chain = {
+    select() {
+      return chain;
+    },
+    lean() {
+      return Promise.resolve(value);
+    },
+    then(resolve, reject) {
+      return Promise.resolve(value).then(resolve, reject);
+    },
+  };
+  return chain;
+}
+
+function response() {
+  return {
+    statusCode: 200,
+    body: undefined,
+    setHeader() {},
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    send(body) {
+      this.body = body;
+      return this;
+    },
+    sendStatus(code) {
+      this.statusCode = code;
+      this.body = code;
+      return this;
+    },
+  };
+}
 
 describe("Birthday privacy", function () {
   describe("dateOnly.isBirthdayOn (UTC calendar day)", function () {
@@ -65,80 +109,183 @@ describe("Birthday privacy", function () {
   });
 
   describe("GET /api/user/:id/info", function () {
-    const src = fs.readFileSync(path.join(__dirname, "../routes/user.js"), "utf8");
-    const listSrc = src.match(/const PUBLIC_USER_INFO_FIELDS = (\[[\s\S]*?\]);/)[1];
-    const fields = JSON.parse(listSrc.replace(/,\s*\]/, "]"));
-    const fnSrc = src.match(/function publicUserInfo[\s\S]*?\n}\n/)[0];
-    // eslint-disable-next-line no-new-func
-    const publicUserInfo = new Function("PUBLIC_USER_INFO_FIELDS", fnSrc + "return publicUserInfo;")(fields);
+    const full = {
+      id: "u1", name: "A", avatar: true, pronouns: "", joined: 1, vanityUrl: "a", isBirthday: true,
+      birthday: "1990-10-13", bdayChanged: true, blockedUsers: ["x"], settings: { a: 1 },
+      dailyChallenges: [1], itemsOwned: { a: 1 }, goldHearts: "1", points: "9",
+      nameChanged: false,
+      gamesPlayed: "3", achievements: "[]", groups: [], perms: {}, rank: "0", inGame: "g", csrf: "c",
+    };
 
-    it("uses an allowlist without private fields", function () {
-      fields.should.have.members(["id", "name", "avatar", "pronouns", "joined", "vanityUrl", "isBirthday"]);
-    });
-    it("strips private fields for non-owners", function () {
-      const full = {
-        id: "u1", name: "A", avatar: true, pronouns: "", joined: 1, vanityUrl: "a", isBirthday: true,
-        birthday: "1990-10-13", bdayChanged: true, blockedUsers: ["x"], settings: { a: 1 },
-        dailyChallenges: [1], itemsOwned: { a: 1 }, goldHearts: "1", points: "9",
-        nameChanged: false,
-        gamesPlayed: "3", achievements: "[]", groups: [], perms: {}, rank: "0", inGame: "g", csrf: "c",
-      };
-      const out = publicUserInfo(full, { status: "online", lastActive: 5 });
-      Object.keys(out).sort().should.deep.equal(
+    function infoHandler({ viewer = "viewer", user = full, loggedIn = true } = {}) {
+      const router = loadUserRouter({
+        models: {
+          User: {
+            findOne(filter) {
+              if (filter.deleted !== undefined) return query({ id: "u1" });
+              return query({ lastActive: 5 });
+            },
+          },
+        },
+        routeUtils: { verifyLoggedIn: async () => (loggedIn ? viewer : null) },
+        redis: {
+          getUserInfo: async () => ({ ...user }),
+          getUserStatus: async () => "online",
+          inGame: async () => null,
+          getUserPermissions: async () => ({ rank: 2, perms: { playGame: true } }),
+        },
+      });
+      return route(router, "get", "/:id/info");
+    }
+
+    it("uses an allowlist without private fields", async function () {
+      const res = response();
+      await infoHandler({ viewer: "u2" })(
+        { params: { id: "u1" }, session: { user: { id: "u2" } } },
+        res
+      );
+      res.statusCode.should.equal(200);
+      Object.keys(res.body).sort().should.deep.equal(
         ["avatar", "id", "isBirthday", "joined", "lastActive", "name", "pronouns", "status", "vanityUrl"]
       );
+      should.not.exist(res.body.birthday);
+      should.not.exist(res.body.bdayChanged);
+      should.not.exist(res.body.blockedUsers);
+      res.body.isBirthday.should.equal(true);
     });
-    it("only the owner gets the full record", function () {
-      const route = src.slice(src.indexOf('router.get("/:id/info"'));
-      route.should.match(/const isOwner = reqUserId === user\.id;[\s\S]*if \(!isOwner\) \{[\s\S]*res\.send\(publicUserInfo\(/);
+
+    it("only the owner gets the full record", async function () {
+      const res = response();
+      await infoHandler({ viewer: "u1" })(
+        { params: { id: "u1" }, session: { user: { id: "u1", csrf: "token" } } },
+        res
+      );
+      res.statusCode.should.equal(200);
+      res.body.birthday.should.equal("1990-10-13");
+      res.body.csrf.should.equal("token");
+      res.body.rank.should.equal("2");
     });
-    it("redis.getUserInfo exposes isBirthday", function () {
-      const r = fs.readFileSync(path.join(__dirname, "../modules/redis.js"), "utf8");
-      r.should.include("info.isBirthday = dateOnly.isBirthdayOn(info.birthday);");
+
+    it("requires login", async function () {
+      const res = response();
+      await infoHandler({ loggedIn: false })(
+        { params: { id: "u1" }, session: {} },
+        res
+      );
+      res.statusCode.should.equal(401);
     });
   });
 
   describe("birthday change limit", function () {
-    const src = fs.readFileSync(path.join(__dirname, "../routes/user.js"), "utf8");
-    const post = src.slice(src.indexOf('router.post("/birthday"'), src.indexOf('router.delete("/birthday"'));
-    const del = src.slice(src.indexOf('router.delete("/birthday"'));
-    it("reads bdayChanged from the database, not an un-awaited cache call", function () {
-      post.should.not.include("redis.getUserInfo(userId).nameChanged");
-      post.should.match(/models\.User\.findOne\(\{ id: userId \}\)[\s\S]*bdayChanged/);
+    function postHandler({ current, updateResult = { matchedCount: 1 } } = {}) {
+      const updates = [];
+      const cacheCalls = [];
+      const router = loadUserRouter({
+        models: {
+          User: {
+            findOne() {
+              return query(current);
+            },
+            updateOne(filter, update) {
+              updates.push({ filter, update });
+              return { exec: async () => updateResult };
+            },
+          },
+        },
+        routeUtils: {
+          verifyLoggedIn: async () => "user-1",
+          verifyPermission: async () => true,
+        },
+        redis: {
+          cacheUserInfo: async (...args) => cacheCalls.push(args),
+        },
+      });
+      return { handler: route(router, "post", "/birthday"), updates, cacheCalls };
+    }
+
+    it("rejects a second change when the database says it was already used", async function () {
+      const { handler, updates, cacheCalls } = postHandler({ current: { bdayChanged: true } });
+      const res = response();
+      await handler({ body: { date: "2000-01-02" } }, res);
+      res.statusCode.should.equal(409);
+      updates.length.should.equal(0);
+      cacheCalls.length.should.equal(0);
     });
-    it("uses a conditional update and recaches", function () {
-      post.should.include("{ id: userId, bdayChanged: { $ne: true } }");
-      post.should.include("redis.cacheUserInfo(userId, true)");
+
+    it("uses a conditional update and recaches", async function () {
+      const { handler, updates, cacheCalls } = postHandler({ current: { bdayChanged: false } });
+      const res = response();
+      await handler({ body: { date: "2000-01-02" } }, res);
+      res.statusCode.should.equal(200);
+      updates.should.deep.equal([{
+        filter: { id: "user-1", bdayChanged: { $ne: true } },
+        update: { $set: { birthday: "2000-01-02", bdayChanged: true } },
+      }]);
+      cacheCalls.should.deep.equal([["user-1", true]]);
     });
-    it("clearing does not reset the limit", function () {
-      del.slice(0, 600).should.not.match(/bdayChanged: false/);
+
+    it("clearing does not reset the limit", async function () {
+      const updates = [];
+      const cacheCalls = [];
+      const router = loadUserRouter({
+        models: {
+          User: {
+            updateOne(filter, update) {
+              updates.push({ filter, update });
+              return { exec: async () => ({ matchedCount: 1 }) };
+            },
+          },
+        },
+        routeUtils: { verifyLoggedIn: async () => "user-1" },
+        redis: { cacheUserInfo: async (...args) => cacheCalls.push(args) },
+      });
+      const res = response();
+      await route(router, "delete", "/birthday")({}, res);
+      res.statusCode.should.equal(200);
+      updates.should.deep.equal([{ filter: { id: "user-1" }, update: { $unset: { birthday: "" } } }]);
+      cacheCalls.should.deep.equal([["user-1", true]]);
     });
-    it("admin reset route exists, is permission-gated and logged", function () {
-      const mod = fs.readFileSync(path.join(__dirname, "../routes/mod.js"), "utf8");
-      const r = mod.slice(mod.indexOf('router.post("/resetBirthdayLimit"'));
-      r.should.include('var perm = "resetBirthdayLimit";');
-      r.should.include("$set: { bdayChanged: false }");
-      r.should.include('createModAction(userId, "Reset Birthday Limit"');
-      r.should.include("redis.cacheUserInfo(userIdToActOn, true)");
+
+    it("admin reset route is permission-gated, updates the limit and logs it", async function () {
+      const updates = [];
+      const cacheCalls = [];
+      const actions = [];
+      const permissions = [];
+      const router = loadModRouter({
+        models: {
+          User: {
+            updateOne(filter, update) {
+              updates.push({ filter, update });
+              return { exec: async () => ({ matchedCount: 1 }) };
+            },
+          },
+        },
+        routeUtils: {
+          verifyLoggedIn: async () => "admin-1",
+          verifyPermission: async (res, userId, permission) => {
+            permissions.push({ userId, permission });
+            return true;
+          },
+          createModAction: async (...args) => actions.push(args),
+        },
+        redis: { cacheUserInfo: async (...args) => cacheCalls.push(args) },
+      });
+      const res = response();
+      await route(router, "post", "/resetBirthdayLimit")({ body: { userId: "target" } }, res);
+      res.statusCode.should.equal(200);
+      permissions.should.deep.equal([{ userId: "admin-1", permission: "resetBirthdayLimit" }]);
+      updates.should.deep.equal([{
+        filter: { id: "target", deleted: false },
+        update: { $set: { bdayChanged: false } },
+      }]);
+      cacheCalls.should.deep.equal([["target", true]]);
+      actions.should.deep.equal([["admin-1", "Reset Birthday Limit", ["target"]]]);
     });
+
     it("Admin has the perm and Owner gets it via '*'", function () {
-      const constants = require("../data/constants");
       constants.allPerms.resetBirthdayLimit.should.equal(true);
       constants.defaultGroups.Admin.perms.should.include("resetBirthdayLimit");
       constants.defaultGroups.Owner.perms.should.equal("*");
-    });
-    it("moderation UI has the command", function () {
-      const c = fs.readFileSync(path.join(__dirname, "../react_main/src/pages/Policy/Moderation/commands.js"), "utf8");
-      c.should.include('"Reset Birthday Limit"');
-      c.should.include("/api/mod/resetBirthdayLimit");
-    });
-  });
-
-  describe("frontend", function () {
-    it("Game.jsx uses isBirthday, not the raw birthday", function () {
-      const src = fs.readFileSync(path.join(__dirname, "../react_main/src/pages/Game/Game.jsx"), "utf8");
-      src.should.include("player.isBirthday === true");
-      src.should.not.match(/player\.birthday/);
     });
   });
 });

@@ -1,18 +1,9 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const vm = require("node:vm");
 const { Readable } = require("node:stream");
-const { createRequire } = require("node:module");
 const sharp = require("sharp");
-const { execFileSync } = require("node:child_process");
-
-function source(filename) {
-  const root = path.join(__dirname, "..");
-  return process.env.COMMENT_IMAGE_BASELINE
-    ? execFileSync("git", ["show", `${process.env.COMMENT_IMAGE_BASELINE}:${path.relative(root, filename).replaceAll(path.sep, "/")}`], { cwd: root, encoding: "utf8" })
-    : fs.readFileSync(filename, "utf8");
-}
+const { loadModule } = require("./helpers/vmModuleLoader");
 
 function multipart(data, extra = [], { before = [], split } = {}) {
   const boundary = "comment-image-test";
@@ -37,8 +28,6 @@ function multipart(data, extra = [], { before = [], split } = {}) {
 }
 
 function loadRouter(state) {
-  const filename = path.join(__dirname, "../routes/comment.js");
-  const nativeRequire = createRequire(filename);
   const query = (value) => ({
     select(projection) { state.projections.push(projection); return this; },
     populate() { return this; }, lean() { return this; },
@@ -89,12 +78,7 @@ function loadRouter(state) {
     "../modules/reactions": {},
     "../modules/logging": () => ({ error(e) { state.errors.push(e); }, warn(e) { state.errors.push(e); } }),
   };
-  const module = { exports: {} };
-  vm.runInNewContext(source(filename), {
-    module, exports: module.exports, process, Buffer, setTimeout,
-    require: (name) => Object.hasOwn(mocks, name) ? mocks[name] : nativeRequire(name),
-  }, { filename });
-  return module.exports;
+  return loadModule("routes/comment.js", mocks, { passthrough: true });
 }
 function handler(router, url) {
   return router.stack.find((layer) => layer.route?.path === url && layer.route.methods.post).route.stack[0].handle;

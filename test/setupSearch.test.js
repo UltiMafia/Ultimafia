@@ -1,9 +1,5 @@
 const assert = require("assert");
-const fs = require("fs");
-const path = require("path");
-const vm = require("vm");
-
-const root = path.join(__dirname, "..");
+const { loadSetupRouter } = require("./helpers/loadRouters");
 
 function makeSetup(overrides = {}) {
   return {
@@ -59,11 +55,6 @@ function sortDocs(docs, sortSpec) {
 }
 
 function createSearchHarness(records, { favSetupIds = [], sessionUserId = "000000000000000000000001" } = {}) {
-  const file = fs.readFileSync(path.join(root, "routes/setup.js"), "utf8");
-  const start = file.indexOf("const DEFAULT_MAX_SLOTS =");
-  const end = file.indexOf("function calculateStats(", start);
-  assert(start >= 0 && end > start, "search route block not found in routes/setup.js");
-
   const calls = [];
 
   function FakeObjectId(id) {
@@ -71,25 +62,10 @@ function createSearchHarness(records, { favSetupIds = [], sessionUserId = "00000
     this.toString = () => String(id);
   }
 
-  const context = {
-    router: {
-      get(routePath, fn) {
-        if (routePath === "/search") this.handler = fn;
-      },
-    },
-    requestUserObjectId: async () => sessionUserId,
-    routeUtils: { verifyLoggedIn: async () => null },
-    utils: { verifyGameType: (g) => ["Mafia", "Chess", "Battleship", "Bounce"].includes(g) },
-    markFavSetups: async () => {},
-    mongoose: { Types: { ObjectId: FakeObjectId } },
-    logger: {
-      error(e) {
-        throw e;
-      },
-    },
-    models: {
-      User: {
-        findOne: () => ({
+  const models = {
+    User: {
+      findOne() {
+        return {
           select: () => ({
             lean: async () => ({ _id: "creator-1" }),
             then: (resolve, reject) =>
@@ -98,44 +74,59 @@ function createSearchHarness(records, { favSetupIds = [], sessionUserId = "00000
                 reject
               ),
           }),
-        }),
-      },
-      Setup: {
-        find(search) {
-          const call = { search, sort: null };
-          calls.push(call);
-          let rows = records.filter((doc) => matchesSearch(doc, search));
-          const chain = {
-            sort(spec) {
-              call.sort = { ...spec };
-              rows = sortDocs(rows, spec);
-              return this;
-            },
-            skip(n) {
-              rows = rows.slice(n);
-              return this;
-            },
-            limit(n) {
-              rows = rows.slice(0, n);
-              return this;
-            },
-            select() {
-              return this;
-            },
-            populate() {
-              return Promise.resolve(rows);
-            },
-          };
-          return chain;
-        },
-        countDocuments: async (search) =>
-          records.filter((doc) => matchesSearch(doc, search)).length,
+        };
       },
     },
+    Setup: {
+      find(search) {
+        const call = { search, sort: null };
+        calls.push(call);
+        let rows = records.filter((doc) => matchesSearch(doc, search));
+        const chain = {
+          sort(spec) {
+            call.sort = { ...spec };
+            rows = sortDocs(rows, spec);
+            return this;
+          },
+          skip(n) {
+            rows = rows.slice(n);
+            return this;
+          },
+          limit(n) {
+            rows = rows.slice(0, n);
+            return this;
+          },
+          select() {
+            return this;
+          },
+          populate() {
+            return Promise.resolve(rows);
+          },
+        };
+        return chain;
+      },
+      countDocuments: async (search) =>
+        records.filter((doc) => matchesSearch(doc, search)).length,
+    },
   };
-
-  vm.runInNewContext(file.slice(start, end), context);
-  assert(context.router.handler, "/search handler not registered");
+  const router = loadSetupRouter({
+    models,
+    routeUtils: {
+      verifyLoggedIn: async () => null,
+      verifyGameType: (g) => ["Mafia", "Chess", "Battleship", "Bounce"].includes(g),
+    },
+    dependencies: {
+      "../modules/devApi/requestUser": {
+        requestUserObjectId: async () => sessionUserId,
+      },
+      mongoose: { Types: { ObjectId: FakeObjectId } },
+    },
+  });
+  const layer = router.stack.find(
+    (entry) => entry.route?.path === "/search" && entry.route.methods.get
+  );
+  assert.ok(layer, "/search handler not registered");
+  const handler = layer.route.stack[0].handle;
 
   return {
     calls,
@@ -146,7 +137,7 @@ function createSearchHarness(records, { favSetupIds = [], sessionUserId = "00000
           this.body = body;
         },
       };
-      await context.router.handler({ query }, res);
+      await handler({ query }, res);
       return JSON.parse(JSON.stringify(res.body));
     },
   };

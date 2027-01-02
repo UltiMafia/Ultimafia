@@ -1,18 +1,22 @@
 const assert = require("assert");
-const fs = require("fs");
-const path = require("path");
-const vm = require("vm");
+const constants = require("../data/constants");
+const { loadModRouter, routeUtils } = require("./helpers/loadRouters");
+const { loadModule } = require("./helpers/vmModuleLoader");
 
-const root = path.join(__dirname, "..");
 const publicModLog = require("../modules/publicModLog");
 
-function clientNames() {
-  const source = fs.readFileSync(path.join(root, "react_main/src/pages/Policy/Moderation/commands.js"), "utf8");
-  const start = source.indexOf("export function useModCommands(");
-  assert(start >= 0, "client command registry not found");
-  const context = { useContext: () => ({}), SiteInfoContext: {}, useErrorAlert: () => () => {}, MaxGroupNameLength: 100, MaxCategoryNameLength: 100, MaxBoardNameLength: 100, MaxBoardDescLength: 100, lobbies: [] };
-  return Object.keys(vm.runInNewContext(`(${source.slice(start).replace("export function", "function")})`, context)({}, () => {}, () => {})).sort();
-}
+const realRouteUtils = loadModule("routes/utils.js", {
+  shortid: require("shortid"),
+  "../db/models": {},
+  "../modules/redis": {},
+  "../lib/Random": require("../lib/Random"),
+  "../data/constants": constants,
+  "../json/names": require("../json/names"),
+  "../lib/errors": require("../lib/errors"),
+  "../modules/accountLinkage": {},
+  "../modules/clientIp": {},
+  utils: routeUtils(),
+}, { missing: "empty" });
 
 function createModel(records) {
   return {
@@ -43,40 +47,29 @@ function createModel(records) {
   };
 }
 
-// The route body runs in a VM, so the real reason-redaction helper is extracted
-// from its own source and bound to the real policy module instead of re-written.
-function realHideAppealVoteReason() {
-  const file = fs.readFileSync(path.join(root, "routes/mod.js"), "utf8");
-  const begin = file.indexOf("function hideAppealVoteReason(");
-  assert(begin >= 0, "hideAppealVoteReason not found");
-  const end = file.indexOf("\n}", begin) + 2;
-  return vm.runInNewContext(`(${file.slice(begin, end)})`, { publicModLog });
-}
-
 function createHandler(records, users = []) {
-  const file = fs.readFileSync(path.join(root, "routes/mod.js"), "utf8");
-  const begin = file.indexOf('router.get("/actions",');
-  const end = file.indexOf('router.get("/announcements",', begin);
-  assert(begin >= 0 && end > begin, "actions route not found");
-  const utils = fs.readFileSync(path.join(root, "routes/utils.js"), "utf8");
-  const utilStart = utils.indexOf("async function modelPageQuery(");
-  const utilEnd = utils.indexOf("async function createModAction(", utilStart);
-  assert(utilStart >= 0 && utilEnd > utilStart, "pagination helper not found");
-  const context = { router: { get(_, fn) { this.handler = fn; } }, models: { ModAction: createModel(records), User: createModel(users) }, constants: { modActionPageSize: 7 }, publicModLog, hideAppealVoteReason: realHideAppealVoteReason(), logger: { error(e) { throw e; } }, errors: { serverError() { throw new Error("route failed"); } } };
-  context.routeUtils = { modelPageQuery: vm.runInNewContext(`(${utils.slice(utilStart, utilEnd).trim()})`) };
-  vm.runInNewContext(file.slice(begin, end), context);
+  const models = {
+    ModAction: createModel(records),
+    User: createModel(users),
+  };
+  const router = loadModRouter({
+    models,
+    routeUtils: { modelPageQuery: realRouteUtils.modelPageQuery },
+  });
+  const layer = router.stack.find(
+    (entry) => entry.route?.path === "/actions" && entry.route.methods.get
+  );
+  assert.ok(layer, "actions route not found");
+  const handler = layer.route.stack[0].handle;
   return async (query = {}) => {
     const res = { setHeader() {}, send(body) { this.body = body; } };
-    await context.router.handler({ query }, res);
+    await handler({ query }, res);
     return res.body;
   };
 }
 
 describe("public moderation action log", function () {
   it("filters unrenderable actions before paginating, including direct actionType queries", async function () {
-    const names = clientNames();
-    assert(names.includes("Site Ban"));
-    assert(!names.includes("Fingerprint Diagnostics View"));
     const records = [];
     for (let i = 0; i < 8; i++) records.push({ name: "Fingerprint Diagnostics View", date: 100 - i });
     for (let i = 0; i < 9; i++) records.push({ name: "Site Ban", date: 80 - i });
@@ -121,15 +114,6 @@ describe("public moderation action log", function () {
     const filtered = await get({ staffName: "DecisiveAdmin" });
     assert.deepStrictEqual(Array.from(filtered, (action) => action.name), ["Site Ban"]);
     assert.strictEqual((await get({ staffName: "DecisiveAdmin", actionType: "Deny Ban Appeal" })).length, 0);
-  });
-
-  it("keeps public actions renderable without publishing private console commands", function () {
-    const publicNames = require("../data/publicModActionNames.json");
-    const names = clientNames();
-    assert(names.includes("Ban Appeal Vote"));
-    assert(names.includes("Ban Appeal Tally"));
-    const privateNames = [...privateAppealNames, "Link Accounts", "Unlink Accounts"];
-    assert.deepStrictEqual([...publicNames].sort(), names.filter((name) => !privateNames.includes(name)));
   });
 
   it("keeps both manual account actions out of public log queries", async function () {

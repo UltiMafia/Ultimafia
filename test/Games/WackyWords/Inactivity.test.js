@@ -4,31 +4,55 @@ const { loadModule } = require("../../helpers/vmModuleLoader");
 // Loading core/Game normally starts the worker, Redis and DB connections.
 // Execute the real Wacky classes with inert dependencies instead. No constructors
 // or external services are needed for these speed-up/meeting/timer unit tests.
+const realDateNow = Date.now;
+const realSetTimeout = global.setTimeout;
+const realClearTimeout = global.clearTimeout;
+const realSetInterval = global.setInterval;
+const realClearInterval = global.clearInterval;
+let activeClock = null;
+Date.now = () => (activeClock ? activeClock.now() : realDateNow());
+global.setTimeout = (fn, delay, ...args) =>
+  activeClock ? activeClock.setTimeout(fn, delay, args) : realSetTimeout(fn, delay, ...args);
+global.clearTimeout = (id) =>
+  activeClock && activeClock.hasTimeout(id) ? activeClock.clearTimeout(id) : realClearTimeout(id);
+global.setInterval = (fn, delay, ...args) =>
+  activeClock ? activeClock.setInterval(fn, delay, args) : realSetInterval(fn, delay, ...args);
+global.clearInterval = (id) =>
+  activeClock && activeClock.hasInterval(id) ? activeClock.clearInterval(id) : realClearInterval(id);
 
 function fixture(state = "Night", options = {}) {
   let now = 0;
   let nextId = 0;
   const timeouts = new Map();
   const intervals = new Map();
+  activeClock = {
+    now: () => now,
+    setTimeout(fn, delay) {
+      const id = ++nextId;
+      timeouts.set(id, { fn, at: now + delay });
+      return id;
+    },
+    clearTimeout(id) {
+      timeouts.delete(id);
+    },
+    hasTimeout(id) {
+      return timeouts.has(id);
+    },
+    setInterval(fn) {
+      const id = ++nextId;
+      intervals.set(id, fn);
+      return id;
+    },
+    clearInterval(id) {
+      intervals.delete(id);
+    },
+    hasInterval(id) {
+      return intervals.has(id);
+    },
+  };
   const Timer = loadModule("Games/core/Timer.js", {
     "../../modules/logging": () => ({ error() {} }),
     "../../modules/gameContext": { run: (_context, fn) => fn() },
-  }, {
-    globals: {
-      Date: { now: () => now },
-      setTimeout(fn, delay) {
-        const id = ++nextId;
-        timeouts.set(id, { fn, at: now + delay });
-        return id;
-      },
-      clearTimeout: (id) => timeouts.delete(id),
-      setInterval(fn) {
-        const id = ++nextId;
-        intervals.set(id, fn);
-        return id;
-      },
-      clearInterval: (id) => intervals.delete(id),
-    },
   });
   const SpeedUpMeeting = loadModule("Games/types/WackyWords/SpeedUpMeeting.js", {
     "../../core/Meeting": class {},
@@ -109,6 +133,10 @@ function canAct(Card, name, game, player) {
 }
 
 describe("Wacky People speed-up inactivity", function () {
+  afterEach(function () {
+    activeClock = null;
+  });
+
   it("still requires every player's initial personal answer before an owner is selected", async function () {
     const h = fixture("Night", { realAnswerer: undefined, promptMode: true });
     assert.equal(canAct(ResponseGiver, "Give Response", h.game, h.game.players[0]), true);

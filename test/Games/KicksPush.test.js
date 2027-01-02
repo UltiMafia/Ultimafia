@@ -1,8 +1,8 @@
 const dotenv = require("dotenv").config();
 const { expect } = require("chai");
-const fs = require("fs");
 const path = require("path");
-const vm = require("vm");
+
+const serviceWorkerPath = path.join(__dirname, "../../react_main/public/sw.js");
 
 async function displayAndClick(payload) {
   const listeners = {};
@@ -20,22 +20,27 @@ async function displayAndClick(payload) {
       openWindow: async (url) => { opened.push(url); },
     },
   };
-  vm.runInNewContext(
-    fs.readFileSync(path.join(__dirname, "../../react_main/public/sw.js"), "utf8"),
-    { self, URL, console }
-  );
-  let pending;
-  listeners.push({
-    data: { json: () => payload },
-    waitUntil: (promise) => { pending = promise; },
-  });
-  await pending;
-  expect(shown).to.have.lengthOf(1);
-  listeners.notificationclick({
-    notification: { ...shown[0].options, close() {} },
-    waitUntil: (promise) => { pending = promise; },
-  });
-  await pending;
+  const previousSelf = globalThis.self;
+  globalThis.self = self;
+  delete require.cache[serviceWorkerPath];
+  try {
+    require(serviceWorkerPath);
+    let pending;
+    listeners.push({
+      data: { json: () => payload },
+      waitUntil: (promise) => { pending = promise; },
+    });
+    await pending;
+    expect(shown).to.have.lengthOf(1);
+    listeners.notificationclick({
+      notification: { ...shown[0].options, close() {} },
+      waitUntil: (promise) => { pending = promise; },
+    });
+    await pending;
+  } finally {
+    if (previousSelf === undefined) delete globalThis.self;
+    else globalThis.self = previousSelf;
+  }
   return { shown: shown[0], opened };
 }
 

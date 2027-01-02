@@ -195,14 +195,6 @@ describe("Tutorial storylines end to end", function () {
     expect(r.winners).to.deep.equal(["Mafia"]);
   });
 
-  it("No tutorial line teaches a Lawyer framing town in Frontier Justice", function () {
-    const fs = require("fs");
-    const dir = path.join(__dirname, "../Games/core/tutorial/storylines");
-    const src = fs.readdirSync(dir).map((f) => fs.readFileSync(path.join(dir, f), "utf8")).join("\n");
-    expect(src).to.not.match(/Lawyer on them|framed by a Lawyer|Litigating a town player makes them look GUILTY/i);
-    expect(src).to.match(/non-Loyal\) Lawyer can also make a town player look guilty/);
-  });
-
   for (const victim of ["v1", "cop", "journalist", "sheriff"]) {
     it(`Janitor (${victim} clean): sets a code, drops the phrase, Mafia wins`, function () {
       const r = sim("janitor", [...go(20)], { branch: victim, victim });

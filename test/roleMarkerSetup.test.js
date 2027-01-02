@@ -1,15 +1,12 @@
-const fs = require("fs");
-const path = require("path");
 const { expect } = require("chai");
-
-// Load the client helper (ES module syntax) without a bundler.
-const src = fs
-  .readFileSync(path.join(__dirname, "../react_main/src/lib/roleMarkerSetup.js"), "utf8")
-  .replace(/export (const|function) /g, "$1 ");
-const { roleMarkerSetupSource, roleMarkerRoles } = new Function(
-  src + "\nreturn { roleMarkerSetupSource, roleMarkerRoles };"
-)();
 const TutorialController = require("../Games/core/tutorial/TutorialController");
+
+let roleMarkerSetupSource, roleMarkerRoles;
+before(async function () {
+  ({ roleMarkerSetupSource, roleMarkerRoles } = await import(
+    "../react_main/src/lib/roleMarkerSetup.js"
+  ));
+});
 
 // Mirrors usePopover(): a Promise path is used as-is, a string goes through
 // axios.get; either way the popover reads res.data.
