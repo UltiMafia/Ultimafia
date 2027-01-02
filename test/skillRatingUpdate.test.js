@@ -194,6 +194,49 @@ describe("modules/skillRating - persistence", function () {
     ]);
   });
 
+  it("does not decay stored ratings for inactive players before applying a game", async function () {
+    const now = Date.now();
+    const farPast = now - 365 * 24 * 3600 * 1000;
+    const seededUsers = (lastRatedAt) => [
+      { id: "u1", skillRating: { mu: 35, sigma: 5, gamesPlayed: 20, lastRatedAt } },
+      { id: "u2", skillRating: { mu: 35, sigma: 5, gamesPlayed: 20, lastRatedAt } },
+      { id: "u3", skillRating: { mu: 25, sigma: 25 / 3, gamesPlayed: 20, lastRatedAt } },
+      { id: "u4", skillRating: { mu: 25, sigma: 25 / 3, gamesPlayed: 20, lastRatedAt } },
+    ];
+    const gameAt = (id) =>
+      makeGame({ id, startTime: now - 600_000, endTime: now });
+
+    rec.users = seededUsers(farPast);
+    await skillRating.updateGameRatings(gameAt("inactive-game"), {
+      setupId: "setup1",
+    });
+    const inactiveMu = rec.userBulk.find(
+      (op) => op.updateOne.filter.id === "u1"
+    ).updateOne.update.$set["skillRating.mu"];
+    const inactiveDelta = rec.historyBulk.find(
+      (op) => op.updateOne.filter.userId === "u1"
+    ).updateOne.update.$set.muDelta;
+    inactiveDelta.should.be.above(0);
+
+    rec.userBulk = [];
+    rec.historyBulk = [];
+    rec.factionBulk = [];
+    rec.gameUpdates = [];
+    rec.users = seededUsers(now);
+    await skillRating.updateGameRatings(gameAt("active-game"), {
+      setupId: "setup1",
+    });
+    const activeMu = rec.userBulk.find(
+      (op) => op.updateOne.filter.id === "u1"
+    ).updateOne.update.$set["skillRating.mu"];
+    const activeDelta = rec.historyBulk.find(
+      (op) => op.updateOne.filter.userId === "u1"
+    ).updateOne.update.$set.muDelta;
+
+    inactiveMu.should.be.closeTo(activeMu, 1e-12);
+    inactiveDelta.should.be.closeTo(activeDelta, 1e-12);
+  });
+
   it("is idempotent for a game that already has rating changes", async function () {
     const game = makeGame({ skillRatingChanges: [{ userId: "u1", muDelta: 1, sigmaDelta: -0.1 }] });
     const result = await skillRating.updateGameRatings(game, { setupId: "setup1" });

@@ -299,7 +299,7 @@ function SkillRatingAboutContent({ minRatedGames = MIN_RATED_GAMES }) {
         <strong>Ranking Score:</strong> Standings are sorted by your ranking score, calculated as <code>μ − 0.5 × σ</code> (half a standard deviation below your skill estimate). This penalizes high uncertainty so newer players must play more matches to climb, while rewarding steady performance.
       </Typography>
       <Typography variant="body2" sx={{ mb: 1 }}>
-        <strong>Inactivity Decay:</strong> After 30 days without a rated match, your skill estimate gradually reverts toward 25.0 with a 90-day half-life and your uncertainty (σ) grows back toward the prior. You can also view your rating trajectory and decay on the rating history graph on your profile.
+        <strong>Provisional Ratings:</strong> Ratings do not decay while inactive. Players with at least one but fewer than {minRatedGames} rated matches have a provisional rating shown on their profile and player card, clearly marked as provisional and without a leaderboard rank or tier. They join the leaderboard once they reach {minRatedGames} rated matches.
       </Typography>
       <Typography variant="body2" sx={{ mb: 1 }}>
         <strong>Percentile Tiers:</strong> Players with at least {minRatedGames} rated matches are placed into competitive tiers based on their ranking score percentiles:

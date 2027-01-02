@@ -261,10 +261,9 @@ async function buildRows() {
 
   const { scrapbookDataByUser, scrapbookTotal } = scrapbookData;
 
-  // Effective (inactivity-decayed) standings, shared with the profile route so
-  // the leaderboard and profile always agree on rank and tier.
-  const now = Date.now();
-  const standings = skillRating.computeStandings(users, now);
+  // Standings, shared with the profile route so the leaderboard and profile
+  // always agree on rank and tier.
+  const standings = skillRating.computeStandings(users);
   const standingByUserId = new Map(
     standings.map((standing) => [standing.userId, standing])
   );
@@ -280,8 +279,7 @@ async function buildRows() {
     };
 
     const effective = skillRating.getEffectiveSkillRating(
-      user.skillRating || {},
-      now
+      user.skillRating || {}
     );
     const mu = effective.mu;
     const sigma = effective.sigma;
@@ -441,7 +439,7 @@ async function getLeaderboard({
     "hof",
     // Bump when the shape or filtering of a row changes, so a deploy does not
     // serve pre-change pages out of the 5 minute cache.
-    "v4",
+    "v5",
     category,
     timeRange,
     safeMinGames,

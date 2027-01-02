@@ -10,6 +10,7 @@ import { PieChart } from "pages/User/PieChart";
 import { Avatar, GuestLeaf } from "pages/User/UserWidgets";
 
 import { TIER_ICONS, getConservativeRank } from "utils/skillRating";
+import { MIN_RATED_GAMES } from "Constants";
 import { UserContext, SiteInfoContext } from "Contexts";
 import ReportDialog from "components/ReportDialog";
 import TrophyCase from "components/TrophyCase";
@@ -39,6 +40,17 @@ function Miniprofile(props) {
   const hasDefaultPronouns = pronouns === "";
   const vanityUrl = user.vanityUrl;
   const guest = user.guest === true || inheritedProps.guest === true;
+  const skillRating = user.skillRating;
+  const showSkillRating =
+    !user.settings?.hideStatistics &&
+    (skillRating?.tier || skillRating?.provisional);
+  const skillIcon =
+    skillRating?.tier || (skillRating?.provisional ? "Unrated" : null);
+  const skillScore = skillRating
+    ? skillRating.conservativeRank != null
+      ? Number(skillRating.conservativeRank).toFixed(1)
+      : getConservativeRank(skillRating.mu, skillRating.sigma, 1)
+    : "";
 
   const [showAlignmentStats, setShowAlignmentStats] = useState(false);
   const mafiaStats = !user.settings?.hideStatistics && user.stats?.Mafia?.all;
@@ -190,25 +202,46 @@ function Miniprofile(props) {
         prefilledArgs={reportPrefilledArgs}
       />
       {!hasDefaultPronouns && <div className="pronouns">({pronouns})</div>}
-      {/* Gate on `tier`, not on the object: an unrated player still gets a
-          skillRating payload, but it carries only the progress counter -- reading
-          mu/sigma off it would render "(Score: NaN)". */}
-      {user.skillRating?.tier && !user.settings?.hideStatistics && (
-        <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mt: 1, mb: 1, justifyContent: "center" }}>
-          {TIER_ICONS[user.skillRating.tier] && (
+      {/* Gate on a rated/provisional payload, not just the object: a player
+          with zero rated games still gets a skillRating payload with only the
+          progress counter -- reading mu/sigma off it would render "(Score: NaN)". */}
+      {showSkillRating && (
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={0.5}
+          sx={{ mt: 1, mb: 1, justifyContent: "center", flexWrap: "wrap" }}
+          data-testid="miniprofile-skill-rating"
+          data-provisional={skillRating?.provisional ? "true" : "false"}
+        >
+          {skillIcon && TIER_ICONS[skillIcon] && (
             <img
               className="pixel-art"
-              src={TIER_ICONS[user.skillRating.tier]}
-              alt={user.skillRating.tier}
+              src={TIER_ICONS[skillIcon]}
+              alt={skillIcon}
               style={{ width: 18, height: 18, objectFit: "contain" }}
             />
           )}
-          <Typography variant="body2" sx={{ fontWeight: "bold" }}>
-            {user.skillRating.tier} {user.skillRating.rank ? `#${user.skillRating.rank}` : ""}
-          </Typography>
-          <Typography variant="caption" color="text.secondary">
-            (Score: {getConservativeRank(user.skillRating.mu, user.skillRating.sigma, 1)})
-          </Typography>
+          {skillRating?.provisional ? (
+            <>
+              <Typography variant="body2" sx={{ fontWeight: "bold" }}>
+                Provisional Rating
+              </Typography>
+              <Typography variant="caption" color="text.secondary">
+                (Score: {skillScore} · {skillRating.gamesPlayed ?? 0}/
+                {skillRating.required ?? MIN_RATED_GAMES} games)
+              </Typography>
+            </>
+          ) : (
+            <>
+              <Typography variant="body2" sx={{ fontWeight: "bold" }}>
+                {skillRating.tier} {skillRating.rank ? `#${skillRating.rank}` : ""}
+              </Typography>
+              <Typography variant="caption" color="text.secondary">
+                (Score: {skillScore})
+              </Typography>
+            </>
+          )}
         </Stack>
       )}
       {pieChart}

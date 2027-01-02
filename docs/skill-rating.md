@@ -24,26 +24,30 @@ Ultimafia's leaderboard rating is a faction-aware variant of OpenSkill
   the same side of the result; split results are left unrated rather than
   guessed at.
 
-## Decay and ranking
+## Ranking, thresholds and provisional ratings
 
-- Inactivity decay applies to stored ratings when a player next plays and to
-  the effective rating shown at read time: for 30 days there is no decay, then
-  `mu` mean-reverts toward 25 and `sigma` recovers toward 8.333 with a 90-day
-  half-life. Playing at least once a month costs nothing.
+- Ratings do not decay while inactive. Stored `mu` and `sigma` stay unchanged
+  until the next rated game and are displayed as-is.
 - Profiles and the leaderboard share one ranking population: non-deleted
-  players with at least `MIN_RATED_GAMES = 50` rated games and statistics not
+  players with at least `MIN_RATED_GAMES = 100` rated games and statistics not
   hidden. Players are ranked by `mu - 0.5 * sigma` (a mild uncertainty penalty)
   with equal scores sharing a rank (1, 1, 3); pagination only slices the sorted
   rows and never renumbers ranks. `mu - 3 * sigma` was ranking mostly by games
   played because `sigma` contracts slowly under `beta = 18`.
+- Players with 1 to `MIN_RATED_GAMES - 1` rated games have a **provisional
+  rating**: profiles and in-game player cards show their rating and explicitly
+  label it provisional, with progress toward the threshold
+  (`gamesPlayed / required`) and no leaderboard rank or tier. They are excluded
+  from the leaderboard population until they reach the threshold. Players with
+  zero rated games still show only the progress counter.
 - Tiers are percentile bands of that ranking score over the same population
   (Master top 2%, Diamond next 8%, Platinum next 15%, Gold next 25%, Silver
   next 30%, Bronze bottom 20%).
-- Profile responses expose the effective (decayed) `mu`, `sigma`,
-  `conservativeRank`, rank, tier and `lastRatedAt`. `GET
-  /api/user/:id/rating-history` returns post-game snapshots
-  `{ t, mu, sigma, r, d }` plus the current effective point. Hidden-statistics
-  users get no rating fields and an empty history.
+- Profile responses expose `mu`, `sigma`, `conservativeRank`, `provisional`,
+  `required`, rank, tier and `lastRatedAt`. `GET
+  /api/user/:id/rating-history` returns `provisional`, `minRatedGames`,
+  post-game snapshots `{ t, mu, sigma, r, d }`, and the current point.
+  Hidden-statistics users get no rating fields and an empty history.
 
 ## Experiments (archive data, prequential)
 
@@ -71,10 +75,9 @@ Selected hyperparameters on the first 70% and confirmed on the last 30%.
   top out-of-sample correlation and top-25 future win-rate edge; k = 3 was
   measurably worse (mean top-25 edge -0.85 pp). k = 0.5 keeps a mild
   uncertainty penalty without reordering by games played.
-- Decay grace matters: decaying from day 0 hurt held-out log-loss; a 30-day
-  grace with 90-day half-lives for `mu` and `sigma` is neutral to slightly
-  better in prequential prediction while moving inactive players down the board
-  (e.g. several 90-220-day-inactive players dropped 15-30 places).
+- Inactivity decay was removed: ratings now stay at their stored values while
+  players are inactive. The leaderboard cutoff was raised to 100 rated games,
+  with provisional ratings shown on profiles and player cards for players with 1-99 rated games.
 
 ## Backfilling the archived games
 
@@ -94,7 +97,18 @@ games. Only a compact metadata export is needed for ratings.
 
 3. Preview, then run the backfill replay (it resets all users' ratings and
    rebuilds them chronologically by game completion time from the archive +
-   any MongoDB games in the rated window):
+   any MongoDB games in the rated window). To recalculate the existing ratings
+   after removing inactivity decay, use the dedicated migration, which requires
+   the SQLite archive export because production prunes old games:
+
+   ```bash
+   node migrations/recalculateSkillRatingsNoDecay.js \
+       --archive=/path/to/skill-rating-archive.jsonl.gz --dry-run
+   node migrations/recalculateSkillRatingsNoDecay.js \
+       --archive=/path/to/skill-rating-archive.jsonl.gz
+   ```
+
+   The generic backfill command remains available:
 
    ```bash
    node migrations/backfillSkillRatings.js \
@@ -119,7 +133,7 @@ games. Only a compact metadata export is needed for ratings.
    game documents still present in MongoDB. Archived games that are not in
    MongoDB still contribute to ratings and rating history; full game documents
    are not imported (game review pages are unaffected). Eligibility uses
-   `startTime >= 2026-04-22T04:00:00Z`; replay and decay use completion time
+   `startTime >= 2026-04-22T04:00:00Z`; replay uses completion time
    (`endTime`, with deterministic tie-breakers) so overlapping games are
    applied in the order they finished. Refunded game IDs are stored durably in
    `SkillRatingRefund` independently of MongoDB game expiration, so later

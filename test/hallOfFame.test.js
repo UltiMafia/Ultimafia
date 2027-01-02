@@ -78,7 +78,7 @@ describe("modules/hallOfFame - rated-games barrier", function () {
       playedGame: true,
       settings,
       stats: { Mafia: { all: { wins: { count: 5, total: 10 } } } },
-      skillRating: { mu, sigma, gamesPlayed, conservativeRank: mu - 3 * sigma },
+      skillRating: { mu, sigma, gamesPlayed, conservativeRank: mu - 0.5 * sigma },
     };
   }
 
@@ -92,9 +92,9 @@ describe("modules/hallOfFame - rated-games barrier", function () {
 
   it("ranks only players at or above the threshold, best conservative rank first", async function () {
     useUsers([
-      mockUser("rated", MIN_RATED_GAMES, { mu: 30, sigma: 2 }),      // CR 24
-      mockUser("tooFew", MIN_RATED_GAMES - 10, { mu: 40, sigma: 1 }), // CR 37, but under the bar
-      mockUser("veteran", 50, { mu: 20, sigma: 3 }),                  // CR 11
+      mockUser("rated", MIN_RATED_GAMES, { mu: 30, sigma: 2 }),      // CR 29
+      mockUser("tooFew", MIN_RATED_GAMES - 10, { mu: 40, sigma: 1 }), // CR 39.5, but under the bar
+      mockUser("veteran", MIN_RATED_GAMES + 20, { mu: 20, sigma: 3 }), // CR 18.5
     ]);
 
     const result = await board();

@@ -47,7 +47,7 @@ async function call(router, method, path, { session = {}, params = {}, query = {
   return res;
 }
 
-describe("rating history and decayed profile ratings", function () {
+describe("rating history and profile ratings", function () {
   this.timeout(20000);
   const original = [];
   const day = 24 * 3600 * 1000;
@@ -81,7 +81,7 @@ describe("rating history and decayed profile ratings", function () {
     await models.SkillRatingHistory.deleteMany({ userId: /^ratingtest-/ });
   });
 
-  it("serves decayed profile ratings and rank from the shared standings", async function () {
+  it("serves established profile ratings without inactivity decay", async function () {
     await models.User.create({
       id: "ratingtest-leader",
       name: "ratingtest-leader",
@@ -91,40 +91,110 @@ describe("rating history and decayed profile ratings", function () {
       skillRating: {
         mu: 38,
         sigma: 5,
-        gamesPlayed: 60,
+        gamesPlayed: 100,
         conservativeRank: 35.5,
-        lastRatedAt: now,
+        lastRatedAt: now - 120 * day,
       },
     });
     await models.User.create({
-      id: "ratingtest-decayed",
-      name: "ratingtest-decayed",
+      id: "ratingtest-established",
+      name: "ratingtest-established",
       deleted: false,
       playedGame: true,
       stats: { Mafia: { all: { wins: { count: 10, total: 20 } } } },
       skillRating: {
         mu: 45,
         sigma: 4,
-        gamesPlayed: 60,
+        gamesPlayed: 100,
         conservativeRank: 43,
-        // 30 grace + 90 half-life days -> mu edge and sigma gap halve.
-        lastRatedAt: now - 120 * day,
+        lastRatedAt: now - 365 * day,
       },
     });
 
     const res = await call(userRouter, "get", "/:id/profile", {
-      params: { id: "ratingtest-decayed" },
+      params: { id: "ratingtest-established" },
     });
     expect(res.statusCode).to.equal(200);
-    expect(res.body.skillRating.rank).to.equal(2);
-    expect(res.body.skillRating.tier).to.equal("Bronze");
-    expect(res.body.skillRating.mu).to.be.closeTo(35, 0.2);
-    expect(res.body.skillRating.sigma).to.be.above(4);
-    expect(res.body.skillRating.conservativeRank).to.be.closeTo(
-      res.body.skillRating.mu - 0.5 * res.body.skillRating.sigma,
-      1e-6
-    );
+    expect(res.body.skillRating.provisional).to.equal(false);
+    expect(res.body.skillRating.rank).to.equal(1);
+    expect(res.body.skillRating.tier).to.equal("Master");
+    expect(res.body.skillRating.mu).to.equal(45);
+    expect(res.body.skillRating.sigma).to.equal(4);
+    expect(res.body.skillRating.conservativeRank).to.be.closeTo(43, 1e-6);
+    expect(res.body.skillRating.required).to.equal(skillRating.MIN_RATED_GAMES);
     expect(res.body.skillRating.lastRatedAt).to.be.a("number");
+
+    const history = await call(userRouter, "get", "/:id/rating-history", {
+      params: { id: "ratingtest-established" },
+    });
+    expect(history.statusCode).to.equal(200);
+    expect(history.body.minRatedGames).to.equal(skillRating.MIN_RATED_GAMES);
+    expect(history.body.provisional).to.equal(false);
+  });
+
+  it("keeps zero-rated-game profiles as progress-only without a rating", async function () {
+    await models.User.create({
+      id: "ratingtest-unrated",
+      name: "ratingtest-unrated",
+      deleted: false,
+      playedGame: true,
+      skillRating: {
+        mu: 25,
+        sigma: 25 / 3,
+        gamesPlayed: 0,
+        conservativeRank: 20.8333,
+        lastRatedAt: 0,
+      },
+    });
+
+    const res = await call(userRouter, "get", "/:id/profile", {
+      params: { id: "ratingtest-unrated" },
+    });
+    expect(res.statusCode).to.equal(200);
+    expect(res.body.skillRating).to.deep.equal({
+      gamesPlayed: 0,
+      required: skillRating.MIN_RATED_GAMES,
+      provisional: false,
+      tier: null,
+      rank: null,
+    });
+    const history = await call(userRouter, "get", "/:id/rating-history", {
+      params: { id: "ratingtest-unrated" },
+    });
+    expect(history.statusCode).to.equal(200);
+    expect(history.body.provisional).to.equal(false);
+    expect(history.body.points).to.deep.equal([]);
+    expect(history.body.current).to.equal(null);
+  });
+
+  it("serves provisional ratings below the leaderboard cutoff without rank or tier", async function () {
+    await models.User.create({
+      id: "ratingtest-provisional",
+      name: "ratingtest-provisional",
+      deleted: false,
+      playedGame: true,
+      stats: { Mafia: { all: { wins: { count: 10, total: 60 } } } },
+      skillRating: {
+        mu: 31.5,
+        sigma: 4.5,
+        gamesPlayed: 60,
+        conservativeRank: 29.25,
+        lastRatedAt: now,
+      },
+    });
+
+    const res = await call(userRouter, "get", "/:id/profile", {
+      params: { id: "ratingtest-provisional" },
+    });
+    expect(res.statusCode).to.equal(200);
+    expect(res.body.skillRating.provisional).to.equal(true);
+    expect(res.body.skillRating.mu).to.equal(31.5);
+    expect(res.body.skillRating.sigma).to.equal(4.5);
+    expect(res.body.skillRating.conservativeRank).to.be.closeTo(29.25, 1e-6);
+    expect(res.body.skillRating.gamesPlayed).to.equal(60);
+    expect(res.body.skillRating.required).to.equal(skillRating.MIN_RATED_GAMES);
+    expect(res.body.skillRating.rank).to.equal(null);
+    expect(res.body.skillRating.tier).to.equal(null);
   });
 
   it("reports profile rank from the same visible population as the leaderboard", async function () {
@@ -137,7 +207,7 @@ describe("rating history and decayed profile ratings", function () {
       skillRating: {
         mu: 50,
         sigma: 1,
-        gamesPlayed: 60,
+        gamesPlayed: 100,
         conservativeRank: 49.5,
         lastRatedAt: now,
       },
@@ -150,7 +220,7 @@ describe("rating history and decayed profile ratings", function () {
       skillRating: {
         mu: 30,
         sigma: 2,
-        gamesPlayed: 60,
+        gamesPlayed: 100,
         conservativeRank: 29,
         lastRatedAt: now,
       },
@@ -221,6 +291,7 @@ describe("rating history and decayed profile ratings", function () {
     expect(res.statusCode).to.equal(200);
     expect(res.body.userId).to.equal("ratingtest-history");
     expect(res.body.minRatedGames).to.equal(skillRating.MIN_RATED_GAMES);
+    expect(res.body.provisional).to.equal(true);
     expect(res.body.points.map((p) => p.t)).to.deep.equal([1000, 2000]);
     expect(res.body.points[0].mu).to.be.closeTo(28, 1e-3);
     expect(res.body.points[1].r).to.be.closeTo(27, 1e-3);
@@ -260,6 +331,7 @@ describe("rating history and decayed profile ratings", function () {
     expect(hidden.statusCode).to.equal(200);
     expect(hidden.body.points).to.deep.equal([]);
     expect(hidden.body.current).to.equal(null);
+    expect(hidden.body.provisional).to.equal(undefined);
 
     const profile = await call(userRouter, "get", "/:id/profile", {
       params: { id: "ratingtest-hidden" },

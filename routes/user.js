@@ -516,6 +516,7 @@ router.get("/:id/rating-history", async function (req, res) {
     res.send({
       userId,
       minRatedGames: MIN_RATED_GAMES,
+      provisional: skillRatingModule.isProvisionalRating(user.skillRating || {}),
       points: points.map((point) => ({
         t: point.endTime,
         mu: round(point.mu),
@@ -529,7 +530,7 @@ router.get("/:id/rating-history", async function (req, res) {
               mu: round(effective.mu),
               sigma: round(effective.sigma),
               r: round(effective.conservativeRank),
-              t: Date.now(),
+              t: points[points.length - 1].endTime,
               gamesPlayed: effective.gamesPlayed,
             }
           : null,
@@ -636,9 +637,8 @@ router.get("/:id/profile", async function (req, res) {
       // their raw mu/sigma/conservativeRank shipped to every client regardless.
       delete user.skillRating;
     } else if (ratedGames >= MIN_RATED_GAMES) {
-      // Ratings decay while inactive, so the displayed mu/sigma and the
-      // leaderboard rank/tier must all be computed from the same effective
-      // standings as modules/hallOfFame.js, not from stored conservativeRank.
+      // Rank/tier come from the same standings as modules/hallOfFame.js so the
+      // profile and leaderboard always agree.
       const [standings, effective] = await Promise.all([
         skillRatingModule.getRatedStandings(),
         Promise.resolve(skillRatingModule.getEffectiveSkillRating(rawSkillRating)),
@@ -650,8 +650,24 @@ router.get("/:id/profile", async function (req, res) {
         conservativeRank: effective.conservativeRank,
         gamesPlayed: ratedGames,
         required: MIN_RATED_GAMES,
+        provisional: false,
         rank: standing?.rank ?? null,
         tier: standing?.tier ?? "Unranked",
+        lastRatedAt: effective.lastRatedAt || null,
+      };
+    } else if (skillRatingModule.isProvisionalRating(rawSkillRating)) {
+      // Under the leaderboard threshold but has at least one rated game: show
+      // the rating as provisional, without a rank or tier.
+      const effective = skillRatingModule.getEffectiveSkillRating(rawSkillRating);
+      user.skillRating = {
+        mu: effective.mu,
+        sigma: effective.sigma,
+        conservativeRank: effective.conservativeRank,
+        gamesPlayed: ratedGames,
+        required: MIN_RATED_GAMES,
+        provisional: true,
+        rank: null,
+        tier: null,
         lastRatedAt: effective.lastRatedAt || null,
       };
     } else {
@@ -662,6 +678,7 @@ router.get("/:id/profile", async function (req, res) {
       user.skillRating = {
         gamesPlayed: ratedGames,
         required: MIN_RATED_GAMES,
+        provisional: false,
         tier: null,
         rank: null,
       };

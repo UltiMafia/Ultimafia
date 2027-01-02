@@ -3,6 +3,7 @@ const { expect } = require("chai");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { spawnSync } = require("child_process");
 const db = require("../db/db");
 const models = require("../db/models");
 const { RATING_EPOCH } = require("../modules/skillRating");
@@ -186,6 +187,65 @@ describe("migrations/backfillSkillRatings", function () {
     expect(refund).to.not.equal(null);
   });
 
+  it("replays archived games without inactivity decay across long gaps", async function () {
+    const gapArchive = path.join(tmpDir, "gap-archive.jsonl");
+    const playerIdMap = { "bf-u1": "p1", "bf-u2": "p2", "bf-u3": "p3", "bf-u4": "p4" };
+    const alignment = { "bf-u1": "Mafia", "bf-u2": "Mafia", "bf-u3": "Village", "bf-u4": "Village" };
+    const year = 365 * 24 * 60 * 60 * 1000;
+    const records = [
+      {
+        id: "bf-gap-1",
+        type: "Mafia",
+        startTime: RATING_EPOCH + 1000,
+        endTime: RATING_EPOCH + 61_000,
+        ranked: true,
+        competitive: false,
+        setupId: "bf-setup",
+        playerIdMap,
+        playerAlignmentMap: alignment,
+        winners: ["p1", "p2"],
+        players: ["p1", "p2", "p3", "p4"],
+      },
+      {
+        id: "bf-gap-2",
+        type: "Mafia",
+        startTime: RATING_EPOCH + year,
+        endTime: RATING_EPOCH + year + 61_000,
+        ranked: true,
+        competitive: false,
+        setupId: "bf-setup",
+        playerIdMap,
+        playerAlignmentMap: alignment,
+        winners: ["p1", "p2"],
+        players: ["p1", "p2", "p3", "p4"],
+      },
+    ];
+    fs.writeFileSync(gapArchive, records.map((r) => JSON.stringify(r)).join("\n") + "\n");
+
+    const result = await backfillSkillRatings({ archive: gapArchive, log: () => {} });
+    expect(result.ratedGames).to.equal(2);
+    const history = await models.SkillRatingHistory.find({ userId: "bf-u1" })
+      .sort({ endTime: 1 })
+      .lean();
+    expect(history).to.have.lengthOf(2);
+    expect(history[1].mu).to.be.above(history[0].mu);
+    const longGapUser = await models.User.findOne({ id: "bf-u1" }).lean();
+    expect(longGapUser.skillRating.mu).to.be.closeTo(history[1].mu, 1e-9);
+    expect(longGapUser.skillRating.lastRatedAt).to.equal(RATING_EPOCH + year + 61_000);
+
+    // With no inactivity decay, the same two games played back-to-back must end
+    // at the exact same rating as the year-apart replay above.
+    const shortArchive = path.join(tmpDir, "short-gap-archive.jsonl");
+    const shortRecords = [
+      records[0],
+      { ...records[1], startTime: RATING_EPOCH + 120_000, endTime: RATING_EPOCH + 180_000 },
+    ];
+    fs.writeFileSync(shortArchive, shortRecords.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    await backfillSkillRatings({ archive: shortArchive, log: () => {} });
+    const shortGapUser = await models.User.findOne({ id: "bf-u1" }).lean();
+    expect(shortGapUser.skillRating.mu).to.be.closeTo(longGapUser.skillRating.mu, 1e-12);
+  });
+
   it("keeps a game refunded even after its MongoDB record expires", async function () {
     await models.SkillRatingRefund.create({ gameId: "bf-game-1" });
     await models.Game.deleteOne({ id: "bf-game-1" });
@@ -195,6 +255,45 @@ describe("migrations/backfillSkillRatings", function () {
     expect(result.gamesWithChanges).to.equal(0);
     expect(await models.SkillRatingHistory.countDocuments({ gameId: "bf-game-1" })).to.equal(0);
     expect(await models.SkillRatingRefund.findOne({ gameId: "bf-game-1" }).lean()).to.not.equal(null);
+  });
+
+  it("refuses to reset ratings when the archive export is empty", async function () {
+    const emptyArchive = path.join(tmpDir, "empty-archive.jsonl");
+    fs.writeFileSync(emptyArchive, "");
+    await models.User.updateOne(
+      { id: "bf-u1" },
+      { $set: { "skillRating.mu": 31, "skillRating.gamesPlayed": 7 } }
+    );
+
+    let error = null;
+    try {
+      await backfillSkillRatings({ archive: emptyArchive, log: () => {} });
+    } catch (err) {
+      error = err;
+    }
+    expect(error).to.be.instanceOf(Error);
+    expect(error.message).to.match(/no rated games/i);
+    const user = await models.User.findOne({ id: "bf-u1" }).lean();
+    expect(user.skillRating.mu).to.equal(31);
+    expect(user.skillRating.gamesPlayed).to.equal(7);
+    expect(await models.SkillRatingHistory.countDocuments({})).to.equal(0);
+  });
+
+  it("requires a valid archive argument in the no-decay migration wrapper", function () {
+    const script = path.join(__dirname, "../migrations/recalculateSkillRatingsNoDecay.js");
+    const missing = spawnSync(process.execPath, [script], {
+      encoding: "utf8",
+      env: process.env,
+    });
+    expect(missing.status).to.equal(1);
+    expect(missing.stderr).to.include("Missing --archive");
+
+    const dangling = spawnSync(process.execPath, [script, "--archive", "--dry-run"], {
+      encoding: "utf8",
+      env: process.env,
+    });
+    expect(dangling.status).to.equal(1);
+    expect(dangling.stderr).to.include("--archive requires a file path");
   });
 
   it("orders overlapping games by completion time with deterministic ties", function () {

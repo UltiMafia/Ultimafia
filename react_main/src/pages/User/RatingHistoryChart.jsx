@@ -22,18 +22,6 @@ function sanitizePoint(point) {
   return { t, mu, sigma, r, d };
 }
 
-function sanitizeCurrent(current) {
-  if (!current || typeof current !== "object") return null;
-  const mu = Number(current.mu);
-  const sigma = Number(current.sigma);
-  if (!Number.isFinite(mu) || !Number.isFinite(sigma)) return null;
-  const tRaw = Number(current.t);
-  const t = Number.isFinite(tRaw) ? tRaw : Date.now();
-  const rRaw = Number(current.r);
-  const r = Number.isFinite(rRaw) ? rRaw : mu - RANK_SIGMA_MULTIPLIER * sigma;
-  return { t, mu, sigma, r, d: 0 };
-}
-
 function findNearestPoint(points, targetMs) {
   if (points.length === 1) return points[0];
   let lo = 0;
@@ -61,7 +49,7 @@ function formatTooltipDate(ts) {
   });
 }
 
-export function RatingHistoryChart({ points, current }) {
+export function RatingHistoryChart({ points }) {
   const theme = useTheme();
   const isPhoneDevice = useIsPhoneDevice();
   const containerRef = useRef(null);
@@ -75,18 +63,6 @@ export function RatingHistoryChart({ points, current }) {
     cleaned.sort((a, b) => a.t - b.t);
     return cleaned;
   }, [points]);
-
-  const currentPoint = useMemo(() => sanitizeCurrent(current), [current]);
-
-  const hasDecayedCurrent = useMemo(() => {
-    if (!currentPoint || validPoints.length === 0) return false;
-    const last = validPoints[validPoints.length - 1];
-    if (currentPoint.t <= last.t) return false;
-    return (
-      Math.abs(currentPoint.mu - last.mu) >= 0.01 ||
-      Math.abs(currentPoint.sigma - last.sigma) >= 0.01
-    );
-  }, [currentPoint, validPoints]);
 
   const hasPoints = validPoints.length > 0;
   const height = isPhoneDevice || (width > 0 && width < 420) ? 190 : 220;
@@ -113,16 +89,15 @@ export function RatingHistoryChart({ points, current }) {
 
   useEffect(() => {
     setTooltip(null);
-  }, [validPoints, currentPoint]);
+  }, [validPoints]);
 
   const ariaLabel = useMemo(() => {
     if (!hasPoints) return "Skill rating history chart";
     const last = validPoints[validPoints.length - 1];
-    const effectiveMu = hasDecayedCurrent ? currentPoint.mu : last.mu;
     return `Skill rating history across ${validPoints.length} rated ${
       validPoints.length === 1 ? "game" : "games"
-    }, current rating ${effectiveMu.toFixed(1)}`;
-  }, [hasPoints, validPoints, hasDecayedCurrent, currentPoint]);
+    }, current rating ${last.mu.toFixed(1)}`;
+  }, [hasPoints, validPoints]);
 
   useEffect(() => {
     const svgEl = svgRef.current;
@@ -156,12 +131,8 @@ export function RatingHistoryChart({ points, current }) {
       .append("g")
       .attr("transform", `translate(${margin.left}, ${margin.top})`);
 
-    const allPoints = hasDecayedCurrent
-      ? [...validPoints, currentPoint]
-      : validPoints;
-
-    let tMin = d3.min(allPoints, (d) => d.t);
-    let tMax = d3.max(allPoints, (d) => d.t);
+    let tMin = d3.min(validPoints, (d) => d.t);
+    let tMax = d3.max(validPoints, (d) => d.t);
     if (tMin === tMax) {
       tMin -= 12 * 60 * 60 * 1000;
       tMax += 12 * 60 * 60 * 1000;
@@ -172,8 +143,8 @@ export function RatingHistoryChart({ points, current }) {
       .domain([new Date(tMin), new Date(tMax)])
       .range([0, innerWidth]);
 
-    const bandMin = d3.min(allPoints, (d) => d.mu - d.sigma);
-    const bandMax = d3.max(allPoints, (d) => d.mu + d.sigma);
+    const bandMin = d3.min(validPoints, (d) => d.mu - d.sigma);
+    const bandMax = d3.max(validPoints, (d) => d.mu + d.sigma);
     let yMin = Math.min(bandMin, DEFAULT_MU);
     let yMax = Math.max(bandMax, DEFAULT_MU);
     if (yMax - yMin < 2) {
@@ -308,27 +279,6 @@ export function RatingHistoryChart({ points, current }) {
         .attr("fill", lineColor);
     }
 
-    if (hasDecayedCurrent) {
-      const lastPt = validPoints[validPoints.length - 1];
-      g.append("line")
-        .attr("x1", xScale(lastPt.t))
-        .attr("y1", yScale(lastPt.mu))
-        .attr("x2", xScale(currentPoint.t))
-        .attr("y2", yScale(currentPoint.mu))
-        .attr("stroke", lineColor)
-        .attr("stroke-width", 1.75)
-        .attr("stroke-dasharray", "3 3")
-        .attr("stroke-opacity", 0.85);
-
-      g.append("circle")
-        .attr("cx", xScale(currentPoint.t))
-        .attr("cy", yScale(currentPoint.mu))
-        .attr("r", 4)
-        .attr("fill", bgPaper)
-        .attr("stroke", lineColor)
-        .attr("stroke-width", 2);
-    }
-
     const guideLine = g
       .append("line")
       .attr("y1", 0)
@@ -346,9 +296,7 @@ export function RatingHistoryChart({ points, current }) {
       .style("opacity", 0)
       .style("pointer-events", "none");
 
-    const interactivePoints = hasDecayedCurrent
-      ? [...validPoints, { ...currentPoint, isCurrent: true }]
-      : validPoints;
+    const interactivePoints = validPoints;
 
     const handlePointer = (event) => {
       const source =
@@ -369,8 +317,8 @@ export function RatingHistoryChart({ points, current }) {
       focusDot
         .attr("cx", cx)
         .attr("cy", cy)
-        .attr("fill", nearest.isCurrent ? bgPaper : lineColor)
-        .attr("stroke", nearest.isCurrent ? lineColor : bgPaper)
+        .attr("fill", lineColor)
+        .attr("stroke", bgPaper)
         .style("opacity", 1);
 
       setTooltip({
@@ -399,8 +347,6 @@ export function RatingHistoryChart({ points, current }) {
   }, [
     hasPoints,
     validPoints,
-    currentPoint,
-    hasDecayedCurrent,
     width,
     height,
     ariaLabel,
@@ -418,7 +364,6 @@ export function RatingHistoryChart({ points, current }) {
   const alignRight = tooltip && width > 0 && tooltip.x > width * 0.58;
   const showDelta =
     tooltip &&
-    !tooltip.point.isCurrent &&
     Number.isFinite(tooltip.point.d) &&
     tooltip.point.d !== 0;
 
@@ -462,9 +407,7 @@ export function RatingHistoryChart({ points, current }) {
             color="text.secondary"
             sx={{ display: "block", lineHeight: 1.25, mb: 0.25 }}
           >
-            {tooltip.point.isCurrent
-              ? `Now (${formatTooltipDate(tooltip.point.t)})`
-              : formatTooltipDate(tooltip.point.t)}
+            {formatTooltipDate(tooltip.point.t)}
           </Typography>
           <Typography
             variant="caption"

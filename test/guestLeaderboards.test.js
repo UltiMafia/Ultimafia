@@ -3,6 +3,7 @@ const db = require("../db/db");
 const redis = require("../modules/redis");
 const models = require("../db/models");
 const constants = require("../data/constants");
+const { MIN_RATED_GAMES } = require("../modules/skillRating");
 
 describe("Guest leaderboard eligibility", function () {
   this.timeout(20000);
@@ -20,7 +21,7 @@ describe("Guest leaderboard eligibility", function () {
       playedGame: true,
       karma: 987654321,
       stats: { Mafia: { all: { wins: { count: 5, total: 10 } } } },
-      skillRating: { mu: 35, sigma: 2, gamesPlayed: 50, conservativeRank: 32 },
+      skillRating: { mu: 35, sigma: 2, gamesPlayed: MIN_RATED_GAMES, conservativeRank: 34 },
     });
   });
 
