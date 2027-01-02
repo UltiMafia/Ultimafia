@@ -309,7 +309,7 @@ var schemas = {
       sigma: { type: Number, default: 25.0 / 3.0 },
       gamesPlayed: { type: Number, default: 0, index: true },
       conservativeRank: { type: Number, default: 0, index: true },
-      // Epoch ms when the last rated game finished; drives inactivity decay.
+      // Epoch ms when the last rated game finished.
       lastRatedAt: { type: Number, default: 0 },
     },
     deleted: { type: Boolean, default: false },

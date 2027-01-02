@@ -118,16 +118,18 @@ const RatingHistoryChart = lazy(() =>
   }))
 );
 
-const INACTIVITY_DECAY_MS = 30 * 24 * 60 * 60 * 1000;
-
 function SkillRatingHistoryCard({
   points,
-  current,
   gamesPlayed,
   ratedGamesRequired,
+  provisional,
 }) {
   const isProvisional =
-    typeof gamesPlayed === "number" && gamesPlayed < ratedGamesRequired;
+    typeof provisional === "boolean"
+      ? provisional
+      : typeof gamesPlayed === "number" &&
+        gamesPlayed > 0 &&
+        gamesPlayed < ratedGamesRequired;
 
   return (
     <Paper
@@ -158,7 +160,7 @@ function SkillRatingHistoryCard({
         )}
       </Stack>
       <Suspense fallback={null}>
-        <RatingHistoryChart points={points} current={current} />
+        <RatingHistoryChart points={points} />
       </Suspense>
       <Typography
         variant="caption"
@@ -167,6 +169,127 @@ function SkillRatingHistoryCard({
       >
         Estimated skill (μ) over time with ±σ uncertainty band; dashed baseline at 25.
       </Typography>
+    </Paper>
+  );
+}
+
+export function SkillRatingCard({ skillRating, goldColor }) {
+  if (!skillRating || !(skillRating.tier || skillRating.provisional)) return null;
+  const provisional = skillRating.provisional === true;
+  const required = skillRating.required ?? MIN_RATED_GAMES;
+  const gamesPlayed = skillRating.gamesPlayed ?? 0;
+  const rankingScore =
+    skillRating.conservativeRank != null
+      ? Number(skillRating.conservativeRank).toFixed(2)
+      : getConservativeRank(skillRating.mu, skillRating.sigma);
+  const iconTier = provisional ? "Unrated" : skillRating.tier;
+
+  return (
+    <Paper
+      variant="outlined"
+      data-testid="skill-rating-card"
+      data-provisional={provisional ? "true" : "false"}
+      sx={{
+        p: 1.5,
+        display: "flex",
+        alignItems: "center",
+        gap: 1,
+        backgroundColor: "background.paper",
+        borderColor: "divider",
+        borderRadius: 2,
+      }}
+    >
+      {TIER_ICONS[iconTier] && (
+        <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <img
+            src={TIER_ICONS[iconTier]}
+            alt={provisional ? "Provisional" : skillRating.tier}
+            style={{ width: 80, height: 80, objectFit: "contain", imageRendering: "pixelated" }}
+          />
+        </Box>
+      )}
+      <Stack spacing={0.5} sx={{ width: "100%" }}>
+        <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap" useFlexGap>
+          <Typography variant="h5" sx={{ fontWeight: 800, color: "text.primary" }}>
+            {provisional ? "Provisional Rating" : skillRating.tier}
+          </Typography>
+          {provisional ? (
+            <Paper
+              sx={{
+                px: 1,
+                py: 0.25,
+                fontSize: "0.75rem",
+                fontWeight: "bold",
+                backgroundColor: "warning.main",
+                color: "warning.contrastText",
+                borderRadius: 1,
+              }}
+            >
+              {gamesPlayed}/{required} games
+            </Paper>
+          ) : (
+            skillRating.rank && (
+              <Paper
+                sx={{
+                  px: 1,
+                  py: 0.25,
+                  fontSize: "0.75rem",
+                  fontWeight: "bold",
+                  backgroundColor: "primary.main",
+                  color: "primary.contrastText",
+                  borderRadius: 1,
+                }}
+              >
+                Rank #{skillRating.rank}
+              </Paper>
+            )
+          )}
+        </Stack>
+
+        <Tooltip title="μ − 0.5σ">
+          <Typography variant="body2" color="text.primary" sx={{ fontWeight: 600 }}>
+            Ranking Score:{" "}
+            <span style={{ fontSize: "1.1rem", fontWeight: 800, color: goldColor }}>
+              {rankingScore}
+            </span>
+          </Typography>
+        </Tooltip>
+        <Typography variant="caption" color="text.secondary" sx={{ display: "block", lineHeight: 1.2 }}>
+          μ − 0.5σ
+          {provisional
+            ? ` · Provisional until ${required} rated games`
+            : ""}
+        </Typography>
+
+        <Divider sx={{ my: 0.5 }} />
+
+        <Grid container spacing={1}>
+          <Grid item xs={6}>
+            <Typography variant="caption" color="text.secondary" display="block">
+              Rating (μ)
+            </Typography>
+            <Typography variant="body2" sx={{ fontWeight: "bold" }}>
+              {parseFloat((skillRating.mu ?? 25).toFixed(2))}
+            </Typography>
+          </Grid>
+          <Grid item xs={6}>
+            <Typography variant="caption" color="text.secondary" display="block">
+              Uncertainty (σ)
+            </Typography>
+            <Typography variant="body2" sx={{ fontWeight: "bold" }}>
+              {parseFloat((skillRating.sigma ?? 8.33).toFixed(2))}
+            </Typography>
+          </Grid>
+          <Grid item xs={12}>
+            <Typography variant="caption" color="text.secondary" display="block">
+              Rated Matches
+            </Typography>
+            <Typography variant="body2" sx={{ fontWeight: "bold" }}>
+              {gamesPlayed} games played
+            </Typography>
+          </Grid>
+        </Grid>
+      </Stack>
     </Paper>
   );
 }
@@ -252,7 +375,7 @@ export default function Profile() {
   const [skillRating, setSkillRating] = useState(null);
   const [ratingHistory, setRatingHistory] = useState({
     points: [],
-    current: null,
+    provisional: false,
     minRatedGames: null,
   });
   const [bio, setBio] = useState("");
@@ -387,7 +510,7 @@ export default function Profile() {
       setCanonicalUserId(null);
       setStockInfo(null);
       setSkillRating(null);
-      setRatingHistory({ points: [], current: null, minRatedGames: null });
+      setRatingHistory({ points: [], provisional: false, minRatedGames: null });
 
       const controller = new AbortController();
 
@@ -489,7 +612,7 @@ export default function Profile() {
                 const histData = histRes.data || {};
                 setRatingHistory({
                   points: Array.isArray(histData.points) ? histData.points : [],
-                  current: histData.current || null,
+                  provisional: histData.provisional === true,
                   minRatedGames: histData.minRatedGames ?? null,
                 });
               })
@@ -1134,16 +1257,9 @@ export default function Profile() {
   const ratedGamesRequired =
     skillRating?.required ?? ratingHistory.minRatedGames ?? MIN_RATED_GAMES;
   const historyGamesPlayed =
-    skillRating?.gamesPlayed ?? ratingHistory.current?.gamesPlayed;
+    skillRating?.gamesPlayed ?? ratingHistory.points.length;
   const hasRatingHistory =
     !settings.hideStatistics && ratingHistory.points.length >= 2;
-  const isInactiveDecayed =
-    Number.isFinite(skillRating?.lastRatedAt) &&
-    Date.now() - skillRating.lastRatedAt > INACTIVITY_DECAY_MS;
-  const rankingScore =
-    skillRating?.conservativeRank != null
-      ? Number(skillRating.conservativeRank).toFixed(2)
-      : getConservativeRank(skillRating?.mu, skillRating?.sigma);
 
   if (stats && stats["Mafia"] && stats["Mafia"].all) {
     hasAnyStats = getTotalGames(stats["Mafia"].all) >= RequiredTotalForStats;
@@ -2023,93 +2139,12 @@ export default function Profile() {
                           </Typography>
                         </Paper>
 
-                        {statsBucket === "ranked" && skillRating?.tier ? (
-                          <Paper
-                            variant="outlined"
-                            sx={{
-                              p: 1.5,
-                              display: "flex",
-                              alignItems: "center",
-                              gap: 1,
-                              backgroundColor: "background.paper",
-                              borderColor: "divider",
-                              borderRadius: 2
-                            }}
-                          >
-                            {TIER_ICONS[skillRating.tier] && (
-                              <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center" }}>
-                                <img
-                                  src={TIER_ICONS[skillRating.tier]}
-                                  alt={skillRating.tier}
-                                  style={{ width: 80, height: 80, objectFit: "contain", imageRendering: "pixelated" }}
-                                />
-                              </Box>
-                            )}
-                            <Stack spacing={0.5} sx={{ width: "100%" }}>
-                              <Stack direction="row" alignItems="center" spacing={1}>
-                                <Typography variant="h5" sx={{ fontWeight: 800, color: "text.primary" }}>
-                                  {skillRating.tier}
-                                </Typography>
-                                {skillRating.rank && (
-                                  <Paper
-                                    sx={{
-                                      px: 1,
-                                      py: 0.25,
-                                      fontSize: "0.75rem",
-                                      fontWeight: "bold",
-                                      backgroundColor: "primary.main",
-                                      color: "primary.contrastText",
-                                      borderRadius: 1
-                                    }}
-                                  >
-                                    Rank #{skillRating.rank}
-                                  </Paper>
-                                )}
-                              </Stack>
-                              
-                              <Tooltip title="μ − 0.5σ">
-                                <Typography variant="body2" color="text.primary" sx={{ fontWeight: 600 }}>
-                                  Ranking Score:{" "}
-                                  <span style={{ fontSize: "1.1rem", fontWeight: 800, color: goldColor }}>
-                                    {rankingScore}
-                                  </span>
-                                </Typography>
-                              </Tooltip>
-                              <Typography variant="caption" color="text.secondary" sx={{ display: "block", lineHeight: 1.2 }}>
-                                μ − 0.5σ
-                                {isInactiveDecayed ? " · Rating decayed while inactive" : ""}
-                              </Typography>
-                              
-                              <Divider sx={{ my: 0.5 }} />
-                              
-                              <Grid container spacing={1}>
-                                <Grid item xs={6}>
-                                  <Typography variant="caption" color="text.secondary" display="block">
-                                    Rating (μ)
-                                  </Typography>
-                                  <Typography variant="body2" sx={{ fontWeight: "bold" }}>
-                                    {parseFloat((skillRating.mu ?? 25).toFixed(2))}
-                                  </Typography>
-                                </Grid>
-                                <Grid item xs={6}>
-                                  <Typography variant="caption" color="text.secondary" display="block">
-                                    Uncertainty (σ)
-                                  </Typography>
-                                  <Typography variant="body2" sx={{ fontWeight: "bold" }}>
-                                    {parseFloat((skillRating.sigma ?? 8.33).toFixed(2))}
-                                  </Typography>
-                                </Grid>
-                                <Grid item xs={12}>
-                                  <Typography variant="caption" color="text.secondary" display="block">
-                                    Rated Matches
-                                  </Typography>
-                                  <Typography variant="body2" sx={{ fontWeight: "bold" }}>
-                                    {skillRating.gamesPlayed} games played
-                                  </Typography>
-                                </Grid>
-                              </Grid>
-                            </Stack>
-                          </Paper>
+                        {statsBucket === "ranked" &&
+                        (skillRating?.tier || skillRating?.provisional) ? (
+                          <SkillRatingCard
+                            skillRating={skillRating}
+                            goldColor={goldColor}
+                          />
                         ) : statsBucket === "ranked" ? (
                           <Paper variant="outlined" sx={{ p: 2, display: "flex", justifyContent: "center", alignItems: "center", borderRadius: 2, backgroundColor: "background.paper" }}>
                             <Typography variant="body2" color="text.secondary" sx={{ fontStyle: "italic", textAlign: "center", p: 1 }}>
@@ -2117,8 +2152,8 @@ export default function Profile() {
                                   profile's total game count -- the two differ, and for players
                                   from before the rating system they differ by thousands. */}
                               {ratedGames > 0
-                                ? `Not enough rated games played (${ratedGames}/${ratedGamesRequired}). Play at least ${ratedGamesRequired} ranked or competitive games to establish a skill rating.`
-                                : `No rated games played yet. Play at least ${ratedGamesRequired} ranked or competitive games to establish a skill rating.`
+                                ? `${ratedGames}/${ratedGamesRequired} rated games played. Provisional ratings appear after your first rated game; reach ${ratedGamesRequired} rated games to join the leaderboard.`
+                                : `No rated games played yet. Play a ranked or competitive game to get a provisional rating; reach ${ratedGamesRequired} rated games to join the leaderboard.`
                               }
                             </Typography>
                           </Paper>
@@ -2144,9 +2179,9 @@ export default function Profile() {
                             <Box sx={{ mt: 2 }}>
                               <SkillRatingHistoryCard
                                 points={ratingHistory.points}
-                                current={ratingHistory.current}
                                 gamesPlayed={historyGamesPlayed}
                                 ratedGamesRequired={ratedGamesRequired}
+                                provisional={ratingHistory.provisional}
                               />
                             </Box>
                           )}
@@ -2160,9 +2195,9 @@ export default function Profile() {
                       <Box sx={{ px: 1, py: 1 }}>
                         <SkillRatingHistoryCard
                           points={ratingHistory.points}
-                          current={ratingHistory.current}
                           gamesPlayed={historyGamesPlayed}
                           ratedGamesRequired={ratedGamesRequired}
+                          provisional={ratingHistory.provisional}
                         />
                       </Box>
                     )}
@@ -2176,9 +2211,9 @@ export default function Profile() {
                 <Stack spacing={1} sx={{ px: 1, py: 1 }}>
                   <SkillRatingHistoryCard
                     points={ratingHistory.points}
-                    current={ratingHistory.current}
                     gamesPlayed={historyGamesPlayed}
                     ratedGamesRequired={ratedGamesRequired}
+                    provisional={ratingHistory.provisional}
                   />
                 </Stack>
               </div>

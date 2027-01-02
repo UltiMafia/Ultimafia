@@ -14,8 +14,8 @@ const {
   priorIncrementsForObservations,
   predictTeams,
   rateTeams,
-  decaySkillRating,
   getEffectiveSkillRating,
+  isProvisionalRating,
   computeStandings,
   conservativeRankOf,
   getTier,
@@ -59,37 +59,31 @@ describe("modules/skillRating", function () {
     });
   });
 
-  describe("decaySkillRating", function () {
-    it("leaves ratings unchanged within the inactivity grace period", function () {
-      const decayed = decaySkillRating(35, 5, 29 * 24 * 3600 * 1000);
-      decayed.mu.should.equal(35);
-      decayed.sigma.should.equal(5);
-    });
-
-    it("mean-reverts mu and regrows sigma after the grace period", function () {
-      const day = 24 * 3600 * 1000;
-      // 30 grace + 90 half-life days => mu edge halves, sigma gap halves.
-      const decayed = decaySkillRating(35, 5, 120 * day);
-      decayed.mu.should.be.closeTo(30, 0.001);
-      const expectedSigma = Math.sqrt(
-        DEFAULT_SIGMA * DEFAULT_SIGMA -
-          (DEFAULT_SIGMA * DEFAULT_SIGMA - 25) * 0.5
-      );
-      decayed.sigma.should.be.closeTo(expectedSigma, 0.001);
-    });
-
-    it("is exposed through getEffectiveSkillRating using lastRatedAt", function () {
+  describe("rating display without decay", function () {
+    it("keeps stored mu and sigma unchanged across long inactivity", function () {
       const now = 1_800_000_000_000;
       const day = 24 * 3600 * 1000;
-      const effective = getEffectiveSkillRating(
-        { mu: 35, sigma: 5, gamesPlayed: 100, lastRatedAt: now - 120 * day },
-        now
-      );
-      effective.mu.should.be.closeTo(30, 0.001);
+      const effective = getEffectiveSkillRating({
+        mu: 35,
+        sigma: 5,
+        gamesPlayed: 100,
+        lastRatedAt: now - 365 * day,
+      });
+      effective.mu.should.equal(35);
+      effective.sigma.should.equal(5);
       effective.conservativeRank.should.be.closeTo(
-        conservativeRankOf(effective.mu, effective.sigma),
+        conservativeRankOf(35, 5),
         0.0001
       );
+    });
+
+    it("marks only players between one and the leaderboard threshold as provisional", function () {
+      MIN_RATED_GAMES.should.equal(100);
+      isProvisionalRating(null).should.equal(false);
+      isProvisionalRating({ gamesPlayed: 0 }).should.equal(false);
+      isProvisionalRating({ gamesPlayed: 1 }).should.equal(true);
+      isProvisionalRating({ gamesPlayed: MIN_RATED_GAMES - 1 }).should.equal(true);
+      isProvisionalRating({ gamesPlayed: MIN_RATED_GAMES }).should.equal(false);
     });
   });
 
@@ -286,7 +280,7 @@ describe("modules/skillRating", function () {
           skillRating: { mu: 31, sigma: 6, gamesPlayed: MIN_RATED_GAMES },
         },
       ];
-      const standings = computeStandings(users, 1_800_000_000_000);
+      const standings = computeStandings(users);
       standings.map((entry) => entry.userId).should.deep.equal(["steady", "risky"]);
       standings[0].conservativeRank.should.be.closeTo(31, 1e-9);
       standings[1].conservativeRank.should.be.closeTo(28, 1e-9);
@@ -309,7 +303,7 @@ describe("modules/skillRating", function () {
           skillRating: { mu: 30, sigma: 2, gamesPlayed: MIN_RATED_GAMES },
         },
       ];
-      const standings = computeStandings(users, 1_800_000_000_000);
+      const standings = computeStandings(users);
       standings.map((entry) => entry.userId).should.deep.equal(["visible"]);
       standings[0].rank.should.equal(1);
       standings[0].tier.should.equal("Master");
@@ -324,7 +318,7 @@ describe("modules/skillRating", function () {
           gamesPlayed: MIN_RATED_GAMES,
         },
       }));
-      const standings = computeStandings(users, 1_800_000_000_000);
+      const standings = computeStandings(users);
       standings[0].rank.should.equal(1);
       standings[1].rank.should.equal(1);
       standings[2].rank.should.equal(3);

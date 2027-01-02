@@ -120,7 +120,7 @@ async function main() {
       family: null,
       stockInfo: null,
       settings: {},
-      skillRating: { gamesPlayed: 0, required: 50, tier: null, rank: null },
+      skillRating: { gamesPlayed: 0, required: 100, provisional: false, tier: null, rank: null },
     };
     browser = await chromium.launch({
       headless: true,
@@ -150,7 +150,7 @@ async function main() {
           contentType: "application/json",
           body: JSON.stringify({
             userId: "fake-me",
-            minRatedGames: 50,
+            minRatedGames: 100,
             points: [],
             current: null,
           }),

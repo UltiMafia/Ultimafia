@@ -4,16 +4,13 @@ const { getSiteSetting, setSiteSetting } = require("./siteSettings");
 const DEFAULT_MU = 25.0;
 const DEFAULT_SIGMA = DEFAULT_MU / 3.0;
 
-// Rated games a player must accumulate before their rating is shown anywhere
-// (leaderboard, profile, miniprofile). Counts `skillRating.gamesPlayed`, i.e.
-// completed ranked/competitive games that produced a valid faction result,
-// net of mod refunds -- NOT the player's total game count.
-//
-// 25 was too noisy: on the archive history, players with 25-49 rated games
-// add little to the leaderboard while their ratings are still settling.
-// Requiring 50 improved rank-vs-future-performance correlation noticeably
-// (see the PR description) and still leaves the ladder well populated.
-const MIN_RATED_GAMES = 50;
+// Rated games a player must accumulate before appearing on the leaderboard
+// and receiving a tier/rank. Below this threshold, profiles and in-game player
+// cards show a provisional rating instead (see `isProvisionalRating` below).
+// Counts `skillRating.gamesPlayed`, i.e. completed ranked/competitive games
+// that produced a valid faction result, net of mod refunds -- NOT the
+// player's total game count.
+const MIN_RATED_GAMES = 100;
 
 // Games before this are not rated: the archived ranked ladder starts in late
 // April 2026. Used by the archive import; live games are always after it.
@@ -32,15 +29,6 @@ const SIGMA_MIN_SQ = 0.01;
 // half-sigma penalty ties ranking by mu while still breaking ties against
 // high-uncertainty players.
 const RANK_SIGMA_MULTIPLIER = 0.5;
-
-// Inactivity decay: after 30 days without a rated game, mu mean-reverts
-// toward the 25 prior and sigma recovers toward its initial 8.33 uncertainty,
-// each with a 90-day half-life. Players who stop playing drift down the board
-// instead of holding a stale rating forever. A grace period means playing at
-// least once a month costs nothing.
-const DECAY_GRACE_DAYS = 30;
-const DECAY_HALF_LIFE_DAYS = 90;
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 // Hierarchical empirical-Bayes faction prior: setup -> faction sizes -> global.
 // K values are pseudo-game counts; they let a brand new setup borrow the win
@@ -80,43 +68,29 @@ function ratingOf(ratings, userId) {
   return ratings && ratings[userId] ? ratings[userId] : DEFAULT_RATING;
 }
 
-function decaySkillRating(mu, sigma, elapsedMs) {
-  if (!Number.isFinite(elapsedMs) || elapsedMs <= 0) {
-    return { mu, sigma };
-  }
-  const effectiveDays = elapsedMs / DAY_MS - DECAY_GRACE_DAYS;
-  if (effectiveDays <= 0) {
-    return { mu, sigma };
-  }
-  const factor = Math.pow(0.5, effectiveDays / DECAY_HALF_LIFE_DAYS);
-  const decayedMu = DEFAULT_MU + (mu - DEFAULT_MU) * factor;
-  const priorVariance = DEFAULT_SIGMA * DEFAULT_SIGMA;
-  const variance = sigma * sigma;
-  const decayedVariance = priorVariance - (priorVariance - variance) * factor;
-  return {
-    mu: decayedMu,
-    sigma: Math.sqrt(Math.max(decayedVariance, SIGMA_MIN_SQ)),
-  };
-}
-
 function conservativeRankOf(mu, sigma) {
   return mu - RANK_SIGMA_MULTIPLIER * sigma;
 }
 
-// Effective rating at `now`: stored values with inactivity decay applied.
-function getEffectiveSkillRating(skillRating, now = Date.now()) {
-  const rawMu = skillRating?.mu ?? DEFAULT_MU;
-  const rawSigma = skillRating?.sigma ?? DEFAULT_SIGMA;
-  const lastRatedAt = Number(skillRating?.lastRatedAt || 0);
-  const elapsed = lastRatedAt > 0 ? now - lastRatedAt : 0;
-  const { mu, sigma } = decaySkillRating(rawMu, rawSigma, elapsed);
+// Display rating from stored values. Ratings do not change while inactive.
+function getEffectiveSkillRating(skillRating) {
+  const mu = skillRating?.mu ?? DEFAULT_MU;
+  const sigma = skillRating?.sigma ?? DEFAULT_SIGMA;
   return {
     mu,
     sigma,
     conservativeRank: conservativeRankOf(mu, sigma),
-    lastRatedAt,
+    lastRatedAt: Number(skillRating?.lastRatedAt || 0),
     gamesPlayed: skillRating?.gamesPlayed ?? 0,
   };
+}
+
+// Below MIN_RATED_GAMES, with at least one rated game played, the displayed
+// rating is provisional: visible on profiles and player cards, but not ranked
+// on the leaderboard and without a tier.
+function isProvisionalRating(skillRating) {
+  const gamesPlayed = Number(skillRating?.gamesPlayed || 0);
+  return gamesPlayed > 0 && gamesPlayed < MIN_RATED_GAMES;
 }
 
 function tierForPercentile(percentile) {
@@ -186,13 +160,13 @@ async function waitForRatingBackfillUnlock(options = {}) {
 // objects ({ id, skillRating }). Returns entries sorted best-first, each with
 // { userId, mu, sigma, conservativeRank, rank, percentile, tier,
 //   gamesPlayed, lastRatedAt }. Ties share a rank and percentile.
-function computeStandings(users, now = Date.now()) {
+function computeStandings(users) {
   const entries = [];
   for (const user of users || []) {
     if (!user || !user.skillRating) continue;
     if ((user.skillRating.gamesPlayed ?? 0) < MIN_RATED_GAMES) continue;
     if (user.settings?.hideStatistics) continue;
-    const effective = getEffectiveSkillRating(user.skillRating, now);
+    const effective = getEffectiveSkillRating(user.skillRating);
     entries.push({
       userId: user.id,
       ...effective,
@@ -229,7 +203,7 @@ function computeStandings(users, now = Date.now()) {
   return entries;
 }
 
-async function getRatedStandings(now = Date.now()) {
+async function getRatedStandings() {
   const users = await models.User.find({
     deleted: { $ne: true },
     playedGame: true,
@@ -238,7 +212,7 @@ async function getRatedStandings(now = Date.now()) {
   })
     .select("id skillRating settings.hideStatistics")
     .lean();
-  return computeStandings(users, now);
+  return computeStandings(users);
 }
 
 function parseObjectField(value) {
@@ -810,19 +784,9 @@ async function updateGameRatings(game, options = {}) {
   const preGame = {};
   for (const userId of allUserIds) {
     const stored = userMap.get(userId)?.skillRating;
-    const raw = new AspectSkillRating(
+    preGame[userId] = new AspectSkillRating(
       stored?.mu ?? DEFAULT_MU,
       stored?.sigma ?? DEFAULT_SIGMA
-    );
-    const lastRatedAt = Number(stored?.lastRatedAt || 0);
-    const decayed = decaySkillRating(
-      raw.rating,
-      raw.uncertainty,
-      lastRatedAt > 0 ? endTime - lastRatedAt : 0
-    );
-    preGame[userId] = new AspectSkillRating(
-      decayed.mu ?? raw.rating,
-      decayed.sigma ?? raw.uncertainty
     );
   }
 
@@ -1041,17 +1005,15 @@ module.exports = {
   BETA,
   DYNAMICS_FACTOR,
   RANK_SIGMA_MULTIPLIER,
-  DECAY_GRACE_DAYS,
-  DECAY_HALF_LIFE_DAYS,
   PRIOR_K_SETUP,
   PRIOR_K_SIZE,
   PRIOR_K_GLOBAL,
   DEFAULT_CONFIG,
   AspectSkillRating,
   FactionPrior,
-  decaySkillRating,
   conservativeRankOf,
   getEffectiveSkillRating,
+  isProvisionalRating,
   computeStandings,
   getRatedStandings,
   RATING_BACKFILL_LOCK_KEY,

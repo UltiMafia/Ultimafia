@@ -80,6 +80,7 @@
     "test:page-loading:browser": "rsbuild build --config rsbuild.page-loading-test.config.ts && node test/run-page-loading.cjs",
     "test:profile-own-route:browser": "rsbuild build --config rsbuild.profile-own-route-test.config.ts && node test/run-profile-own-route.cjs",
     "test:online-status:browser": "rsbuild build --config rsbuild.online-status-test.config.ts && node test/run-online-status.cjs",
+    "test:provisional-rating:browser": "rsbuild build --config rsbuild.provisional-rating-test.config.ts && node test/run-provisional-rating.cjs",
     "test:avatar-shape:browser": "rsbuild build --config rsbuild.avatar-shape-test.config.ts && node test/run-avatar-shape.cjs",
     "test:graveyard-quote-icon:browser": "rsbuild build --config rsbuild.graveyard-quote-icon-test.config.ts && node test/run-graveyard-quote-icon.cjs",
     "test:guest-page-access:browser": "rsbuild build --config rsbuild.guest-page-access-test.config.ts && node test/run-guest-page-access.cjs",

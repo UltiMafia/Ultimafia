@@ -14,7 +14,6 @@ const {
   buildContest,
   buildObservations,
   rateContest,
-  decaySkillRating,
   conservativeRankOf,
   computeStandings,
   DEFAULT_CONFIG,
@@ -33,8 +32,13 @@ function parseArgs(argv) {
     else if (arg.startsWith("--archive=")) {
       options.archive = arg.slice("--archive=".length);
     } else if (arg === "--archive") {
-      options.archive = argv[i + 1];
-      i += 1;
+      const next = argv[i + 1];
+      if (!next || next.startsWith("--")) {
+        options.error = "--archive requires a file path.";
+      } else {
+        options.archive = next;
+        i += 1;
+      }
     } else if (arg === "--help" || arg === "-h") {
       options.help = true;
     }
@@ -64,8 +68,8 @@ function effectiveEndTime(record) {
 }
 
 // Replay in completion order. Eligibility still uses startTime (RATING_EPOCH),
-// but results and decay are timestamped by endTime, so an earlier-started game
-// that finished later must be applied later. Deterministic tie-breakers keep
+// but results are timestamped by endTime, so an earlier-started game that
+// finished later must be applied later. Deterministic tie-breakers keep
 // overlapping endTimes stable across runs.
 function sortReplayRecords(records) {
   return [...records].sort((a, b) => {
@@ -204,6 +208,12 @@ async function backfillSkillRatings(options = {}) {
       merged,
     } = await loadMergedRecords(archive);
 
+    if (archive && archiveCount === 0) {
+      throw new Error(
+        `Archive export ${archive} contains no rated games; refusing to reset ratings without it.`
+      );
+    }
+
     const candidates = [];
     for (const record of merged.values()) {
       if (!(record.ranked || record.competitive)) continue;
@@ -222,10 +232,28 @@ async function backfillSkillRatings(options = {}) {
     }
     const orderedCandidates = sortReplayRecords(candidates);
 
-    const existingUserIds = new Set(
-      (
-        await models.User.find({}, { id: 1, _id: 0 }).select("id").lean()
-      ).map((user) => user.id)
+    if (orderedCandidates.length === 0) {
+      throw new Error(
+        "No rated games found in the archive/Mongo replay window; refusing to reset ratings."
+      );
+    }
+
+    const existingUsers = await models.User.find(
+      {},
+      { id: 1, deleted: 1, playedGame: 1, "settings.hideStatistics": 1, _id: 0 }
+    )
+      .select("id deleted playedGame settings.hideStatistics")
+      .lean();
+    const existingUserIds = new Set(existingUsers.map((user) => user.id));
+    const leaderboardEligibleIds = new Set(
+      existingUsers
+        .filter(
+          (user) =>
+            user.deleted !== true &&
+            user.playedGame === true &&
+            user.settings?.hideStatistics !== true
+        )
+        .map((user) => user.id)
     );
 
     log(
@@ -260,10 +288,7 @@ async function backfillSkillRatings(options = {}) {
             lastRatedAt: 0,
             gamesPlayed: 0,
           };
-          const elapsed =
-            stored.lastRatedAt > 0 ? endTime - stored.lastRatedAt : 0;
-          const decayed = decaySkillRating(stored.mu, stored.sigma, elapsed);
-          preGame[userId] = new AspectSkillRating(decayed.mu, decayed.sigma);
+          preGame[userId] = new AspectSkillRating(stored.mu, stored.sigma);
         }
       }
 
@@ -317,19 +342,20 @@ async function backfillSkillRatings(options = {}) {
       )
     );
     const standingsNow = computeStandings(
-      Array.from(existingState.entries()).map(([id, stored]) => ({
-        id,
-        skillRating: {
-          mu: stored.mu,
-          sigma: stored.sigma,
-          gamesPlayed: stored.gamesPlayed,
-          lastRatedAt: stored.lastRatedAt,
-        },
-      })),
-      Date.now()
+      Array.from(existingState.entries())
+        .filter(([id]) => leaderboardEligibleIds.has(id))
+        .map(([id, stored]) => ({
+          id,
+          skillRating: {
+            mu: stored.mu,
+            sigma: stored.sigma,
+            gamesPlayed: stored.gamesPlayed,
+            lastRatedAt: stored.lastRatedAt,
+          },
+        }))
     );
     const ratingThresholdCounts = {};
-    for (const threshold of [25, MIN_RATED_GAMES, 75, 100]) {
+    for (const threshold of [25, 50, 75, MIN_RATED_GAMES]) {
       ratingThresholdCounts[threshold] = Array.from(
         existingState.values()
       ).filter((stored) => stored.gamesPlayed >= threshold).length;
@@ -350,7 +376,7 @@ async function backfillSkillRatings(options = {}) {
         ratingThresholdCounts
       )}`
     );
-    log("Current top 10 (effective ratings with inactivity decay):");
+    log("Current top 10 (leaderboard-eligible ratings, no inactivity decay):");
     for (const entry of standingsNow.slice(0, 10)) {
       log(
         `  #${entry.rank} ${entry.userId} mu=${entry.mu.toFixed(2)} sigma=${entry.sigma.toFixed(
@@ -476,11 +502,18 @@ async function backfillSkillRatings(options = {}) {
 
 async function main() {
   const options = parseArgs(process.argv.slice(2));
+  if (options.error) {
+    console.error(options.error);
+    process.exitCode = 1;
+    return;
+  }
   if (options.help) {
     console.log(
       "Usage: node migrations/backfillSkillRatings.js [--archive=file.jsonl[.gz]] [--dry-run]\n" +
         "Replays all rated Mafia games from the archive and/or Mongo chronologically, " +
-        "rebuilding user skill ratings, rating history, faction prior counts, and game deltas."
+        "rebuilding user skill ratings, rating history, faction prior counts, and game deltas. " +
+        "The archive JSONL is required for a complete rebuild because production prunes old games; " +
+        "create it with scripts/export_skill_rating_archive.py from the SQLite archive."
     );
     return;
   }

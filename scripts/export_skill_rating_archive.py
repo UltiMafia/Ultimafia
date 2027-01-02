@@ -12,6 +12,12 @@ Then copy the output somewhere the site/backend can read it and run:
 
     node migrations/backfillSkillRatings.js --archive=skill-rating-archive.jsonl.gz
 
+To recalculate existing ratings after removing inactivity decay (requires this
+SQLite archive because production prunes old games), run:
+
+    node migrations/recalculateSkillRatingsNoDecay.js \
+        --archive=skill-rating-archive.jsonl.gz
+
 The export is intentionally lossy: game history, chat messages, users' full
 profiles and everything else stay out. Only ranked/competitive Mafia games are
 included because only those carry alignment data.
