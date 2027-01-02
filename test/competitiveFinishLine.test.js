@@ -1,11 +1,16 @@
 const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const { createRequire } = require("node:module");
-const vm = require("node:vm");
+const { loadModule } = require("./helpers/vmModuleLoader");
 
-const modulePath = require.resolve("../modules/competitive");
-const actualRequire = createRequire(modulePath);
-const source = readFileSync(modulePath, "utf8");
+const realDate = Date;
+let fakeNow = null;
+class ClockDate extends realDate {
+  constructor(...args) {
+    super(...(args.length ? args : [fakeNow === null ? realDate.now() : fakeNow]));
+  }
+  static now() {
+    return fakeNow === null ? realDate.now() : fakeNow;
+  }
+}
 
 function fixture({ now, maxFortune = 0, crossedAt = now, failAfterGrant = false, pending = [], ...fields }) {
   const round = {
@@ -19,10 +24,8 @@ function fixture({ now, maxFortune = 0, crossedAt = now, failAfterGrant = false,
   let resetGate;
   let resetStarted;
   const date = () => Date.parse(now);
-  class Clock extends Date {
-    constructor(...args) { super(...(args.length ? args : [date()])); }
-    static now() { return date(); }
-  }
+  fakeNow = date();
+  global.Date = ClockDate;
   const query = fn => ({ sort() { return this; }, lean: async () => fn() });
   function updateRound(filter, update) {
     function matches(query) {
@@ -77,16 +80,12 @@ function fixture({ now, maxFortune = 0, crossedAt = now, failAfterGrant = false,
     mongodb: { ObjectID: id => id },
     shortid: {},
     "../routes/utils": {},
+    "../data/constants": require("../data/constants"),
+    "./competitiveTiming": require("../modules/competitiveTiming"),
   };
-  const mod = { exports: {} };
-  vm.runInNewContext(source, {
-    module: mod,
-    require: id => Object.hasOwn(deps, id) ? deps[id] : actualRequire(id),
-    Date: Clock,
-    console: { log() {} },
-  }, { filename: modulePath });
+  const api = loadModule("modules/competitive.js", deps);
   return {
-    api: mod.exports, round, state, setNow: value => { now = value; },
+    api, round, state, setNow: value => { fakeNow = Date.parse(value); },
     scoreResult(fortune) { pending = []; maxFortune = fortune; },
     holdNextReset() {
       let release;
@@ -98,6 +97,11 @@ function fixture({ now, maxFortune = 0, crossedAt = now, failAfterGrant = false,
 }
 
 describe("competitive finish line", function () {
+  afterEach(function () {
+    global.Date = realDate;
+    fakeNow = null;
+  });
+
   it("keeps granting hearts past the old time limit without scheduling a cutoff", async function () {
     const { api, round, state } = fixture({ now: "2026-12-09T00:00:01Z", maxFortune: 1499 });
     await api.progressCompetitive();
@@ -180,7 +184,7 @@ describe("competitive finish line", function () {
   });
 
   it("distinguishes an on-time match written during review from a late match", function () {
-    const { isRoundPlayable, isRoundScoreable, getRoundNextEvent } = actualRequire("./competitiveTiming");
+    const { isRoundPlayable, isRoundScoreable, getRoundNextEvent } = require("../modules/competitiveTiming");
     const graceStart = Date.parse("2026-12-09T00:00:00Z");
     const cutoff = Date.parse("2026-12-10T00:00:00Z");
     const { round } = fixture({ now: "2026-12-09T13:00:00Z", openPhaseEndedAt: graceStart });

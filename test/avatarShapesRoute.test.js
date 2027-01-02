@@ -1,23 +1,9 @@
-const assert = require("assert");
-const fs = require("fs");
-const path = require("path");
-const vm = require("vm");
-
-const root = path.join(__dirname, "..");
+const assert = require("node:assert/strict");
+const { loadUserRouter } = require("./helpers/loadRouters");
 
 function createAvatarShapesHandler(records) {
-  const file = fs.readFileSync(path.join(root, "routes/user.js"), "utf8");
-  const begin = file.indexOf('router.get("/avatar-shapes",');
-  const end = file.indexOf('router.get("/flagged",', begin);
-  assert(begin >= 0 && end > begin, "avatar-shapes route not found");
-
   let queries = 0;
-  const context = {
-    router: {
-      get(_, fn) {
-        this.handler = fn;
-      },
-    },
+  const router = loadUserRouter({
     models: {
       User: {
         find(filter) {
@@ -51,13 +37,11 @@ function createAvatarShapesHandler(records) {
         },
       },
     },
-    logger: {
-      error(e) {
-        throw e;
-      },
-    },
-  };
-  vm.runInNewContext(file.slice(begin, end), context);
+  });
+  const layer = router.stack.find(
+    (entry) => entry.route?.path === "/avatar-shapes" && entry.route.methods.get
+  );
+  assert.ok(layer, "avatar-shapes route not found");
 
   return {
     getQueries: () => queries,
@@ -68,7 +52,7 @@ function createAvatarShapesHandler(records) {
           this.body = body;
         },
       };
-      await context.router.handler({ query }, res);
+      await layer.route.stack[0].handle({ query }, res);
       return res.body;
     },
   };

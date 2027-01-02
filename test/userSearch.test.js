@@ -1,23 +1,20 @@
 const assert = require("assert");
-const fs = require("fs");
-const path = require("path");
-const vm = require("vm");
-
-const root = path.join(__dirname, "..");
+const constants = require("../data/constants");
+const { loadUserRouter } = require("./helpers/loadRouters");
+const { loadModule } = require("./helpers/vmModuleLoader");
 
 // Load the real query helpers from routes/utils.js without connecting to Mongo/Redis.
-function realRouteUtils() {
-  const source = fs.readFileSync(path.join(root, "routes/utils.js"), "utf8");
-  const consts = source.match(/const nonAlphaNumRegex = .*;/);
-  assert(consts, "nonAlphaNumRegex not found");
-  const start = source.indexOf("function strParseAlphaNum(");
-  const end = source.indexOf("function timeDisplay(", start);
-  assert(start >= 0 && end > start, "search query helpers not found");
-  const helpers = source.slice(start, end).trim();
-  return vm.runInNewContext(
-    `${consts[0]}\n${helpers}\n({ strParseAlphaNum, escapeRegExp })`
-  );
-}
+const realRouteUtils = loadModule("routes/utils.js", {
+  shortid: require("shortid"),
+  "../db/models": {},
+  "../modules/redis": {},
+  "../lib/Random": require("../lib/Random"),
+  "../data/constants": constants,
+  "../json/names": require("../json/names"),
+  "../lib/errors": require("../lib/errors"),
+  "../modules/accountLinkage": {},
+  "../modules/clientIp": {},
+}, { missing: "empty" });
 
 function makeUser(id, name, deleted = false) {
   return { id, name, avatar: false, deleted };
@@ -91,27 +88,16 @@ function createAggregate(records) {
 }
 
 function createSearchHandler(records) {
-  const file = fs.readFileSync(path.join(root, "routes/user.js"), "utf8");
-  const begin = file.indexOf('router.get("/searchName",');
-  const end = file.indexOf('router.get("/online",', begin);
-  assert(begin >= 0 && end > begin, "searchName route not found");
-  const context = {
-    router: {
-      get(_, fn) {
-        this.handler = fn;
-      },
-    },
-    routeUtils: realRouteUtils(),
-    constants: { mainUserSearchAmt: 20 },
+  const router = loadUserRouter({
     models: { User: { aggregate: createAggregate(records) } },
+    routeUtils: { escapeRegExp: realRouteUtils.escapeRegExp },
     redis: { getUserStatus: async () => "offline" },
-    logger: {
-      error(e) {
-        throw e;
-      },
-    },
-  };
-  vm.runInNewContext(file.slice(begin, end), context);
+  });
+  const layer = router.stack.find(
+    (entry) => entry.route?.path === "/searchName" && entry.route.methods.get
+  );
+  assert.ok(layer, "searchName route not found");
+  const handler = layer.route.stack[0].handle;
   return async (query) => {
     const res = {
       setHeader() {},
@@ -119,7 +105,7 @@ function createSearchHandler(records) {
         this.body = body;
       },
     };
-    await context.router.handler({ query: { query } }, res);
+    await handler({ query: { query } }, res);
     return res.body;
   };
 }
@@ -160,47 +146,93 @@ function createFind(records) {
   };
 }
 
+function awaitable(value) {
+  const chain = {
+    select() { return chain; },
+    limit() { return chain; },
+    sort() { return chain; },
+    populate() { return chain; },
+    then(resolve, reject) { return Promise.resolve(value).then(resolve, reject); },
+  };
+  return chain;
+}
+
 function createChatUserSearch(records, onlineUsers = []) {
-  const file = fs.readFileSync(path.join(root, "modules/chat.js"), "utf8");
-  const begin = file.indexOf('socket.on("getUsers"');
-  const end = file.indexOf('socket.on("newDMChannel"', begin);
-  assert(begin >= 0 && end > begin, "getUsers socket handler not found");
-  let handler;
-  const context = {
-    user: { id: "viewer" },
-    utils: realRouteUtils(),
-    constants: { chatUserOnlineAmt: 10, chatUserSearchAmt: 20 },
-    models: { User: { find: createFind(records) } },
-    redis: {
-      getUserStatus: async () => "offline",
-      getOnlineUsersInfo: async (n) => onlineUsers.slice(0, n),
-    },
-    logger: {
-      error(e) {
-        throw e;
-      },
-    },
-    socket: {
-      on(event, fn) {
-        if (event === "getUsers") handler = fn;
-      },
-      send(event, payload) {
-        context.sent = { event, payload };
-      },
+  let connectionHandler;
+  const sockets = {
+    SocketServer: class {
+      on(event, handler) {
+        if (event === "connection") connectionHandler = handler;
+      }
     },
   };
-  vm.runInNewContext(file.slice(begin, end).trim(), context);
-  assert(handler, "getUsers handler not registered");
+  const models = {
+    User: { find: createFind(records) },
+    ChatChannel: { find: () => awaitable([]) },
+    ChannelOpen: { find: () => awaitable([]) },
+    Notification: { find: () => awaitable([]) },
+  };
+  const redis = {
+    authenticateToken: async () => "viewer",
+    getBasicUserInfo: async () => ({ id: "viewer" }),
+    getUserPermissions: async () => ({ rank: 0 }),
+    getUserStatus: async () => "offline",
+    getOnlineUsersInfo: async (n) => onlineUsers.slice(0, n),
+  };
+  const originalProcessOn = process.on;
+  process.on = function () {
+    return process;
+  };
+  try {
+    loadModule("modules/chat.js", {
+      dotenv: { config: () => ({}) },
+      shortid: require("shortid"),
+      md5: require("md5"),
+      "../lib/sockets": sockets,
+      "./logging": () => ({ error(e) { throw e; } }),
+      "../db/db": {},
+      "../db/models": models,
+      "./redis": redis,
+      "../data/constants": constants,
+      "../routes/utils": {
+        escapeRegExp: realRouteUtils.escapeRegExp,
+        validProp: () => true,
+        getModIds: async () => [],
+      },
+      "./blocks": { usersBlockEachOther: async () => false },
+      "./dmGate": { getDmAccess: async () => ({ locked: false }) },
+      "./socketGroup": { addSocket() {}, removeSocket() {} },
+      "./siteSender": {},
+    }, { missing: "empty" });
+  } finally {
+    process.on = originalProcessOn;
+  }
+  assert.ok(connectionHandler, "chat connection handler not registered");
+  const handlers = {};
+  let sent = null;
+  const socket = {
+    on(event, handler) {
+      handlers[event] = handler;
+    },
+    send(event, payload) {
+      if (event === "users") sent = { event, payload };
+    },
+  };
+  const ready = (async () => {
+    await connectionHandler(socket);
+    await handlers.auth("token");
+  })();
   return async (query) => {
-    context.sent = null;
-    await handler(query);
-    return context.sent;
+    await ready;
+    sent = null;
+    await handlers.getUsers(query);
+    return sent;
   };
 }
 
 describe("user search with hyphens", function () {
   it("routes/utils escapeRegExp escapes regex metacharacters and keeps hyphens", function () {
-    const { escapeRegExp } = realRouteUtils();
+    const { escapeRegExp } = realRouteUtils;
     assert.strictEqual(escapeRegExp("Butt-Head"), "Butt-Head");
     assert.strictEqual(escapeRegExp("a.b*c"), "a\\.b\\*c");
   });

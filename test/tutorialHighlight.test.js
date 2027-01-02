@@ -1,12 +1,11 @@
-const fs = require("fs");
-const path = require("path");
 const { expect } = require("chai");
 
-// Load the client resolver (ES module syntax) without a bundler.
-const src = fs
-  .readFileSync(path.join(__dirname, "../react_main/src/lib/tutorialHighlight.js"), "utf8")
-  .replace(/export (const|function) /g, "$1 ");
-const { resolveHighlights } = new Function(src + "\nreturn { resolveHighlights };")();
+let resolveHighlights;
+before(async function () {
+  ({ resolveHighlights } = await import(
+    "../react_main/src/lib/tutorialHighlight.js"
+  ));
+});
 
 // Tiny fake DOM: a map of selectors to elements; hidden elements have no
 // client rects, as a closed panel on a phone-width layout does.

@@ -1,10 +1,9 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const vm = require("node:vm");
 const { Readable } = require("node:stream");
-const { createRequire } = require("node:module");
 const sharp = require("sharp");
+const { loadModule } = require("./helpers/vmModuleLoader");
 const {
   parseForumReplyForm, normalizeForumReplyImage, appendForumReplyImage,
   MAX_IMAGE_BYTES, MAX_BODY_BYTES, MAX_PIXELS,
@@ -143,8 +142,6 @@ describe("forum text budget", function () {
 });
 
 function loadForumRouter(state) {
-  const filename = path.join(__dirname, "../routes/forums.js");
-  const nativeRequire = createRequire(filename);
   const query = (value) => ({
     select(projection) { state.projections.push(projection); return this; },
     populate() { return this; },
@@ -197,12 +194,7 @@ function loadForumRouter(state) {
     "../modules/logging": () => ({ error() {} }),
     shortid: { generate: () => "reply123" },
   };
-  const module = { exports: {} };
-  vm.runInNewContext(fs.readFileSync(filename, "utf8"), {
-    module, exports: module.exports, Buffer,
-    require: (name) => Object.prototype.hasOwnProperty.call(mocks, name) ? mocks[name] : nativeRequire(name),
-  }, { filename });
-  return module.exports;
+  return loadModule("routes/forums.js", mocks, { passthrough: true });
 }
 function response() {
   return {

@@ -1,13 +1,12 @@
-// Load a source file in an isolated vm context with controlled dependencies.
+// Load a real module with controlled direct dependencies.
 //
 // Tests pass the modules that are part of the tested boundary. Any other import
 // is an inert stub that only throws when code actually uses it. This keeps a
 // new import in a route or game module from breaking unrelated fixtures while
 // still failing loudly if the tested path really depends on it.
 
-const fs = require("node:fs");
+const Module = require("node:module");
 const path = require("node:path");
-const vm = require("node:vm");
 
 const root = path.resolve(__dirname, "../..");
 
@@ -36,35 +35,23 @@ function unexpectedDependency(relative, name) {
 
 function loadModule(relative, dependencies = {}, options = {}) {
   const filename = path.resolve(root, relative);
-  const source = options.source || fs.readFileSync(filename, "utf8");
-  const module = { exports: {} };
-  const env = {
-    NODE_ENV: "test",
-    BOT_KEY: "unused-fixture-bot-key",
-    ...(options.env || {}),
+  delete require.cache[filename];
+
+  const originalLoad = Module._load;
+  Module._load = function (request, parent, isMain) {
+    if (parent && parent.filename === filename) {
+      if (Object.hasOwn(dependencies, request)) return dependencies[request];
+      if (options.missing === "empty") return {};
+      if (options.passthrough) return originalLoad.apply(this, arguments);
+      return unexpectedDependency(relative, request);
+    }
+    return originalLoad.apply(this, arguments);
   };
-  vm.runInNewContext(
-    source,
-    {
-      module,
-      exports: module.exports,
-      Buffer,
-      setTimeout,
-      clearTimeout,
-      setInterval,
-      clearInterval,
-      setImmediate,
-      clearImmediate,
-      process: { env },
-      ...(options.globals || {}),
-      require(name) {
-        if (Object.hasOwn(dependencies, name)) return dependencies[name];
-        return unexpectedDependency(relative, name);
-      },
-    },
-    { filename }
-  );
-  return module.exports;
+  try {
+    return require(filename);
+  } finally {
+    Module._load = originalLoad;
+  }
 }
 
 module.exports = { loadModule };

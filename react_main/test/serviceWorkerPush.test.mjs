@@ -1,17 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import vm from "node:vm";
+import { createRequire } from "node:module";
 
 // Runs the real public/sw.js in a sandbox with a fake ServiceWorkerGlobalScope,
 // so the push and notificationclick handlers are exercised as shipped rather
 // than through a copy of their logic.
 const ORIGIN = "https://ultimafia.com";
-const SOURCE = readFileSync(
-  fileURLToPath(new URL("../public/sw.js", import.meta.url)),
-  "utf8"
-);
+const nativeRequire = createRequire(import.meta.url);
+const SERVICE_WORKER_PATH = nativeRequire.resolve("../public/sw.js");
 
 function makeClient({ url, focused = false, focusThrows = false }) {
   const record = { url, focused, focusedCalls: 0, navigations: [], messages: [] };
@@ -72,7 +68,9 @@ function loadServiceWorker({ clients = [], focusedIndex = -1 } = {}) {
     },
   };
 
-  vm.runInNewContext(SOURCE, { self, URL, console }, { filename: "public/sw.js" });
+  globalThis.self = self;
+  delete nativeRequire.cache[SERVICE_WORKER_PATH];
+  nativeRequire(SERVICE_WORKER_PATH);
 
   async function dispatch(name, event) {
     const waits = [];

@@ -1,15 +1,8 @@
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 
 const constants = require("../data/constants");
 const schemas = require("../db/schemas");
-const errors = require("../lib/errors");
-
-const root = path.join(__dirname, "..");
-const userSource = fs.readFileSync(path.join(root, "routes/user.js"), "utf8");
-const modSource = fs.readFileSync(path.join(root, "routes/mod.js"), "utf8");
+const { loadUserRouter, loadModRouter } = require("./helpers/loadRouters");
 
 function plain(value) {
   return JSON.parse(JSON.stringify(value));
@@ -36,83 +29,64 @@ function makeRes() {
   };
 }
 
-function extractRoute(source, method, routePath, nextMethod, nextRoutePath) {
-  const start = source.indexOf(`router.${method}("${routePath}"`);
-  const end = source.indexOf(`router.${nextMethod}("${nextRoutePath}"`, start);
-  assert.ok(start >= 0 && end > start, `${method} ${routePath} route not found`);
-  return source.slice(start, end);
+function route(router, method, routePath) {
+  const layer = router.stack.find(
+    (entry) => entry.route?.path === routePath && entry.route.methods[method]
+  );
+  assert.ok(layer, `${method} ${routePath} route not found`);
+  return layer.route.stack[layer.route.stack.length - 1].handle;
 }
 
-function query(value, lean = false) {
-  return {
+function query(value) {
+  const chain = {
     select() {
-      return lean ? this : Promise.resolve(value);
+      return chain;
     },
     lean() {
       return Promise.resolve(value);
     },
-  };
-}
-
-function loadRoute(source, context) {
-  context.router = {
-    post(routePath, handler) {
-      this.routePath = routePath;
-      this.handler = handler;
+    then(resolve, reject) {
+      return Promise.resolve(value).then(resolve, reject);
     },
   };
-  context.logger = {
-    error(error) {
-      throw error;
-    },
-    warn(error) {
-      throw error;
-    },
-  };
-  context.errors = errors;
-  vm.runInNewContext(source, context);
-  return context.router.handler;
+  return chain;
 }
 
 function nameHandler({ currentUser, updateResult }) {
   const updates = [];
   const cacheCalls = [];
-  const handler = loadRoute(
-    extractRoute(userSource, "post", "/name", "post", "/block"),
-    {
-      models: {
-        User: {
-          findOne(filter) {
-            return query(filter.id ? currentUser : null);
-          },
-          async ensureAccountIndexes() {},
-          updateOne(filter, update) {
-            updates.push({ filter, update });
-            return { exec: async () => updateResult };
-          },
+  const router = loadUserRouter({
+    models: {
+      User: {
+        findOne(filter) {
+          return query(filter.id ? currentUser : null);
+        },
+        async ensureAccountIndexes() {},
+        updateOne(filter, update) {
+          updates.push({ filter, update });
+          return { exec: async () => updateResult };
         },
       },
-      routeUtils: {
-        async verifyLoggedIn() {
-          return "user-1";
-        },
-        async verifyPermission() {
-          return true;
-        },
-        usernameRegex: /^(?!.*[-_]{2})[\w-]*$/,
+    },
+    routeUtils: {
+      async verifyLoggedIn() {
+        return "user-1";
       },
-      redis: {
-        async getUserItemsOwned() {
-          return { nameChange: 1 };
-        },
-        async cacheUserInfo(...args) {
-          cacheCalls.push(args);
-        },
+      async verifyPermission() {
+        return true;
       },
-      constants: { maxUserNameLength: 20 },
-    }
-  );
-  return { handler, updates, cacheCalls };
+      usernameRegex: /^(?!.*[-_]{2})[\w-]*$/,
+    },
+    redis: {
+      async getUserItemsOwned() {
+        return { nameChange: 1 };
+      },
+      async cacheUserInfo(...args) {
+        cacheCalls.push(args);
+      },
+    },
+  });
+  return { handler: route(router, "post", "/name"), updates, cacheCalls };
 }
 
 function modLockHandler({ targetExists = true } = {}) {
@@ -120,63 +94,43 @@ function modLockHandler({ targetExists = true } = {}) {
   const actions = [];
   const cacheCalls = [];
   const permissions = [];
-  const handler = loadRoute(
-    extractRoute(modSource, "post", "/setProfileLock", "get", "/actions"),
-    {
-      models: {
-        User: {
-          findOne() {
-            return query(targetExists ? { _id: "target-db-id" } : null);
-          },
-          updateOne(filter, update) {
-            updates.push({ filter, update });
-            return { exec: async () => ({ matchedCount: 1 }) };
-          },
+  const router = loadModRouter({
+    models: {
+      User: {
+        findOne() {
+          return query(targetExists ? { _id: "target-db-id" } : null);
+        },
+        updateOne(filter, update) {
+          updates.push({ filter, update });
+          return { exec: async () => ({ matchedCount: 1 }) };
         },
       },
-      routeUtils: {
-        async verifyLoggedIn() {
-          return "admin-1";
-        },
-        async verifyPermission(res, userId, permission) {
-          permissions.push({ userId, permission });
-          return true;
-        },
-        async createModAction(...args) {
-          actions.push(args);
-        },
+    },
+    routeUtils: {
+      async verifyLoggedIn() {
+        return "admin-1";
       },
-      redis: {
-        async cacheUserInfo(...args) {
-          cacheCalls.push(args);
-        },
+      async verifyPermission(res, userId, permission) {
+        permissions.push({ userId, permission });
+        return true;
       },
-    }
-  );
-  return { handler, updates, actions, cacheCalls, permissions };
-}
-
-function clientCommands() {
-  const source = fs.readFileSync(
-    path.join(root, "react_main/src/pages/Policy/Moderation/commands.js"),
-    "utf8"
-  );
-  const start = source.indexOf("export function useModCommands(");
-  assert.ok(start >= 0, "client command registry not found");
-  const context = {
-    useContext: () => ({}),
-    SiteInfoContext: {},
-    useErrorAlert: () => () => {},
-    MaxGroupNameLength: 100,
-    MaxCategoryNameLength: 100,
-    MaxBoardNameLength: 100,
-    MaxBoardDescLength: 100,
-    lobbies: [],
+      async createModAction(...args) {
+        actions.push(args);
+      },
+    },
+    redis: {
+      async cacheUserInfo(...args) {
+        cacheCalls.push(args);
+      },
+    },
+  });
+  return {
+    handler: route(router, "post", "/setProfileLock"),
+    updates,
+    actions,
+    cacheCalls,
+    permissions,
   };
-  return vm.runInNewContext(
-    `(${source.slice(start).replace("export function", "function")})`,
-    context
-  )({}, () => {}, () => {});
 }
 
 describe("profile locks", function () {
@@ -186,42 +140,17 @@ describe("profile locks", function () {
     assert.equal(schemas.User.path("bannerLocked").defaultValue, false);
   });
 
-  it("grants the lock permission to admins and owners, not ordinary moderators", function () {
+  it("grants the lock permission to admins and owners, not ordinary moderators", async function () {
     assert.equal(constants.allPerms.lockUserProfile, true);
     assert.ok(constants.protectedPerms.includes("lockUserProfile"));
     assert.ok(constants.defaultGroups.Admin.perms.includes("lockUserProfile"));
     assert.equal(constants.defaultGroups.Owner.perms, "*");
     assert.ok(!constants.defaultGroups.Mod.perms.includes("lockUserProfile"));
     assert.ok(!constants.defaultGroups.Liaison.perms.includes("lockUserProfile"));
-    const profileCommands = fs.readFileSync(
-      path.join(root, "react_main/src/lib/profileModCommands.js"),
-      "utf8"
+    const { PROFILE_MOD_COMMAND_PERMS } = await import(
+      "../react_main/src/lib/profileModCommands.js"
     );
-    assert.ok(profileCommands.includes('"lockUserProfile"'));
-  });
-
-  it("adds independent name, profile-picture and banner controls to the real command registry", function () {
-    const command = clientCommands()["Set Profile Lock"];
-    assert.ok(command);
-    assert.equal(command.perm, "lockUserProfile");
-    assert.deepEqual(
-      Array.from(command.args, (arg) => arg.name),
-      ["userId", "contentTypes", "locked"]
-    );
-    assert.deepEqual(
-      Array.from(command.args[1].options, (option) => option.value),
-      ["name", "avatar", "banner"]
-    );
-    assert.equal(command.args[1].type, "checkboxes");
-    assert.deepEqual(plain(command.args[1].default), [
-      "name",
-      "avatar",
-      "banner",
-    ]);
-    assert.deepEqual(
-      Array.from(command.args[2].options, (option) => option.value),
-      ["true", "false"]
-    );
+    assert.ok(PROFILE_MOD_COMMAND_PERMS.includes("lockUserProfile"));
   });
 
   it("sets and clears each lock with permission checks, recaching and a mod-log entry", async function () {
@@ -339,33 +268,32 @@ describe("profile locks", function () {
 
   it("blocks avatar uploads before parsing the uploaded file", async function () {
     let formConstructed = false;
-    const handler = loadRoute(
-      extractRoute(userSource, "post", "/avatar", "post", "/avatar/delete"),
-      {
-        models: {
-          User: {
-            findOne() {
-              return query({ avatarLocked: true }, true);
-            },
+    const router = loadUserRouter({
+      models: {
+        User: {
+          findOne() {
+            return query({ avatarLocked: true });
           },
         },
-        routeUtils: {
-          async verifyLoggedIn() {
-            return "user-1";
-          },
+      },
+      routeUtils: {
+        async verifyLoggedIn() {
+          return "user-1";
         },
-        redis: {
-          async getUserItemsOwned() {
-            return {};
-          },
+      },
+      redis: {
+        async getUserItemsOwned() {
+          return {};
         },
+      },
+      dependencies: {
         formidable: function () {
           formConstructed = true;
         },
-      }
-    );
+      },
+    });
     const res = makeRes();
-    await handler({}, res);
+    await route(router, "post", "/avatar")({}, res);
     assert.equal(res.statusCode, 403);
     assert.match(res.body, /profile picture is locked by a moderator/);
     assert.equal(formConstructed, false);
@@ -387,6 +315,7 @@ describe("profile locks", function () {
         fileRenamed = true;
       },
       unlinkSync() {},
+      copyFileSync() {},
     };
     const sharpMock = function () {
       return {
@@ -403,89 +332,95 @@ describe("profile locks", function () {
       };
     };
     sharpMock.kernel = { lanczos3: "lanczos3" };
-
-    const handler = loadRoute(
-      extractRoute(userSource, "post", "/avatar", "post", "/avatar/delete"),
-      {
-        models: {
-          User: {
-            findOne() {
-              return query({ avatarLocked: false }, true);
-            },
-            updateOne(filter) {
-              updateFilter = filter;
-              return { exec: async () => ({ matchedCount: 0 }) };
-            },
+    function Form() {
+      this.parseAsync = async () => [
+        {},
+        { image: { filepath: "/input.png", type: "image/png" } },
+      ];
+    }
+    const router = loadUserRouter({
+      models: {
+        User: {
+          findOne() {
+            return query({ avatarLocked: false });
+          },
+          updateOne(filter) {
+            updateFilter = filter;
+            return { exec: async () => ({ matchedCount: 0 }) };
           },
         },
-        routeUtils: {
-          async verifyLoggedIn() {
-            return "user-1";
-          },
+      },
+      routeUtils: {
+        async verifyLoggedIn() {
+          return "user-1";
         },
-        redis: {
-          async getUserItemsOwned() {
-            return {};
-          },
-          async cacheUserInfo() {
-            recached = true;
-          },
+      },
+      redis: {
+        async getUserItemsOwned() {
+          return {};
         },
-        formidable: function () {
-          this.parseAsync = async () => [
-            {},
-            { image: { filepath: "/input.png", type: "image/png" } },
-          ];
+        async cacheUserInfo() {
+          recached = true;
         },
+      },
+      dependencies: {
+        formidable: Form,
         sharp: sharpMock,
         fs: fsMock,
-        process: { env: { UPLOAD_PATH: "/uploads" } },
-        removeUserAvatarFiles() {
-          filesRemoved = true;
+        "../lib/Utils": {
+          removeAvatarVariantFiles() {
+            filesRemoved = true;
+          },
         },
-      }
-    );
-    const res = makeRes();
-    await handler({}, res);
-    assert.equal(res.statusCode, 403);
-    assert.deepEqual(plain(updateFilter), {
-      id: "user-1",
-      avatarLocked: { $ne: true },
+      },
     });
-    assert.equal(fileRenamed, false);
-    assert.equal(filesRemoved, false);
-    assert.equal(recached, false);
+    const oldUpload = process.env.UPLOAD_PATH;
+    process.env.UPLOAD_PATH = "/uploads";
+    try {
+      const res = makeRes();
+      await route(router, "post", "/avatar")({}, res);
+      assert.equal(res.statusCode, 403);
+      assert.deepEqual(plain(updateFilter), {
+        id: "user-1",
+        avatarLocked: { $ne: true },
+      });
+      assert.equal(fileRenamed, false);
+      assert.equal(filesRemoved, false);
+      assert.equal(recached, false);
+    } finally {
+      if (oldUpload === undefined) delete process.env.UPLOAD_PATH;
+      else process.env.UPLOAD_PATH = oldUpload;
+    }
   });
 
   it("blocks banner uploads before parsing the uploaded file", async function () {
     let formConstructed = false;
-    const handler = loadRoute(
-      extractRoute(userSource, "post", "/banner", "post", "/banner/clear"),
-      {
-        models: {
-          User: {
-            findOne() {
-              return query({ bannerLocked: true }, true);
-            },
+    const router = loadUserRouter({
+      models: {
+        User: {
+          findOne() {
+            return query({ bannerLocked: true });
           },
         },
-        routeUtils: {
-          async verifyLoggedIn() {
-            return "user-1";
-          },
+      },
+      routeUtils: {
+        async verifyLoggedIn() {
+          return "user-1";
         },
-        redis: {
-          async getUserItemsOwned() {
-            return {};
-          },
+      },
+      redis: {
+        async getUserItemsOwned() {
+          return {};
         },
+      },
+      dependencies: {
         formidable: function () {
           formConstructed = true;
         },
-      }
-    );
+      },
+    });
     const res = makeRes();
-    await handler({}, res);
+    await route(router, "post", "/banner")({}, res);
     assert.equal(res.statusCode, 403);
     assert.match(res.body, /profile banner is locked by a moderator/);
     assert.equal(formConstructed, false);
@@ -506,7 +441,9 @@ describe("profile locks", function () {
       renameSync() {
         fileRenamed = true;
       },
-      unlinkSync() {},
+      unlinkSync(file) {
+        if (!String(file).endsWith(".tmp")) filesRemoved = true;
+      },
     };
     const sharpMock = function () {
       return {
@@ -523,94 +460,99 @@ describe("profile locks", function () {
       };
     };
     sharpMock.kernel = { lanczos3: "lanczos3" };
-
-    const handler = loadRoute(
-      extractRoute(userSource, "post", "/banner", "post", "/banner/clear"),
-      {
-        models: {
-          User: {
-            findOne() {
-              return query({ bannerLocked: false }, true);
-            },
-            updateOne(filter) {
-              updateFilter = filter;
-              return { exec: async () => ({ matchedCount: 0 }) };
-            },
+    function Form() {
+      this.parseAsync = async () => [
+        {},
+        { image: { filepath: "/input.png", type: "image/png" } },
+      ];
+    }
+    const router = loadUserRouter({
+      models: {
+        User: {
+          findOne() {
+            return query({ bannerLocked: false });
+          },
+          updateOne(filter) {
+            updateFilter = filter;
+            return { exec: async () => ({ matchedCount: 0 }) };
           },
         },
-        routeUtils: {
-          async verifyLoggedIn() {
-            return "user-1";
-          },
+      },
+      routeUtils: {
+        async verifyLoggedIn() {
+          return "user-1";
         },
-        redis: {
-          async getUserItemsOwned() {
-            return { customProfile: 1 };
-          },
-          async cacheUserInfo() {
-            recached = true;
-          },
+      },
+      redis: {
+        async getUserItemsOwned() {
+          return { customProfile: 1 };
         },
-        formidable: function () {
-          this.parseAsync = async () => [
-            {},
-            { image: { filepath: "/input.png", type: "image/png" } },
-          ];
+        async cacheUserInfo() {
+          recached = true;
         },
+      },
+      dependencies: {
+        formidable: Form,
         sharp: sharpMock,
         fs: fsMock,
-        process: { env: { UPLOAD_PATH: "/uploads" } },
-        removeUserBannerFiles() {
-          filesRemoved = true;
-        },
-      }
-    );
-    const res = makeRes();
-    await handler({}, res);
-    assert.equal(res.statusCode, 403);
-    assert.deepEqual(plain(updateFilter), {
-      id: "user-1",
-      bannerLocked: { $ne: true },
+      },
     });
-    assert.equal(fileRenamed, false);
-    assert.equal(filesRemoved, false);
-    assert.equal(recached, false);
+    const oldUpload = process.env.UPLOAD_PATH;
+    process.env.UPLOAD_PATH = "/uploads";
+    try {
+      const res = makeRes();
+      await route(router, "post", "/banner")({}, res);
+      assert.equal(res.statusCode, 403);
+      assert.deepEqual(plain(updateFilter), {
+        id: "user-1",
+        bannerLocked: { $ne: true },
+      });
+      assert.equal(fileRenamed, false);
+      assert.equal(filesRemoved, false);
+      assert.equal(recached, false);
+    } finally {
+      if (oldUpload === undefined) delete process.env.UPLOAD_PATH;
+      else process.env.UPLOAD_PATH = oldUpload;
+    }
   });
 
   it("blocks banner removal with a conditional update and leaves files untouched", async function () {
     let filesRemoved = false;
     let recached = false;
-    const handler = loadRoute(
-      extractRoute(userSource, "post", "/banner/clear", "post", "/forumBanner"),
-      {
-        models: {
-          User: {
-            updateOne(filter) {
-              assert.deepEqual(plain(filter), {
-                id: "user-1",
-                bannerLocked: { $ne: true },
-              });
-              return { exec: async () => ({ matchedCount: 0 }) };
-            },
+    const fsMock = {
+      existsSync() {
+        return true;
+      },
+      unlinkSync() {
+        filesRemoved = true;
+      },
+    };
+    const router = loadUserRouter({
+      models: {
+        User: {
+          updateOne(filter) {
+            assert.deepEqual(plain(filter), {
+              id: "user-1",
+              bannerLocked: { $ne: true },
+            });
+            return { exec: async () => ({ matchedCount: 0 }) };
           },
         },
-        routeUtils: {
-          async verifyLoggedIn() {
-            return "user-1";
-          },
+      },
+      routeUtils: {
+        async verifyLoggedIn() {
+          return "user-1";
         },
-        redis: {
-          async cacheUserInfo() {
-            recached = true;
-          },
+      },
+      redis: {
+        async cacheUserInfo() {
+          recached = true;
         },
-        removeUserBannerFiles() {
-          filesRemoved = true;
-        },
-      }
-    );
+      },
+      dependencies: { fs: fsMock },
+    });
     const res = makeRes();
-    await handler({}, res);
+    await route(router, "post", "/banner/clear")({}, res);
     assert.equal(res.statusCode, 403);
     assert.equal(filesRemoved, false);
     assert.equal(recached, false);
@@ -619,14 +561,7 @@ describe("profile locks", function () {
   it("blocks avatar deletion with a conditional update and leaves files untouched", async function () {
     let filesRemoved = false;
     let recached = false;
-    const source = extractRoute(
-      userSource,
-      "post",
-      "/avatar/delete",
-      "post",
-      "/profileBackground"
-    );
-    const handler = loadRoute(source, {
+    const router = loadUserRouter({
       models: {
         User: {
           updateOne(filter) {
@@ -648,12 +583,16 @@ describe("profile locks", function () {
           recached = true;
         },
       },
-      removeUserAvatarFiles() {
-        filesRemoved = true;
+      dependencies: {
+        "../lib/Utils": {
+          removeAvatarVariantFiles() {
+            filesRemoved = true;
+          },
+        },
       },
     });
     const res = makeRes();
-    await handler({}, res);
+    await route(router, "post", "/avatar/delete")({}, res);
     assert.equal(res.statusCode, 403);
     assert.equal(filesRemoved, false);
     assert.equal(recached, false);

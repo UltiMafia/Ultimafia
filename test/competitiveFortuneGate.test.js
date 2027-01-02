@@ -1,14 +1,13 @@
 // Competitive fortune gate at the real HTTP boundary (host and connect).
 // Storage, permissions and the game-worker boundary are controlled.
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const express = require("express");
 const constants = require("../data/constants");
 const { loadModule } = require("./helpers/vmModuleLoader");
 
-const root = path.resolve(__dirname, "..");
+const realDateNow = Date.now;
+let fakeNow = null;
+Date.now = () => (fakeNow === null ? realDateNow() : fakeNow);
 
 function query(value) {
   return {
@@ -42,6 +41,7 @@ function fixture({ points, goldHearts = 4, openPhaseEndedAt = null } = {}) {
   const setupDoc = { ...setup, toJSON: () => ({ ...setup }) };
   let setting;
   let now = 100_000;
+  fakeNow = now;
   const errors = require("../lib/errors");
   const models = {
     CompetitiveFortune: {
@@ -67,7 +67,7 @@ function fixture({ points, goldHearts = 4, openPhaseEndedAt = null } = {}) {
   const makeFortune = () => loadModule("modules/competitiveFortune.js", {
     "../db/models": models,
     "../data/constants": constants,
-  }, { globals: { Date: { now: () => now } } });
+  });
   const competitiveFortune = makeFortune();
   const redis = {
     hasPermission: async (id, name) => id === "admin" && name === "manageCompetitive",
@@ -176,7 +176,7 @@ function fixture({ points, goldHearts = 4, openPhaseEndedAt = null } = {}) {
   }));
   return {
     state, app, competitiveFortune, makeFortune, redis, models,
-    advance: (ms) => { now += ms; },
+    advance: (ms) => { now += ms; fakeNow = now; },
     seed: (value) => { setting = { requirement: value }; },
   };
 }
@@ -409,15 +409,16 @@ describe("Competitive fortune gate over HTTP", function () {
 
   it("uses the runtime requirement in the worker seat gate without starting a game worker", async function () {
     const { competitiveFortune, models, redis } = fixture({ points: -1 });
-    const source = fs.readFileSync(path.join(root, "Games/core/Game.js"), "utf8");
-    const start = source.indexOf("  async seatBlockReason(user) {");
-    const end = source.indexOf("  async seatPlayer(user, isBot) {", start);
-    assert.ok(start >= 0 && end > start);
-    const game = vm.runInNewContext(`({${source.slice(start, end)}})`, {
-      constants, models, redis, competitiveFortune,
-      routeUtils: { verifyPermission: async () => true },
-      isRoundPlayable: () => true,
-    });
+    const Game = loadModule("Games/core/Game.js", {
+      "../../db/models": models,
+      "../../modules/redis": redis,
+      "../../data/constants": constants,
+      "../../modules/competitiveFortune": competitiveFortune,
+      "../../modules/competitiveTiming": { isRoundPlayable: () => true },
+      "../../routes/utils": { verifyPermission: async () => true },
+      "../../modules/logging": () => ({ error() {} }),
+    }, { missing: "empty" });
+    const game = Object.create(Game.prototype);
     game.banned = {};
     game.competitive = true;
     game.getBoundCompetitiveRound = async () => ({});

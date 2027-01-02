@@ -1,15 +1,10 @@
 // Real Express host/rehost routes and real mutation methods; storage,
 // permissions and the game-worker boundary are controlled, not live services.
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
-const { execFileSync } = require("node:child_process");
 const express = require("express");
 const constants = require("../data/constants");
 const { loadModule } = require("./helpers/vmModuleLoader");
 
-const root = path.resolve(__dirname, "..");
 const clone = value => JSON.parse(JSON.stringify(value));
 function query(value) {
   return {
@@ -85,10 +80,6 @@ function fixture() {
     axios: () => { throw new Error("No external notifications allowed"); },
     "../modules/devApi/policy": { devApiEnabled: () => false },
     "../lib/errors": require("../lib/errors"),
-  }, {
-    source: process.env.DURATION_ROUTE_BASELINE
-      ? execFileSync("git", ["show", `${process.env.DURATION_ROUTE_BASELINE}:routes/game.js`], { cwd: root, encoding: "utf8" })
-      : undefined,
   });
   const app = express();
   app.use(express.json());
@@ -197,17 +188,29 @@ describe("Duration HTTP boundary (controlled services)", function () {
     assert.equal(settings.extendLength, 1);
     assert.equal(settings.pregameWaitLength, 6);
   });
+  for (const mode of ["ranked", "competitive"]) {
+    it(`${mode}: rejects pregame wait length outside the 1-6 hour range`, async () => {
+      for (const pregameWaitLength of [0, 7]) {
+        const response = await fetch(`${url}/host`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body(mode, { pregameWaitLength })),
+          signal: AbortSignal.timeout(5000),
+        });
+        assert.equal(response.status, 400);
+        assert.match(await response.text(), /Pregame wait length must be between 1 and 6 hours/);
+      }
+    });
+  }
 });
 
-// Do not import core/Game: doing so registers a worker in Redis. Execute the
-// complete real setup-change methods and the actual player socket callbacks.
-const gameSource = fs.readFileSync(path.join(root, "Games/core/Game.js"), "utf8");
-const playerSource = fs.readFileSync(path.join(root, "Games/core/Player.js"), "utf8");
-function slice(source, start, end) {
-  const from = source.indexOf(start), to = source.indexOf(end, from);
-  assert.ok(from >= 0 && to > from, `Missing method markers: ${start}`);
-  return source.slice(from, to);
-}
+const Player = loadModule("Games/core/Player.js", {
+  "../../routes/utils": { nameGen: () => "p" },
+  "../../modules/logging": () => ({ error(error) { throw error; } }),
+  "../../modules/gameContext": { run: (_context, fn) => fn() },
+  "./Utils": { validProp: (value) => Object.prototype[value] == null },
+}, { missing: "empty" });
+
 function setupDoc(fields = {}) {
   const doc = {
     id: "approved-ranked",
@@ -222,27 +225,25 @@ function setupDoc(fields = {}) {
   doc.toJSON = () => ({ ...doc });
   return doc;
 }
+
 function setupChangeHarness(docs = {}) {
   const reads = [], writes = [], broadcasts = [], alerts = [];
   let checkStarts = 0;
-  const methods = vm.runInNewContext(
-    `({${slice(gameSource, "  canChangeSetup() {", "  async changeSetup(setupID) {")},${slice(gameSource, "  async changeSetup(setupID) {", "  checkGameEnd() {")}})`,
-    {
-      models: {
-        Setup: {
-          findOne: async ({ id }) => {
-            reads.push(id);
-            return docs[id] || null;
-          },
+  const Game = loadModule("Games/core/Game.js", {
+    "../../db/models": {
+      Setup: {
+        findOne: async ({ id }) => {
+          reads.push(id);
+          return docs[id] || null;
         },
       },
-      constants,
-      redis: { setGameSetup: (gameId, setupId) => writes.push([gameId, setupId]) },
-    }
-  );
+    },
+    "../../data/constants": constants,
+    "../../modules/redis": { setGameSetup: (gameId, setupId) => writes.push([gameId, setupId]) },
+    "../../modules/logging": () => ({ error(error) { throw error; } }),
+  }, { missing: "empty" });
   function makeGame(props = {}) {
-    return {
-      ...methods,
+    return Object.assign(Object.create(Game.prototype), {
       id: "setup-change-game",
       type: "Mafia",
       started: false,
@@ -274,27 +275,32 @@ function setupChangeHarness(docs = {}) {
         alerts.push(message);
       },
       ...props,
-    };
+    });
   }
-  return { methods, makeGame, reads, writes, broadcasts, alerts, checkStarts: () => checkStarts };
+  return { makeGame, reads, writes, broadcasts, alerts, checkStarts: () => checkStarts };
 }
+
 function playerSocketHandlers(game, player = {}) {
   const handlers = {};
-  vm.runInNewContext(
-    `(function () {${slice(playerSource, '    socket.on("changeSetup",', '    socket.on("slurDetected",')}}).call(player);`,
-    {
-      socket: { on: (name, listener) => { handlers[name] = listener; } },
-      player: { user: { id: "host" }, game, ...player },
-      Utils: { validProp: (value) => Object.prototype[value] == null },
-      logger: { error: (error) => { throw error; } },
-    }
-  );
+  const socket = {
+    on: (name, listener) => {
+      handlers[name] = listener;
+    },
+  };
+  const fakePlayer = Object.assign(Object.create(Player.prototype), {
+    socket,
+    user: { id: "host" },
+    game,
+    send() {},
+    ...player,
+  });
+  Player.prototype.socketListeners.call(fakePlayer);
   return handlers;
 }
 
 describe("Live setup-change mutation boundary", function () {
   for (const started of [false, true]) {
-    it(`competitive ${started ? "started" : "pregame"}: setup changes are rejected before setup load`, async () => {
+    it(`competitive ${started ? "started" : "pregame"}: setup changes are rejected before setup load`, async function () {
       const harness = setupChangeHarness();
       const game = harness.makeGame({ competitive: true, started });
       const before = clone({ setup: game.setup, states: game.states });
@@ -308,7 +314,7 @@ describe("Live setup-change mutation boundary", function () {
     });
   }
 
-  it("ranked started: setup changes are rejected before setup load", async () => {
+  it("ranked started: setup changes are rejected before setup load", async function () {
     const harness = setupChangeHarness();
     const game = harness.makeGame({ ranked: true, started: true });
     const before = clone({ setup: game.setup, states: game.states });
@@ -321,7 +327,7 @@ describe("Live setup-change mutation boundary", function () {
     assert.deepEqual(clone({ setup: game.setup, states: game.states }), before);
   });
 
-  it("ranked pregame: a setup not approved for ranked play cannot alter the setup or timing", async () => {
+  it("ranked pregame: a setup not approved for ranked play cannot alter the setup or timing", async function () {
     const harness = setupChangeHarness({
       unapproved: setupDoc({ id: "unapproved", ranked: false, gameSettings: { "Fixed Day Length": 1 } }),
     });
@@ -336,7 +342,7 @@ describe("Live setup-change mutation boundary", function () {
     assert.ok(harness.alerts.some((message) => /not been approved for ranked play/.test(message)));
   });
 
-  it("ranked pregame: a competitive-only setup cannot alter the setup or timing", async () => {
+  it("ranked pregame: a competitive-only setup cannot alter the setup or timing", async function () {
     const harness = setupChangeHarness({
       competitive: setupDoc({ id: "competitive", ranked: false, competitive: true }),
     });
@@ -346,11 +352,12 @@ describe("Live setup-change mutation boundary", function () {
     assert.deepEqual(harness.reads, ["competitive"]);
     assert.equal(harness.writes.length, 0);
     assert.equal(harness.broadcasts.length, 0);
+    assert.equal(harness.checkStarts(), 0);
     assert.deepEqual(clone({ setup: game.setup, states: game.states }), before);
     assert.ok(harness.alerts.some((message) => /not been approved for ranked play/.test(message)));
   });
 
-  it("ranked pregame: a setup approved for both ranked and competitive play is allowed", async () => {
+  it("ranked pregame: a setup approved for both ranked and competitive play is allowed", async function () {
     const harness = setupChangeHarness({
       both: setupDoc({ id: "both", name: "Both Modes", ranked: true, competitive: true }),
     });
@@ -362,7 +369,7 @@ describe("Live setup-change mutation boundary", function () {
     assert.equal(harness.alerts.some((message) => /cannot be used/.test(message)), false);
   });
 
-  it("ranked pregame: a ranked-approved setup replaces the setup", async () => {
+  it("ranked pregame: a ranked-approved setup replaces the setup", async function () {
     const harness = setupChangeHarness({ "approved-ranked": setupDoc() });
     const game = harness.makeGame({ ranked: true });
     await game.changeSetup("approved-ranked");
@@ -371,7 +378,6 @@ describe("Live setup-change mutation boundary", function () {
     assert.equal(harness.checkStarts(), 1);
     assert.equal(game.setup.id, "approved-ranked");
     assert.deepEqual(clone(game.setup.roles), [{ Villager: 4, Mafioso: 1 }]);
-    // The approved setup declares no fixed lengths, so standard timing holds.
     assert.deepEqual(game.states, [
       { name: "Day", length: defaults.Day },
       { name: "Night", length: defaults.Night },
@@ -380,9 +386,10 @@ describe("Live setup-change mutation boundary", function () {
     assert.ok(harness.alerts.some((message) => message === "The setup has been changed to Approved Ranked."));
   });
 
-  it("ranked pregame: socket changeSetup delegates an approved ranked setup", async () => {
+  it("ranked pregame: socket changeSetup delegates an approved ranked setup", async function () {
     const changed = [];
     const game = {
+      id: "setup-change-game",
       started: false,
       hostId: "host",
       canChangeSetup: () => true,
@@ -394,8 +401,9 @@ describe("Live setup-change mutation boundary", function () {
     assert.equal(typeof handlers.suggestSetup, "function");
   });
 
-  it("unrestricted pregame retains setup customization eligibility", () => {
-    const methods = vm.runInNewContext(`({${slice(gameSource, "  canChangeSetup() {", "  async changeSetup(setupID) {")}})`);
-    assert.equal(methods.canChangeSetup.call({ ranked: false, competitive: false, started: false, finished: false }), true);
+  it("unrestricted pregame retains setup customization eligibility", function () {
+    const harness = setupChangeHarness();
+    const game = harness.makeGame();
+    assert.equal(game.canChangeSetup.call({ ranked: false, competitive: false, started: false, finished: false }), true);
   });
 });
