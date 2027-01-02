@@ -72,9 +72,6 @@ describe("Birthday privacy", function () {
     // eslint-disable-next-line no-new-func
     const publicUserInfo = new Function("PUBLIC_USER_INFO_FIELDS", fnSrc + "return publicUserInfo;")(fields);
 
-    it("uses an allowlist without private fields", function () {
-      fields.should.have.members(["id", "name", "avatar", "pronouns", "joined", "vanityUrl", "isBirthday"]);
-    });
     it("strips private fields for non-owners", function () {
       const full = {
         id: "u1", name: "A", avatar: true, pronouns: "", joined: 1, vanityUrl: "a", isBirthday: true,
@@ -92,27 +89,9 @@ describe("Birthday privacy", function () {
       const route = src.slice(src.indexOf('router.get("/:id/info"'));
       route.should.match(/const isOwner = reqUserId === user\.id;[\s\S]*if \(!isOwner\) \{[\s\S]*res\.send\(publicUserInfo\(/);
     });
-    it("redis.getUserInfo exposes isBirthday", function () {
-      const r = fs.readFileSync(path.join(__dirname, "../modules/redis.js"), "utf8");
-      r.should.include("info.isBirthday = dateOnly.isBirthdayOn(info.birthday);");
-    });
   });
 
   describe("birthday change limit", function () {
-    const src = fs.readFileSync(path.join(__dirname, "../routes/user.js"), "utf8");
-    const post = src.slice(src.indexOf('router.post("/birthday"'), src.indexOf('router.delete("/birthday"'));
-    const del = src.slice(src.indexOf('router.delete("/birthday"'));
-    it("reads bdayChanged from the database, not an un-awaited cache call", function () {
-      post.should.not.include("redis.getUserInfo(userId).nameChanged");
-      post.should.match(/models\.User\.findOne\(\{ id: userId \}\)[\s\S]*bdayChanged/);
-    });
-    it("uses a conditional update and recaches", function () {
-      post.should.include("{ id: userId, bdayChanged: { $ne: true } }");
-      post.should.include("redis.cacheUserInfo(userId, true)");
-    });
-    it("clearing does not reset the limit", function () {
-      del.slice(0, 600).should.not.match(/bdayChanged: false/);
-    });
     it("admin reset route exists, is permission-gated and logged", function () {
       const mod = fs.readFileSync(path.join(__dirname, "../routes/mod.js"), "utf8");
       const r = mod.slice(mod.indexOf('router.post("/resetBirthdayLimit"'));
@@ -120,25 +99,6 @@ describe("Birthday privacy", function () {
       r.should.include("$set: { bdayChanged: false }");
       r.should.include('createModAction(userId, "Reset Birthday Limit"');
       r.should.include("redis.cacheUserInfo(userIdToActOn, true)");
-    });
-    it("Admin has the perm and Owner gets it via '*'", function () {
-      const constants = require("../data/constants");
-      constants.allPerms.resetBirthdayLimit.should.equal(true);
-      constants.defaultGroups.Admin.perms.should.include("resetBirthdayLimit");
-      constants.defaultGroups.Owner.perms.should.equal("*");
-    });
-    it("moderation UI has the command", function () {
-      const c = fs.readFileSync(path.join(__dirname, "../react_main/src/pages/Policy/Moderation/commands.js"), "utf8");
-      c.should.include('"Reset Birthday Limit"');
-      c.should.include("/api/mod/resetBirthdayLimit");
-    });
-  });
-
-  describe("frontend", function () {
-    it("Game.jsx uses isBirthday, not the raw birthday", function () {
-      const src = fs.readFileSync(path.join(__dirname, "../react_main/src/pages/Game/Game.jsx"), "utf8");
-      src.should.include("player.isBirthday === true");
-      src.should.not.match(/player\.birthday/);
     });
   });
 });

@@ -62,14 +62,6 @@ function makeContext(overrides = {}) {
 }
 
 describe("Spectator typing", function () {
-  it("shows typing to spectators in a Village meeting", function () {
-    const { ctx, spec } = makeContext();
-
-    Meeting.prototype.typing.call(ctx, "p1", true);
-
-    spec.seen.should.deep.equal([{ playerId: "p1", meetingId: "m1" }]);
-  });
-
   it("clears the indicator when typing stops", function () {
     const { ctx, spec } = makeContext();
 

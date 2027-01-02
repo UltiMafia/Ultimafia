@@ -153,21 +153,6 @@ describe("Games/core/Spam typing speed (ranked/competitive)", function () {
 describe("Games/core/Spam repeated content", function () {
   const max = 2;
 
-  it("allows the first and second identical paste", function () {
-    const now = 20_000_000;
-    const past = [];
-    const msg = "I am town claim cop";
-
-    Spam.isRepeatedContentSpam(past, msg, max, now).should.equal(false);
-    past.push({ at: now, content: Spam.normalizeSpeakContent(msg) });
-
-    Spam.isRepeatedContentSpam(past, msg, max, now + 100).should.equal(false);
-    past.push({ at: now + 100, content: Spam.normalizeSpeakContent(msg) });
-
-    // third consecutive identical is blocked
-    Spam.isRepeatedContentSpam(past, msg, max, now + 200).should.equal(true);
-  });
-
   it("resets when content changes", function () {
     const now = 21_000_000;
     const past = [

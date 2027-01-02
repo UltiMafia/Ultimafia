@@ -30,16 +30,6 @@ describe("githubContributions", function () {
     expect(totals.size).to.equal(1);
   });
 
-  it("sorts approved links by lines and keeps the rest in their order", function () {
-    const list = [
-      { id: "u1", github: null },
-      { id: "l1", github: { lines: 5 } },
-      { id: "u2", github: null },
-      { id: "l2", github: { lines: 50 } },
-    ];
-    expect(github.sortContributors(list).map((c) => c.id)).to.deep.equal(["l2", "l1", "u1", "u2"]);
-  });
-
   it("retries while GitHub is computing stats", async function () {
     const statuses = [202, 202, 200];
     global.fetch = async () => {

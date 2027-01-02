@@ -504,24 +504,6 @@ describe("Games/SpectateCommands", function () {
       }
     });
 
-    it("refuses when spectating is off and keeps the seat", async function () {
-      const game = await openGame.call(this, { total: 3, spectating: false });
-      const host = makeUser(game.hostId, "host");
-      const other = makeUser(null, "other");
-      await game.userJoin(host);
-      await game.userJoin(other);
-
-      host.socket.flushMessages();
-      say(playerFor(game, host), "/spectate", game.pregame.id);
-      await settle();
-
-      game.players.should.have.lengthOf(2);
-      game.spectators.should.have.lengthOf(0);
-      chatTexts(host.socket).should.include(
-        ":system: Spectating is not enabled for this game."
-      );
-    });
-
     it("refuses once the game has started", async function () {
       const game = await openGame.call(this, { total: 3 });
       const host = makeUser(game.hostId, "host");

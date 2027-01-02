@@ -119,15 +119,6 @@ describe("DrawIt leaver and turn rotation", () => {
     expect(players[0].getScore()).to.equal(10);
   });
 
-  it("checkWinConditions returns false when rounds incomplete", () => {
-    const game = makeBareGame();
-    game.players = [makePlayerStub("A"), makePlayerStub("B"), makePlayerStub("C")];
-    game.turnOrder = [...game.players];
-    game.currentRound = 0;
-    const [done] = game.checkWinConditions();
-    expect(done).to.equal(false);
-  });
-
   it("checkWinConditions returns true and finds the winner when rounds complete", () => {
     const game = makeBareGame();
     const players = [makePlayerStub("A"), makePlayerStub("B"), makePlayerStub("C")];

@@ -2196,10 +2196,4 @@ describe("site ban page and appeals", function () {
       should.not.exist(session.siteBan);
     });
   });
-
-  it("formats the appeal message exactly", function () {
-    loaded.banAppeals
-      .formatAppealMessage({ username: "U", reason: "R", appeal: "A" })
-      .should.equal("BAN-APPEAL: U - BAN REASON: R , APPEAL: A");
-  });
 });

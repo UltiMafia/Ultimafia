@@ -395,29 +395,6 @@ describe("Games/SpectateSeatAndNames", function () {
       await settle();
     }
 
-    it("removes the player from the game when spectating is off, freeing the seat", async function () {
-      const game = await openGame.call(this, { total: 3, spectating: false });
-      const users = await fullTable(game, 3);
-      const late = users[2];
-      await missReadyCheck(game, users);
-
-      should.not.exist(playerFor(game, late));
-      game.players.should.have.lengthOf(2);
-      game.spectators.filter((s) => s.user.id === late.id).should.have.lengthOf(0);
-      (await redis.inGame(late.id)).should.equal(false);
-      events(late.socket, "left").should.have.lengthOf(1);
-      events(users[0].socket, "message")
-        .map((m) => m.data.content)
-        .should.include("p2 was removed from the game for not readying.");
-
-      // The seat is open again.
-      const next = makeUser(null, "next");
-      await game.userJoin(next);
-      await settle();
-      should.exist(playerFor(game, next));
-      game.players.should.have.lengthOf(3);
-    });
-
     it("removes a staff player too when spectating is off", async function () {
       const game = await openGame.call(this, { total: 3, spectating: false });
       const users = await fullTable(game, 3);

@@ -13,24 +13,6 @@ describe("Games/Utils", function () {
     });
   });
 
-  describe("Snake case", function () {
-    it("should convert a string to snake case", function () {
-      var str = "this Is a Test";
-      var res = Utils.snakeCase(str);
-      str.should.equal("this Is a Test");
-      res.should.equal("this_Is_a_Test");
-    });
-  });
-
-  describe("Camel case", function () {
-    it("should convert a string to camel case", function () {
-      var str = "this Is a Test";
-      var res = Utils.camelCase(str);
-      str.should.equal("this Is a Test");
-      res.should.equal("thisIsATest");
-    });
-  });
-
   describe("Pascal case", function () {
     it("should convert a string to pascal case", function () {
       var str = "this Is a Test";

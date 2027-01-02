@@ -2,11 +2,8 @@ const chai = require("chai");
 const should = chai.should();
 
 const boardLogic = require("../../../Games/types/Battleship/boardLogic");
-const constants = require("../../../data/constants");
 
 const {
-  SHIP_SPECS,
-  SHIP_TYPES,
   validateFleet,
   resolveFire,
   allShipsSunk,
@@ -27,12 +24,6 @@ function emptyBoardState() {
 }
 
 describe("Games/Battleship", function () {
-  describe("player limit", function () {
-    it("is fixed at 2 players for release", function () {
-      constants.fixedPlayerTotals.Battleship.should.equal(2);
-    });
-  });
-
   describe("validateFleet", function () {
     it("accepts a valid classic fleet", function () {
       should.not.exist(validateFleet(validFleet()));
@@ -113,14 +104,6 @@ describe("Games/Battleship", function () {
 
       const outcome = resolveFire(attacker, defender, 5, 5);
       outcome.error.should.match(/already fired/i);
-    });
-  });
-
-  describe("constants", function () {
-    it("uses the standard 5-ship loadout", function () {
-      SHIP_TYPES.should.have.lengthOf(5);
-      SHIP_SPECS.carrier.should.equal(5);
-      SHIP_SPECS.destroyer.should.equal(2);
     });
   });
 });

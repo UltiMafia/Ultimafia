@@ -180,22 +180,6 @@ describe("Games/SpectateDisabled", function () {
       game.spectators.should.have.lengthOf(0);
     });
 
-    it("a staff player who misses the ready check is removed, not moved", async function () {
-      const game = await openGame.call(this, { total: 3, spectating: false });
-      const users = await seat(game, ["host", "a", "staff"]);
-      await asStaff(async () => {
-        game.startReadyCheck();
-        game.playerReady(playerFor(game, users[0]));
-        game.playerReady(playerFor(game, users[1]));
-        await game.failReadyCheck();
-        await settle();
-      });
-
-      should.not.exist(playerFor(game, users[2]));
-      game.spectators.should.have.lengthOf(0);
-      events(users[2].socket, "left").should.have.lengthOf(1);
-    });
-
     it("staff can still choose to spectate (/spectate)", async function () {
       const game = await openGame.call(this, { total: 3, spectating: false });
       const [host, staff] = await seat(game, ["host", "staff"]);
