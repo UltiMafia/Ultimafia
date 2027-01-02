@@ -805,6 +805,11 @@ html[data-keyboard="open"] .game .meeting-tabs {
   overflow: hidden;
 }
 
+.game .side-menu .MuiOutlinedInput-root,
+.game .side-menu .form .MuiPaper-root {
+  background-color: var(--side-pane-control-background);
+}
+
 .game .player-list {
   flex-grow: 1;
 
@@ -1111,7 +1116,7 @@ html[data-keyboard="open"] .game .meeting-tabs {
   border: none;
   padding: 5px;
 
-  background-color: var(--scheme-color-sec);
+  background-color: var(--side-pane-control-background);
   color: var(--scheme-color-text);
   outline: none;
   resize: none;
@@ -1165,7 +1170,7 @@ html[data-keyboard="open"] .game .meeting-tabs {
   border: none;
   border-radius: 4px;
 
-  background-color: var(--scheme-color-sec);
+  background-color: var(--side-pane-control-background);
   color: var(--scheme-color-text);
 }
 
@@ -1230,7 +1235,7 @@ html[data-keyboard="open"] .game .meeting-tabs {
 
   padding: 8px 12px;
 
-  background-color: var(--scheme-color-sec);
+  background-color: var(--side-pane-control-background);
   color: var(--scheme-color-text);
   text-align: center;
 }

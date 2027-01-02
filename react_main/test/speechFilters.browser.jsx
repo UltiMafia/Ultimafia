@@ -22,13 +22,16 @@ import "../src/css/main.css";
 import "../src/css/game.css";
 
 const params = new URLSearchParams(window.location.search);
+const mode = params.get("mode") === "light" ? "light" : "dark";
 const windowed = params.get("windowed") === "1";
 const singleState = params.get("singleState") === "1";
 const pregame = params.get("pregame") === "1";
 const stateViewing = pregame ? -1 : 1;
 const messageCount = Number(params.get("size") || 80);
-document.documentElement.classList.add("dark-mode");
-const theme = getSiteTheme(null, "dark");
+document.documentElement.classList.add(`${mode}-mode`);
+document.documentElement.setAttribute(`data-${mode}`, "");
+window.localStorage.removeItem("mui-mode");
+const theme = getSiteTheme(null, mode);
 
 // The censor helper expects the decoded list names. These checks catch a call
 // site passing "swears"/"slurs", which silently returns the text unchanged.
@@ -217,8 +220,8 @@ document.body.style.cssText = "margin: 0; height: 100%; overflow: hidden";
 
 ReactDOM.render(
   <BrowserRouter>
-    <ThemeProvider theme={theme}>
-      <CssBaseline />
+    <ThemeProvider theme={theme} defaultMode={mode} noSsr>
+      <CssBaseline enableColorScheme />
       <UserContext.Provider value={user}>
         <SiteInfoContext.Provider value={{ showAlert: () => {} }}>
           <IsPhoneDeviceContext.Provider value={false}>

@@ -5539,11 +5539,12 @@ export function SideMenu({
       disabled={disabled}
       sx={{
         flex: flex,
+        backgroundColor: "var(--scheme-color)",
       }}
     >
       <AccordionSummary
         sx={{
-          backgroundColor: "var(--scheme-color-sec)",
+          backgroundColor: "var(--scheme-color-background)",
         }}
       >
         <Typography>
@@ -8050,7 +8051,7 @@ export function SpeechFilter() {
                   ...params.InputProps,
                   disableUnderline: true,
                   sx: {
-                    backgroundColor: "var(--scheme-color-sec)",
+                    backgroundColor: "var(--side-pane-control-background)",
                     color: "var(--scheme-color-text)",
                     px: 1,
                     borderRadius: "4px",
