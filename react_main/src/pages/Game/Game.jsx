@@ -2569,7 +2569,11 @@ export function TopBar({ forceShow = false, inInfoTab = false } = {}) {
   const setup = game.setup ? (
     <Setup
       setup={game.setup}
-      backgroundColor={getSetupBackgroundColor(game.options, false)}
+      backgroundColor={getSetupBackgroundColor(
+        game.options,
+        false,
+        theme.palette.mode === "light"
+      )}
       // The setup takes the width its roles need instead of stretching across
       // whatever the strip (or an empty bar) leaves, capped near the width the
       // old top bar gave it so a large setup cannot crowd out the strip.
@@ -5539,11 +5543,12 @@ export function SideMenu({
       disabled={disabled}
       sx={{
         flex: flex,
+        backgroundColor: "var(--scheme-color)",
       }}
     >
       <AccordionSummary
         sx={{
-          backgroundColor: "var(--scheme-color-sec)",
+          backgroundColor: "var(--scheme-color-background)",
         }}
       >
         <Typography>

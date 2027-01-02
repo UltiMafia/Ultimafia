@@ -668,7 +668,7 @@ export default function Chat({
 
   return (
     <Paper
-      elevation={embedded ? 0 : 4}
+      elevation={embedded ? 0 : 1}
       data-testid={directsOnly ? "dm-chat" : undefined}
       sx={{
         width: "100%",

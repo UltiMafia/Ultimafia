@@ -2,10 +2,18 @@
 import React from "react";
 import ReactDOM from "react-dom";
 import { BrowserRouter } from "react-router-dom";
-import { createTheme, CssBaseline, ThemeProvider } from "@mui/material";
+import { CssBaseline, ThemeProvider } from "@mui/material";
 import { PlayerCount } from "../src/pages/Play/LobbyBrowser/PlayerCount";
 import { SheetProvider } from "../src/components/Sheet";
 import { SiteInfoContext, UserContext } from "../src/Contexts";
+import { getSiteTheme } from "../src/constants/themes";
+import "../src/css/main.css";
+
+const params = new URLSearchParams(window.location.search);
+const mode = params.get("mode") === "light" ? "light" : "dark";
+document.documentElement.classList.add(`${mode}-mode`);
+document.documentElement.setAttribute(`data-${mode}`, "");
+window.localStorage.removeItem("mui-mode");
 
 const cases = [
   { id: "finished", status: "Finished", players: 0 },
@@ -17,15 +25,13 @@ const cases = [
 const root = document.createElement("div");
 document.body.append(root);
 Object.assign(document.body.style, {
-  background: "#3a2931",
-  color: "white",
   margin: "24px",
 });
 
 ReactDOM.render(
   <BrowserRouter>
-    <ThemeProvider theme={createTheme({ palette: { mode: "dark" } })}>
-      <CssBaseline />
+    <ThemeProvider theme={getSiteTheme(undefined, mode)} defaultMode={mode} noSsr>
+      <CssBaseline enableColorScheme />
       <UserContext.Provider value={{ settings: {}, autoContrastColor: color => color }}>
         <SiteInfoContext.Provider value={{ showAlert: () => {} }}>
           <SheetProvider>

@@ -190,7 +190,11 @@ export function SetupPage() {
   // Intentionally do not pass competitive — the comp state is expressed via
   // the pill, not the banner. Banner stays whichever ranked/lobby color it
   // would otherwise have.
-  const setupHeadingBackgroundColor = getSetupBackgroundColor(colorInfo, true);
+  const setupHeadingBackgroundColor = getSetupBackgroundColor(
+    colorInfo,
+    true,
+    isLightMode
+  );
   // In dark mode, force white + drop shadow so text is readable on any of
   // the pastel/gold/pink banner colors. In light mode, use near-black text
   // without a shadow — the same pastels are bright enough that white text

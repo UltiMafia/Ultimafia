@@ -36,82 +36,145 @@ async function main() {
           ? { executablePath: process.env.CHROMIUM_PATH } : {}),
       });
       try {
-        for (const width of [1000, 390]) {
-          const page = await browser.newPage({ viewport: { width, height: 800 } });
-          const errors = [];
-          page.on("pageerror", error => {
-            errors.push(error.message);
-            console.error(error);
-          });
-          page.on("console", message => {
-            if (message.type() === "error") errors.push(message.text());
-          });
-          if (process.env.DEBUG) {
-            page.on("console", message => console.log(message.type(), message.text()));
-            page.on("request", request => console.log("request", request.url()));
-          }
-          await page.route("**/*", route => {
-            const requestUrl = new URL(route.request().url());
-            return requestUrl.origin === new URL(url).origin
-              ? route.continue() : route.abort();
-          });
-          await page.route("**/api/game/*/info", route => {
-            const id = new URL(route.request().url()).pathname.split("/")[3];
-            const finished = id.startsWith("finished");
-            // The saved-game endpoint deliberately omits status. Open games
-            // return a smaller live count to check that feature still works.
-            return route.fulfill({ json: {
-              ...(finished ? {} : { status: "Open" }),
-              type: "fixture",
-              settings: {},
-              endTime: finished ? Date.now() - 420000 : 0,
-              players: finished ? Array(7).fill({ id: "user", name: "Test" }) : [],
-            } });
-          });
-          await page.goto(url);
-          await page.waitForFunction(() => window.__lobbyCountReady);
-          const value = id => page.locator(`[data-case="${id}"] progress`)
-            .evaluate(el => el.value);
-          const style = await page.locator("progress").first().evaluate(el => {
-            const css = getComputedStyle(el);
-            return { appearance: css.appearance, background: css.backgroundColor,
-              radius: css.borderRadius, overflow: css.overflow };
-          });
-          assert.deepEqual(style, {
-            appearance: "none", background: "rgba(211, 211, 211, 0.15)",
-            radius: "4px", overflow: "hidden",
-          });
-          checks++;
-          for (const [id, expected] of [
-            ["finished", 0], ["finished-with-players", 0],
-            ["empty", 0], ["partial", 3], ["full", 7],
-          ]) {
-            assert.equal(await value(id), expected, `${engine}/${width}: ${id}`);
+        for (const mode of ["dark", "light"]) {
+          for (const width of [1000, 390]) {
+            const page = await browser.newPage({ viewport: { width, height: 800 } });
+            const label = `${mode}/${engine}/${width}`;
+            const errors = [];
+            page.on("pageerror", error => {
+              errors.push(error.message);
+              console.error(error);
+            });
+            page.on("console", message => {
+              if (message.type() === "error") errors.push(message.text());
+            });
+            if (process.env.DEBUG) {
+              page.on("console", message => console.log(message.type(), message.text()));
+              page.on("request", request => console.log("request", request.url()));
+            }
+            await page.route("**/*", route => {
+              const requestUrl = new URL(route.request().url());
+              return requestUrl.origin === new URL(url).origin
+                ? route.continue() : route.abort();
+            });
+            await page.route("**/api/game/*/info", route => {
+              const id = new URL(route.request().url()).pathname.split("/")[3];
+              const finished = id.startsWith("finished");
+              // The saved-game endpoint deliberately omits status. Open games
+              // return a smaller live count to check that feature still works.
+              return route.fulfill({ json: {
+                ...(finished ? {} : { status: "Open" }),
+                type: "fixture",
+                settings: {},
+                endTime: finished ? Date.now() - 420000 : 0,
+                players: finished ? Array(7).fill({ id: "user", name: "Test" }) : [],
+              } });
+            });
+            await page.goto(`${url}?mode=${mode}`);
+            await page.waitForFunction(() => window.__lobbyCountReady);
+            const value = id => page.locator(`[data-case="${id}"] progress`)
+              .evaluate(el => el.value);
+            const style = await page.evaluate(() => {
+              const progress = document.querySelector("progress");
+              const css = getComputedStyle(progress);
+              const resolved = (property) => {
+                const probe = document.createElement("div");
+                probe.style.color = `var(${property})`;
+                document.body.append(probe);
+                const color = getComputedStyle(probe).color;
+                probe.remove();
+                return color;
+              };
+              const counter = document.querySelector('[data-case="partial"] .player-count');
+              const base = counter.querySelector(".player-count-content:not(.player-count-content-filled)");
+              const filled = counter.querySelector(".player-count-content-filled");
+              const parse = (value) => value.match(/[\d.]+/g).slice(0, 4).map(Number);
+              const luminance = (value) => {
+                const [r, g, b] = parse(value).slice(0, 3).map((n) => n / 255)
+                  .map((n) => (n <= 0.03928 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4));
+                return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+              };
+              const contrast = (a, b) => {
+                const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+                return (hi + 0.05) / (lo + 0.05);
+              };
+              const primary = resolved("--mui-palette-primary-main");
+              const primaryContrast = resolved("--mui-palette-primary-contrastText");
+              const schemeText = resolved("--scheme-color-text");
+              const schemeSec = resolved("--scheme-color-sec");
+              return {
+                appearance: css.appearance,
+                background: css.backgroundColor,
+                color: css.color,
+                radius: css.borderRadius,
+                overflow: css.overflow,
+                expected: { primary, primaryContrast, schemeText, schemeSec },
+                baseColor: getComputedStyle(base).color,
+                filledColor: getComputedStyle(filled).color,
+                baseContrast: contrast(getComputedStyle(base).color, schemeSec),
+                filledContrast: contrast(getComputedStyle(filled).color, primary),
+              };
+            });
+            assert.deepEqual(
+              {
+                appearance: style.appearance,
+                background: style.background,
+                color: style.color,
+                radius: style.radius,
+                overflow: style.overflow,
+              },
+              {
+                appearance: "none",
+                background: style.expected.schemeSec,
+                color: style.expected.primary,
+                radius: "4px",
+                overflow: "hidden",
+              },
+              `${label}: progress uses the scheme track and primary accent`,
+            );
+            assert.equal(style.baseColor, style.expected.schemeText,
+              `${label}: unfilled label uses scheme text`);
+            assert.equal(style.filledColor, style.expected.primaryContrast,
+              `${label}: filled label uses primary contrast text`);
+            assert.ok(style.baseContrast >= 4.5,
+              `${label}: unfilled label contrast ${style.baseContrast.toFixed(2)}`);
+            assert.ok(style.filledContrast >= 4.5,
+              `${label}: filled label contrast ${style.filledContrast.toFixed(2)}`);
             checks++;
-          }
-          if (process.env.SCREENSHOT_DIR) {
-            await page.screenshot({ path: path.join(process.env.SCREENSHOT_DIR,
-              `lobby-count-${engine}-${width}.png`) });
-          }
-          for (const id of ["finished", "finished-with-players", "partial"]) {
-            const box = page.locator(`[data-case="${id}"] .player-count`);
-            const textBefore = await box.innerText();
-            await box.click();
-            await page.getByText(`Game ${id}`, { exact: true }).waitFor();
-            assert.equal(await value(id), 0, `${engine}/${width}: ${id} after opening details`);
-            const textAfter = await box.innerText();
-            assert.equal(textAfter.replace(/\s+/g, " "),
-              id === "partial" ? "0/7 2" : textBefore.replace(/\s+/g, " "));
-            checks += 2;
-            await page.keyboard.press("Escape");
-            await page.getByText(`Game ${id}`, { exact: true }).waitFor({ state: "hidden" });
-            assert.equal(await value(id), 0, `${engine}/${width}: ${id} after closing details`);
+            for (const [id, expected] of [
+              ["finished", 0], ["finished-with-players", 0],
+              ["empty", 0], ["partial", 3], ["full", 7],
+            ]) {
+              assert.equal(await value(id), expected, `${label}: ${id}`);
+              checks++;
+            }
+            if (process.env.SCREENSHOT_DIR) {
+              await page.screenshot({ path: path.join(process.env.SCREENSHOT_DIR,
+                `lobby-count-${mode}-${engine}-${width}.png`) });
+            }
+            const labelText = id => page.locator(
+              `[data-case="${id}"] .player-count-content:not(.player-count-content-filled)`
+            ).innerText();
+            for (const id of ["finished", "finished-with-players", "partial"]) {
+              const box = page.locator(`[data-case="${id}"] .player-count`);
+              const textBefore = await labelText(id);
+              await box.click();
+              await page.getByText(`Game ${id}`, { exact: true }).waitFor();
+              assert.equal(await value(id), 0, `${label}: ${id} after opening details`);
+              const textAfter = await labelText(id);
+              assert.equal(textAfter.replace(/\s+/g, " "),
+                id === "partial" ? "0/7 2" : textBefore.replace(/\s+/g, " "));
+              checks += 2;
+              await page.keyboard.press("Escape");
+              await page.getByText(`Game ${id}`, { exact: true }).waitFor({ state: "hidden" });
+              assert.equal(await value(id), 0, `${label}: ${id} after closing details`);
+              checks++;
+            }
+            assert.deepEqual(errors, [], `${label}: no page errors`);
             checks++;
+            console.log(`ok ${label}: styling, accents, contrast, fills, finished clicks, live count, details`);
+            await page.close();
           }
-          assert.deepEqual(errors, [], `${engine}/${width}: no page errors`);
-          checks++;
-          console.log(`ok ${engine} ${width}px: styling, fills, finished clicks, live count, details`);
-          await page.close();
         }
       } finally {
         await browser.close();

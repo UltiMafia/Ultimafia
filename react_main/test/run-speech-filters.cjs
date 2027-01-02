@@ -372,6 +372,54 @@ async function main() {
       await page.screenshot({
         path: path.join(shots, "pregame-from-bob.png"),
       });
+
+    // ---- Expandable side panes in both schemes -------------------------
+    for (const mode of ["dark", "light"]) {
+      await open(`windowed=1&pregame=1&mode=${mode}`);
+      await expandFilters();
+      const surfaces = await page.evaluate(() => {
+        const resolved = (property) => {
+          const probe = document.createElement("div");
+          probe.style.color = `var(${property})`;
+          document.body.append(probe);
+          const color = getComputedStyle(probe).color;
+          probe.remove();
+          return color;
+        };
+        const panel = document.querySelector(".side-menu.MuiAccordion-root");
+        const summary = panel.querySelector(".MuiAccordionSummary-root");
+        const luminance = (color) => {
+          const [r, g, b] = color.match(/[\d.]+/g).slice(0, 3).map(Number)
+            .map((value) => value / 255)
+            .map((value) => (value <= 0.03928
+              ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4));
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        return {
+          panelBg: getComputedStyle(panel).backgroundColor,
+          summaryBg: getComputedStyle(summary).backgroundColor,
+          schemeColor: resolved("--scheme-color"),
+          schemeBackground: resolved("--scheme-color-background"),
+          panelLum: luminance(getComputedStyle(panel).backgroundColor),
+          summaryLum: luminance(getComputedStyle(summary).backgroundColor),
+        };
+      });
+      check(
+        surfaces.panelBg === surfaces.schemeColor &&
+          surfaces.summaryBg === surfaces.schemeBackground,
+        `${mode}: expandable pane uses the panel body surface and sidebar header surface`,
+      );
+      check(
+        mode === "light"
+          ? surfaces.summaryLum < surfaces.panelLum
+          : surfaces.summaryLum > surfaces.panelLum,
+        `${mode}: expandable pane header is not inverted against its body`,
+      );
+      if (shots)
+        await page.screenshot({
+          path: path.join(shots, `side-pane-${mode}.png`),
+        });
+    }
   } finally {
     await browser.close();
     await new Promise((resolve) => server.close(resolve));

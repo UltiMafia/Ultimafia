@@ -48,12 +48,14 @@ import HostChess from "./gameTypeHostForms/HostChess";
 import HostBounce from "./gameTypeHostForms/HostBounce";
 import { useIsPhoneDevice } from "hooks/useIsPhoneDevice";
 import { getSetupBackgroundColor } from "pages/Play/LobbyBrowser/gameRowColors";
+import { useTheme } from "@mui/material/styles";
 
 const AuthDialog = React.lazy(() =>
   import("components/Auth").then(({ Auth }) => ({ default: Auth }))
 );
 
 export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck, preSelectedMap, defaultLobby }) {
+  const theme = useTheme();
   const user = useContext(UserContext);
   const errorAlert = useErrorAlert();
   const [hostError, setHostError] = useState("");
@@ -382,7 +384,8 @@ export default function HostGameDialogue({ open, setOpen, setup, preSelectedDeck
                   competitive: isCompetitive,
                   ranked: isRanked,
                 },
-                true
+                true,
+                theme.palette.mode === "light"
               )}
             />
             {hostError && <Alert severity="error">{hostError}</Alert>}

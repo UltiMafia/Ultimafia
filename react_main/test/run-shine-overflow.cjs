@@ -44,19 +44,50 @@ async function main() {
   });
 
   try {
+    for (const palette of ["dark", "light"]) {
     for (const mode of [
-      { label: "desktop", query: "", width: 1280, height: 900 },
-      { label: "phone", query: "?mobile=1", width: 390, height: 844 },
+      { label: "desktop", mobile: false, width: 1280, height: 900 },
+      { label: "phone", mobile: true, width: 390, height: 844 },
     ]) {
+      const label = `${palette} ${mode.label}`;
       const page = await browser.newPage({
         viewport: { width: mode.width, height: mode.height },
       });
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      await page.goto(origin + "/" + mode.query);
+      const query = `?palette=${palette}${mode.mobile ? "&mobile=1" : ""}`;
+      await page.goto(origin + "/" + query);
       await page.waitForFunction(() => window.__shineFixtureReady);
       await page.locator(".trophy-tile-prestige").waitFor();
       await page.locator(".shiny").waitFor();
+
+      const colors = await page.evaluate(() => {
+        const row = document.querySelector(".shiny-container > .MuiStack-root");
+        const card = document.querySelector(".setup.MuiCard-root");
+        const inner = card.querySelector(".MuiStack-root");
+        const rowStyle = getComputedStyle(row);
+        return {
+          rowBg: rowStyle.backgroundColor,
+          cardBg: getComputedStyle(card).backgroundColor,
+          innerBg: getComputedStyle(inner).backgroundColor,
+          rowColor: rowStyle.color,
+        };
+      });
+      assert.equal(
+        colors.rowBg,
+        palette === "light" ? "rgba(0, 0, 0, 0.06)" : "rgba(12, 12, 12, 0.6)",
+        `${label}: competitive row background`,
+      );
+      assert.equal(
+        colors.innerBg,
+        palette === "light" ? "rgba(0, 0, 0, 0.04)" : "rgba(0, 0, 0, 0.4)",
+        `${label}: competitive setup background`,
+      );
+      assert.equal(
+        colors.cardBg,
+        palette === "light" ? "rgb(255, 255, 255)" : "rgb(18, 18, 18)",
+        `${label}: setup card stays on the scheme paper color`,
+      );
 
       const result = await page.evaluate(() => {
         const animations = document.getAnimations();
@@ -95,20 +126,20 @@ async function main() {
         };
       });
 
-      assert.equal(result.hasPrestige, true, `${mode.label}: prestige animation exists`);
-      assert.equal(result.hasCompetitive, true, `${mode.label}: competitive animation exists`);
-      assert.notEqual(result.pseudoDisplay, "none", `${mode.label}: prestige glow is visible`);
-      assert.equal(result.pseudoAnimation, "prestige-sheen", `${mode.label}: prestige glow animates`);
+      assert.equal(result.hasPrestige, true, `${label}: prestige animation exists`);
+      assert.equal(result.hasCompetitive, true, `${label}: competitive animation exists`);
+      assert.notEqual(result.pseudoDisplay, "none", `${label}: prestige glow is visible`);
+      assert.equal(result.pseudoAnimation, "prestige-sheen", `${label}: prestige glow animates`);
       for (const sample of result.samples) {
         assert.ok(
           sample.documentWidth <= sample.viewportWidth,
-          `${mode.label} ${sample.time}ms: document overflows ${JSON.stringify(sample)}`,
+          `${label} ${sample.time}ms: document overflows ${JSON.stringify(sample)}`,
         );
         assert.ok(
           sample.scrollerWidth <= sample.scrollerClientWidth,
-          `${mode.label} ${sample.time}ms: scroll container overflows ${JSON.stringify(sample)}`,
+          `${label} ${sample.time}ms: scroll container overflows ${JSON.stringify(sample)}`,
         );
-        assert.notEqual(sample.tileOverflowX, "visible", `${mode.label} ${sample.time}ms: prestige tile clips its sheen ${JSON.stringify(sample)}`);
+        assert.notEqual(sample.tileOverflowX, "visible", `${label} ${sample.time}ms: prestige tile clips its sheen ${JSON.stringify(sample)}`);
       }
       if (process.env.SCREENSHOT_DIR) {
         await page.evaluate(() => {
@@ -118,12 +149,13 @@ async function main() {
           }
         });
         await page.screenshot({
-          path: path.join(process.env.SCREENSHOT_DIR, `shine-${mode.label}.png`),
+          path: path.join(process.env.SCREENSHOT_DIR, `shine-${palette}-${mode.label}.png`),
         });
       }
-      assert.deepEqual(errors, [], `${mode.label}: no page errors`);
+      assert.deepEqual(errors, [], `${label}: no page errors`);
       await page.close();
-      console.log(`PASS shine overflow ${mode.label} at ${mode.width}px`);
+      console.log(`PASS shine overflow ${label} at ${mode.width}px`);
+    }
     }
   } finally {
     await browser.close();

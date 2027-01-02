@@ -26,6 +26,10 @@ export const PlayerCount = (props) => {
   const spectatorCount = props.spectatorCount || 0;
 
   const gameNotFinished = ["Open", "In Progress"].includes(status);
+  const barValue = lobbyBarValue(status, numSlotsTaken);
+  const fillPercent = numSlotsTotal > 0
+    ? Math.min(100, Math.max(0, (barValue / numSlotsTotal) * 100))
+    : 0;
 
   const infoRef = useRef();
   const popoverProps = usePopover({
@@ -42,6 +46,35 @@ export const PlayerCount = (props) => {
   });
   const { popoverOpen, handleClick } = popoverProps;
 
+  const countContent = (
+    <>
+      {!gameNotFinished && (
+        <Typography>
+          <Time
+            abbreviate
+            minSec
+            millisec={Date.now() - game.endTime}
+            suffix={" ago"}
+          />
+        </Typography>
+      )}
+      {gameNotFinished && (
+        <Typography>
+          {numSlotsTaken}/{numSlotsTotal}
+        </Typography>
+      )}
+      {gameNotFinished && !spectatingAllowed && (
+        <i className="fas fa-eye-slash" />
+      )}
+      {gameNotFinished && spectatingAllowed && (
+        <>
+          <i className="fas fa-eye" />
+          <Typography>{spectatorCount}</Typography>
+        </>
+      )}
+    </>
+  );
+
   return (
     <>
       <InfoPopover {...popoverProps} title={`Game ${gameId}`} />
@@ -52,46 +85,34 @@ export const PlayerCount = (props) => {
         onClick={handleClick}
       >
         <progress
-          value={lobbyBarValue(status, numSlotsTaken)}
+          value={barValue}
           max={numSlotsTotal}
         />
         <Stack
           direction="row"
           spacing={0.5}
+          className="player-count-content"
           sx={{
-            position: "relative",
-            zIndex: 1,
-            height: "100%",
             p: 0.5,
             alignItems: "center",
             justifyContent: "center",
-            pointerEvents: "none",
           }}
         >
-          {!gameNotFinished && (
-            <Typography>
-              <Time
-                abbreviate
-                minSec
-                millisec={Date.now() - game.endTime}
-                suffix={" ago"}
-              />
-            </Typography>
-          )}
-          {gameNotFinished && (
-            <Typography>
-              {numSlotsTaken}/{numSlotsTotal}
-            </Typography>
-          )}
-          {gameNotFinished && !spectatingAllowed && (
-            <i className="fas fa-eye-slash" />
-          )}
-          {gameNotFinished && spectatingAllowed && (
-            <>
-              <i className="fas fa-eye" />
-              <Typography>{spectatorCount}</Typography>
-            </>
-          )}
+          {countContent}
+        </Stack>
+        <Stack
+          direction="row"
+          spacing={0.5}
+          aria-hidden="true"
+          className="player-count-content player-count-content-filled"
+          sx={{
+            p: 0.5,
+            alignItems: "center",
+            justifyContent: "center",
+            clipPath: `inset(0 ${100 - fillPercent}% 0 0)`,
+          }}
+        >
+          {countContent}
         </Stack>
       </Box>
     </>
